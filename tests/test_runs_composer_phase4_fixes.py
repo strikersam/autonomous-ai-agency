@@ -121,3 +121,26 @@ async def test_concurrent_reservations_are_atomic():
     got = await asyncio.gather(*(budget.try_reserve(store, root.run_id, 300_000) for _ in range(8)))
     assert sum(1 for g in got if g is not None) <= 3
     assert (await store.get(root.run_id)).reserved_micro_usd <= 1_000_000
+
+
+async def test_low_estimate_is_a_hard_ceiling_per_child(monkeypatch):
+    """Estimate 0.1, actual 0.3, 8 parallel, cap 1.0: spend is cap plus at most one child's excess."""
+    monkeypatch.setenv("RUNS_MAX_PARALLEL", "8")
+    ex = _Cost(0.3)
+    store, root, res = await _run_capped([t(f"s{i}", estimated_cost=0.1) for i in range(8)], ex)
+    got = await store.get(root.run_id)
+    assert got.spent_micro_usd <= 1_000_000 + 200_000
+    assert got.reserved_micro_usd == 0
+    events = await store.list_events(root.run_id, limit=500)
+    over = [e for e in events if e.kind == "overspend"]
+    assert over and over[0].data["actual_micro_usd"] == 300_000
+    assert over[0].data["charged_micro_usd"] == 100_000
+    assert over[0].data["excess_micro_usd"] == 200_000
+
+
+async def test_overspend_stops_new_admissions(monkeypatch):
+    monkeypatch.setenv("RUNS_MAX_PARALLEL", "1")
+    ex = _Cost(0.3)
+    store, root, res = await _run_capped([t(f"s{i}", estimated_cost=0.1) for i in range(5)], ex)
+    assert len(ex.calls) == 1
+    assert res.state == "failed" and "budget_exhausted" in (res.error or "")
