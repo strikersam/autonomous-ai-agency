@@ -743,3 +743,16 @@ def test_phase5_run_controls_are_live_and_overrides_take_effect(clean_overrides)
     assert runs_settings.artifact_max_bytes() == 2048
     with pytest.raises(ValueError):
         coerce("RUNS_ARTIFACT_MAX_BYTES", "10")
+
+
+def test_orchestrator_queue_durable_control_is_live_and_override_takes_effect(clean_overrides):
+    from packages.config import runs_settings
+
+    spec = get_control("ORCHESTRATOR_QUEUE_DURABLE")
+    assert spec is not None and spec.live is True and spec.default == "true"
+    os.environ.pop("ORCHESTRATOR_QUEUE_DURABLE", None)
+    assert runs_settings.orchestrator_queue_durable() is True
+    control_overrides.apply_overrides({"ORCHESTRATOR_QUEUE_DURABLE": "false"})
+    assert runs_settings.orchestrator_queue_durable() is False
+    control_overrides.apply_overrides({"ORCHESTRATOR_QUEUE_DURABLE": "true"})
+    assert runs_settings.orchestrator_queue_durable() is True
