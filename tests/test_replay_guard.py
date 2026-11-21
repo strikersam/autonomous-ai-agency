@@ -88,7 +88,7 @@ async def test_a_committed_call_is_skipped_on_replay_and_a_failed_one_is_not(mon
 
         await coordinator(store, FakeRuntime(body)).execute(task.task_id)
         assert box["first"] == "created #7" and done.calls == 1
-        assert "already completed" in box["replay"] and "created #7" in box["replay"]
+        assert box["replay"] == "created #7"  # the stored result comes back, not a skip notice
         assert box["f1"] == box["f2"] == "[tool error: boom]" and failing.calls == 2  # never skipped
         ops = await OperationLedger(task_binding.run_store_for(store)).list(box["run"])
         states = {o.tool: o.state for o in ops if o.tool == "create_issue"}
@@ -116,7 +116,7 @@ async def test_non_json_args_are_not_guarded(monkeypatch, tmp_path):
 @pytest.mark.parametrize("result", [
     "[tool error: boom]", "[governance] blocked by policy", "[error: execute_skill x]",
     "[skill error: y]", "[save_snippet refused: z]", "[run_code is not available here]",
-    "[edit_file not applied: no]", {"error": "bad"},
+    "[edit_file not applied: no]", "(memory not available)", {"error": "bad"},
 ])
 def test_failure_shapes_are_never_committed(result):
     assert replay_guard._failed(result) is True
@@ -125,3 +125,73 @@ def test_failure_shapes_are_never_committed(result):
 @pytest.mark.parametrize("result", ["created #7", "ok", {"url": "u"}, "[1, 2, 3]"])
 def test_success_shapes_are_committed(result):
     assert replay_guard._failed(result) is False
+
+
+@pytest.mark.anyio
+async def test_a_dict_result_round_trips_and_an_oversized_one_is_not_committed(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_REPLAY_GUARD_ENABLED", "true")
+    async with sqlite_pair(tmp_path) as (store, _):
+        task = await queued_task(store)
+        box = {}
+        small, big = _Tool({"id": 7, "url": "u" * 300}), _Tool("x" * (replay_guard._MAX_RESULT_CHARS + 1))
+
+        async def body(spec):
+            binding = task_binding.current_run.get()
+            box["run"] = binding.run_id
+            await replay_guard.run_recorded(small, "create_issue", {"t": 1})
+            await replay_guard.run_recorded(big, "post_comment", {"t": 2})
+            binding.occurrences.clear()
+            box["replay_small"] = await replay_guard.run_recorded(small, "create_issue", {"t": 1})
+            box["replay_big"] = await replay_guard.run_recorded(big, "post_comment", {"t": 2})
+            return await FakeRuntime().execute(spec)
+
+        await coordinator(store, FakeRuntime(body)).execute(task.task_id)
+        assert box["replay_small"] == {"id": 7, "url": "u" * 300} and small.calls == 1
+        assert big.calls == 2  # too large to store, so it was marked failed and ran again
+
+
+@pytest.mark.anyio
+async def test_a_call_that_already_failed_in_the_run_is_not_guarded(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_REPLAY_GUARD_ENABLED", "true")
+    async with sqlite_pair(tmp_path) as (store, _):
+        task = await queued_task(store)
+        box = {}
+        flaky = _Tool("[tool error: boom]")
+
+        async def body(spec):
+            binding = task_binding.current_run.get()
+            box["run"] = binding.run_id
+            await replay_guard.run_recorded(flaky, "create_issue", {"t": 1})  # fails, recorded
+            flaky.result = "created #1"
+            await replay_guard.run_recorded(flaky, "create_issue", {"t": 1})  # ambiguous: plain run
+            binding.occurrences.clear()
+            await replay_guard.run_recorded(flaky, "create_issue", {"t": 1})  # still plain, never skipped
+            return await FakeRuntime().execute(spec)
+
+        await coordinator(store, FakeRuntime(body)).execute(task.task_id)
+        assert flaky.calls == 3
+        ops = await OperationLedger(task_binding.run_store_for(store)).list(box["run"])
+        assert [o.state for o in ops] == [OperationState.FAILED]  # only the first attempt was recorded
+
+
+def test_the_op_timeout_follows_the_requested_tool_timeout():
+    assert replay_guard._op_timeout({}) == 120.0
+    assert replay_guard._op_timeout({"timeout": 300}) == 330.0
+    assert replay_guard._op_timeout({"timeout": "x"}) == 120.0
+
+
+@pytest.mark.anyio
+async def test_a_timeout_longer_than_the_ledger_can_hold_runs_unguarded(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_REPLAY_GUARD_ENABLED", "true")
+    async with sqlite_pair(tmp_path) as (store, _):
+        task = await queued_task(store)
+        box, tool = {}, _Tool("ok")
+
+        async def body(spec):
+            box["run"] = task_binding.current_run.get().run_id
+            await replay_guard.run_recorded(tool, "run_command", {"cmd": "x", "timeout": 100000})
+            return await FakeRuntime().execute(spec)
+
+        await coordinator(store, FakeRuntime(body)).execute(task.task_id)
+        assert tool.calls == 1
+        assert await OperationLedger(task_binding.run_store_for(store)).list(box["run"]) == []
