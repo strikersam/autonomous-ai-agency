@@ -1687,6 +1687,17 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         maximum=64,
     ),
     _toggle(
+        "ORCHESTRATOR_QUEUE_DURABLE",
+        "Durable orchestrator queue",
+        "platform_ops",
+        "true",
+        "Record each queued orchestrator run in the database and start it again after "
+        "a restart, instead of losing it with the process. An entry that cannot be "
+        "described as data is marked failed (lost_on_restart) so the loss is visible. "
+        "Off: the queue is in memory only, as before.",
+        live=True,
+    ),
+    _toggle(
         "RUNS_DURABLE_APPROVALS",
         "Durable run approvals",
         "platform_ops",

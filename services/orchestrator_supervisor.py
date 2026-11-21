@@ -27,6 +27,37 @@ _SUPERVISOR_INTERVAL_SEC = int(os.environ.get("SUPERVISOR_INTERVAL_SEC", "30"))
 _STALL_TIMEOUT_SEC = int(os.environ.get("ORCHESTRATOR_STALL_TIMEOUT_SEC", "90"))
 _MAX_RETRIES = int(os.environ.get("ORCHESTRATOR_MAX_RETRIES", "3"))
 
+WORKFLOW_EXECUTE = "workflow_execute"
+
+
+def workflow_execute_job(req: Any) -> tuple[str, dict[str, Any]] | None:
+    """The durable description of ``orchestrator.execute(req, resume_run_id=...)``.
+
+    ``req`` is an ``ExecutionRequest``; its ``github_token`` is excluded from the dump, so a
+    re-dispatched run acts without the caller's token. ``None`` when *req* has no dump.
+    """
+    dump = getattr(req, "model_dump", None)
+    return (WORKFLOW_EXECUTE, dump(mode="json")) if callable(dump) else None
+
+
+def _rebuild_workflow_execute(payload: dict[str, Any], run_id: str):
+    from services.workflow_orchestrator import ExecutionRequest
+
+    orchestrator = OrchestratorSupervisor._get_orchestrator()
+    if orchestrator is None:
+        raise RuntimeError("workflow orchestrator unavailable")
+    return orchestrator.execute, (ExecutionRequest.model_validate(payload),), {"resume_run_id": run_id}
+
+
+def register_queue_jobs() -> None:
+    """Register the job kinds the orchestrator queue may re-dispatch after a restart."""
+    from services.orchestrator_queue_durable import register_job_kind
+
+    register_job_kind(WORKFLOW_EXECUTE, _rebuild_workflow_execute)
+
+
+register_queue_jobs()
+
 
 @dataclass
 class SupervisorState:
@@ -173,6 +204,7 @@ class OrchestratorSupervisor:
                 orchestrator.execute,
                 run._request,
                 resume_run_id=run_id,
+                durable_job=workflow_execute_job(run._request),
             )
         except Exception as exc:
             log.error("Supervisor: failed to enqueue stalled run %s: %s", run_id, exc)

@@ -50,6 +50,38 @@ Capabilities by backend (`GET /api/runs/capabilities`, decision D5):
 | SQLite file | across processes on one host | yes (tested with two connections on one file) |
 | memory | none | no (a restart loses the runs) |
 
+## 3a. Durable orchestrator queue
+
+`services/orchestrator_queue.py` keeps pending work in memory because it holds
+callables. With `ORCHESTRATOR_QUEUE_DURABLE` on (default, live control) it also stores
+the intent, in `services/orchestrator_queue_durable.py`:
+
+- **Enqueue** writes a `RunRecord` (same `run_id`, `initiated_by = system:orchestrator-queue`,
+  state `queued`, `dispatch = {kind, payload}` redacted JSON) and takes the run lease
+  `run:<run_id>`. The queue renews its leases every `RUNS_LEASE_RENEW_SEC`.
+- **Execution** moves the run `running`, then `succeeded` or `failed` (fenced by the
+  lease token). A cancelled entry (process stop) stays `running` and its lease is released.
+- **Start up** (`OrchestratorQueue.start()`, and every renew interval) finds queue-owned
+  runs in `queued` or `running` whose lease is free, takes the lease (a new, higher token,
+  so two processes cannot both re-dispatch one entry), rebuilds the call from the job
+  kind registry and queues it again. An orphaned `running` entry counts an attempt
+  and is failed `redispatch_attempts_exhausted` past `RUNS_MAX_ATTEMPTS`.
+- **Job kinds** are registered with `register_job_kind`; the supervisor registers
+  `workflow_execute` (`orchestrator.execute(request, resume_run_id=run_id)`, which resumes
+  from checkpoints). The supervisor and `approve_async` pass it as `durable_job=`.
+- **Loss is never silent.** An entry with no descriptor (a bare callable), an unregistered
+  kind or a payload that no longer validates is marked `failed`, reason `lost_on_restart`,
+  with a `lost_on_restart` run event.
+
+Limits: the payload is redacted, so secrets in it are not restored, and the request's
+`github_token` is never stored (a re-dispatched run acts without the caller's token);
+`enqueue_and_wait` entries are not durable (a waiting caller dies with the process);
+the in-memory concurrency semaphore is per process, so total concurrency across
+processes is the sum of their limits; a crash is picked up once the dead process's
+lease expires (`RUNS_LEASE_TTL_SEC`), a graceful stop at once. Only the queue's own
+re-dispatch is covered; nothing starts the queue in this repo's current wiring
+(`start_orchestrator_queue` has no caller), so re-dispatch begins when a caller starts it.
+
 ## 4. Cancel, kill switch, caps
 
 * Cancel: `POST /api/runs/{id}/cancel`. A queued or waiting run is cancelled at

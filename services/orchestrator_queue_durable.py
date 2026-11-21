@@ -1,0 +1,214 @@
+"""services/orchestrator_queue_durable.py — durable intent for the orchestrator queue.
+
+``OrchestratorQueue`` holds callables, which cannot be stored. This module stores
+the *intent* instead: on enqueue a ``RunRecord`` (QUEUED, same ``run_id``,
+``dispatch = {"kind", "payload"}`` redacted JSON) is written and a run lease is taken.
+After a restart ``reconcile`` finds queue-owned records still QUEUED or RUNNING whose
+lease is free, takes the lease (a new fencing token, so two processes cannot both
+re-dispatch one entry) and rebuilds the callable from a registry of job kinds
+(``register_job_kind``). An entry that cannot be rebuilt (no descriptor, unknown kind,
+payload that no longer validates, attempts exhausted) is marked FAILED with reason
+``lost_on_restart`` and a ``lost_on_restart`` run event, so loss is visible.
+
+Limits: the payload is redacted, so a secret in it is not restored (a request's own
+``github_token`` is excluded by its model and is not stored); a RUNNING entry is
+re-dispatched from the start of its job, which for the workflow orchestrator resumes
+from its checkpoints. Every method here never raises: durability must not break the queue.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from packages.config import runs_settings
+from packages.runs.lease import RunLease, run_lease_key
+from packages.runs.models import RunRecord, RunState
+from packages.runs.redaction import redact_value
+from packages.runs.store import RunStore
+from packages.runs.task_binding import walk
+
+log = logging.getLogger("qwen-proxy")
+
+ACTOR = "system:orchestrator-queue"
+LOST = "lost_on_restart"
+EXHAUSTED = "redispatch_attempts_exhausted"
+_SCAN_LIMIT = 200
+
+# kind -> factory(payload, run_id) -> (callable, args, kwargs)
+JobFactory = Callable[[dict[str, Any], str], tuple[Callable[..., Any], tuple, dict]]
+JobSpec = tuple[str, dict[str, Any]]
+_REGISTRY: dict[str, JobFactory] = {}
+
+
+def register_job_kind(kind: str, factory: JobFactory) -> None:
+    """Make *kind* re-dispatchable after a restart (the last registration wins)."""
+    _REGISTRY[kind] = factory
+
+
+def build_job(kind: str, payload: dict[str, Any], run_id: str) -> tuple[Callable[..., Any], tuple, dict]:
+    """Rebuild the callable of a stored job; ``KeyError`` for an unregistered kind."""
+    return _REGISTRY[kind](payload, run_id)
+
+
+@dataclass
+class Claimed:
+    """One entry this process now owns and must run."""
+
+    run_id: str
+    fn: Callable[..., Any]
+    args: tuple
+    kwargs: dict
+    created_at: float
+
+
+class DurableLedger:
+    """Records queue entries as runs and claims the orphaned ones after a restart."""
+
+    def __init__(self, store: RunStore, lease: RunLease, holder: str | None = None) -> None:
+        self.store, self.lease = store, lease
+        self.holder = holder or f"orchestrator-queue-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        self._tokens: dict[str, int] = {}
+
+    async def record(self, run_id: str, job: JobSpec | None) -> bool:
+        """Write the QUEUED record and take its lease. False means "not durable"."""
+        try:
+            existing = await self.store.get(run_id)
+            if existing is not None and existing.is_terminal:
+                log.info("OrchestratorQueue: run_id=%s already %s; not recorded", run_id, existing.state.value)
+                return False
+            token = await self.lease.acquire(run_lease_key(run_id), self.holder,
+                                             runs_settings.lease_ttl_s(), run_id)
+            if token is None:
+                log.warning("OrchestratorQueue: run_id=%s is leased elsewhere; not recorded", run_id)
+                return False
+            self._tokens[run_id] = token
+            dispatch = {"kind": job[0], "payload": redact_value(job[1])} if job else None
+            if existing is None:
+                payload = job[1] if job else {}
+                await self.store.create(RunRecord(
+                    run_id=run_id, workflow_id=run_id, state=RunState.QUEUED, initiated_by=ACTOR,
+                    owner_id=payload.get("user_id"), company_id=payload.get("company_id"),
+                    dispatch=dispatch, lease_token=token))
+            else:
+                await self.store.update(run_id, {"dispatch": dispatch, "lease_token": token,
+                                                 "initiated_by": ACTOR})
+                await walk(self.store, run_id, RunState.QUEUED, token=token, actor=ACTOR)
+            return True
+        except Exception:
+            log.warning("OrchestratorQueue: could not record run_id=%s durably", run_id, exc_info=True)
+            self._tokens.pop(run_id, None)
+            return False
+
+    async def started(self, run_id: str) -> None:
+        """QUEUED to RUNNING, fenced by this process's token."""
+        await self._settle(run_id, RunState.RUNNING, None, release=False)
+
+    async def finished(self, run_id: str, ok: bool, reason: str | None = None) -> None:
+        """Settle SUCCEEDED or FAILED (a record already terminal is left alone) and free the lease."""
+        await self._settle(run_id, RunState.SUCCEEDED if ok else RunState.FAILED, reason, release=True)
+
+    async def _settle(self, run_id: str, target: RunState, reason: str | None, *, release: bool) -> None:
+        token = self._tokens.get(run_id)
+        try:
+            if token is not None and await self.store.get(run_id) is not None:
+                run = await walk(self.store, run_id, target, token=token, reason=reason, actor=ACTOR)
+                if run is None:
+                    log.info("OrchestratorQueue: run_id=%s has no path to %s", run_id, target.value)
+        except Exception:
+            log.warning("OrchestratorQueue: could not settle run_id=%s as %s", run_id, target.value,
+                        exc_info=True)
+        if release and token is not None:
+            await self._release(run_id)
+
+    async def _release(self, run_id: str) -> None:
+        token = self._tokens.pop(run_id, None)
+        try:
+            await self.lease.release(run_lease_key(run_id), self.holder, token)
+        except Exception:
+            log.warning("OrchestratorQueue: could not release lease of run_id=%s", run_id, exc_info=True)
+
+    async def renew_all(self) -> None:
+        """Extend every lease this process holds; a lost one is forgotten (its fenced writes fail)."""
+        ttl = runs_settings.lease_ttl_s()
+        for run_id, token in list(self._tokens.items()):
+            try:
+                ok = await self.lease.renew(run_lease_key(run_id), self.holder, token, ttl)
+            except Exception:
+                log.warning("OrchestratorQueue: lease renewal failed for run_id=%s", run_id, exc_info=True)
+                continue
+            if not ok:
+                log.warning("OrchestratorQueue: lease of run_id=%s was taken over", run_id)
+                self._tokens.pop(run_id, None)
+
+    async def release_all(self) -> None:
+        """Give every lease up (graceful stop) so another process can take the entries at once."""
+        for run_id in list(self._tokens):
+            await self._release(run_id)
+
+    async def reconcile(self) -> list[Claimed]:
+        """Claim queue-owned QUEUED and orphaned RUNNING entries; oldest first. Never raises."""
+        found: list[RunRecord] = []
+        try:
+            for state in (RunState.QUEUED, RunState.RUNNING):
+                found.extend(await self.store.list(state=state, limit=_SCAN_LIMIT))
+        except Exception:
+            log.warning("OrchestratorQueue: durable scan failed", exc_info=True)
+            return []
+        claimed: list[Claimed] = []
+        for rec in sorted(found, key=lambda r: r.created_at):
+            if rec.initiated_by != ACTOR or rec.run_id in self._tokens:
+                continue
+            try:
+                item = await self._claim(rec.run_id)
+            except Exception:
+                log.warning("OrchestratorQueue: could not claim run_id=%s", rec.run_id, exc_info=True)
+                await self._release(rec.run_id)
+                continue
+            if item is not None:
+                claimed.append(item)
+        return claimed
+
+    async def _claim(self, run_id: str) -> Claimed | None:
+        token = await self.lease.acquire(run_lease_key(run_id), self.holder,
+                                         runs_settings.lease_ttl_s(), run_id)
+        if token is None:
+            return None  # a live process owns it, or another restart won
+        self._tokens[run_id] = token
+        run = await self.store.get(run_id)  # re-read: it may have settled since the scan
+        if run is None or run.state not in (RunState.QUEUED, RunState.RUNNING):
+            await self._release(run_id)
+            return None
+        await self.store.update(run_id, {"lease_token": token})
+        orphan = run.state is RunState.RUNNING
+        attempt = run.attempt + 1 if orphan else run.attempt
+        if orphan and attempt > runs_settings.max_attempts():
+            await self._lose(run_id, token, EXHAUSTED, f"{run.attempt} attempts used")
+            return None
+        spec = run.dispatch or {}
+        try:
+            fn, args, kwargs = build_job(str(spec["kind"]), dict(spec.get("payload") or {}), run_id)
+        except Exception as exc:
+            await self._lose(run_id, token, LOST, f"cannot rebuild job: {type(exc).__name__}: {spec.get('kind')}")
+            return None
+        if orphan:
+            await self.store.update(run_id, {"attempt": attempt}, token=token)
+        await walk(self.store, run_id, RunState.QUEUED, token=token, reason="redispatched_after_restart",
+                   actor=ACTOR)
+        await self.store.append_event(run_id, "redispatched", {
+            "from": run.state.value, "attempt": attempt, "kind": spec.get("kind")}, actor=ACTOR)
+        log.warning("OrchestratorQueue: re-dispatching run_id=%s (was %s, attempt %d)", run_id,
+                    run.state.value, attempt)
+        return Claimed(run_id, fn, args, kwargs, run.created_at or time.time())
+
+    async def _lose(self, run_id: str, token: int, reason: str, detail: str) -> None:
+        log.error("OrchestratorQueue: run_id=%s cannot be re-dispatched (%s): %s", run_id, reason, detail)
+        try:
+            await walk(self.store, run_id, RunState.FAILED, token=token, reason=reason, actor=ACTOR)
+            await self.store.append_event(run_id, LOST,
+                                          {"reason": reason, "detail": detail}, actor=ACTOR)
+        finally:
+            await self._release(run_id)

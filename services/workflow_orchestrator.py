@@ -987,12 +987,14 @@ class WorkflowOrchestrator:
         run = self.approve(run_id, approved_by=approved_by)
         try:
             from services.orchestrator_queue import get_orchestrator_queue
+            from services.orchestrator_supervisor import workflow_execute_job
             queue = get_orchestrator_queue()
             await queue.enqueue(
                 run_id,
                 self.execute,
                 run._request,
                 resume_run_id=run_id,
+                durable_job=workflow_execute_job(run._request),
             )
             run.status = "queued"
         except Exception:

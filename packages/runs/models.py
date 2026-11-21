@@ -114,6 +114,9 @@ class RunRecord(BaseModel):
     # Earliest time a recovered run may be queued again (backoff); cleared once requeued.
     not_before: float | None = None
     cancel_requested: bool = False
+    # Redacted, JSON-only description of how a queue entry is started again after a
+    # restart: {"kind": <registered job kind>, "payload": {...}} (services/orchestrator_queue_durable.py).
+    dispatch: dict[str, Any] | None = None
     # Skill name -> version resolved when the run opened; kept across resumes.
     skill_versions: dict[str, str] = Field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
