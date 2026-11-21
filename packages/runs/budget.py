@@ -17,7 +17,9 @@ refuses to start the child otherwise. The estimate is the step's ``estimated_cos
 largest child cost observed so far, else (nothing known yet) the whole remaining cap, so the
 first unknown child runs alone and later ones reserve its observed cost. Only
 ``max_cost_usd`` is reserved; tokens and steps are still enforced by ``charge``. The
-reservation is released when the child settles, as its actual cost is charged.
+reservation is released when the child settles, as its actual cost is charged. The charge is
+capped at the reservation (the composer records the excess as an ``overspend`` event and stops
+admitting children), because cost is only known at completion, not per call.
 """
 from __future__ import annotations
 
