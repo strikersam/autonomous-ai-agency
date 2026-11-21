@@ -32,7 +32,11 @@ from runtimes.base import (
 log = logging.getLogger("runtime.docker_agent")
 
 class DockerAgentAdapter(RuntimeAdapter):
-    """Adapter that runs agent tasks inside isolated Docker containers."""
+    """Adapter that runs agent tasks inside isolated Docker containers.
+
+    Cancel: local only (docker CLI + container HTTP API exposes no cancel call here): the base-class
+    default cancels the execute task and stops any registered subprocess.
+    """
 
     RUNTIME_ID = "docker_agent"
     DISPLAY_NAME = "Docker Agent (Isolated)"

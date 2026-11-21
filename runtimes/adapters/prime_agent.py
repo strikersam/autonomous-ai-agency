@@ -567,6 +567,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
                 cwd=workspace,
                 env=_child_env(),
             )
+            self.track_process(spec.task_id, proc)
         except Exception as exc:
             raise RuntimeExecutionError(self.RUNTIME_ID, f"Subprocess error: {exc}", spec.task_id) from exc
 

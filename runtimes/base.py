@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import abc
 import asyncio
+import functools
 import logging
 import os
 import shutil
@@ -25,6 +26,14 @@ from dataclasses import dataclass, field as dataclass_field
 from enum import Enum
 from pathlib import Path
 from typing import Any, AsyncIterator
+
+from runtimes.tracking import (
+    CANCEL_GRACE_SEC,
+    ExecutionTracker,
+    RuntimeArtifact,
+    RuntimeTaskStatus,
+    terminate_process,
+)
 
 log = logging.getLogger("qwen-proxy")
 
@@ -261,6 +270,34 @@ def task_wants_browser(spec: TaskSpec) -> bool:
     return False
 
 
+def _tracked(fn: Any) -> Any:
+    """Wrap an adapter's ``execute`` so cancel/status/list_artifacts can see it."""
+
+    @functools.wraps(fn)
+    async def wrapper(self: "RuntimeAdapter", spec: TaskSpec) -> TaskResult:
+        tracker = self._execution_tracker()
+        entry = tracker.begin(spec.task_id, self._output_dir_for(spec))
+        if entry is None:  # nested call for a task already tracked (super().execute)
+            return await fn(self, spec)
+        try:
+            result = await fn(self, spec)
+        except asyncio.CancelledError:
+            await asyncio.shield(terminate_process(entry.process, self.CANCEL_GRACE_SEC))
+            tracker.end(entry, "cancelled")
+            raise
+        except Exception as exc:
+            tracker.end(entry, "finished", f"error: {type(exc).__name__}")
+            raise
+        if entry.cancel_requested:  # the stopped process let execute return normally
+            tracker.end(entry, "cancelled")
+            raise asyncio.CancelledError
+        tracker.end(entry, "finished", "" if result.success else "task reported failure")
+        return result
+
+    wrapper.__runtime_tracked__ = True  # type: ignore[attr-defined]
+    return wrapper
+
+
 # ── Abstract base ─────────────────────────────────────────────────────────────
 
 class RuntimeAdapter(abc.ABC):
@@ -278,6 +315,17 @@ class RuntimeAdapter(abc.ABC):
     INTEGRATION_MODE: IntegrationMode = IntegrationMode.EXTERNAL_PROCESS
     CAPABILITIES: frozenset[RuntimeCapability] = frozenset()
     DOCS_URL: str = ""
+    # Subdirectory of the task workspace whose files are the task's artifacts;
+    # None means the adapter declares no output dir and list_artifacts() is [].
+    OUTPUT_SUBDIR: str | None = None
+    CANCEL_GRACE_SEC: float = CANCEL_GRACE_SEC
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        fn = cls.__dict__.get("execute")
+        if fn is not None and not getattr(fn, "__runtime_tracked__", False) \
+                and not getattr(fn, "__isabstractmethod__", False):
+            cls.execute = _tracked(fn)  # type: ignore[method-assign]
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         self._config: dict[str, Any] = config or {}
@@ -298,6 +346,43 @@ class RuntimeAdapter(abc.ABC):
         May raise RuntimeUnavailableError or RuntimeExecutionError.
         """
         ...
+
+    # ── Cancel / status / artifacts ───────────────────────────────────────────
+    #
+    # Defaults work for every adapter: the in-flight ``execute`` (asyncio task and,
+    # when the adapter registers it with ``track_process``, its subprocess) is
+    # tracked per task_id.  Adapters with a remote API override ``cancel`` only
+    # when their client already exposes a cancel call.
+
+    def _execution_tracker(self) -> ExecutionTracker:
+        tracker = self.__dict__.get("_exec_tracker")
+        if tracker is None:
+            tracker = self.__dict__["_exec_tracker"] = ExecutionTracker()
+        return tracker
+
+    def _output_dir_for(self, spec: TaskSpec) -> Path | None:
+        if self.OUTPUT_SUBDIR is None or not spec.workspace_path:
+            return None
+        root = Path(spec.workspace_path).expanduser().resolve()
+        out = (root / self.OUTPUT_SUBDIR).resolve()
+        return out if out == root or root in out.parents else None
+
+    def track_process(self, task_id: str, proc: Any) -> None:
+        """Register the subprocess serving *task_id* so ``cancel`` can terminate it."""
+        self._execution_tracker().attach_process(task_id, proc)
+
+    async def cancel(self, task_id: str) -> bool:
+        """Stop the running task: SIGTERM its process, SIGKILL after the grace
+        period, cancel the execute task.  True when a running task was stopped."""
+        return await self._execution_tracker().cancel(task_id, self.CANCEL_GRACE_SEC)
+
+    async def status(self, task_id: str) -> RuntimeTaskStatus:
+        """running / finished / cancelled, or unknown for a task never seen here."""
+        return self._execution_tracker().status(task_id)
+
+    async def list_artifacts(self, task_id: str) -> list[RuntimeArtifact]:
+        """Files the task produced under the adapter's declared output dir."""
+        return await self._execution_tracker().artifacts(task_id)
 
     # ── Optional streaming ────────────────────────────────────────────────────
 

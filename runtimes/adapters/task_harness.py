@@ -43,7 +43,11 @@ log = logging.getLogger("runtime.task_harness")
 
 
 class TaskHarnessAdapter(RuntimeAdapter):
-    """Adapter for a compatible external task harness."""
+    """Adapter for a compatible external task harness.
+
+    Cancel: local only (in-process harness exposes no cancel call here): the base-class
+    default cancels the execute task and stops any registered subprocess.
+    """
 
     RUNTIME_ID = "task_harness"
     DISPLAY_NAME = "Task Harness"

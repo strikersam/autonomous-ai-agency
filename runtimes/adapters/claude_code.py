@@ -181,6 +181,7 @@ class ClaudeCodeAdapter(RuntimeAdapter):
                 cwd=workspace,
                 env=bedrock_safe_env(env),
             )
+            self.track_process(spec.task_id, proc)
             try:
                 stdout, stderr = await asyncio.wait_for(
                     proc.communicate(),

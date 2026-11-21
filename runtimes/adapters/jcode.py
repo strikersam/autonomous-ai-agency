@@ -236,6 +236,7 @@ class JCodeAdapter(RuntimeAdapter):
                 cwd=workspace,
                 env=bedrock_safe_env(),
             )
+            self.track_process(spec.task_id, proc)
             stdout, stderr = await asyncio.wait_for(
                 proc.communicate(), timeout=float(spec.timeout_sec)
             )
