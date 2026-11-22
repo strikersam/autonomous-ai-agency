@@ -395,6 +395,11 @@ providers:
       # with full capability flags. Placed after claude-fable-5 as a fallback.
       - claude-fable-5-1
       - claude-opus-4-8
+      # Added 2026-11-22: Haiku 5.5 (released 2026-10-07) — $0.10/$0.50 per MTok,
+      # 1M-token context, supports tools + reasoning. Fast verifier/executor fallback.
+      # Declared in config/llm/models.yaml; source: platform.claude.com/docs/en/models/haiku-5-5/overview.
+      - claude-haiku-5-5
+      - claude-haiku-5-5-20261007
       - claude-haiku-4-5-20251001
       - claude-sonnet-4-6
 
@@ -426,6 +431,10 @@ providers:
       # Added 2026-09-14: Fable 5.1 (claude-fable-5-1) as a failover.
       - claude-fable-5-1
       - claude-sonnet-4-6
+      # Added 2026-11-22: Haiku 5.5 (released 2026-10-07) — $0.10/$0.50 per MTok,
+      # fast verifier/executor fallback; mirrors the anthropic provider entry.
+      - claude-haiku-5-5
+      - claude-haiku-5-5-20261007
       - claude-haiku-4-5-20251001
 
   google:
