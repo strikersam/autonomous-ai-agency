@@ -185,7 +185,6 @@ class OrchestratorSupervisor:
     async def _requeue_stalled(self, run: Any, orchestrator: Any, retry_count: int) -> None:
         """Re-queue the run -- actually enqueue it via the FIFO queue."""
         run_id = run.run_id
-        run.retry_count = retry_count + 1
         self._stall_count.pop(run_id, None)
         queued = False
         try:
@@ -211,9 +210,11 @@ class OrchestratorSupervisor:
             ) is not False
         except Exception as exc:
             log.error("Supervisor: failed to enqueue stalled run %s: %s", run_id, exc)
-        if not queued:
-            log.warning("OrchestratorSupervisor: run_id=%s not re-queued (already queued, running or done)", run_id)
+        if not queued:  # a refused attempt does not use up a retry
+            log.warning("OrchestratorSupervisor: run_id=%s not re-queued: the queue refused it (already "
+                        "queued, running or done, or the run store is unavailable); will retry", run_id)
             return
+        run.retry_count = retry_count + 1
         run.status = "queued"
         run.error = (run.error or "") + f" | Auto-requeued after stall (retry {run.retry_count}/{_MAX_RETRIES})"
         log.warning(

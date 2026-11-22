@@ -989,19 +989,35 @@ class WorkflowOrchestrator:
             from services.orchestrator_queue import get_orchestrator_queue
             from services.orchestrator_supervisor import workflow_execute_job
             queue = get_orchestrator_queue()
-            await queue.enqueue(
+            queued = await queue.enqueue(
                 run_id,
                 self.execute,
                 run._request,
                 resume_run_id=run_id,
                 durable_job=workflow_execute_job(run._request),
             )
+            if queued is False:  # refused: never report a run as queued that is not
+                log.warning("Approved run %s was not queued (duplicate or run store unavailable); "
+                            "the supervisor will retry it", run_id)
+                return run
             run.status = "queued"
         except Exception:
             # Fall back to inline execution if queue is unavailable
             log.warning("Orchestrator queue unavailable — falling back to inline execution")
             return await self.execute(run._request, resume_run_id=run_id)
         return run
+
+    async def _requeue_restored(self, run_id: str, run: Any) -> None:
+        """Re-queue one restored run, saying so when the queue refuses it."""
+        try:
+            from services.orchestrator_queue import get_orchestrator_queue
+            queued = await get_orchestrator_queue().enqueue(
+                run_id, self.execute, run._request, resume_run_id=run_id)
+            if queued is False:
+                log.warning("Restored run %s was not re-queued (duplicate or run store unavailable)",
+                            run_id)
+        except Exception:
+            log.warning("Could not re-queue restored run %s", run_id, exc_info=True)
 
     async def restore_in_flight(self) -> int:
         """#522: Restore in-flight runs from checkpoint store after a restart.
@@ -1076,17 +1092,7 @@ class WorkflowOrchestrator:
                     continue
                 # Re-enqueue queued/pending runs so they resume execution.
                 if run.status in ("queued", "running", "pending") and run._request is not None:
-                    try:
-                        from services.orchestrator_queue import get_orchestrator_queue
-                        queue = get_orchestrator_queue()
-                        await queue.enqueue(
-                            run_id,
-                            self.execute,
-                            run._request,
-                            resume_run_id=run_id,
-                        )
-                    except Exception:
-                        pass
+                    await self._requeue_restored(run_id, run)
                 count += 1
             log.info("Restored %d in-flight run(s) from checkpoint store", count)
             return count

@@ -154,3 +154,31 @@ async def test_abandon_with_a_lost_fence_neither_fails_nor_alerts(tmp_path, monk
     assert (await q._store.get("S2")).state is RunState.RUNNING
     assert await q.abandon_active("S2", "x") is False
     await q.stop()
+
+
+async def test_a_refused_requeue_is_reported_and_does_not_use_a_retry(monkeypatch):
+    class _Refusing:
+        def is_active(self, run_id): return False
+        async def enqueue(self, *a, **k): return False
+
+    monkeypatch.setattr(oq, "_queue", _Refusing())
+    run = SimpleNamespace(run_id="R5", status="running", retry_count=1, error=None, _request=SimpleNamespace())
+    sup = sup_mod.OrchestratorSupervisor()
+    await sup._requeue_stalled(run, SimpleNamespace(execute=lambda *a, **k: None), 1)
+    assert run.status == "running" and run.retry_count == 1  # not "queued", retry not spent
+    assert sup._state.alerts_emitted == 0
+
+
+async def test_an_approved_run_the_queue_refuses_is_not_reported_queued(monkeypatch):
+    from services import workflow_orchestrator as wo
+
+    class _Refusing:
+        async def enqueue(self, *a, **k): return False
+
+    monkeypatch.setattr(oq, "_queue", _Refusing())
+    orch = object.__new__(wo.WorkflowOrchestrator)
+    run = SimpleNamespace(run_id="A1", status="approved", _request=SimpleNamespace())
+    monkeypatch.setattr(orch, "approve", lambda run_id, approved_by="human": run, raising=False)
+    monkeypatch.setattr(sup_mod, "workflow_execute_job", lambda req: (KIND, {}))
+    got = await orch.approve_async("A1")
+    assert got.status == "approved"  # never "queued" when nothing was queued
