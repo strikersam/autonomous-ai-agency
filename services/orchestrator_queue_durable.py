@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from packages.config import runs_settings
-from packages.runs.lease import RunLease, run_lease_key
+from packages.runs.lease import RunLease, remaining_s, run_lease_key
 from packages.runs.models import RunRecord, RunState
 from packages.runs.redaction import redact_value
 from packages.runs.store import RunStore
@@ -94,13 +94,34 @@ class DurableLedger:
                     owner_id=payload.get("user_id"), company_id=payload.get("company_id"),
                     dispatch=dispatch, lease_token=token))
             else:
-                await self.store.update(run_id, {"dispatch": dispatch, "lease_token": token,
-                                                 "initiated_by": ACTOR})
+                changes: dict[str, Any] = {"lease_token": token, "initiated_by": ACTOR}
+                if dispatch is not None:  # a restore-path enqueue must not erase a stored dispatch
+                    changes["dispatch"] = dispatch
+                await self.store.update(run_id, changes)
                 await walk(self.store, run_id, RunState.QUEUED, token=token, actor=ACTOR)
             return True
         except Exception:
             log.warning("OrchestratorQueue: could not record run_id=%s durably", run_id, exc_info=True)
             self._tokens.pop(run_id, None)
+            return False
+
+    async def is_duplicate(self, run_id: str) -> bool:
+        """True when *run_id* is already owned or finished, so enqueueing it again would run it twice.
+
+        Owned: this process holds its lease (queued, running or just reclaimed by ``reconcile``),
+        or a live holder elsewhere does. Finished: SUCCEEDED or CANCELLED. A FAILED run may be
+        retried and an orphan whose lease is free is the restore path. Never raises.
+        """
+        if run_id in self._tokens:
+            return True
+        try:
+            rec = await self.store.get(run_id)
+            if rec is not None and rec.state in (RunState.SUCCEEDED, RunState.CANCELLED):
+                return True
+            doc = await self.lease.current(run_lease_key(run_id))
+            return bool(doc and doc.get("holder") != self.holder and remaining_s(doc) > 0)
+        except Exception:
+            log.warning("OrchestratorQueue: duplicate check failed for run_id=%s", run_id, exc_info=True)
             return False
 
     async def started(self, run_id: str) -> None:

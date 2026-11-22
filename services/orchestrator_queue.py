@@ -146,12 +146,18 @@ class OrchestratorQueue:
         """
         entry = _QueueEntry(run_id=run_id, fn=fn, args=args, kwargs=kwargs)
         ledger = self.ledger
+        if ledger is not None and (self._is_pending(run_id) or await ledger.is_duplicate(run_id)):
+            log.warning("OrchestratorQueue: run_id=%s is already queued, running or done; not enqueued again", run_id)
+            return
         entry.durable = ledger is not None and await ledger.record(run_id, durable_job)
         self._queue.append(entry)
         log.info(
             "OrchestratorQueue: enqueued run_id=%s (queue depth=%d active=%d)",
             run_id, len(self._queue), len(self._active),
         )
+
+    def _is_pending(self, run_id: str) -> bool:
+        return run_id in self._active or any(e.run_id == run_id for e in self._queue)
 
     async def enqueue_and_wait(self, run_id: str, fn: Callable, *args: Any, **kwargs: Any) -> Any:
         """Enqueue a run and return a future that resolves when it completes."""

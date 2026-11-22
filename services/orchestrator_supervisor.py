@@ -144,10 +144,9 @@ class OrchestratorSupervisor:
     async def _handle_stalled(self, run: Any, orchestrator: Any) -> None:
         run_id = run.run_id
         self._stall_count[run_id] = self._stall_count.get(run_id, 0) + 1
-        stall_count = self._stall_count[run_id]
 
         # Only act on the 2nd consecutive detection (debounce)
-        if stall_count < 2:
+        if self._stall_count[run_id] < 2:
             return
 
         # A run without its persisted request can never be resumed —
@@ -161,13 +160,8 @@ class OrchestratorSupervisor:
             log.error(
                 "OrchestratorSupervisor: run_id=%s stalled with no _request — marked failed", run_id,
             )
-            await self._emit_alert(
-                f"P1: Run {run_id} failed — stalled with no persisted request (cannot resume)",
-                run_id=run_id,
-                severity="p1",
-            )
-            self._state.alerts_emitted += 1
-            self._stall_count.pop(run_id, None)
+            await self._fail_stalled(
+                run_id, f"P1: Run {run_id} failed — stalled with no persisted request (cannot resume)")
             return
 
         # Check retry budget
@@ -176,16 +170,21 @@ class OrchestratorSupervisor:
             run.status = "failed"
             run.error = (run.error or "") + f" | Stalled >{_STALL_TIMEOUT_SEC}s after {retry_count} retries"
             log.error("OrchestratorSupervisor: run_id=%s exceeded retry budget — marked failed", run_id)
-            await self._emit_alert(
-                f"P1: Run {run_id} failed after {retry_count} retries (stalled >{_STALL_TIMEOUT_SEC}s)",
-                run_id=run_id,
-                severity="p1",
-            )
-            self._state.alerts_emitted += 1
-            self._stall_count.pop(run_id, None)
+            await self._fail_stalled(
+                run_id, f"P1: Run {run_id} failed after {retry_count} retries (stalled >{_STALL_TIMEOUT_SEC}s)")
             return
 
-        # Re-queue the run -- actually enqueue it via the FIFO queue.
+        await self._requeue_stalled(run, orchestrator, retry_count)
+
+    async def _fail_stalled(self, run_id: str, message: str) -> None:
+        """Alert that a stalled run was failed and forget its stall counter."""
+        await self._emit_alert(message, run_id=run_id, severity="p1")
+        self._state.alerts_emitted += 1
+        self._stall_count.pop(run_id, None)
+
+    async def _requeue_stalled(self, run: Any, orchestrator: Any, retry_count: int) -> None:
+        """Re-queue the run -- actually enqueue it via the FIFO queue."""
+        run_id = run.run_id
         run.retry_count = retry_count + 1
         run.status = "queued"
         run.error = (run.error or "") + f" | Auto-requeued after stall (retry {run.retry_count}/{_MAX_RETRIES})"
