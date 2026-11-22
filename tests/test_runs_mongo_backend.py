@@ -23,7 +23,10 @@ _RUN_TAG = uuid.uuid4().hex[:10]
 
 
 def _reachable() -> str | None:
-    """``None`` when a MongoDB answers at MONGO_URL, else the reason to skip."""
+    """``None`` when MONGO_URL is unset (skip) or a MongoDB answers there; else the failure.
+
+    MONGO_URL set but unreachable is a failure, never a skip: CI must not go green silently.
+    """
     if not _URL:
         return "MONGO_URL is not set; the real MongoDB contract runs in CI (mongo:7 service)"
     try:
@@ -34,13 +37,20 @@ def _reachable() -> str | None:
             client.admin.command("ping")
         finally:
             client.close()
-    except Exception as exc:  # any connection problem means skip, not fail
+    except Exception as exc:
         return f"MongoDB at MONGO_URL is not reachable ({type(exc).__name__})"
     return None
 
 
-_SKIP = _reachable()
+_PROBLEM = _reachable()
+_SKIP = _PROBLEM if not _URL else None
 pytestmark = pytest.mark.skipif(_SKIP is not None, reason=_SKIP or "")
+
+
+@pytest.fixture(autouse=True)
+def _fail_when_configured_but_unreachable():
+    if _URL and _PROBLEM is not None:
+        pytest.fail(_PROBLEM)
 
 
 @pytest.fixture

@@ -39,7 +39,8 @@ async def test_children_charge_the_root_and_remaining_shrinks():
     assert (left.cost_usd, left.tokens, left.steps) == (0.5, 800, 8)
     got = await store.get(root.run_id)
     assert (got.spent_micro_usd, got.spent_tokens, got.spent_steps) == (500_000, 200, 2)
-    assert (await store.get(kids[0].run_id)).spent_tokens == 0  # only the root holds spend
+    kid = await store.get(kids[0].run_id)  # the charging child records its own true spend too
+    assert (kid.spent_micro_usd, kid.spent_tokens, kid.spent_steps) == (250_000, 100, 1)
     assert (await budget.remaining(store, kids[2].run_id)).tokens == 800
 
 

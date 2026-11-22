@@ -17,9 +17,14 @@ refuses to start the child otherwise. The estimate is the step's ``estimated_cos
 largest child cost observed so far, else (nothing known yet) the whole remaining cap, so the
 first unknown child runs alone and later ones reserve its observed cost. Only
 ``max_cost_usd`` is reserved; tokens and steps are still enforced by ``charge``. The
-reservation is released when the child settles, as its actual cost is charged. The charge is
-capped at the reservation (the composer records the excess as an ``overspend`` event and stops
-admitting children), because cost is only known at completion, not per call.
+reservation is released when the child settles, as its actual cost is charged.
+
+The honest bound: a child's cost is only known when it ends (no per call attribution reaches
+the run), so an admitted child can still cost more than it reserved. The ledger is never
+clamped: every child charges its TRUE cost to the root and to its own record. Overspend is
+bounded by the in flight children's excess over their reservations, recorded truthfully; the
+composer emits an ``overspend`` event for each excess and admissions stop at the first
+one. True spend over ``max_cost_usd`` ends the root failed (``budget_exhausted``).
 """
 from __future__ import annotations
 
@@ -109,9 +114,11 @@ async def charge(store: RunStore, run_id: str, *, cost_usd: float = 0.0, tokens:
     and on every later charge to an exhausted tree.
     """
     root = await root_of(store, run_id)
-    await _advance(store, root.run_id, "spent_micro_usd", round(max(cost_usd, 0.0) * _MICRO))
-    await _advance(store, root.run_id, "spent_tokens", max(int(tokens), 0))
-    await _advance(store, root.run_id, "spent_steps", max(int(steps), 0))
+    micro = round(max(cost_usd, 0.0) * _MICRO)
+    for target in {root.run_id, run_id}:  # the root ledger, and the charging run's own record
+        await _advance(store, target, "spent_micro_usd", micro)
+        await _advance(store, target, "spent_tokens", max(int(tokens), 0))
+        await _advance(store, target, "spent_steps", max(int(steps), 0))
     root = await root_of(store, root.run_id)
     over = exceeded(root)
     if over is None:

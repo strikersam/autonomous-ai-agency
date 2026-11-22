@@ -123,19 +123,44 @@ async def test_concurrent_reservations_are_atomic():
     assert (await store.get(root.run_id)).reserved_micro_usd <= 1_000_000
 
 
-async def test_low_estimate_is_a_hard_ceiling_per_child(monkeypatch):
-    """Estimate 0.1, actual 0.3, 8 parallel, cap 1.0: spend is cap plus at most one child's excess."""
+async def test_low_estimate_records_true_spend_and_fails_the_run(monkeypatch):
+    """Estimate 0.1, actual 0.3, 8 parallel, cap 1.0: the ledger holds the true 2.40, run fails."""
     monkeypatch.setenv("RUNS_MAX_PARALLEL", "8")
     ex = _Cost(0.3)
     store, root, res = await _run_capped([t(f"s{i}", estimated_cost=0.1) for i in range(8)], ex)
     got = await store.get(root.run_id)
-    assert got.spent_micro_usd <= 1_000_000 + 200_000
+    assert len(ex.calls) == 8
+    assert got.spent_micro_usd == 2_400_000  # true spend, never clamped
     assert got.reserved_micro_usd == 0
-    events = await store.list_events(root.run_id, limit=500)
-    over = [e for e in events if e.kind == "overspend"]
+    assert got.state is RunState.FAILED
+    assert res.state == "failed" and "budget_exhausted (max_cost_usd)" in (res.error or "")
+    kids = await descendants(store, root.run_id)
+    assert sum(k.spent_micro_usd for k in kids) == 2_400_000
+    assert all(k.spent_micro_usd == 300_000 for k in kids if k.state is RunState.SUCCEEDED)
+    over = [e for e in await store.list_events(root.run_id, limit=500) if e.kind == "overspend"]
     assert over and over[0].data["actual_micro_usd"] == 300_000
-    assert over[0].data["charged_micro_usd"] == 100_000
+    assert over[0].data["charged_micro_usd"] == 300_000
     assert over[0].data["excess_micro_usd"] == 200_000
+
+
+async def test_correct_estimates_run_every_child_that_fits(monkeypatch):
+    monkeypatch.setenv("RUNS_MAX_PARALLEL", "10")
+    ex = _Cost(0.1)
+    store, root, res = await _run_capped([t(f"s{i}", estimated_cost=0.1) for i in range(10)], ex)
+    got = await store.get(root.run_id)
+    assert len(ex.calls) == 10 and got.spent_micro_usd == 1_000_000
+    assert res.state == "succeeded" and got.state is RunState.SUCCEEDED
+
+
+async def test_no_cap_budget_is_unaffected(monkeypatch):
+    monkeypatch.setenv("RUNS_MAX_PARALLEL", "8")
+    store = RunStore()
+    spec = CompositionSpec(steps=[t(f"s{i}") for i in range(8)], mode="parallel", budget={})
+    composer = Composer(store, _Cost(0.3), cancel_poll_s=0.01)
+    root = await composer.start(spec)
+    res = await composer.run(root.run_id, spec)
+    assert res.state == "succeeded"
+    assert (await store.get(root.run_id)).spent_micro_usd == 2_400_000
 
 
 async def test_overspend_stops_new_admissions(monkeypatch):
