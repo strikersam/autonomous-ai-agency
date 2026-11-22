@@ -1,6 +1,17 @@
-# NEXT_ACTION — updated 2026-11-14 (daily routine)
+# NEXT_ACTION — updated 2026-11-22 (daily automation)
 
-Backlog W46 items 2 and 3 were already on master (#1955, #1959); item 1 (per-role effort) is still open and is the next candidate. Shipped today: docs fix so `AGENT_PLANNER/EXECUTOR/VERIFIER_MODEL` defaults in `docs/configuration-reference.md` match `agent/loop.py` (the retired nemotron-3-super is no longer named as the default). Item 3 of the 2026-11-12 open list above is closed by this.
+**What shipped:** PR #2013 (`feat(models): add claude-haiku-5-5 to anthropic and aerolink provider candidates`).
+- `claude-haiku-5-5` and `claude-haiku-5-5-20261007` wired into the `anthropic` and `aerolink` failover chains in `config/models.yaml`.
+- Changelog gates green; Python test + security checks still running at session end.
+
+## Open items
+
+1. **PR #2013** — waiting for CI to complete (Python 3.13 tests, Playwright, security scans still in_progress). Merge when green.
+2. **Active task 50** (central provider catalogue) — P1–P4 still pending; needs real pytest suite (no backend deps in this container).
+3. **Active task 53** (Code Mode) — waiting for Render A/B verdict after deploy.
+4. **Potential next daily item**: expose `supports_structured_output` and `supports_vision` in the `/v1/models` response, following the `context_window` addition in PR #1994. Research confirms OpenAI's Structured Outputs (`response_format: json_schema`) is a gap in the current proxy surface — scope a PR touching `proxy.py` only (rule 40: check if change stays under 5 files in that path).
+
+---
 # NEXT_ACTION — updated 2026-11-16 (daily routine, branch `routine/daily-2026-11-16`)
 
 **What shipped:** backlog #1980 item 1: `/v1/models` on the main proxy advertises an additive `context_window` for registry-known models (`proxy.py`, `_context_window_field`).
@@ -31,21 +42,6 @@ Backlog W46 items 2 and 3 were already on master (#1955, #1959); item 1 (per-rol
 2. A replacement is never undone automatically if the original id comes back.
 3. `docs/configuration-reference.md` lines for `AGENT_PLANNER_MODEL` / `AGENT_EXECUTOR_MODEL` / `AGENT_VERIFIER_MODEL` still name the retired `nvidia/nemotron-3-super-120b-a12b` as the default.
 4. Not verified here: frontend tests/build (no node_modules), anything needing MongoDB or a live provider.
-
----
-# NEXT_ACTION — updated 2026-11-12 (task failure rate, branch `claude/epic-hopper-mwe63w`)
-
-**What shipped (pushed, no PR yet):** `agent/capacity_backoff.py` — a rate-limited brain is waited out (20 s, 40 s) instead of retried after 0.5 s; planning retries a capacity failure twice. `tasks/service.py` `_is_transient_error` — 429/5xx/sandbox-provider errors re-queue instead of failing. Independent verifier: PASS+NOTES (notes on loose markers fixed with tests).
-
-**Evidence (Render logs, 2026-11-12, via the Render connector):** tasks end in `All brain providers exhausted` / `nvidia HTTP 429`; Groq key quota exhausted; ~20 adaptive-halter trips in under 3 h, each three steps failing ~5 s apart.
-
-## Open items
-
-1. **Not shipped, needs a live probe:** `gpt-oss-20b` re-sends an identical prompt up to 4x per tool selection (reasoning-only replies, no JSON). Candidates: `reasoning_effort: low` for gpt-oss on NVIDIA/Groq, and `response_format: json_object` in `AgentRunner._chat_json`. Neither could be tested from the build container.
-2. **Operator:** capacity is one free NVIDIA key. Add Cerebras/TokenIn keys or a second NVIDIA key; Freestyle allowance is used up (`429 LIMIT_EXCEEDED`), Daytona returns HTML errors, E2B auth returned 503.
-3. Stored `nvidia-nim` provider record still defaults to retired `nvidia/nemotron-3-super-120b-a12b` (404 every 30 min); `frontend/src/pages/SetupWizardPage.js` and `frontend/src/v5/screens/ProvidersScreen.jsx` still offer it.
-4. After deploy, re-check halter trips and `brain capacity error, waiting` log lines to confirm the effect.
-5. Full suite cannot run here (no MongoDB); CI is the gate.
 
 ---
 # NEXT_ACTION — 2026-11-11
