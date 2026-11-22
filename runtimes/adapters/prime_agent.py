@@ -337,7 +337,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
         flags: set[str] = set()
         proc: asyncio.subprocess.Process | None = None
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 bin_path, "--help",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -446,7 +446,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
         t0 = time.monotonic()
         proc: asyncio.subprocess.Process | None = None
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 bin_path, "--version",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -638,7 +638,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
                 f"{', '.join(missing_isolation)})",
             )
         cmd = self.build_command(bin_path, spec, supported)
-        proc = await asyncio.create_subprocess_exec(
+        proc = await spawn_process(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -646,6 +646,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
             cwd=spec.workspace_path or self._workspace,
             env=_child_env(),
         )
+        self.track_process(spec.task_id, proc)
         assert proc.stdout is not None
         # The same deadline execute() enforces. Without it a stalled agent — or an
         # agent-spawned child holding the pipe open — streams nothing forever.

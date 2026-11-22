@@ -27,6 +27,7 @@ import shutil
 import time
 from typing import Any, AsyncIterator
 
+from runtimes.tracking import spawn_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -101,7 +102,7 @@ class TaskHarnessAdapter(RuntimeAdapter):
                 ),
             )
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 bin_path,
                 "--version",
                 stdout=asyncio.subprocess.PIPE,
@@ -143,13 +144,14 @@ class TaskHarnessAdapter(RuntimeAdapter):
 
         t0 = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 *command,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=workspace,
                 env=bedrock_safe_env(),
             )
+            self.track_process(spec.task_id, proc)
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=float(spec.timeout_sec))
         except asyncio.TimeoutError as exc:
             raise RuntimeExecutionError(
@@ -221,13 +223,14 @@ class TaskHarnessAdapter(RuntimeAdapter):
         )
 
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 *command,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=workspace,
                 env=bedrock_safe_env(),
             )
+            self.track_process(spec.task_id, proc)
         except Exception as exc:
             raise RuntimeExecutionError(self.RUNTIME_ID, str(exc), spec.task_id) from exc
 

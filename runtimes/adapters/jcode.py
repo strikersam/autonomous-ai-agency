@@ -177,7 +177,7 @@ class JCodeAdapter(RuntimeAdapter):
                 ),
             )
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 bin_path, "--version",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

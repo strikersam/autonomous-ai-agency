@@ -17,6 +17,7 @@ from typing import Any
 
 import httpx
 
+from runtimes.tracking import spawn_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -72,7 +73,7 @@ class DockerAgentAdapter(RuntimeAdapter):
             docker_path = shutil.which("docker")
             if not docker_path:
                 return RuntimeHealth(runtime_id=self.RUNTIME_ID, available=False, error="'docker' binary not found on PATH")
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 "docker", "version",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -89,7 +90,7 @@ class DockerAgentAdapter(RuntimeAdapter):
         log.info(f"Starting Docker container {container_name} for task {spec.task_id}")
         try:
             run_cmd = ["docker", "run", "-d", "--name", container_name, "--network", self._network, "-v", f"{workspace_path}:/app/workspace", "-e", f"OLLAMA_BASE={os.environ.get('OLLAMA_BASE', 'http://localhost:11434')}", "-e", f"GITHUB_TOKEN={spec.context.get('github_token', '')}", self._image]
-            proc = await asyncio.create_subprocess_exec(*run_cmd)
+            proc = await spawn_process(*run_cmd)
             await proc.wait()
             if proc.returncode != 0: raise RuntimeExecutionError(self.RUNTIME_ID, "Failed to start Docker container", spec.task_id)
             container_url = "http://localhost:8080"
@@ -113,5 +114,5 @@ class DockerAgentAdapter(RuntimeAdapter):
                         if result_data.get("status") not in ("queued", "running"): break
             return TaskResult(runtime_id=self.RUNTIME_ID, task_id=spec.task_id, success=result_data.get("success", False), output=result_data.get("output", ""), artifacts=result_data.get("artifacts", []), model_used=result_data.get("model_used"), provider_used=result_data.get("provider_used"), metadata=result_data.get("metadata", {}))
         finally:
-            stop_proc = await asyncio.create_subprocess_exec("docker", "rm", "-f", container_name)
+            stop_proc = await spawn_process("docker", "rm", "-f", container_name)
             await stop_proc.wait()

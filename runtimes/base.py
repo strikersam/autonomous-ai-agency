@@ -19,6 +19,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import functools
+import inspect
 import logging
 import os
 import shutil
@@ -270,6 +271,42 @@ def task_wants_browser(spec: TaskSpec) -> bool:
     return False
 
 
+def _tracked_stream(fn: Any) -> Any:
+    """Wrap an adapter's ``stream_execute`` so cancel reaches its subprocess.
+
+    Cancel stops the process group and the stream then ends on EOF; the consumer's
+    own asyncio task is deliberately not cancelled (it is not ours).
+    """
+
+    @functools.wraps(fn)
+    async def wrapper(self: "RuntimeAdapter", spec: TaskSpec) -> Any:
+        tracker = self._execution_tracker()
+        entry = tracker.begin(spec.task_id, self._output_dir_for(spec),
+                              self.OUTPUT_SUBDIR == ".")
+        if entry is None:  # already tracked by an enclosing execute
+            async for chunk in fn(self, spec):
+                yield chunk
+            return
+        entry.task = None
+        state, detail = "finished", ""
+        try:
+            async for chunk in fn(self, spec):
+                yield chunk
+        except Exception as exc:
+            if not entry.cancel_requested:
+                state, detail = "finished", f"error: {type(exc).__name__}"
+                raise
+        except BaseException:  # consumer cancelled or closed the stream early
+            await asyncio.shield(terminate_process(entry.process, self.CANCEL_GRACE_SEC))
+            state = "cancelled"
+            raise
+        finally:
+            tracker.end(entry, state, detail)
+
+    wrapper.__runtime_tracked__ = True  # type: ignore[attr-defined]
+    return wrapper
+
+
 def _tracked(fn: Any) -> Any:
     """Wrap an adapter's ``execute`` so cancel/status/list_artifacts can see it."""
 
@@ -328,6 +365,10 @@ class RuntimeAdapter(abc.ABC):
         if fn is not None and not getattr(fn, "__runtime_tracked__", False) \
                 and not getattr(fn, "__isabstractmethod__", False):
             cls.execute = _tracked(fn)  # type: ignore[method-assign]
+        stream = cls.__dict__.get("stream_execute")
+        if stream is not None and not getattr(stream, "__runtime_tracked__", False) \
+                and inspect.isasyncgenfunction(stream):
+            cls.stream_execute = _tracked_stream(stream)  # type: ignore[method-assign]
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         self._config: dict[str, Any] = config or {}

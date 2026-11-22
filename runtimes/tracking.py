@@ -66,7 +66,15 @@ class _Entry:
 
 
 async def spawn_process(*cmd: str, **kwargs: Any) -> asyncio.subprocess.Process:
-    """``create_subprocess_exec`` in its own session so cancel can stop the whole tree."""
+    """``create_subprocess_exec`` in its own session so cancel can stop the whole tree.
+
+    Every adapter subprocess must be spawned here (guarded by
+    ``tests/test_runtime_spawn_tracking.py``) and registered with
+    ``RuntimeAdapter.track_process`` when it serves a task.
+
+    Known limit: cancel signals the process group, so a descendant that calls
+    ``setsid`` (or otherwise leaves the group) escapes it and keeps running.
+    """
     kwargs.setdefault("start_new_session", True)
     return await asyncio.create_subprocess_exec(*cmd, **kwargs)
 
