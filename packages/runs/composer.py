@@ -16,6 +16,8 @@ decides order, concurrency and failure handling; the work itself runs through a
 * Restart safe: a child's run id derives from ``(parent, step key)``, so running the
   composition again finds the finished children and reuses their recorded results.
 * Every spawn and settle writes a run event; every child charges the root budget.
+* A child is always charged its TRUE cost (root and its own record); spend beyond its reservation
+  is an `overspend` event and ends admissions. True spend over the cap fails the run.
 * A composition of the root run reserves each child's estimated cost on the root cap before
   the child starts (``budget.try_reserve``; estimate rule in ``budget.py``). A child that does
   not fit waits for in flight children to release; with none in flight it is cancelled with a
@@ -86,6 +88,7 @@ class _Ctx:
     inflight: int = 0
     cost_seen: int = 0
     starved: str | None = None
+    overspent: bool = False
 
 
 class Composer:
@@ -256,7 +259,7 @@ class Composer:
             if reserved is None:
                 return await self._refuse_start(ctx, child, step.key)
             try:
-                return await self._run_child(ctx, step, child)
+                return await self._run_child(ctx, step, child, reserved)
             finally:
                 await self._release(ctx, reserved)
 
@@ -274,7 +277,7 @@ class Composer:
         if not ctx.reserving:
             return 0
         async with ctx.cond:
-            while not (ctx.stop or grp.is_stopped()):
+            while not (ctx.stop or grp.is_stopped() or ctx.overspent):
                 est = (round(step.estimated_cost * 1_000_000) if step.estimated_cost is not None
                        else ctx.cost_seen or None)
                 got = await run_budget.try_reserve(self._store, ctx.parent.run_id, est)
@@ -285,6 +288,8 @@ class Composer:
                     ctx.starved = "budget_exhausted:max_cost_usd"
                     return None
                 await ctx.cond.wait()
+            if ctx.overspent and not (ctx.stop or grp.is_stopped()):
+                ctx.starved = "budget_exhausted:max_cost_usd"
         return None
 
     async def _release(self, ctx: _Ctx, reserved: int) -> None:
@@ -329,7 +334,8 @@ class Composer:
                 "step": step.key, "child_run_id": run_id, "depth": child.depth}, actor=ACTOR)
         return child, True
 
-    async def _run_child(self, ctx: _Ctx, step: Step, child: RunRecord) -> StepResult:
+    async def _run_child(self, ctx: _Ctx, step: Step, child: RunRecord,
+                         reserved: int = 0) -> StepResult:
         parent = ctx.parent
         await walk(self._store, child.run_id, RunState.RUNNING, token=None, actor=ACTOR)
         job = ChildJob(run_id=child.run_id, task_id=child.task_id or "", parent_run_id=parent.run_id,
@@ -341,8 +347,29 @@ class Composer:
         if outcome is not None:
             ctx.cost_seen = max(ctx.cost_seen, round(outcome.cost_usd * 1_000_000))
         if outcome is not None and (outcome.cost_usd or outcome.tokens or outcome.steps):
+            await self._note_overspend(ctx, child, outcome, reserved)
             await self._charge(ctx, child.run_id, outcome)
         return result
+
+    async def _note_overspend(self, ctx: _Ctx, child: RunRecord, outcome: ChildOutcome,
+                              reserved: int) -> None:
+        """Record the excess over the reservation and stop new admissions.
+
+        The ledger is never clamped: ``_charge`` records the TRUE cost. Cost is only known when
+        the child finishes, so the reservation gates admission, not what a child may spend.
+        """
+        actual = round(outcome.cost_usd * 1_000_000)
+        if not ctx.reserving or reserved <= 0 or actual <= reserved:
+            return
+        async with ctx.cond:
+            ctx.overspent = True
+            ctx.cond.notify_all()
+        await self._store.append_event(ctx.parent.run_id, "overspend", {
+            "child_run_id": child.run_id, "reserved_micro_usd": reserved,
+            "actual_micro_usd": actual, "charged_micro_usd": actual,
+            "excess_micro_usd": actual - reserved}, actor=ACTOR)
+        log.warning("composer: child %s spent %d micro usd over its %d reservation",
+                    child.run_id, actual - reserved, reserved)
 
     async def _execute(self, job: ChildJob) -> ChildOutcome | None:
         """Run the executor beside a watcher; ``None`` means the child was cancelled."""

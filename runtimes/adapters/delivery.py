@@ -22,6 +22,8 @@ import re
 import tempfile
 from dataclasses import dataclass
 
+from runtimes.tracking import spawn_process
+
 log = logging.getLogger("qwen-proxy")
 
 AGENT_GIT_NAME = "Agency Agent"
@@ -57,7 +59,7 @@ def parse_github_repo(repo_url: str) -> tuple[str, str] | None:
 
 
 async def _git(*args: str, cwd: str | None = None) -> tuple[int, str]:
-    proc = await asyncio.create_subprocess_exec(
+    proc = await spawn_process(
         "git", *args, cwd=cwd,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
     )

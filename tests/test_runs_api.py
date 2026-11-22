@@ -86,6 +86,30 @@ def test_other_owner_gets_404_everywhere(env):
     assert env.get(f"/api/runs/{rid}").status_code == 200
 
 
+def test_isolation_is_per_owner_across_and_within_companies(env):
+    """Policy (operator decision 2026-11-22): runs are scoped to their owner, not shared
+    per company. A user in another company and a teammate in the same company both get
+    404; only an admin sees every run."""
+    env.holder["user"] = {**ALICE, "company_id": "acme"}
+    rid = _create(env).json()["run_id"]
+    # The API does not stamp a company yet, so set it: a regression that shared runs
+    # within a company would then let the same company teammate below see this run.
+    asyncio.run(env.runs.update(rid, {"company_id": "acme"}))
+    assert asyncio.run(env.runs.get(rid)).company_id == "acme"
+    for other in ({"_id": "carol", "role": "user", "company_id": "globex"},
+                  {"_id": "dave", "role": "user", "company_id": "acme"}):
+        env.holder["user"] = other
+        assert env.get(f"/api/runs/{rid}").status_code == 404, other["company_id"]
+        for path in ("events", "artifacts", "artifacts/any"):
+            assert env.get(f"/api/runs/{rid}/{path}").status_code == 404, path
+        for path in ("cancel", "retry"):
+            assert env.post(f"/api/runs/{rid}/{path}").status_code == 404, path
+        assert _create(env, title="x", parent_run_id=rid).status_code == 404
+        assert env.get("/api/runs").json()["runs"] == []
+    env.holder["user"] = {"_id": "root", "role": "admin", "company_id": "globex"}
+    assert env.get(f"/api/runs/{rid}").status_code == 200
+
+
 def test_unauthenticated_is_401(env):
     env.holder["user"] = None
     for method, path in (("get", "/api/runs"), ("post", "/api/runs"), ("get", "/api/runs/capabilities")):

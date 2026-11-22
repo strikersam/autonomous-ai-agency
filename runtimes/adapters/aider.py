@@ -25,6 +25,7 @@ from typing import Any
 
 import httpx
 
+from runtimes.tracking import spawn_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -46,6 +47,7 @@ class AiderAdapter(RuntimeAdapter):
     """Adapter for Aider — TIER 3 specialized git-aware code editor."""
 
     RUNTIME_ID      = "aider"
+    OUTPUT_SUBDIR = "."  # writes into the task workspace root
     DISPLAY_NAME    = "Aider"
     DESCRIPTION     = (
         "Aider-AI Aider — git-aware, repo-aware code editing backend. "
@@ -131,7 +133,7 @@ class AiderAdapter(RuntimeAdapter):
                 error=f"Binary '{self._bin}' not found in PATH. Install with: pip install aider-chat",
             )
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 bin_path, "--version",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -191,13 +193,14 @@ class AiderAdapter(RuntimeAdapter):
 
         t0 = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=workspace,
                 env=bedrock_safe_env(),
             )
+            self.track_process(spec.task_id, proc)
             stdout, stderr = await asyncio.wait_for(
                 proc.communicate(), timeout=float(spec.timeout_sec)
             )
