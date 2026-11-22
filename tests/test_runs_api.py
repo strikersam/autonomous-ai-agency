@@ -92,6 +92,10 @@ def test_isolation_is_per_owner_across_and_within_companies(env):
     404; only an admin sees every run."""
     env.holder["user"] = {**ALICE, "company_id": "acme"}
     rid = _create(env).json()["run_id"]
+    # The API does not stamp a company yet, so set it: a regression that shared runs
+    # within a company would then let the same company teammate below see this run.
+    asyncio.run(env.runs.update(rid, {"company_id": "acme"}))
+    assert asyncio.run(env.runs.get(rid)).company_id == "acme"
     for other in ({"_id": "carol", "role": "user", "company_id": "globex"},
                   {"_id": "dave", "role": "user", "company_id": "acme"}):
         env.holder["user"] = other
