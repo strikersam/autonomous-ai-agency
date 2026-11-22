@@ -96,7 +96,11 @@ def test_isolation_is_per_owner_across_and_within_companies(env):
                   {"_id": "dave", "role": "user", "company_id": "acme"}):
         env.holder["user"] = other
         assert env.get(f"/api/runs/{rid}").status_code == 404, other["company_id"]
-        assert env.post(f"/api/runs/{rid}/cancel").status_code == 404
+        for path in ("events", "artifacts", "artifacts/any"):
+            assert env.get(f"/api/runs/{rid}/{path}").status_code == 404, path
+        for path in ("cancel", "retry"):
+            assert env.post(f"/api/runs/{rid}/{path}").status_code == 404, path
+        assert _create(env, title="x", parent_run_id=rid).status_code == 404
         assert env.get("/api/runs").json()["runs"] == []
     env.holder["user"] = {"_id": "root", "role": "admin", "company_id": "globex"}
     assert env.get(f"/api/runs/{rid}").status_code == 200
