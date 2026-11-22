@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Any
@@ -63,7 +64,34 @@ class RuntimeManager:
         self._registry.unregister(runtime_id)
 
     async def execute(self, spec: TaskSpec) -> tuple[TaskResult, RoutingDecision]:
-        return await self._router.route_and_execute(spec)
+        try:
+            outcome = await self._router.route_and_execute(spec)
+        except asyncio.CancelledError:
+            # A bound run's cancel (task_binding.guard) cancels this call: make sure
+            # the external runtime stops too, not just our await on it.
+            await asyncio.shield(self.cancel(spec.task_id))
+            raise
+        await self._collect_artifacts(spec.task_id)
+        return outcome
+
+    async def cancel(self, task_id: str) -> bool:
+        """Cancel *task_id* on whichever runtime is executing it. Never raises."""
+        stopped = False
+        for adapter in self._registry.all():
+            try:
+                stopped = await adapter.cancel(task_id) or stopped
+            except Exception as exc:
+                log.warning("Runtime %s cancel(%s) failed: %s", adapter.RUNTIME_ID, task_id, exc)
+        return stopped
+
+    async def _collect_artifacts(self, task_id: str) -> None:
+        """Store runtime outputs on the bound run. A failure only logs a warning."""
+        from runtimes.artifact_collection import collect_run_artifacts
+
+        try:
+            await collect_run_artifacts(self._registry.all(), task_id)
+        except Exception as exc:
+            log.warning("Runtime artifact collection failed for task %s: %s", task_id, exc)
 
     def select_runtime(
         self, task_type: str, preferred_id: str | None = None

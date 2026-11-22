@@ -62,7 +62,11 @@ def _env_float(name: str, default: float) -> float:
 
 
 class HermesAdapter(RuntimeAdapter):
-    """Adapter for Hermes Agent — FIRST CLASS autonomous runtime."""
+    """Adapter for Hermes Agent — FIRST CLASS autonomous runtime.
+
+    Cancel: local only (HTTP sidecar exposes no cancel call here): the base-class
+    default cancels the execute task and stops any registered subprocess.
+    """
 
     RUNTIME_ID      = "hermes"
     DISPLAY_NAME    = "Hermes Agent"
