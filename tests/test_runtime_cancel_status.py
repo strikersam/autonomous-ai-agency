@@ -213,3 +213,23 @@ def test_artifact_collection_failure_does_not_fail_the_task(tmp_path, monkeypatc
     with caplog.at_level("WARNING", logger="qwen-proxy"):
         asyncio.run(go())
     assert "not stored" in caplog.text
+
+
+async def test_a_spec_without_tracking_fields_still_executes():
+    """Tracking is best effort: a minimal spec (no workspace_path) must run, not crash."""
+    import types
+
+    from runtimes.base import RuntimeAdapter
+
+    class _Minimal(RuntimeAdapter):
+        RUNTIME_ID = "minimal_probe"
+
+        async def execute(self, spec):
+            return types.SimpleNamespace(success=True, output="ran")
+
+        async def health_check(self):
+            return None
+
+    adapter = object.__new__(_Minimal)
+    result = await _Minimal.execute(adapter, types.SimpleNamespace(task_id="t1"))
+    assert result.output == "ran"

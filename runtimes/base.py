@@ -312,10 +312,15 @@ def _tracked(fn: Any) -> Any:
 
     @functools.wraps(fn)
     async def wrapper(self: "RuntimeAdapter", spec: TaskSpec) -> TaskResult:
-        tracker = self._execution_tracker()
-        entry = tracker.begin(spec.task_id, self._output_dir_for(spec),
-                              self.OUTPUT_SUBDIR == ".")
-        if entry is None:  # nested call for a task already tracked (super().execute)
+        try:  # tracking is best effort: it must never stop the task from running
+            tracker = self._execution_tracker()
+            entry = tracker.begin(getattr(spec, "task_id", ""), self._output_dir_for(spec),
+                                  self.OUTPUT_SUBDIR == ".")
+        except Exception:
+            log.warning("runtime %s: could not track execute; running untracked",
+                        self.RUNTIME_ID, exc_info=True)
+            entry = None
+        if entry is None:  # untracked, or a nested call (super().execute)
             return await fn(self, spec)
         try:
             result = await fn(self, spec)
@@ -404,7 +409,7 @@ class RuntimeAdapter(abc.ABC):
         return tracker
 
     def _output_dir_for(self, spec: TaskSpec) -> Path | None:
-        workspace = spec.workspace_path or getattr(self, "_workspace", None)
+        workspace = getattr(spec, "workspace_path", None) or getattr(self, "_workspace", None)
         if self.OUTPUT_SUBDIR is None or not workspace:
             return None
         root = Path(workspace).expanduser().resolve()
