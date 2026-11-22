@@ -46,6 +46,8 @@ class _QueueEntry:
     wait: bool = False
     # True when a durable RunRecord and lease back this entry (ORCHESTRATOR_QUEUE_DURABLE).
     durable: bool = False
+    # True when this entry holds its run_id in the queue's in-process claim set.
+    claimed: bool = False
 
 
 class OrchestratorQueue:
@@ -63,6 +65,7 @@ class OrchestratorQueue:
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._queue: deque[_QueueEntry] = deque()
         self._active: dict[str, asyncio.Task] = {}
+        self._claimed: set[str] = set()  # run_ids queued, active or being admitted
         self._running = False
         self._drain_task: asyncio.Task | None = None
         log.info("OrchestratorQueue: max_concurrent=%d", max_concurrent)
@@ -121,10 +124,11 @@ class OrchestratorQueue:
             from services import orchestrator_supervisor  # noqa: F401  registers the job kinds
         except Exception:
             log.warning("OrchestratorQueue: job kinds unavailable; entries will be marked lost", exc_info=True)
-        claimed = await ledger.reconcile()
+        claimed = await ledger.reconcile(skip=self._claimed)
         for item in claimed:
+            self._claimed.add(item.run_id)
             self._queue.append(_QueueEntry(run_id=item.run_id, fn=item.fn, args=item.args,
-                                           kwargs=item.kwargs, durable=True))
+                                           kwargs=item.kwargs, durable=True, claimed=True))
         return [item.run_id for item in claimed]
 
     async def _lease_loop(self) -> None:
@@ -135,29 +139,74 @@ class OrchestratorQueue:
                 await self.reconcile()
 
     async def enqueue(self, run_id: str, fn: Callable, *args: Any,
-                      durable_job: JobSpec | None = None, **kwargs: Any) -> None:
+                      durable_job: JobSpec | None = None, **kwargs: Any) -> bool:
         """Enqueue a run for async execution.  Returns immediately.
 
         ``fn(*args, **kwargs)`` will be called when a concurrency slot opens.
         The caller should NOT await this — use ``enqueue_and_wait`` if you need
         the result. ``durable_job=(kind, json_payload)`` lets a restart rebuild the
         call through ``register_job_kind``; without it a durable entry lost in a restart
-        is marked FAILED ``lost_on_restart``.
+        is marked FAILED ``lost_on_restart``. Returns ``False`` (nothing queued) when
+        *run_id* is already queued, running or finished.
         """
-        entry = _QueueEntry(run_id=run_id, fn=fn, args=args, kwargs=kwargs)
-        ledger = self.ledger
-        if ledger is not None and (self._is_pending(run_id) or await ledger.is_duplicate(run_id)):
-            log.warning("OrchestratorQueue: run_id=%s is already queued, running or done; not enqueued again", run_id)
-            return
-        entry.durable = ledger is not None and await ledger.record(run_id, durable_job)
+        # Claim synchronously, before any await, so two concurrent enqueues cannot both pass.
+        if run_id in self._claimed:
+            log.warning("OrchestratorQueue: run_id=%s is already queued or running; not enqueued again", run_id)
+            return False
+        self._claimed.add(run_id)
+        entry = _QueueEntry(run_id=run_id, fn=fn, args=args, kwargs=kwargs, claimed=True)
+        try:
+            admitted = await self._admit(entry, durable_job)
+        except BaseException:
+            self._claimed.discard(run_id)
+            raise
+        if not admitted:
+            self._claimed.discard(run_id)
+            log.warning("OrchestratorQueue: run_id=%s is already running elsewhere or done; not enqueued again", run_id)
+            return False
         self._queue.append(entry)
         log.info(
             "OrchestratorQueue: enqueued run_id=%s (queue depth=%d active=%d)",
             run_id, len(self._queue), len(self._active),
         )
+        return True
 
-    def _is_pending(self, run_id: str) -> bool:
-        return run_id in self._active or any(e.run_id == run_id for e in self._queue)
+    async def _admit(self, entry: _QueueEntry, job: JobSpec | None) -> bool:
+        """Durable admission: False when another owner holds or finished the run."""
+        ledger = self.ledger
+        if ledger is None:
+            return True
+        if await ledger.is_duplicate(entry.run_id):
+            return False
+        durable = await ledger.record(entry.run_id, job)  # lease acquire is the atomic cross process claim
+        if durable is None:
+            return False
+        entry.durable = durable
+        return True
+
+    def is_active(self, run_id: str) -> bool:
+        """True while a task of this process is executing *run_id*."""
+        return run_id in self._active
+
+    async def cancel_active(self, run_id: str, timeout: float = 2.0) -> bool:
+        """Cancel the executing task of *run_id*, wait up to *timeout*, release its claim.
+
+        Returns True when no task of this process runs it any more (so it may be enqueued
+        again); False when the task ignored the cancel and is still running.
+        """
+        task = self._active.get(run_id)
+        if task is None:
+            return True
+        task.cancel()
+        await asyncio.wait({task}, timeout=timeout)
+        if not task.done():
+            log.error("OrchestratorQueue: run_id=%s ignored cancellation; not released", run_id)
+            return False
+        self._active.pop(run_id, None)
+        self._claimed.discard(run_id)
+        if self._ledger is not None:
+            await self._ledger.release(run_id)
+        return True
 
     async def enqueue_and_wait(self, run_id: str, fn: Callable, *args: Any, **kwargs: Any) -> Any:
         """Enqueue a run and return a future that resolves when it completes."""
@@ -214,7 +263,10 @@ class OrchestratorQueue:
                 await ledger.finished(ent.run_id, False, f"error: {type(exc).__name__}")
         finally:
             # A cancelled entry (process stop) is deliberately left RUNNING for re-dispatch.
-            self._active.pop(ent.run_id, None)
+            if self._active.get(ent.run_id) is asyncio.current_task():
+                self._active.pop(ent.run_id, None)
+            if ent.claimed:
+                self._claimed.discard(ent.run_id)
             self._semaphore.release()
             log.info(
                 "OrchestratorQueue: run_id=%s completed in %.1fs (remaining: active=%d queued=%d)",

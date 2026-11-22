@@ -22,7 +22,7 @@ import os
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Container
 
 from packages.config import runs_settings
 from packages.runs.lease import RunLease, remaining_s, run_lease_key
@@ -73,8 +73,9 @@ class DurableLedger:
         self.holder = holder or f"orchestrator-queue-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self._tokens: dict[str, int] = {}
 
-    async def record(self, run_id: str, job: JobSpec | None) -> bool:
-        """Write the QUEUED record and take its lease. False means "not durable"."""
+    async def record(self, run_id: str, job: JobSpec | None) -> bool | None:
+        """Write the QUEUED record and take its lease. False means "not durable"; None means
+        a live process holds the lease, so the caller must not run the entry."""
         try:
             existing = await self.store.get(run_id)
             if existing is not None and existing.is_terminal:
@@ -84,7 +85,7 @@ class DurableLedger:
                                              runs_settings.lease_ttl_s(), run_id)
             if token is None:
                 log.warning("OrchestratorQueue: run_id=%s is leased elsewhere; not recorded", run_id)
-                return False
+                return None
             self._tokens[run_id] = token
             dispatch = {"kind": job[0], "payload": redact_value(job[1])} if job else None
             if existing is None:
@@ -145,6 +146,10 @@ class DurableLedger:
         if release and token is not None:
             await self._release(run_id)
 
+    async def release(self, run_id: str) -> None:
+        """Give up this process's lease on *run_id* (the run stays as recorded)."""
+        await self._release(run_id)
+
     async def _release(self, run_id: str) -> None:
         token = self._tokens.pop(run_id, None)
         try:
@@ -170,7 +175,7 @@ class DurableLedger:
         for run_id in list(self._tokens):
             await self._release(run_id)
 
-    async def reconcile(self) -> list[Claimed]:
+    async def reconcile(self, skip: Container[str] = ()) -> list[Claimed]:
         """Claim queue-owned QUEUED and orphaned RUNNING entries; oldest first. Never raises."""
         found: list[RunRecord] = []
         try:
@@ -181,7 +186,7 @@ class DurableLedger:
             return []
         claimed: list[Claimed] = []
         for rec in sorted(found, key=lambda r: r.created_at):
-            if rec.initiated_by != ACTOR or rec.run_id in self._tokens:
+            if rec.initiated_by != ACTOR or rec.run_id in self._tokens or rec.run_id in skip:
                 continue
             try:
                 item = await self._claim(rec.run_id)

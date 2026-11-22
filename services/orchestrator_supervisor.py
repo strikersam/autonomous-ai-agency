@@ -186,28 +186,38 @@ class OrchestratorSupervisor:
         """Re-queue the run -- actually enqueue it via the FIFO queue."""
         run_id = run.run_id
         run.retry_count = retry_count + 1
-        run.status = "queued"
-        run.error = (run.error or "") + f" | Auto-requeued after stall (retry {run.retry_count}/{_MAX_RETRIES})"
-        log.warning(
-            "OrchestratorSupervisor: run_id=%s stalled for >%ds -- re-queuing (retry %d/%d)",
-            run_id, _STALL_TIMEOUT_SEC, run.retry_count, _MAX_RETRIES,
-        )
         self._stall_count.pop(run_id, None)
-        self._state.stalled_recovered += 1
-        # Actually enqueue the run via the FIFO queue.
+        queued = False
         try:
             from services.orchestrator_queue import get_orchestrator_queue
             queue = get_orchestrator_queue()
-            await queue.enqueue(
+            # A hung but cancellable task is stopped and released so the retry runs alone;
+            # one that ignores cancellation must not get a second copy.
+            if queue.is_active(run_id) and not await queue.cancel_active(run_id):
+                run.status = "failed"
+                run.error = (run.error or "") + " | Stalled and could not be cancelled — not restarted"
+                log.error("OrchestratorSupervisor: run_id=%s hung and not cancellable — marked failed", run_id)
+                await self._fail_stalled(run_id, f"P1: Run {run_id} failed — hung and could not be cancelled")
+                return
+            queued = await queue.enqueue(
                 run_id,
                 orchestrator.execute,
                 run._request,
                 resume_run_id=run_id,
                 durable_job=workflow_execute_job(run._request),
-            )
+            ) is not False
         except Exception as exc:
             log.error("Supervisor: failed to enqueue stalled run %s: %s", run_id, exc)
-
+        if not queued:
+            log.warning("OrchestratorSupervisor: run_id=%s not re-queued (already queued, running or done)", run_id)
+            return
+        run.status = "queued"
+        run.error = (run.error or "") + f" | Auto-requeued after stall (retry {run.retry_count}/{_MAX_RETRIES})"
+        log.warning(
+            "OrchestratorSupervisor: run_id=%s stalled for >%ds -- re-queued (retry %d/%d)",
+            run_id, _STALL_TIMEOUT_SEC, run.retry_count, _MAX_RETRIES,
+        )
+        self._state.stalled_recovered += 1
         await self._emit_alert(
             f"P1: Run {run_id} stalled — auto-requeued (retry {run.retry_count}/{_MAX_RETRIES})",
             run_id=run_id,
