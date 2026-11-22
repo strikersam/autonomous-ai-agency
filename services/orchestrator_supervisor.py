@@ -194,9 +194,11 @@ class OrchestratorSupervisor:
             # A hung but cancellable task is stopped and released so the retry runs alone;
             # one that ignores cancellation must not get a second copy.
             if queue.is_active(run_id) and not await queue.cancel_active(run_id):
+                if not await queue.abandon_active(run_id, "stalled_not_cancellable"):
+                    log.error("OrchestratorSupervisor: run_id=%s hung; store did not agree to fail it", run_id)
+                    return
                 run.status = "failed"
                 run.error = (run.error or "") + " | Stalled and could not be cancelled — not restarted"
-                await queue.abandon_active(run_id, "stalled_not_cancellable")
                 log.error("OrchestratorSupervisor: run_id=%s hung and not cancellable — marked failed", run_id)
                 await self._fail_stalled(run_id, f"P1: Run {run_id} failed — hung and could not be cancelled")
                 return

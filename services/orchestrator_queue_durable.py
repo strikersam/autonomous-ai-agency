@@ -42,12 +42,12 @@ _FINAL = (RunState.SUCCEEDED, RunState.CANCELLED)  # never re-run; FAILED may be
 
 
 class RecordOutcome(str, Enum):
-    """Result of ``DurableLedger.record``; the queue admits only CLAIMED or NOT_DURABLE."""
+    """Result of ``DurableLedger.record``; the queue admits only CLAIMED."""
 
     CLAIMED = "claimed"
     HELD_ELSEWHERE = "held_elsewhere"
     ALREADY_TERMINAL = "already_terminal"
-    NOT_DURABLE = "not_durable"
+    STORE_UNAVAILABLE = "store_unavailable"
 
 # kind -> factory(payload, run_id) -> (callable, args, kwargs)
 JobFactory = Callable[[dict[str, Any], str], tuple[Callable[..., Any], tuple, dict]]
@@ -89,8 +89,10 @@ class DurableLedger:
 
         The terminal check happens after the lease is held, so no other owner can settle the
         run between the check and the claim: ``CLAIMED`` (durable, run it), ``HELD_ELSEWHERE``
-        (a live process holds the lease), ``ALREADY_TERMINAL`` (finished; never run again) or
-        ``NOT_DURABLE`` (store failure or a FAILED run being retried; the queue still runs it).
+        (a live process holds the lease, or won the retry), ``ALREADY_TERMINAL`` (finished;
+        never run again) or ``STORE_UNAVAILABLE`` (fail closed: the run is not started).
+        A FAILED (or timed out) run is retried by moving it to QUEUED with a compare and set
+        on its state, so only one instance wins the retry.
         """
         try:
             token = await self.lease.acquire(run_lease_key(run_id), self.holder,
@@ -101,16 +103,35 @@ class DurableLedger:
             self._tokens[run_id] = token
             existing = await self.store.get(run_id)
             if existing is not None and existing.is_terminal:
-                log.info("OrchestratorQueue: run_id=%s already %s; not recorded", run_id, existing.state.value)
-                await self._release(run_id)
-                return (RecordOutcome.ALREADY_TERMINAL if existing.state in _FINAL
-                        else RecordOutcome.NOT_DURABLE)
+                outcome = await self._retry_terminal(run_id, job, token, existing)
+                if outcome is not RecordOutcome.CLAIMED:
+                    await self._release(run_id)
+                return outcome
             await self._write_queued(run_id, job, token, existing)
             return RecordOutcome.CLAIMED
         except Exception:
-            log.warning("OrchestratorQueue: could not record run_id=%s durably", run_id, exc_info=True)
+            log.warning("OrchestratorQueue: store unavailable for run_id=%s; not started (fail closed)",
+                        run_id, exc_info=True)
             await self._release(run_id)
-            return RecordOutcome.NOT_DURABLE
+            return RecordOutcome.STORE_UNAVAILABLE
+
+    async def _retry_terminal(self, run_id: str, job: JobSpec | None, token: int,
+                              existing: RunRecord) -> RecordOutcome:
+        """Claim a retry of a non final terminal run: state to QUEUED, attempt bumped, atomically."""
+        if existing.state in _FINAL:
+            log.info("OrchestratorQueue: run_id=%s already %s; not recorded", run_id, existing.state.value)
+            return RecordOutcome.ALREADY_TERMINAL
+        changes: dict[str, Any] = {"state": RunState.QUEUED, "attempt": existing.attempt + 1,
+                                   "lease_token": token, "initiated_by": ACTOR,
+                                   "completed_at": None, "failure_reason": None}
+        if job:
+            changes["dispatch"] = {"kind": job[0], "payload": redact_value(job[1])}
+        if not await self.store.update(run_id, changes, expect={"state": existing.state.value}):
+            log.warning("OrchestratorQueue: run_id=%s retry was claimed by another instance", run_id)
+            return RecordOutcome.HELD_ELSEWHERE
+        await self.store.append_event(run_id, "retry_claimed", {
+            "from": existing.state.value, "attempt": existing.attempt + 1}, actor=ACTOR)
+        return RecordOutcome.CLAIMED
 
     async def _write_queued(self, run_id: str, job: JobSpec | None, token: int,
                             existing: RunRecord | None) -> None:
@@ -155,9 +176,13 @@ class DurableLedger:
         """Settle SUCCEEDED or FAILED (a record already terminal is left alone) and free the lease."""
         await self._settle(run_id, RunState.SUCCEEDED if ok else RunState.FAILED, reason, release=True)
 
-    async def fail(self, run_id: str, reason: str) -> None:
-        """Settle FAILED for a run the supervisor gave up on; the lease stays with the stuck copy."""
-        await self._settle(run_id, RunState.FAILED, reason, release=False)
+    async def fail(self, run_id: str, reason: str) -> bool:
+        """Settle FAILED for a run the supervisor gave up on; the lease stays with the stuck copy.
+
+        Fenced by this process's token: returns False when the store did not take the update
+        (the run is held or settled elsewhere), so the caller must not report it failed.
+        """
+        return await self._settle(run_id, RunState.FAILED, reason, release=False)
 
     async def discard_late(self, run_id: str, ok: bool, reason: str | None) -> None:
         """Record that a completion arrived after the run was failed, leave the state alone, free the lease."""
@@ -169,11 +194,14 @@ class DurableLedger:
                         exc_info=True)
         await self._release(run_id)
 
-    async def _settle(self, run_id: str, target: RunState, reason: str | None, *, release: bool) -> None:
+    async def _settle(self, run_id: str, target: RunState, reason: str | None, *,
+                      release: bool) -> bool:
         token = self._tokens.get(run_id)
+        settled = False
         try:
             if token is not None and await self.store.get(run_id) is not None:
                 run = await walk(self.store, run_id, target, token=token, reason=reason, actor=ACTOR)
+                settled = run is not None
                 if run is None:
                     log.info("OrchestratorQueue: run_id=%s has no path to %s", run_id, target.value)
         except Exception:
@@ -181,6 +209,7 @@ class DurableLedger:
                         exc_info=True)
         if release and token is not None:
             await self._release(run_id)
+        return settled
 
     async def release(self, run_id: str) -> None:
         """Give up this process's lease on *run_id* (the run stays as recorded)."""

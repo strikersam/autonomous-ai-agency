@@ -82,6 +82,21 @@ lease expires (`RUNS_LEASE_TTL_SEC`), a graceful stop at once. Only the queue's 
 re-dispatch is covered; nothing starts the queue in this repo's current wiring
 (`start_orchestrator_queue` has no caller), so re-dispatch begins when a caller starts it.
 
+**Store outage fails closed.** With `ORCHESTRATOR_QUEUE_DURABLE` on, a run store or lease
+error during enqueue means the job is not started: `enqueue` returns `False` (a warning is
+logged, nothing is emitted as success) and the supervisor or restore path retries later. A
+store outage therefore pauses new orchestrator work rather than risking a double run. With the
+flag off the queue is the old in-memory one and does not consult the store.
+
+**Retrying a failed run** is a real claim: under the lease the record moves `failed` to
+`queued` (compare and set on the state, attempt bumped, a `retry_claimed` event), so when two
+instances retry the same run only one wins and the other is refused.
+
+**Abandoning a stuck run** (`OrchestratorQueue.abandon_active`) acts only on a task of this
+process, and only if the store accepts the fenced `failed` update; the supervisor never marks a
+run failed without that. A run held by another instance is not touched: it ends by lease
+expiry and the restart re-dispatch path.
+
 ## 4. Cancel, kill switch, caps
 
 * Cancel: `POST /api/runs/{id}/cancel`. A queued or waiting run is cancelled at

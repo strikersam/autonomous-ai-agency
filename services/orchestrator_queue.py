@@ -183,10 +183,10 @@ class OrchestratorQueue:
             return False
         # record() takes the lease and checks the terminal state under it: the atomic claim.
         outcome = await ledger.record(entry.run_id, job)
-        if outcome in (RecordOutcome.HELD_ELSEWHERE, RecordOutcome.ALREADY_TERMINAL):
-            return False
+        # Anything but a claim is refused, including STORE_UNAVAILABLE (fail closed: the caller
+        # retries later rather than risk a second run).
         entry.durable = outcome is RecordOutcome.CLAIMED
-        return True
+        return entry.durable
 
     def is_active(self, run_id: str) -> bool:
         """True while a task of this process is executing *run_id*."""
@@ -216,14 +216,18 @@ class OrchestratorQueue:
     async def abandon_active(self, run_id: str, reason: str) -> bool:
         """Fail *run_id* durably while its stuck task keeps running; its late result is discarded.
 
-        Returns False when this process is not executing the run.
+        Local only: it acts on a task of this process. A run held by another instance is not
+        touched here; it is failed by lease expiry and the restart re-dispatch path. Returns
+        False when this process is not executing the run, or when the store refused the fenced
+        FAILED update (the run is held or settled elsewhere): the caller must not report it failed.
         """
         ent = self._running_entries.get(run_id)
         if ent is None:
             return False
+        if ent.durable and self._ledger is not None and not await self._ledger.fail(run_id, reason):
+            log.error("OrchestratorQueue: run_id=%s not failed: the store refused the fenced update", run_id)
+            return False
         ent.abandoned = True
-        if ent.durable and self._ledger is not None:
-            await self._ledger.fail(run_id, reason)
         log.error("OrchestratorQueue: run_id=%s abandoned (%s); a late result will be discarded", run_id, reason)
         return True
 
