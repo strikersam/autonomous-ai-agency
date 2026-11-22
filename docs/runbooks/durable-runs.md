@@ -74,6 +74,16 @@ estimated cost before it starts, so parallel children cannot overspend; a child
 that does not fit is cancelled with a `budget_exhausted` event and the
 composition ends `failed` (`test_scenario_21`, `tests/test_runs_composer_phase4_fixes.py`).
 
+**Honest bound.** A child's cost is only known when it ends, so an admitted child can
+still cost more than it reserved. The ledger is never clamped: each child charges its
+true cost to the root and to its own run record (`spent_micro_usd`). Overspend is
+bounded by the in flight children's excess over their reservations, recorded
+truthfully; each excess is an `overspend` event, and admissions stop at the first one.
+When true spend exceeds `max_cost_usd` the root ends `failed` (`budget_exhausted
+(max_cost_usd)`), not `succeeded`, and outstanding children are cancelled. Estimates
+that are correct still let every child that fits run; budgets without a cap are
+unaffected.
+
 ## 6. Approvals
 
 An approval step parks the parent in `waiting_for_approval`
