@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from pathlib import Path
+import os
 from typing import Any
 
 from packages.config import runs_settings
@@ -17,7 +17,10 @@ log = logging.getLogger("qwen-proxy")
 
 def _read_text(path: str, limit: int) -> str | None:
     """File content as text, or ``None`` when binary or over *limit* bytes."""
-    data = Path(path).read_bytes()[: limit + 1]
+    # O_NOFOLLOW: a file swapped for a symlink after the scan must not be read.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as fh:
+        data = fh.read(limit + 1)
     if len(data) > limit:
         return None
     try:

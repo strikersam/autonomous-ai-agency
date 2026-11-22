@@ -276,7 +276,8 @@ def _tracked(fn: Any) -> Any:
     @functools.wraps(fn)
     async def wrapper(self: "RuntimeAdapter", spec: TaskSpec) -> TaskResult:
         tracker = self._execution_tracker()
-        entry = tracker.begin(spec.task_id, self._output_dir_for(spec))
+        entry = tracker.begin(spec.task_id, self._output_dir_for(spec),
+                              self.OUTPUT_SUBDIR == ".")
         if entry is None:  # nested call for a task already tracked (super().execute)
             return await fn(self, spec)
         try:
@@ -317,6 +318,7 @@ class RuntimeAdapter(abc.ABC):
     DOCS_URL: str = ""
     # Subdirectory of the task workspace whose files are the task's artifacts;
     # None means the adapter declares no output dir and list_artifacts() is [].
+    # "." is the workspace root: only files modified during the run are listed.
     OUTPUT_SUBDIR: str | None = None
     CANCEL_GRACE_SEC: float = CANCEL_GRACE_SEC
 
@@ -361,9 +363,10 @@ class RuntimeAdapter(abc.ABC):
         return tracker
 
     def _output_dir_for(self, spec: TaskSpec) -> Path | None:
-        if self.OUTPUT_SUBDIR is None or not spec.workspace_path:
+        workspace = spec.workspace_path or getattr(self, "_workspace", None)
+        if self.OUTPUT_SUBDIR is None or not workspace:
             return None
-        root = Path(spec.workspace_path).expanduser().resolve()
+        root = Path(workspace).expanduser().resolve()
         out = (root / self.OUTPUT_SUBDIR).resolve()
         return out if out == root or root in out.parents else None
 

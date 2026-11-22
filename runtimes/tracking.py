@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
+import stat
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -21,6 +23,8 @@ log = logging.getLogger("qwen-proxy")
 
 CANCEL_GRACE_SEC = 5.0
 MAX_ARTIFACTS = 200
+MAX_ARTIFACT_FILE_BYTES = 10 * 1024 * 1024
+_SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv"})
 _MAX_REMEMBERED = 256
 
 
@@ -54,41 +58,81 @@ class _Entry:
     started_at: float
     task: asyncio.Task[Any] | None
     output_dir: Path | None = None
+    changed_only: bool = False
     process: Any = None
     state: str = "running"
     detail: str = ""
     cancel_requested: bool = False
 
 
+async def spawn_process(*cmd: str, **kwargs: Any) -> asyncio.subprocess.Process:
+    """``create_subprocess_exec`` in its own session so cancel can stop the whole tree."""
+    kwargs.setdefault("start_new_session", True)
+    return await asyncio.create_subprocess_exec(*cmd, **kwargs)
+
+
+def _leads_own_group(proc: Any) -> bool:
+    """True when *proc* is a process group leader other than ours (``spawn_process``)."""
+    pid = getattr(proc, "pid", None)
+    try:
+        return isinstance(pid, int) and pid > 1 and os.getpgid(pid) == pid \
+            and pid != os.getpgrp()
+    except ProcessLookupError:
+        return False
+
+
+def _signal_tree(proc: Any, sig: int, group: bool) -> None:
+    """Signal the whole group when *group*, else only *proc*. May raise ProcessLookupError."""
+    if group:
+        os.killpg(proc.pid, sig)  # the group outlives its reaped leader while members live
+    elif sig == signal.SIGKILL:
+        proc.kill()
+    else:
+        proc.terminate()
+
+
 async def terminate_process(proc: Any, grace: float) -> None:
-    """SIGTERM *proc*, then SIGKILL after *grace* seconds. Never raises."""
+    """SIGTERM *proc*'s process group, then SIGKILL after *grace* seconds. Never raises."""
     if proc is None or getattr(proc, "returncode", None) is not None:
         return
+    group = _leads_own_group(proc)
     try:
-        proc.terminate()
+        _signal_tree(proc, signal.SIGTERM, group)
         try:
             await asyncio.wait_for(proc.wait(), timeout=grace)
         except asyncio.TimeoutError:
             log.warning("runtime process %s ignored SIGTERM for %.1fs; killing", proc.pid, grace)
-            proc.kill()
-            await proc.wait()
+        if group or proc.returncode is None:
+            _signal_tree(proc, signal.SIGKILL, group)  # also reaps grandchildren
+        await proc.wait()
     except ProcessLookupError:
         pass
     except Exception as exc:  # noqa: BLE001 — cleanup must not mask the caller's outcome
         log.warning("runtime process cleanup failed: %s", exc)
 
 
-def _scan(root: Path) -> list[RuntimeArtifact]:
-    """Regular files under *root* (symlinks skipped), capped at ``MAX_ARTIFACTS``."""
+def _scan(root: Path, since_ns: int | None = None) -> list[RuntimeArtifact]:
+    """Regular files under *root* (symlinks skipped), capped at ``MAX_ARTIFACTS``.
+
+    With *since_ns* only files modified at or after it are listed, so a workspace-root
+    output dir yields what the run wrote rather than the whole repo.
+    """
     found: list[RuntimeArtifact] = []
     base = root.resolve()
-    for dirpath, _dirs, files in os.walk(base, followlinks=False):
+    for dirpath, dirs, files in os.walk(base, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
         for fname in sorted(files):
             p = Path(dirpath, fname)
-            if p.is_symlink() or not p.is_file():
+            try:
+                st = p.lstat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_ARTIFACT_FILE_BYTES:
+                continue
+            if since_ns is not None and st.st_mtime_ns < since_ns:
                 continue
             found.append(RuntimeArtifact(name=str(p.relative_to(base)), path=str(p),
-                                         size=p.stat().st_size))
+                                         size=st.st_size))
             if len(found) >= MAX_ARTIFACTS:
                 return found
     return found
@@ -101,11 +145,13 @@ class ExecutionTracker:
         self._live: dict[str, _Entry] = {}
         self._done: OrderedDict[str, _Entry] = OrderedDict()
 
-    def begin(self, task_id: str, output_dir: Path | None) -> _Entry | None:
+    def begin(self, task_id: str, output_dir: Path | None,
+              changed_only: bool = False) -> _Entry | None:
         """Register the running ``execute``; ``None`` if this task is already tracked."""
         if task_id in self._live:
             return None
-        entry = _Entry(task_id, time.time(), asyncio.current_task(), output_dir)
+        entry = _Entry(task_id, time.time(), asyncio.current_task(), output_dir,
+                       changed_only)
         self._live[task_id] = entry
         return entry
 
@@ -150,10 +196,11 @@ class ExecutionTracker:
         entry = self._live.get(task_id) or self._done.get(task_id)
         if entry is None or entry.output_dir is None or not entry.output_dir.is_dir():
             return []
-        return await asyncio.to_thread(_scan, entry.output_dir)
+        since = int(entry.started_at * 1e9) - 1_000_000_000 if entry.changed_only else None
+        return await asyncio.to_thread(_scan, entry.output_dir, since)
 
 
 __all__ = [
     "CANCEL_GRACE_SEC", "ExecutionTracker", "RuntimeArtifact", "RuntimeTaskStatus",
-    "terminate_process",
+    "spawn_process", "terminate_process",
 ]

@@ -42,6 +42,7 @@ from typing import Any
 
 import httpx
 
+from runtimes.tracking import spawn_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -80,6 +81,7 @@ class JCodeAdapter(RuntimeAdapter):
     """Adapter for jcode — TIER 2 high-performance Rust coding agent."""
 
     RUNTIME_ID      = "jcode"
+    OUTPUT_SUBDIR = "."  # writes into the task workspace root
     DISPLAY_NAME    = "jcode"
     DESCRIPTION     = (
         "1jehuang/jcode — high-performance Rust-based AI coding agent with "
@@ -229,7 +231,7 @@ class JCodeAdapter(RuntimeAdapter):
 
         t0 = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

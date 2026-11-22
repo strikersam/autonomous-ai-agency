@@ -24,6 +24,7 @@ from typing import Any
 
 import httpx
 
+from runtimes.tracking import spawn_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -45,6 +46,7 @@ class GooseAdapter(RuntimeAdapter):
     """Adapter for Goose — TIER 2 general-purpose local runtime."""
 
     RUNTIME_ID      = "goose"
+    OUTPUT_SUBDIR = "."  # writes into the task workspace root
     DISPLAY_NAME    = "Goose"
     DESCRIPTION     = (
         "Block Goose — general-purpose local AI agent with extensible "
@@ -186,7 +188,7 @@ class GooseAdapter(RuntimeAdapter):
 
         t0 = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

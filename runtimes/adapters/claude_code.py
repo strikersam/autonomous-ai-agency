@@ -31,6 +31,7 @@ import shutil
 import time
 from typing import Any
 
+from runtimes.tracking import spawn_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -51,6 +52,7 @@ class ClaudeCodeAdapter(RuntimeAdapter):
     """Adapter for Claude Code CLI — FIRST CLASS autonomous coding runtime."""
 
     RUNTIME_ID       = "claude_code"
+    OUTPUT_SUBDIR = "."  # writes into the task workspace root
     DISPLAY_NAME     = "Claude Code"
     DESCRIPTION      = (
         "Anthropic Claude Code CLI — deep repo understanding, complex "
@@ -174,7 +176,7 @@ class ClaudeCodeAdapter(RuntimeAdapter):
 
         t0 = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

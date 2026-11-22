@@ -48,6 +48,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Iterable
 
+from runtimes.tracking import spawn_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -277,6 +278,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
     """Adapter for the Prime Agent / pi coding CLI."""
 
     RUNTIME_ID = "prime_agent"
+    OUTPUT_SUBDIR = "."  # writes into the task workspace root
     DISPLAY_NAME = "Prime Agent"
     DESCRIPTION = (
         "Prime Intellect's open-source coding and research agent — persistent "
@@ -559,7 +561,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
 
         t0 = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

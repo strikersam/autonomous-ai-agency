@@ -50,6 +50,7 @@ class TaskHarnessAdapter(RuntimeAdapter):
     """
 
     RUNTIME_ID = "task_harness"
+    OUTPUT_SUBDIR = "."  # writes into the task workspace root
     DISPLAY_NAME = "Task Harness"
     DESCRIPTION = (
         "Compatible external task harness for multi-file coding, repo workflows, "
