@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from packages.config import runs_settings
-from services.orchestrator_queue_durable import DurableLedger, JobSpec
+from services.orchestrator_queue_durable import DurableLedger, JobSpec, RecordOutcome
 
 log = logging.getLogger("qwen-proxy")
 
@@ -48,6 +48,8 @@ class _QueueEntry:
     durable: bool = False
     # True when this entry holds its run_id in the queue's in-process claim set.
     claimed: bool = False
+    # True once the supervisor failed the run; a late completion must not overwrite that.
+    abandoned: bool = False
 
 
 class OrchestratorQueue:
@@ -65,6 +67,7 @@ class OrchestratorQueue:
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._queue: deque[_QueueEntry] = deque()
         self._active: dict[str, asyncio.Task] = {}
+        self._running_entries: dict[str, _QueueEntry] = {}
         self._claimed: set[str] = set()  # run_ids queued, active or being admitted
         self._running = False
         self._drain_task: asyncio.Task | None = None
@@ -178,10 +181,11 @@ class OrchestratorQueue:
             return True
         if await ledger.is_duplicate(entry.run_id):
             return False
-        durable = await ledger.record(entry.run_id, job)  # lease acquire is the atomic cross process claim
-        if durable is None:
+        # record() takes the lease and checks the terminal state under it: the atomic claim.
+        outcome = await ledger.record(entry.run_id, job)
+        if outcome in (RecordOutcome.HELD_ELSEWHERE, RecordOutcome.ALREADY_TERMINAL):
             return False
-        entry.durable = durable
+        entry.durable = outcome is RecordOutcome.CLAIMED
         return True
 
     def is_active(self, run_id: str) -> bool:
@@ -203,10 +207,35 @@ class OrchestratorQueue:
             log.error("OrchestratorQueue: run_id=%s ignored cancellation; not released", run_id)
             return False
         self._active.pop(run_id, None)
+        self._running_entries.pop(run_id, None)
         self._claimed.discard(run_id)
         if self._ledger is not None:
             await self._ledger.release(run_id)
         return True
+
+    async def abandon_active(self, run_id: str, reason: str) -> bool:
+        """Fail *run_id* durably while its stuck task keeps running; its late result is discarded.
+
+        Returns False when this process is not executing the run.
+        """
+        ent = self._running_entries.get(run_id)
+        if ent is None:
+            return False
+        ent.abandoned = True
+        if ent.durable and self._ledger is not None:
+            await self._ledger.fail(run_id, reason)
+        log.error("OrchestratorQueue: run_id=%s abandoned (%s); a late result will be discarded", run_id, reason)
+        return True
+
+    async def _settle_entry(self, ent: _QueueEntry, ok: bool, reason: str | None = None) -> None:
+        ledger = self._ledger if ent.durable else None
+        if ledger is None:
+            return
+        if ent.abandoned:
+            log.warning("OrchestratorQueue: run_id=%s finished late after being failed; result discarded", ent.run_id)
+            await ledger.discard_late(ent.run_id, ok, reason)
+            return
+        await ledger.finished(ent.run_id, ok, reason)
 
     async def enqueue_and_wait(self, run_id: str, fn: Callable, *args: Any, **kwargs: Any) -> Any:
         """Enqueue a run and return a future that resolves when it completes."""
@@ -247,24 +276,22 @@ class OrchestratorQueue:
             )
             if ent.wait and not ent.future.done():
                 ent.future.set_result(result)
-            if ledger is not None:
-                await ledger.finished(ent.run_id, True)
+            await self._settle_entry(ent, True)
         except asyncio.TimeoutError:
             log.error("OrchestratorQueue: run_id=%s timed out after %.0fs", ent.run_id, time.time() - started)
             if ent.wait and not ent.future.done():
                 ent.future.set_exception(TimeoutError(f"Run {ent.run_id} timed out"))
-            if ledger is not None:
-                await ledger.finished(ent.run_id, False, "timeout")
+            await self._settle_entry(ent, False, "timeout")
         except Exception as exc:
             log.exception("OrchestratorQueue: run_id=%s failed", ent.run_id)
             if ent.wait and not ent.future.done():
                 ent.future.set_exception(exc)
-            if ledger is not None:
-                await ledger.finished(ent.run_id, False, f"error: {type(exc).__name__}")
+            await self._settle_entry(ent, False, f"error: {type(exc).__name__}")
         finally:
             # A cancelled entry (process stop) is deliberately left RUNNING for re-dispatch.
             if self._active.get(ent.run_id) is asyncio.current_task():
                 self._active.pop(ent.run_id, None)
+                self._running_entries.pop(ent.run_id, None)
             if ent.claimed:
                 self._claimed.discard(ent.run_id)
             self._semaphore.release()
@@ -288,6 +315,7 @@ class OrchestratorQueue:
 
             task = asyncio.create_task(self._execute(entry))
             self._active[entry.run_id] = task
+            self._running_entries[entry.run_id] = entry
 
 
 # ── Singleton ─────────────────────────────────────────────────────────────────

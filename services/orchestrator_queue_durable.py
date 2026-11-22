@@ -22,6 +22,7 @@ import os
 import time
 import uuid
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Callable, Container
 
 from packages.config import runs_settings
@@ -37,6 +38,16 @@ ACTOR = "system:orchestrator-queue"
 LOST = "lost_on_restart"
 EXHAUSTED = "redispatch_attempts_exhausted"
 _SCAN_LIMIT = 200
+_FINAL = (RunState.SUCCEEDED, RunState.CANCELLED)  # never re-run; FAILED may be retried
+
+
+class RecordOutcome(str, Enum):
+    """Result of ``DurableLedger.record``; the queue admits only CLAIMED or NOT_DURABLE."""
+
+    CLAIMED = "claimed"
+    HELD_ELSEWHERE = "held_elsewhere"
+    ALREADY_TERMINAL = "already_terminal"
+    NOT_DURABLE = "not_durable"
 
 # kind -> factory(payload, run_id) -> (callable, args, kwargs)
 JobFactory = Callable[[dict[str, Any], str], tuple[Callable[..., Any], tuple, dict]]
@@ -73,38 +84,49 @@ class DurableLedger:
         self.holder = holder or f"orchestrator-queue-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self._tokens: dict[str, int] = {}
 
-    async def record(self, run_id: str, job: JobSpec | None) -> bool | None:
-        """Write the QUEUED record and take its lease. False means "not durable"; None means
-        a live process holds the lease, so the caller must not run the entry."""
+    async def record(self, run_id: str, job: JobSpec | None) -> RecordOutcome:
+        """Take the run lease, then write or refresh the QUEUED record under it.
+
+        The terminal check happens after the lease is held, so no other owner can settle the
+        run between the check and the claim: ``CLAIMED`` (durable, run it), ``HELD_ELSEWHERE``
+        (a live process holds the lease), ``ALREADY_TERMINAL`` (finished; never run again) or
+        ``NOT_DURABLE`` (store failure or a FAILED run being retried; the queue still runs it).
+        """
         try:
-            existing = await self.store.get(run_id)
-            if existing is not None and existing.is_terminal:
-                log.info("OrchestratorQueue: run_id=%s already %s; not recorded", run_id, existing.state.value)
-                return False
             token = await self.lease.acquire(run_lease_key(run_id), self.holder,
                                              runs_settings.lease_ttl_s(), run_id)
             if token is None:
                 log.warning("OrchestratorQueue: run_id=%s is leased elsewhere; not recorded", run_id)
-                return None
+                return RecordOutcome.HELD_ELSEWHERE
             self._tokens[run_id] = token
-            dispatch = {"kind": job[0], "payload": redact_value(job[1])} if job else None
-            if existing is None:
-                payload = job[1] if job else {}
-                await self.store.create(RunRecord(
-                    run_id=run_id, workflow_id=run_id, state=RunState.QUEUED, initiated_by=ACTOR,
-                    owner_id=payload.get("user_id"), company_id=payload.get("company_id"),
-                    dispatch=dispatch, lease_token=token))
-            else:
-                changes: dict[str, Any] = {"lease_token": token, "initiated_by": ACTOR}
-                if dispatch is not None:  # a restore-path enqueue must not erase a stored dispatch
-                    changes["dispatch"] = dispatch
-                await self.store.update(run_id, changes)
-                await walk(self.store, run_id, RunState.QUEUED, token=token, actor=ACTOR)
-            return True
+            existing = await self.store.get(run_id)
+            if existing is not None and existing.is_terminal:
+                log.info("OrchestratorQueue: run_id=%s already %s; not recorded", run_id, existing.state.value)
+                await self._release(run_id)
+                return (RecordOutcome.ALREADY_TERMINAL if existing.state in _FINAL
+                        else RecordOutcome.NOT_DURABLE)
+            await self._write_queued(run_id, job, token, existing)
+            return RecordOutcome.CLAIMED
         except Exception:
             log.warning("OrchestratorQueue: could not record run_id=%s durably", run_id, exc_info=True)
-            self._tokens.pop(run_id, None)
-            return False
+            await self._release(run_id)
+            return RecordOutcome.NOT_DURABLE
+
+    async def _write_queued(self, run_id: str, job: JobSpec | None, token: int,
+                            existing: RunRecord | None) -> None:
+        dispatch = {"kind": job[0], "payload": redact_value(job[1])} if job else None
+        if existing is None:
+            payload = job[1] if job else {}
+            await self.store.create(RunRecord(
+                run_id=run_id, workflow_id=run_id, state=RunState.QUEUED, initiated_by=ACTOR,
+                owner_id=payload.get("user_id"), company_id=payload.get("company_id"),
+                dispatch=dispatch, lease_token=token))
+            return
+        changes: dict[str, Any] = {"lease_token": token, "initiated_by": ACTOR}
+        if dispatch is not None:  # a restore-path enqueue must not erase a stored dispatch
+            changes["dispatch"] = dispatch
+        await self.store.update(run_id, changes)
+        await walk(self.store, run_id, RunState.QUEUED, token=token, actor=ACTOR)
 
     async def is_duplicate(self, run_id: str) -> bool:
         """True when *run_id* is already owned or finished, so enqueueing it again would run it twice.
@@ -132,6 +154,20 @@ class DurableLedger:
     async def finished(self, run_id: str, ok: bool, reason: str | None = None) -> None:
         """Settle SUCCEEDED or FAILED (a record already terminal is left alone) and free the lease."""
         await self._settle(run_id, RunState.SUCCEEDED if ok else RunState.FAILED, reason, release=True)
+
+    async def fail(self, run_id: str, reason: str) -> None:
+        """Settle FAILED for a run the supervisor gave up on; the lease stays with the stuck copy."""
+        await self._settle(run_id, RunState.FAILED, reason, release=False)
+
+    async def discard_late(self, run_id: str, ok: bool, reason: str | None) -> None:
+        """Record that a completion arrived after the run was failed, leave the state alone, free the lease."""
+        try:
+            await self.store.append_event(run_id, "late_completion_discarded",
+                                          {"ok": ok, "reason": reason}, actor=ACTOR)
+        except Exception:
+            log.warning("OrchestratorQueue: could not record late completion of run_id=%s", run_id,
+                        exc_info=True)
+        await self._release(run_id)
 
     async def _settle(self, run_id: str, target: RunState, reason: str | None, *, release: bool) -> None:
         token = self._tokens.get(run_id)
