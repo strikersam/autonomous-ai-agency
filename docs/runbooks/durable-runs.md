@@ -50,6 +50,15 @@ Capabilities by backend (`GET /api/runs/capabilities`, decision D5):
 | SQLite file | across processes on one host | yes (tested with two connections on one file) |
 | memory | none | no (a restart loses the runs) |
 
+## 3a. Who can see a run
+
+Runs are scoped to their **owner**, not to the company. Another user, including a
+teammate in the same company, gets `404` on every `/api/runs/{id}` route and an empty
+list; admins see every run in every company. This is a deliberate policy (operator
+decision, 2026-11-22), proven by `test_isolation_is_per_owner_across_and_within_companies`
+in `tests/test_runs_api.py` and scenario 22 in `tests/reliability/`. Sharing runs inside a
+company or limiting admins to their own company would be a policy change, not a fix.
+
 ## 4. Cancel, kill switch, caps
 
 * Cancel: `POST /api/runs/{id}/cancel`. A queued or waiting run is cancelled at
