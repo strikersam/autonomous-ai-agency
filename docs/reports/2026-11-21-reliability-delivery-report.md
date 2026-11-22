@@ -32,7 +32,7 @@ Test paths are under `tests/`; `rel/` is `tests/reliability/`.
 | 15 | Approvals | done | `test_runs_approvals.py`, `test_scenario_15_*`, `test_scenario_15b_*`, `test_scenario_16_*` |
 | 16 | Kill switch | done | `test_runs_budget.py::test_kill_switch_during_an_active_run_stops_it_within_one_heartbeat`, `test_scenario_20_*` |
 | 17 | Budgets across children | done | `test_runs_budget.py`, `test_runs_composer_phase4_fixes.py`, `test_scenario_21_*` |
-| 18 | Tenant isolation | partial | owner scoped: `test_scenario_22_*` (cross owner reads, cancel, retry give 404); children inherit `company_id` (`test_scenario_22b_*`). The API check compares the owner, not the company, so two users of one company cannot see each other's runs and there is no company wide role |
+| 18 | Tenant isolation | done (policy: per owner) | owner scoped, confirmed by the operator on 2026-11-22 (`test_isolation_is_per_owner_across_and_within_companies`): `test_scenario_22_*` (cross owner reads, cancel, retry give 404); children inherit `company_id` (`test_scenario_22b_*`). The API check compares the owner, not the company, so two users of one company cannot see each other's runs and there is no company wide role |
 | 19 | Skill version pinning | done | `test_runs_skill_versions.py` |
 | 20 | Trace correlation | done for attributes; export to a collector unverified | `test_runs_tracing.py` |
 | 21 | Redaction | done | `test_runs_redaction.py`, `test_scenario_23_*` (fails when `redact_text` is made a no op: confirmed by mutation, section 6) |
@@ -186,7 +186,7 @@ result and on an overall verdict the evidence does not support.
 * Composer and approval decisions have no HTTP route (runbook section 9).
 * Runtime adapters have no `cancel`, `status` or `list_artifacts` (matrix row 11).
 * The orchestrator queue is still an in process deque (row 6).
-* Tenant isolation is per owner, not per company (row 18).
+* Tenant isolation is per owner by operator decision (row 18); company sharing would be a policy change.
 * Real MongoDB, real Render, a real provider and an OpenTelemetry collector were not
   exercised (unverified). The suite uses the hermetic Motor fake and SQLite files.
 * `graphify update .` (rule 39) was not run; no code under `agent/`, `router/` or `proxy.py` changed.

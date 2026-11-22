@@ -86,6 +86,22 @@ def test_other_owner_gets_404_everywhere(env):
     assert env.get(f"/api/runs/{rid}").status_code == 200
 
 
+def test_isolation_is_per_owner_across_and_within_companies(env):
+    """Policy (operator decision 2026-11-22): runs are scoped to their owner, not shared
+    per company. A user in another company and a teammate in the same company both get
+    404; only an admin sees every run."""
+    env.holder["user"] = {**ALICE, "company_id": "acme"}
+    rid = _create(env).json()["run_id"]
+    for other in ({"_id": "carol", "role": "user", "company_id": "globex"},
+                  {"_id": "dave", "role": "user", "company_id": "acme"}):
+        env.holder["user"] = other
+        assert env.get(f"/api/runs/{rid}").status_code == 404, other["company_id"]
+        assert env.post(f"/api/runs/{rid}/cancel").status_code == 404
+        assert env.get("/api/runs").json()["runs"] == []
+    env.holder["user"] = {"_id": "root", "role": "admin", "company_id": "globex"}
+    assert env.get(f"/api/runs/{rid}").status_code == 200
+
+
 def test_unauthenticated_is_401(env):
     env.holder["user"] = None
     for method, path in (("get", "/api/runs"), ("post", "/api/runs"), ("get", "/api/runs/capabilities")):
