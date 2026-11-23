@@ -65,7 +65,8 @@ async def _resume_workflow(orchestrator: Any, req: Any, run_id: str, resumed: bo
     finished phases, so the entry fails with ``CheckpointUnavailable`` instead.
     """
     try:
-        run = await orchestrator.load_checkpointed_run(run_id)
+        run = await orchestrator.load_checkpointed_run(run_id, refresh=True) if resumed \
+            else await orchestrator.load_checkpointed_run(run_id)
     except Exception as exc:
         log.warning("OrchestratorSupervisor: checkpoint of run %s failed to load", run_id, exc_info=True)
         if resumed:

@@ -1072,9 +1072,14 @@ class WorkflowOrchestrator:
                 pass
         return run
 
-    async def load_checkpointed_run(self, run_id: str) -> WorkflowRun | None:
-        """The in-memory run for *run_id*, restored from its checkpoint when absent. Never raises."""
-        if run_id in self._runs:
+    async def load_checkpointed_run(self, run_id: str, *, refresh: bool = False) -> WorkflowRun | None:
+        """The in-memory run for *run_id*, restored from its checkpoint when absent. Never raises.
+
+        A takeover passes ``refresh=True``: another process may have checkpointed more phases
+        since this one cached the run, so the stored checkpoint replaces the cached state. A local
+        continuation keeps the cached run, which already holds the current state.
+        """
+        if run_id in self._runs and not refresh:
             return self._runs[run_id]
         try:
             for doc in await self._get_checkpoint_store().restore_in_flight_runs():
@@ -1083,7 +1088,7 @@ class WorkflowOrchestrator:
                     return run
         except Exception:
             log.warning("Could not load the checkpoint of run %s", run_id, exc_info=True)
-        return None
+        return self._runs.get(run_id)
 
     async def restore_in_flight(self) -> int:
         """#522: Restore in-flight runs from checkpoint store after a restart.

@@ -492,3 +492,17 @@ async def test_a_restored_run_is_requeued_with_a_job_descriptor(monkeypatch):
     assert seen["durable_job"] is not None
 
 
+# ── follow-up 4664299781: a takeover reads the latest checkpoint ─────────────────
+
+async def test_a_takeover_reads_the_latest_checkpoint_not_the_cached_run(monkeypatch):
+    doc = {"run_id": "wf-take", "snapshot": {"status": "running", "retry_count": 2,
+                                             "_request": {"request": "do it"}}}
+    orch = _orchestrator(monkeypatch, [doc])
+    stale = orch._run_from_snapshot("wf-take", {"status": "running", "retry_count": 0})
+    orch._runs["wf-take"] = stale
+    assert await orch.load_checkpointed_run("wf-take") is stale  # a local continuation keeps its state
+    fresh = await orch.load_checkpointed_run("wf-take", refresh=True)
+    assert fresh is not stale and fresh.retry_count == 2
+    assert orch._runs["wf-take"] is fresh
+
+

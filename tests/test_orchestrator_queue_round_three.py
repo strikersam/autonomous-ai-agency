@@ -224,7 +224,7 @@ class _Orch:
     def __init__(self, load: str) -> None:
         self.load, self.executed = load, []
 
-    async def load_checkpointed_run(self, run_id: str):
+    async def load_checkpointed_run(self, run_id: str, refresh: bool = False):
         if self.load == "raises":
             raise RuntimeError("checkpoint store down")
         return object() if self.load == "found" else None
