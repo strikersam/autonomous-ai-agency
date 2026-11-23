@@ -117,3 +117,81 @@ async def test_stopping_during_the_settle_backoff_keeps_the_lease_so_the_job_is_
     await qb.stop()
 
 
+# ── follow-up 4664181090: a release never reaches a lease it did not take ─────────
+
+async def test_a_cancel_before_a_token_exists_does_not_release_a_concurrent_enqueues_lease():
+    store, lease = RunStore(), RunLease()
+    durable.register_job_kind(KIND, lambda p, rid: (asyncio.sleep, (0,), {}))
+    from tests.test_orchestrator_queue_round_three import _seed
+    await _seed(store, "c", RunState.QUEUED, None, created_at=1.0)
+    q = OrchestratorQueue(max_concurrent=2, store=store, lease=lease)
+    key = run_lease_key("c")
+    real_acquire, real_release = lease.acquire, lease.release
+    acquiring, release_started, release_gate = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    releases: list[int | None] = []
+    calls = {"acquire": 0}
+
+    async def acquire(k, *a, **kw):
+        calls["acquire"] += 1
+        if calls["acquire"] == 1:
+            acquiring.set()
+            await asyncio.Event().wait()  # cancelled here: no token was ever obtained
+        return await real_acquire(k, *a, **kw)
+
+    async def release(k, holder, token=None):
+        releases.append(token)
+        release_started.set()
+        await release_gate.wait()
+        return await real_release(k, holder, token)
+
+    lease.acquire, lease.release = acquire, release
+    task = asyncio.create_task(q.reconcile())
+    await asyncio.wait_for(acquiring.wait(), 5)
+    task.cancel()
+    await asyncio.wait({task}, timeout=1)  # a release of the cancelled claim, if any, is still in flight
+    enqueue = asyncio.create_task(q.enqueue("c", asyncio.sleep, 0, durable_job=(KIND, {})))
+    await asyncio.wait({enqueue}, timeout=1)
+    release_gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await asyncio.wait_for(enqueue, 5) is True
+    await asyncio.sleep(0.05)
+    assert releases == []  # no tokenless release was issued
+    doc = await real_acquire(key, "someone-else", 30.0, "c")
+    assert doc is None  # the enqueue's lease is still held
+    assert remaining_s(await lease.current(key)) > 0
+
+
+async def test_a_claim_cancelled_after_its_token_keeps_the_reservation_until_the_release_ends():
+    store, lease = RunStore(), RunLease()
+    durable.register_job_kind(KIND, lambda p, rid: (asyncio.sleep, (0,), {}))
+    from tests.test_orchestrator_queue_round_three import _seed
+    await _seed(store, "d", RunState.QUEUED, None, created_at=1.0)
+    q = OrchestratorQueue(max_concurrent=2, store=store, lease=lease)
+    real_release, real_get = lease.release, store.get
+    reading, release_started, release_gate = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    state = {"gets": 0}
+
+    async def get(run_id):
+        state["gets"] += 1
+        if state["gets"] == 1:
+            reading.set()
+            await asyncio.Event().wait()
+        return await real_get(run_id)
+
+    async def release(k, holder, token=None):
+        release_started.set()
+        await release_gate.wait()
+        return await real_release(k, holder, token)
+
+    store.get, lease.release = get, release
+    task = asyncio.create_task(q.reconcile())
+    await asyncio.wait_for(reading.wait(), 5)
+    task.cancel()
+    await asyncio.wait_for(release_started.wait(), 5)
+    assert "d" in q._claimed  # still reserved while the release runs
+    assert await q.enqueue("d", asyncio.sleep, 0, durable_job=(KIND, {})) is False
+    release_gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert "d" not in q._claimed

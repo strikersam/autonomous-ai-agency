@@ -340,6 +340,8 @@ class DurableLedger:
 
     async def _release(self, run_id: str) -> None:
         token = self._forget(run_id)
+        if token is None:  # no lease of ours to give up; a holder only release could clear a newer one
+            return
         try:
             await self.lease.release(run_lease_key(run_id), self.holder, token)
         except Exception:
@@ -459,10 +461,12 @@ class DurableLedger:
         except Exception:
             log.warning("OrchestratorQueue: could not claim run_id=%s", run_id, exc_info=True)
             await self._release(run_id)
-        except BaseException:  # cancelled mid claim: do not leave the id reserved or leased
-            if reserve is not None:
-                reserve.discard(run_id)
-            await self._release(run_id)
+        except BaseException:  # cancelled mid claim: free the lease, then the id
+            try:
+                await self._release(run_id)
+            finally:
+                if reserve is not None:
+                    reserve.discard(run_id)
             raise
         if item is None and reserve is not None:
             reserve.discard(run_id)
