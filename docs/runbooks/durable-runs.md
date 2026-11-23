@@ -53,7 +53,7 @@ Capabilities by backend (`GET /api/runs/capabilities`, decision D5):
 ## 3a. Durable orchestrator queue
 
 `services/orchestrator_queue.py` keeps pending work in memory because it holds
-callables. With `ORCHESTRATOR_QUEUE_DURABLE` on (default, live control) it also stores
+callables. With `ORCHESTRATOR_QUEUE_DURABLE` on (live control; off by default until the open review findings in issue #2036 are fixed) it also stores
 the intent, in `services/orchestrator_queue_durable.py`:
 
 - **Enqueue** writes a `RunRecord` (same `run_id`, `initiated_by = system:orchestrator-queue`,

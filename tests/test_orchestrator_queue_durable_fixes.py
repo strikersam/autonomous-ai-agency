@@ -18,7 +18,7 @@ KIND = "fix_kind"
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.delenv("ORCHESTRATOR_QUEUE_DURABLE", raising=False)
+    monkeypatch.setenv("ORCHESTRATOR_QUEUE_DURABLE", "true")  # durability is opt in; these tests cover it on
     monkeypatch.setattr(durable, "_REGISTRY", {})
     yield
     control_overrides.apply_overrides({})

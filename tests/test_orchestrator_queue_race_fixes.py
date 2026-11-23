@@ -22,7 +22,7 @@ KIND = "race_kind"
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.delenv("ORCHESTRATOR_QUEUE_DURABLE", raising=False)
+    monkeypatch.setenv("ORCHESTRATOR_QUEUE_DURABLE", "true")  # durability is opt in; these tests cover it on
     # These races only exist on the durable path. Pin it: a control override applied by
     # another test (it writes os.environ directly) must not switch it off mid test.
     monkeypatch.setattr(oq.runs_settings, "orchestrator_queue_durable", lambda: True)

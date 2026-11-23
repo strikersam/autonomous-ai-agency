@@ -759,10 +759,11 @@ def test_orchestrator_queue_durable_control_is_live_and_override_takes_effect(cl
     from packages.config import runs_settings
 
     spec = get_control("ORCHESTRATOR_QUEUE_DURABLE")
-    assert spec is not None and spec.live is True and spec.default == "true"
+    # Default off until the follow up review findings are closed: off is exactly the old queue.
+    assert spec is not None and spec.live is True and spec.default == "false"
     os.environ.pop("ORCHESTRATOR_QUEUE_DURABLE", None)
-    assert runs_settings.orchestrator_queue_durable() is True
-    control_overrides.apply_overrides({"ORCHESTRATOR_QUEUE_DURABLE": "false"})
     assert runs_settings.orchestrator_queue_durable() is False
     control_overrides.apply_overrides({"ORCHESTRATOR_QUEUE_DURABLE": "true"})
     assert runs_settings.orchestrator_queue_durable() is True
+    control_overrides.apply_overrides({"ORCHESTRATOR_QUEUE_DURABLE": "false"})
+    assert runs_settings.orchestrator_queue_durable() is False

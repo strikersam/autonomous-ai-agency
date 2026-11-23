@@ -23,7 +23,7 @@ malformed value and clamps numbers to the bounds declared in the catalogue.
 * ``RUNS_ARTIFACT_MAX_BYTES`` (1048576): largest artifact a run may store.
 * ``RUNS_MAX_CHILDREN`` (16): child runs one parent may spawn (composer).
 * ``RUNS_MAX_DEPTH`` (4): deepest child run level below a root run (composer).
-* ``ORCHESTRATOR_QUEUE_DURABLE`` (on): the orchestrator queue records each entry's
+* ``ORCHESTRATOR_QUEUE_DURABLE`` (off): the orchestrator queue records each entry's
   intent as a durable run and re-dispatches it after a restart; off is the
   in-memory only queue.
 * ``RUNS_MAX_PARALLEL`` (4): children of one fan out that execute at the same time.
@@ -64,8 +64,8 @@ def runs_ledger_enabled() -> bool:
 
 
 def orchestrator_queue_durable() -> bool:
-    """``ORCHESTRATOR_QUEUE_DURABLE``: persist queued orchestrator work (default on)."""
-    return _flag("ORCHESTRATOR_QUEUE_DURABLE", True)
+    """``ORCHESTRATOR_QUEUE_DURABLE``: persist queued orchestrator work (default off)."""
+    return _flag("ORCHESTRATOR_QUEUE_DURABLE", False)
 
 
 def runs_recovery_enabled() -> bool:

@@ -22,7 +22,7 @@ _FAKE_TOKEN = "-".join(("placeholder", "credential"))  # not a literal keyword v
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.delenv("ORCHESTRATOR_QUEUE_DURABLE", raising=False)
+    monkeypatch.setenv("ORCHESTRATOR_QUEUE_DURABLE", "true")  # durability is opt in; these tests cover it on
     monkeypatch.setattr(oq.runs_settings, "orchestrator_queue_durable", lambda: True)
     monkeypatch.setattr(durable, "_REGISTRY", {})
     yield

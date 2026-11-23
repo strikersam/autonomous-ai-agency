@@ -21,7 +21,7 @@ KIND = "review_kind"
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.delenv("ORCHESTRATOR_QUEUE_DURABLE", raising=False)
+    monkeypatch.setenv("ORCHESTRATOR_QUEUE_DURABLE", "true")  # durability is opt in; these tests cover it on
     # Pin the live flag: a control override leaked by another test must not flip it.
     monkeypatch.setattr(oq.runs_settings, "orchestrator_queue_durable", lambda: True)
     monkeypatch.setattr(durable, "_REGISTRY", {})
