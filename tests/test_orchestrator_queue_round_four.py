@@ -816,3 +816,24 @@ async def test_stop_keeps_the_lease_of_a_start_whose_rollback_is_still_pending(m
     outage["down"] = False
     assert await _until(lambda: (q._ledger is not None and "S" not in q._ledger.pending_ids()))
     q._lease_task.cancel()
+
+
+# ── round five verifier: a reconcile longer than one renew interval still finishes ──
+
+async def test_a_reconcile_slower_than_one_renew_interval_is_not_cancelled(monkeypatch):
+    monkeypatch.setattr(oq.runs_settings, "lease_renew_s", lambda: 0.05)
+    q = OrchestratorQueue(max_concurrent=1, store=RunStore(), lease=RunLease())
+    q._running = True
+    finished = asyncio.Event()
+
+    async def slow_reconcile(*a, **kw):
+        await asyncio.sleep(0.2)  # four renew intervals: a large backlog
+        finished.set()
+
+    monkeypatch.setattr(q, "reconcile", slow_reconcile)
+    await q._maintain()
+    for _ in range(5):  # later passes must neither cancel it nor start a second one
+        await asyncio.sleep(0.05)
+        await q._maintain()
+    assert await _until(finished.is_set, 2.0), "a slow reconcile was cancelled, so its claims were thrown away"
+    q._running = False

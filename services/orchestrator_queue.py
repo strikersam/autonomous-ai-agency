@@ -192,14 +192,14 @@ class OrchestratorQueue:
         self._housekeeping = asyncio.create_task(self._housekeep(reconcile))
 
     async def _housekeep(self, reconcile: bool) -> None:
-        """Retry pending settlements and reconcile, bounded by one renew interval so a stalled
-        store call can neither pile up tasks nor hold anything the renewals need."""
+        """Retry pending settlements and reconcile off the renewal path.
+
+        Not time boxed: renewals never wait for it, and ``_start_housekeeping`` runs at most one,
+        so a slow pass cannot pile up tasks. Cancelling a long reconcile would release every claim
+        it had taken, so a large backlog would never be recovered.
+        """
         try:
-            await asyncio.wait_for(self._flush_and_reconcile(reconcile),
-                                   timeout=runs_settings.lease_renew_s())
-        except asyncio.TimeoutError:
-            log.warning("OrchestratorQueue: settlement retry or reconcile exceeded one renew interval; "
-                        "abandoned until the next pass")
+            await self._flush_and_reconcile(reconcile)
         except Exception:
             log.warning("OrchestratorQueue: lease housekeeping failed", exc_info=True)
 
