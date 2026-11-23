@@ -30,6 +30,7 @@ log = logging.getLogger("qwen-proxy")
 _MAX_CONCURRENT = int(os.environ.get("ORCHESTRATOR_MAX_CONCURRENT", "2"))
 _ORCHESTRATOR_TIMEOUT_SEC = float(os.environ.get("ORCHESTRATOR_PHASE_TIMEOUT_SEC", "120"))
 _STOP_GRACE_S = 5.0  # how long stop() waits for cancelled tasks before keeping their leases
+_HOUSEKEEP_INTERVALS = 10  # renew intervals one settlement retry plus reconcile pass may take
 
 
 @dataclass
@@ -188,18 +189,24 @@ class OrchestratorQueue:
     def _start_housekeeping(self, reconcile: bool) -> None:
         """Run the slow work of a pass as a background task; at most one at a time."""
         if self._housekeeping is not None and not self._housekeeping.done():
-            return  # the previous one is still inside its own timeout
+            return  # the previous pass is still running
         self._housekeeping = asyncio.create_task(self._housekeep(reconcile))
 
     async def _housekeep(self, reconcile: bool) -> None:
         """Retry pending settlements and reconcile off the renewal path.
 
-        Not time boxed: renewals never wait for it, and ``_start_housekeeping`` runs at most one,
-        so a slow pass cannot pile up tasks. Cancelling a long reconcile would release every claim
-        it had taken, so a large backlog would never be recovered.
+        Renewals never wait for it and ``_start_housekeeping`` runs at most one, so a slow pass
+        cannot pile up tasks. Its bound is generous (``_HOUSEKEEP_INTERVALS`` renew intervals):
+        cancelling a long reconcile releases every claim it had taken, so a tight bound would stop
+        a large backlog ever being recovered, while no bound would let one hung store call stop
+        settlement retries and recovery for the life of the process.
         """
         try:
-            await self._flush_and_reconcile(reconcile)
+            await asyncio.wait_for(self._flush_and_reconcile(reconcile),
+                                   timeout=_HOUSEKEEP_INTERVALS * runs_settings.lease_renew_s())
+        except asyncio.TimeoutError:
+            log.warning("OrchestratorQueue: settlement retry or reconcile hung for %s renew intervals; "
+                        "abandoned so the next pass can retry", _HOUSEKEEP_INTERVALS)
         except Exception:
             log.warning("OrchestratorQueue: lease housekeeping failed", exc_info=True)
 

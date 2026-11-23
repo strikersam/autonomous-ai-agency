@@ -837,3 +837,26 @@ async def test_a_reconcile_slower_than_one_renew_interval_is_not_cancelled(monke
         await q._maintain()
     assert await _until(finished.is_set, 2.0), "a slow reconcile was cancelled, so its claims were thrown away"
     q._running = False
+
+
+async def test_a_hung_housekeeping_pass_is_abandoned_so_later_passes_run_again(monkeypatch):
+    monkeypatch.setattr(oq.runs_settings, "lease_renew_s", lambda: 0.01)
+    monkeypatch.setattr(oq, "_HOUSEKEEP_INTERVALS", 5)
+    q = OrchestratorQueue(max_concurrent=1, store=RunStore(), lease=RunLease())
+    q._running = True
+    calls = []
+
+    async def reconcile(*a, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            await asyncio.sleep(3600)  # a store call that never returns
+
+    monkeypatch.setattr(q, "reconcile", reconcile)
+    await q._maintain()
+    for _ in range(20):
+        await asyncio.sleep(0.01)
+        await q._maintain()
+    assert await _until(lambda: len(calls) >= 2, 2.0), "one hung reconcile stopped recovery for good"
+    q._running = False
+    if q._housekeeping is not None:
+        q._housekeeping.cancel()
