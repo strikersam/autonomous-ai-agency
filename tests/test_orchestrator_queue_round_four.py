@@ -527,3 +527,39 @@ async def test_resume_prefers_the_newer_checkpoint_request_without_its_credentia
     await sup._resume_workflow(_Orch(), dispatched, "wf-redirect", resumed=True)
     assert executed[0].metadata == {"additional_instructions": "redirected"}
     assert executed[0].github_token == "dummy-token-value"  # the dispatch's own credential, never a stored one
+
+
+# ── follow-up 4664616521: a stale claimant must not report a retry as claimed ─────
+
+async def test_a_claimant_whose_lease_moved_on_during_the_retry_event_is_not_admitted():
+    from packages.runs.models import RunRecord
+
+    store, lease = RunStore(), RunLease()
+    await store.create(RunRecord(run_id="retry-race", workflow_id="retry-race",
+                                 state=RunState.QUEUED, initiated_by="test"))
+    await store.update("retry-race", {"state": RunState.FAILED})
+    reached, gate = asyncio.Event(), asyncio.Event()
+    real_append = store.append_event
+    first = {"pending": True}
+
+    async def pausing_append(run_id, kind, *a, **kw):
+        if kind == "retry_claimed" and first["pending"]:
+            first["pending"] = False
+            reached.set()
+            await gate.wait()
+        return await real_append(run_id, kind, *a, **kw)
+
+    store.append_event = pausing_append
+    a = DurableLedger(store, lease, holder="a")
+    b = DurableLedger(store, lease, holder="b")
+    task = asyncio.create_task(a.record("retry-race", (KIND, {})))
+    await asyncio.wait_for(reached.wait(), 5)
+    # A installed its token for the retry and is paused writing the retry event; its lease
+    # lapses and B takes over the now QUEUED record with a newer token.
+    await lease.release(run_lease_key("retry-race"), "a", a._tokens["retry-race"])
+    assert await b.record("retry-race", (KIND, {})) is RecordOutcome.CLAIMED
+    gate.set()
+    assert await asyncio.wait_for(task, 5) is RecordOutcome.HELD_ELSEWHERE
+    assert "retry-race" not in a._tokens
+    rec = await store.get("retry-race")
+    assert rec.lease_token == b._tokens["retry-race"]

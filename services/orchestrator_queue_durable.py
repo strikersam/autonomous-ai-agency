@@ -164,6 +164,10 @@ class DurableLedger:
             return RecordOutcome.HELD_ELSEWHERE
         await self.store.append_event(run_id, "retry_claimed", {
             "from": existing.state.value, "attempt": existing.attempt + 1}, actor=ACTOR)
+        # The lease may have moved on while the event was written; revalidate like a first insert.
+        if not await self._still_admitted(run_id, token):
+            log.warning("OrchestratorQueue: run_id=%s lease moved on during the retry; not recorded", run_id)
+            return RecordOutcome.HELD_ELSEWHERE
         return RecordOutcome.CLAIMED
 
     async def _install(self, run_id: str, token: int, changes: dict[str, Any] | None = None, *,
