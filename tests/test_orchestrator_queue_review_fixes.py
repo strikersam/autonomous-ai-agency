@@ -99,3 +99,29 @@ async def test_reconcile_finds_an_old_queue_record_behind_many_foreign_ones():
                                      state=RunState.QUEUED, initiated_by="system:dispatcher"))
     ledger = DurableLedger(store, lease, holder="h")
     assert [c.run_id for c in await ledger.reconcile()] == ["old-queue-run"]
+
+
+# ── finding 5: reconcile reserves the run_id before its first await ─────────────
+
+async def test_enqueue_during_reconcile_claim_does_not_double_queue():
+    store, lease = RunStore(), RunLease()
+    durable.register_job_kind(KIND, lambda p, rid: (asyncio.sleep, (0,), {}))
+    await _seed(store, "dup", RunState.QUEUED, None)
+    q = _queue(store, lease)
+    reached, gate = asyncio.Event(), asyncio.Event()
+    real_acquire = lease.acquire
+
+    async def slow_acquire(*a, **kw):
+        reached.set()
+        await gate.wait()
+        return await real_acquire(*a, **kw)
+
+    lease.acquire = slow_acquire
+    rec_task = asyncio.create_task(q.reconcile())
+    await asyncio.wait_for(reached.wait(), 5)
+    enq = asyncio.create_task(q.enqueue("dup", asyncio.sleep, 0, durable_job=(KIND, {})))
+    await asyncio.sleep(0)  # let enqueue run up to its first await
+    gate.set()
+    assert await rec_task == ["dup"]
+    assert await enq is False
+    assert [e.run_id for e in q._queue] == ["dup"]

@@ -23,7 +23,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable, Container
+from typing import Any, Callable, Container, MutableSet
 
 from packages.config import runs_settings
 from packages.runs.lease import RunLease, remaining_s, run_lease_key
@@ -257,8 +257,14 @@ class DurableLedger:
         for run_id in list(self._tokens):
             await self._release(run_id)
 
-    async def reconcile(self, skip: Container[str] = ()) -> list[Claimed]:
-        """Claim queue-owned QUEUED and orphaned RUNNING entries; oldest first. Never raises."""
+    async def reconcile(self, skip: Container[str] = (),
+                        reserve: MutableSet[str] | None = None) -> list[Claimed]:
+        """Claim queue-owned QUEUED and orphaned RUNNING entries; oldest first. Never raises.
+
+        *reserve* is the queue's in-process claim set: a run_id is added to it before the first
+        await of its claim, so a concurrent enqueue of that id is refused, and it is removed
+        again when the entry is not claimed. A claimed id stays reserved for the caller.
+        """
         found: list[RunRecord] = []
         try:
             for state in (RunState.QUEUED, RunState.RUNNING):
@@ -270,14 +276,22 @@ class DurableLedger:
         for rec in sorted(found, key=lambda r: r.created_at):
             if rec.initiated_by != ACTOR or rec.run_id in self._tokens or rec.run_id in skip:
                 continue
+            if reserve is not None:
+                reserve.add(rec.run_id)
+            item = None
             try:
                 item = await self._claim(rec.run_id)
             except Exception:
                 log.warning("OrchestratorQueue: could not claim run_id=%s", rec.run_id, exc_info=True)
                 await self._release(rec.run_id)
-                continue
+            except BaseException:  # cancelled mid claim: do not leave the id reserved
+                if reserve is not None:
+                    reserve.discard(rec.run_id)
+                raise
             if item is not None:
                 claimed.append(item)
+            elif reserve is not None:
+                reserve.discard(rec.run_id)
         return claimed
 
     async def _claim(self, run_id: str) -> Claimed | None:

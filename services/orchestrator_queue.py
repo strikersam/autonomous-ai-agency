@@ -127,7 +127,7 @@ class OrchestratorQueue:
             from services import orchestrator_supervisor  # noqa: F401  registers the job kinds
         except Exception:
             log.warning("OrchestratorQueue: job kinds unavailable; entries will be marked lost", exc_info=True)
-        claimed = await ledger.reconcile(skip=self._claimed)
+        claimed = await ledger.reconcile(skip=self._claimed, reserve=self._claimed)
         for item in claimed:
             self._claimed.add(item.run_id)
             self._queue.append(_QueueEntry(run_id=item.run_id, fn=item.fn, args=item.args,
