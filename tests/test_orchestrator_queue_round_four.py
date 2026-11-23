@@ -250,3 +250,50 @@ async def test_reconcile_reaches_an_old_record_behind_more_held_records_than_one
     ledger = DurableLedger(store, lease, holder="h")
     assert await ledger.reconcile(skip=held) == []  # the first pass is filled by held records
     assert [c.run_id for c in await ledger.reconcile(skip=held)] == ["old-recoverable"]
+
+
+# ── follow-up 4664346048: renewals run concurrently, a lost lease cancels its task at once ──
+
+async def test_hanging_renewals_of_three_leases_are_all_fenced_in_one_renew_interval(monkeypatch):
+    monkeypatch.setattr(durable.runs_settings, "lease_ttl_s", lambda: 12)
+    monkeypatch.setattr(durable.runs_settings, "lease_renew_s", lambda: 0.3)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(durable, "_monotonic", lambda: clock["t"])
+    store, lease = RunStore(), RunLease()
+    cancelled: list[str] = []
+
+    async def job(run_id: str) -> None:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            cancelled.append(run_id)
+            raise
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (rid,), {}))
+    q = OrchestratorQueue(max_concurrent=3, store=store, lease=lease)
+    ids = ["h1", "h2", "h3"]
+    for run_id in ids:
+        assert await q.enqueue(run_id, job, run_id, durable_job=(KIND, {})) is True
+    await q.start()
+    q._lease_task.cancel()  # the test drives the lease passes itself
+    assert await _until(lambda: all(q.is_active(r) for r in ids))
+    inflight = {"now": 0, "peak": 0}
+
+    async def hanging(*a, **kw):
+        inflight["now"] += 1
+        inflight["peak"] = max(inflight["peak"], inflight["now"])
+        clock["t"] += 20  # the call outlasts the safe window of every lease
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            inflight["now"] -= 1
+
+    lease.renew = hanging
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    await q._maintain()
+    elapsed = loop.time() - began
+    assert inflight["peak"] == 3, "the renewals ran one after another"
+    assert elapsed < 0.3 * 2, f"a pass of three hanging renewals took {elapsed:.2f}s"
+    assert await _until(lambda: sorted(cancelled) == ids)
+    await q.stop()

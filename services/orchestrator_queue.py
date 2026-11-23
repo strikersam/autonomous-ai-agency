@@ -166,18 +166,26 @@ class OrchestratorQueue:
         """One lease pass: renew held leases (even if the flag was turned off meanwhile), stop
         tasks whose lease was lost, and re-dispatch orphans while durability is enabled."""
         held = self.ledger or self._ledger
+        lost: list[str] = []
         if held is not None:
-            await self._stop_lost(await held.renew_all())
-        if self._running and self.ledger is not None:
+            lost = await held.renew_all(on_lost=self._cancel_lost)
+            await self._stop_lost(lost)
+        # A pass that lost a lease does not re-claim at once: the cancelled task has not finished
+        # leaving the queue yet, and the next pass sees the settled state.
+        if self._running and not lost and self.ledger is not None:
             await self.reconcile()
 
+    def _cancel_lost(self, run_id: str) -> None:
+        """Cancel the local execution of a run whose lease another process may now take over."""
+        task = self._active.get(run_id)
+        if task is not None and not task.cancelled():
+            log.error("OrchestratorQueue: lease of run_id=%s lost; cancelling its local execution", run_id)
+            task.cancel()
+
     async def _stop_lost(self, run_ids: list[str]) -> None:
-        """Cancel the local execution of runs whose lease another process may now take over."""
+        """Cancel every lost run still active (``renew_all`` already did, as each lease settled)."""
         for run_id in run_ids:
-            task = self._active.get(run_id)
-            if task is not None:
-                log.error("OrchestratorQueue: lease of run_id=%s lost; cancelling its local execution", run_id)
-                task.cancel()
+            self._cancel_lost(run_id)
 
     async def enqueue(self, run_id: str, fn: Callable, *args: Any,
                       durable_job: JobSpec | None = None, **kwargs: Any) -> bool:

@@ -94,6 +94,12 @@ at every side-effect boundary (before a push, a deploy call, a message, a file w
 workspace) and stop when it returns `False`. The check is synchronous and does no I/O; it is
 true only while the lease was renewed less than TTL minus one renew interval ago. It narrows the
 window, it does not close it: a side effect already in flight when the lease is lost completes.
+Renewals of all held leases run concurrently, each bounded by one renew interval, and a lost lease
+cancels its own task as soon as that renewal settles. **The queue does not guarantee against
+duplicate external side effects for a job that ignores cancellation.** The ledger fences only its
+own writes; a job whose destination (a push, a deploy, a message, an external API) must not see the
+same effect twice needs destination side fencing or idempotency keys, which the queue does not
+provide.
 Proven by `test_failing_renewals_cancel_the_local_task_before_the_lease_expires` and
 `test_still_owns_is_true_while_renewals_succeed_and_false_for_unknown_runs`.
 
