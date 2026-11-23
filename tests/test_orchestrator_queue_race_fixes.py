@@ -121,13 +121,15 @@ async def test_late_success_of_a_failed_run_is_discarded(tmp_path, monkeypatch):
     assert run.status == "failed"
     store = q._store
     assert (await store.get("S1")).state is RunState.FAILED
-    for _ in range(200):
-        if effects and q.active_count == 0:
+    # cancel_active frees the slot at once, so wait for the discard event itself, not a
+    # fixed sleep: the late result is recorded only after the job returns.
+    kinds: list[str] = []
+    for _ in range(250):
+        kinds = [e.kind for e in await store.list_events("S1")]
+        if effects and "late_completion_discarded" in kinds:
             break
         await asyncio.sleep(0.02)
-    await asyncio.sleep(0.1)
     rec = await store.get("S1")
     assert rec.state is RunState.FAILED
-    kinds = [e.kind for e in await store.list_events("S1")]
     assert "late_completion_discarded" in kinds
     await q.stop()
