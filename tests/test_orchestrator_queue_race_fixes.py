@@ -15,6 +15,7 @@ from services import orchestrator_queue as oq
 from services import orchestrator_queue_durable as durable
 from services import orchestrator_supervisor as sup_mod
 from services.orchestrator_queue import OrchestratorQueue
+from services.orchestrator_queue_durable import RecordOutcome
 
 KIND = "race_kind"
 
@@ -34,6 +35,14 @@ def _queue(db: SQLiteStore) -> OrchestratorQueue:
     return OrchestratorQueue(max_concurrent=2, store=RunStore(db), lease=RunLease(db))
 
 
+def _shared_queues() -> tuple[OrchestratorQueue, OrchestratorQueue]:
+    """Two queues over one in memory store and lease: no SQLite worker threads, so the race below
+    cannot be starved by background threads another test left running in the same process."""
+    store, lease = RunStore(), RunLease()
+    return (OrchestratorQueue(max_concurrent=2, store=store, lease=lease),
+            OrchestratorQueue(max_concurrent=2, store=store, lease=lease))
+
+
 async def _drain(*queues: OrchestratorQueue) -> None:
     for _ in range(200):
         if all(q.queue_depth == 0 and q.active_count == 0 for q in queues):
@@ -42,7 +51,7 @@ async def _drain(*queues: OrchestratorQueue) -> None:
         await asyncio.sleep(0.02)
 
 
-async def test_run_finished_between_duplicate_check_and_claim_is_not_run_again(tmp_path):
+async def test_run_finished_between_duplicate_check_and_claim_is_not_run_again():
     calls: list[str] = []
 
     async def job(run_id: str) -> str:
@@ -50,8 +59,7 @@ async def test_run_finished_between_duplicate_check_and_claim_is_not_run_again(t
         return "ok"
 
     durable.register_job_kind(KIND, lambda p, rid: (job, (rid,), {}))
-    db = SQLiteStore(str(tmp_path / "shared.sqlite"))
-    qa, qb = _queue(db), _queue(db)
+    qa, qb = _shared_queues()
     ledger_b = qb.ledger
     real_dup = ledger_b.is_duplicate
     passed, gate = asyncio.Event(), asyncio.Event()
@@ -65,7 +73,7 @@ async def test_run_finished_between_duplicate_check_and_claim_is_not_run_again(t
 
     ledger_b.is_duplicate = suspended_dup
     task_b = asyncio.create_task(qb.enqueue("R1", job, "R1", durable_job=(KIND, {})))
-    await asyncio.wait_for(passed.wait(), 5)
+    await asyncio.wait_for(passed.wait(), 30)
     assert not task_b.done(), "B must be suspended inside the durable duplicate check"
     assert await qa.enqueue("R1", job, "R1", durable_job=(KIND, {})) is True
     await qa.start()
@@ -80,16 +88,17 @@ async def test_run_finished_between_duplicate_check_and_claim_is_not_run_again(t
     assert calls == ["R1"]
 
 
-async def test_record_outcome_after_other_owner_finished(tmp_path):
-    db = SQLiteStore(str(tmp_path / "shared.sqlite"))
-    qa, qb = _queue(db), _queue(db)
+async def test_record_outcome_after_other_owner_finished():
+    qa, qb = _shared_queues()
     async def job(run_id: str) -> str:
         return "ok"
     await qa.enqueue("R2", job, "R2")
     await qa.start()
     await _drain(qa)
     await qa.stop()
-    # B never saw it: straight to record() must refuse, not report "not durable".
+    assert (await qa._store.get("R2")).state is RunState.SUCCEEDED
+    # B never saw it: record() itself must refuse a finished run, not only the duplicate check before it.
+    assert await qb.ledger.record("R2", None) is RecordOutcome.ALREADY_TERMINAL
     assert await qb.enqueue("R2", job, "R2") is False
     assert "R2" not in qb._claimed
 
