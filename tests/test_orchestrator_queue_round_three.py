@@ -216,3 +216,52 @@ async def test_cancelled_reconcile_releases_the_runs_it_already_claimed():
     assert remaining_s(await lease.current(run_lease_key("run1"))) == 0
     lease.acquire = real_acquire
     assert sorted(await q.reconcile()) == ["run1", "run2"]
+
+
+# ── follow-up 4663874378: no blank restart when a RUNNING workflow's checkpoint is unusable ──
+
+class _Orch:
+    def __init__(self, load: str) -> None:
+        self.load, self.executed = load, []
+
+    async def load_checkpointed_run(self, run_id: str):
+        if self.load == "raises":
+            raise RuntimeError("checkpoint store down")
+        return object() if self.load == "found" else None
+
+    async def execute(self, req, resume_run_id=None):
+        self.executed.append(resume_run_id)
+
+
+async def _recover_workflow(monkeypatch, state: RunState, load: str):
+    from services import orchestrator_supervisor as sup
+    from services.workflow_orchestrator import ExecutionRequest
+
+    sup.register_queue_jobs()
+    orch = _Orch(load)
+    monkeypatch.setattr(sup.OrchestratorSupervisor, "_get_orchestrator", staticmethod(lambda: orch))
+    kind, payload = sup.workflow_execute_job(ExecutionRequest(request="do it", user_id="u1"))
+    store, lease = RunStore(), RunLease()
+    await store.create(RunRecord(run_id="wf", workflow_id="wf", state=state, initiated_by=ACTOR,
+                                 dispatch={"kind": kind, "payload": payload}))
+    q = OrchestratorQueue(max_concurrent=2, store=store, lease=lease)
+    await q.start()
+    await _idle(q)
+    _stop_lease_loops(q)
+    await q.stop()
+    return orch, await store.get("wf")
+
+
+@pytest.mark.parametrize("load", ["none", "raises"])
+async def test_a_previously_running_workflow_without_a_checkpoint_fails_instead_of_restarting(
+        monkeypatch, load):
+    orch, rec = await _recover_workflow(monkeypatch, RunState.RUNNING, load)
+    assert orch.executed == []
+    assert rec.state is RunState.FAILED and "CheckpointUnavailable" in (rec.failure_reason or "")
+
+
+async def test_a_workflow_with_a_checkpoint_and_a_never_started_one_still_run(monkeypatch):
+    orch, rec = await _recover_workflow(monkeypatch, RunState.RUNNING, "found")
+    assert orch.executed == ["wf"] and rec.state is RunState.SUCCEEDED
+    orch, rec = await _recover_workflow(monkeypatch, RunState.QUEUED, "none")
+    assert orch.executed == ["wf"] and rec.state is RunState.SUCCEEDED

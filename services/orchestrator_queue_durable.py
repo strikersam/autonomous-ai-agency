@@ -18,6 +18,7 @@ from its checkpoints. Every method here never raises: durability must not break 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 import time
@@ -69,6 +70,15 @@ def register_job_kind(kind: str, factory: JobFactory) -> None:
 def build_job(kind: str, payload: dict[str, Any], run_id: str) -> tuple[Callable[..., Any], tuple, dict]:
     """Rebuild the callable of a stored job; ``KeyError`` for an unregistered kind."""
     return _REGISTRY[kind](payload, run_id)
+
+
+def _tell_resumed(fn: Callable[..., Any], kwargs: dict) -> dict:
+    """Pass ``resumed=True`` to a job that declares the parameter: a previous process had started it."""
+    try:
+        accepts = "resumed" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        accepts = False
+    return {**kwargs, "resumed": True} if accepts else kwargs
 
 
 @dataclass
@@ -433,6 +443,7 @@ class DurableLedger:
             await self._lose(run_id, token, LOST, f"cannot rebuild job: {type(exc).__name__}: {spec.get('kind')}")
             return None
         if orphan:
+            kwargs = _tell_resumed(fn, kwargs)
             await self.store.update(run_id, {"attempt": attempt}, token=token)
         await walk(self.store, run_id, RunState.QUEUED, token=token, reason="redispatched_after_restart",
                    actor=ACTOR)

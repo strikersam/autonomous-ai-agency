@@ -49,9 +49,26 @@ def _rebuild_workflow_execute(payload: dict[str, Any], run_id: str):
     return _resume_workflow, (orchestrator, ExecutionRequest.model_validate(payload), run_id), {}
 
 
-async def _resume_workflow(orchestrator: Any, req: Any, run_id: str) -> Any:
-    """Resume *run_id* from its checkpoint (it may be absent from this process's memory)."""
-    await orchestrator.load_checkpointed_run(run_id)
+class CheckpointUnavailable(RuntimeError):
+    """A run a previous process had started has no loadable checkpoint; it must not restart blank."""
+
+
+async def _resume_workflow(orchestrator: Any, req: Any, run_id: str, resumed: bool = False) -> Any:
+    """Resume *run_id* from its checkpoint (it may be absent from this process's memory).
+
+    *resumed* is set by the queue when a previous process had already started the run. If its
+    checkpoint cannot be loaded, ``execute`` would start a blank run under the same id and repeat
+    finished phases, so the entry fails with ``CheckpointUnavailable`` instead.
+    """
+    try:
+        run = await orchestrator.load_checkpointed_run(run_id)
+    except Exception as exc:
+        log.warning("OrchestratorSupervisor: checkpoint of run %s failed to load", run_id, exc_info=True)
+        if resumed:
+            raise CheckpointUnavailable(f"checkpoint of run {run_id} could not be loaded") from exc
+        run = None
+    if resumed and run is None:
+        raise CheckpointUnavailable(f"run {run_id} was running but has no checkpoint to resume from")
     return await orchestrator.execute(req, resume_run_id=run_id)
 
 
