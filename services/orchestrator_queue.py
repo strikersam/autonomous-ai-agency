@@ -29,6 +29,7 @@ log = logging.getLogger("qwen-proxy")
 
 _MAX_CONCURRENT = int(os.environ.get("ORCHESTRATOR_MAX_CONCURRENT", "2"))
 _ORCHESTRATOR_TIMEOUT_SEC = float(os.environ.get("ORCHESTRATOR_PHASE_TIMEOUT_SEC", "120"))
+_STOP_GRACE_S = 5.0  # how long stop() waits for cancelled tasks before keeping their leases
 
 
 @dataclass
@@ -81,7 +82,8 @@ class OrchestratorQueue:
         log.info("OrchestratorQueue: drain loop started")
         if self.ledger is not None:
             await self.reconcile()
-            self._lease_task = asyncio.create_task(self._lease_loop())
+        # Always started: the durable flag is a live control and may be switched on later.
+        self._lease_task = asyncio.create_task(self._lease_loop())
 
     async def stop(self) -> None:
         self._running = False
@@ -91,13 +93,22 @@ class OrchestratorQueue:
                 await self._drain_task
             except asyncio.CancelledError:
                 pass
-        if self._lease_task:
+        tasks = list(self._active.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=_STOP_GRACE_S)
+        # A finished task has left _active; what remains ignored the cancel and still executes,
+        # so its lease stays held (and renewed by the lease loop) until it ends.
+        stuck = set(self._active)
+        if stuck:
+            log.error("OrchestratorQueue: %d task(s) ignored cancellation; keeping their leases: %s",
+                      len(stuck), sorted(stuck))
+        elif self._lease_task:
             self._lease_task.cancel()
             self._lease_task = None
-        for task in self._active.values():
-            task.cancel()
         if self._ledger is not None:
-            await self._ledger.release_all()
+            await self._ledger.release_all(keep=stuck)
         log.info("OrchestratorQueue: stopped (active=%d queued=%d)", len(self._active), len(self._queue))
 
     @property
@@ -135,11 +146,32 @@ class OrchestratorQueue:
         return [item.run_id for item in claimed]
 
     async def _lease_loop(self) -> None:
-        while self._running:
+        # Outlives stop() while a task ignored its cancellation, so that lease keeps being renewed.
+        while self._running or self._active:
             await asyncio.sleep(runs_settings.lease_renew_s())
-            if self._ledger is not None:
-                await self._ledger.renew_all()
-                await self.reconcile()
+            try:
+                await self._maintain()
+            except Exception:
+                log.warning("OrchestratorQueue: lease maintenance failed", exc_info=True)
+        if self._ledger is not None:
+            await self._ledger.release_all()
+
+    async def _maintain(self) -> None:
+        """One lease pass: renew held leases (even if the flag was turned off meanwhile), stop
+        tasks whose lease was lost, and re-dispatch orphans while durability is enabled."""
+        held = self.ledger or self._ledger
+        if held is not None:
+            await self._stop_lost(await held.renew_all())
+        if self._running and self.ledger is not None:
+            await self.reconcile()
+
+    async def _stop_lost(self, run_ids: list[str]) -> None:
+        """Cancel the local execution of runs whose lease another process may now take over."""
+        for run_id in run_ids:
+            task = self._active.get(run_id)
+            if task is not None:
+                log.error("OrchestratorQueue: lease of run_id=%s lost; cancelling its local execution", run_id)
+                task.cancel()
 
     async def enqueue(self, run_id: str, fn: Callable, *args: Any,
                       durable_job: JobSpec | None = None, **kwargs: Any) -> bool:
@@ -206,9 +238,13 @@ class OrchestratorQueue:
         if not task.done():
             log.error("OrchestratorQueue: run_id=%s ignored cancellation; not released", run_id)
             return False
-        self._active.pop(run_id, None)
-        self._running_entries.pop(run_id, None)
-        self._claimed.discard(run_id)
+        if self._active.get(run_id) is task:  # cancelled before it ever ran: _execute never cleaned up
+            self._active.pop(run_id, None)
+            self._running_entries.pop(run_id, None)
+            self._claimed.discard(run_id)
+            self._semaphore.release()
+        if run_id in self._claimed or run_id in self._active:
+            return True  # _execute already freed this task's claim; a successor holds the id now
         if self._ledger is not None:
             await self._ledger.release(run_id)
         return True

@@ -263,3 +263,181 @@ async def test_recovered_workflow_execute_loads_the_checkpointed_run(monkeypatch
     assert run.run_id == "wfo_ckpt"
     assert run.user_id == "u1" and run.retry_count == 2  # state restored, not a blank run
     assert list(orch._runs) == ["wfo_ckpt"]
+
+
+# ── finding 6: lease maintenance follows the live durable flag ────────────────
+
+async def test_maintenance_starts_when_durability_is_enabled_after_startup(monkeypatch):
+    flag = {"on": False}
+    monkeypatch.setattr(oq.runs_settings, "orchestrator_queue_durable", lambda: flag["on"])
+    monkeypatch.setattr(oq.runs_settings, "lease_renew_s", lambda: 0.02)
+    store, lease = RunStore(), RunLease()
+    calls: list[str] = []
+
+    async def job() -> str:
+        calls.append("ran")
+        return "ok"
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (), {}))
+    q = _queue(store, lease)
+    await q.start()
+    try:
+        await _seed(store, "orphan", RunState.QUEUED, None)
+        flag["on"] = True  # operator flips the live control; the lease loop must notice
+        assert await _until(lambda: calls == ["ran"])
+    finally:
+        await q.stop()
+
+
+async def test_leases_of_existing_entries_keep_renewing_after_durability_is_turned_off(monkeypatch):
+    flag = {"on": True}
+    monkeypatch.setattr(oq.runs_settings, "orchestrator_queue_durable", lambda: flag["on"])
+    monkeypatch.setattr(oq.runs_settings, "lease_renew_s", lambda: 0.02)
+    store, lease = RunStore(), RunLease()
+    gate = asyncio.Event()
+
+    async def job() -> str:
+        await gate.wait()
+        return "ok"
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (), {}))
+    q = _queue(store, lease)
+    renewals: list[str] = []
+    real = lease.renew
+
+    async def spy(*a, **kw):
+        renewals.append(a[0])
+        return await real(*a, **kw)
+
+    monkeypatch.setattr(lease, "renew", spy)
+    await q.start()
+    try:
+        assert await q.enqueue("held", job, durable_job=(KIND, {})) is True
+        assert await _until(lambda: q.active_count == 1)
+        flag["on"] = False
+        seen = len(renewals)
+        assert await _until(lambda: len(renewals) > seen + 1)
+    finally:
+        gate.set()
+        await q.stop()
+
+
+# ── finding 8: stop() does not free leases of tasks that are still running ────
+
+async def test_stop_keeps_the_lease_of_a_task_that_ignores_cancellation(monkeypatch):
+    monkeypatch.setattr(oq, "_STOP_GRACE_S", 0.1, raising=False)
+    store, lease = RunStore(), RunLease()
+    gate = asyncio.Event()
+    calls: list[str] = []
+
+    async def stubborn() -> str:
+        calls.append("start")
+        while not gate.is_set():
+            try:
+                await asyncio.wait_for(gate.wait(), 5)
+            except asyncio.CancelledError:
+                pass  # swallows the cancel
+        return "ok"
+
+    durable.register_job_kind(KIND, lambda p, rid: (stubborn, (), {}))
+    q = _queue(store, lease)
+    await q.start()
+    assert await q.enqueue("stuck", stubborn, durable_job=(KIND, {})) is True
+    assert await _until(lambda: calls == ["start"])
+    await q.stop()
+    try:
+        # the callable is still executing, so nobody else may take the run
+        assert await lease.acquire(run_lease_key("stuck"), "other", 60.0, "stuck") is None
+    finally:
+        gate.set()
+    assert await _until(lambda: q.active_count == 0)
+
+
+async def test_stop_releases_the_leases_of_tasks_that_ended(monkeypatch):
+    store, lease = RunStore(), RunLease()
+    gate = asyncio.Event()
+
+    async def job() -> str:
+        await gate.wait()
+        return "ok"
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (), {}))
+    q = _queue(store, lease)
+    await q.start()
+    assert await q.enqueue("polite", job, durable_job=(KIND, {})) is True
+    assert await _until(lambda: q.active_count == 1)
+    await q.stop()
+    assert q.active_count == 0
+    assert await lease.acquire(run_lease_key("polite"), "other", 60.0, "polite") is not None
+
+
+# ── finding 9: losing the lease stops the local execution ─────────────────────
+
+async def test_lost_lease_cancels_the_running_task(monkeypatch):
+    store, lease = RunStore(), RunLease()
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def job() -> str:
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return "ok"
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (), {}))
+    q = _queue(store, lease)
+    await q.start()
+    try:
+        assert await q.enqueue("lost", job, durable_job=(KIND, {})) is True
+        await asyncio.wait_for(started.wait(), 2)
+
+        async def taken_over(*a, **kw):
+            return False
+
+        monkeypatch.setattr(lease, "renew", taken_over)
+        await q._maintain()  # one lease loop pass: renewal fails, so the task must be stopped
+        assert await _until(cancelled.is_set)
+        assert await _until(lambda: q.active_count == 0)
+        assert "lost" not in q._claimed
+    finally:
+        await q.stop()
+
+
+# ── minor: cancel_active must not tear down a successor's claim ───────────────
+
+async def test_cancel_active_leaves_a_successors_claim_alone(monkeypatch):
+    monkeypatch.setattr(oq.runs_settings, "orchestrator_queue_durable", lambda: False)
+    store, lease = RunStore(), RunLease()
+    started = asyncio.Event()
+
+    async def first() -> str:
+        started.set()
+        await asyncio.sleep(30)
+        return "ok"
+
+    async def second() -> str:
+        await asyncio.sleep(30)
+        return "ok"
+
+    q = _queue(store, lease)
+    await q.start()
+    try:
+        assert await q.enqueue("again", first) is True
+        await asyncio.wait_for(started.wait(), 2)
+        real_wait = asyncio.wait
+
+        async def wait_then_successor(*a, **kw):
+            out = await real_wait(*a, **kw)
+            # the old task is done and its claim freed; a successor takes the id right now
+            assert await q.enqueue("again", second) is True
+            return out
+
+        monkeypatch.setattr(oq.asyncio, "wait", wait_then_successor)
+        assert await q.cancel_active("again") is True
+        monkeypatch.setattr(oq.asyncio, "wait", real_wait)
+        assert "again" in q._claimed
+        assert [e.run_id for e in q._queue] + list(q._active) == ["again"]
+    finally:
+        await q.stop()

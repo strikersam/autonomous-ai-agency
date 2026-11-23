@@ -285,9 +285,13 @@ class DurableLedger:
         except Exception:
             log.warning("OrchestratorQueue: could not release lease of run_id=%s", run_id, exc_info=True)
 
-    async def renew_all(self) -> None:
-        """Extend every lease this process holds; a lost one is forgotten (its fenced writes fail)."""
+    async def renew_all(self) -> list[str]:
+        """Extend every lease this process holds; a lost one is forgotten (its fenced writes fail).
+
+        Returns the run ids whose lease was lost, so the caller can stop executing them.
+        """
         ttl = runs_settings.lease_ttl_s()
+        lost: list[str] = []
         for run_id, token in list(self._tokens.items()):
             try:
                 ok = await self.lease.renew(run_lease_key(run_id), self.holder, token, ttl)
@@ -298,12 +302,18 @@ class DurableLedger:
                 log.warning("OrchestratorQueue: lease of run_id=%s was taken over", run_id)
                 self._tokens.pop(run_id, None)
                 self._pending.pop(run_id, None)
+                lost.append(run_id)
         await self._retry_pending()
+        return lost
 
-    async def release_all(self) -> None:
-        """Give every lease up (graceful stop) so another process can take the entries at once."""
+    async def release_all(self, keep: Container[str] = ()) -> None:
+        """Give the leases up (graceful stop) so another process can take the entries at once.
+
+        Leases of *keep* (runs whose callable is still executing here) are retained.
+        """
         for run_id in list(self._tokens):
-            await self._release(run_id)
+            if run_id not in keep:
+                await self._release(run_id)
 
     async def reconcile(self, skip: Container[str] = (),
                         reserve: MutableSet[str] | None = None) -> list[Claimed]:
