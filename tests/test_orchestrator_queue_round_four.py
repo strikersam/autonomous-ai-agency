@@ -563,3 +563,33 @@ async def test_a_claimant_whose_lease_moved_on_during_the_retry_event_is_not_adm
     assert "retry-race" not in a._tokens
     rec = await store.get("retry-race")
     assert rec.lease_token == b._tokens["retry-race"]
+
+
+# ── round five, 4664661790: a takeover never runs from a stale cached run ─────────
+
+class _RaisingCheckpoints(_FakeCheckpoints):
+    async def restore_in_flight_runs(self):
+        raise RuntimeError("checkpoint store down")
+
+
+@pytest.mark.parametrize("store_state", ["raises", "empty"])
+async def test_a_takeover_with_a_stale_cached_run_and_no_loadable_checkpoint_fails_closed(
+        monkeypatch, store_state):
+    from services import orchestrator_supervisor as sup
+    from services.workflow_orchestrator import ExecutionRequest
+
+    orch = _orchestrator(monkeypatch, [])
+    if store_state == "raises":
+        orch._checkpoint_store = _RaisingCheckpoints([])
+    orch._runs["wf-stale"] = orch._run_from_snapshot("wf-stale", {"status": "running", "retry_count": 0})
+    executed: list = []
+
+    async def execute(req, resume_run_id=None):
+        executed.append(resume_run_id)
+
+    orch.execute = execute
+    assert await orch.load_checkpointed_run("wf-stale", refresh=True) is None
+    assert await orch.load_checkpointed_run("wf-stale") is orch._runs["wf-stale"]  # local continuation
+    with pytest.raises(sup.CheckpointUnavailable):
+        await sup._resume_workflow(orch, ExecutionRequest(request="do it"), "wf-stale", resumed=True)
+    assert executed == []
