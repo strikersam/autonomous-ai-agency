@@ -164,3 +164,24 @@ async def test_enqueueing_a_run_that_carries_a_completion_marker_does_not_run_it
     assert await ledger.record("m", (KIND, {})) is RecordOutcome.ALREADY_TERMINAL
     assert (await store.get("m")).state is RunState.SUCCEEDED
     assert "m" not in ledger._tokens
+
+
+# ── follow-up 4663874514: held queue-owned records cannot hide an older recoverable one ──
+
+async def test_reconcile_pages_past_many_newer_held_queue_records():
+    store, lease = RunStore(), RunLease()
+    durable.register_job_kind(KIND, lambda p, rid: (asyncio.sleep, (0,), {}))
+    await _seed(store, "old-recoverable", RunState.QUEUED, None, created_at=1.0)
+    held = {f"held-{i}" for i in range(durable._SCAN_LIMIT + 20)}
+    for i, run_id in enumerate(sorted(held)):
+        await _seed(store, run_id, RunState.QUEUED, None, created_at=100.0 + i)
+    ledger = DurableLedger(store, lease, holder="h")
+    assert [c.run_id for c in await ledger.reconcile(skip=held)] == ["old-recoverable"]
+
+
+async def test_store_list_skips_a_page_of_the_newest_first_order():
+    store = RunStore()
+    for i in range(5):
+        await _seed(store, f"p{i}", RunState.QUEUED, None, created_at=float(i))
+    page = await store.list(state=RunState.QUEUED, initiated_by=ACTOR, limit=2, skip=2)
+    assert [r.run_id for r in page] == ["p2", "p1"]

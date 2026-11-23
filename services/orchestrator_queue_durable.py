@@ -40,6 +40,7 @@ ACTOR = "system:orchestrator-queue"
 LOST = "lost_on_restart"
 EXHAUSTED = "redispatch_attempts_exhausted"
 _SCAN_LIMIT = 500  # the store's page cap; the query already filters on queue ownership
+_SCAN_PAGES = 10   # pages per state: 5000 queue-owned records, so held ones cannot hide old ones
 _SETTLE_ATTEMPTS = 3
 _SETTLE_BACKOFF_S = 0.05
 _FINAL = (RunState.SUCCEEDED, RunState.CANCELLED)  # never re-run; FAILED may be retried
@@ -346,10 +347,8 @@ class DurableLedger:
         await of its claim, so a concurrent enqueue of that id is refused, and it is removed
         again when the entry is not claimed. A claimed id stays reserved for the caller.
         """
-        found: list[RunRecord] = []
         try:
-            for state in (RunState.QUEUED, RunState.RUNNING):
-                found.extend(await self.store.list(state=state, initiated_by=ACTOR, limit=_SCAN_LIMIT))
+            found = await self._scan()
         except Exception:
             log.warning("OrchestratorQueue: durable scan failed", exc_info=True)
             return []
@@ -374,6 +373,22 @@ class DurableLedger:
             elif reserve is not None:
                 reserve.discard(rec.run_id)
         return claimed
+
+    async def _scan(self) -> list[RunRecord]:
+        """Queue-owned QUEUED and RUNNING records, paged (newest first) so records that are held
+        or skipped cannot push an older recoverable one out of the window; bounded by ``_SCAN_PAGES``."""
+        found: dict[str, RunRecord] = {}
+        for state in (RunState.QUEUED, RunState.RUNNING):
+            for page in range(_SCAN_PAGES):
+                rows = await self.store.list(state=state, initiated_by=ACTOR, limit=_SCAN_LIMIT,
+                                             skip=page * _SCAN_LIMIT)
+                found.update((r.run_id, r) for r in rows)
+                if len(rows) < _SCAN_LIMIT:
+                    break
+            else:
+                log.warning("OrchestratorQueue: more than %d %s queue records; older ones are not scanned",
+                            _SCAN_PAGES * _SCAN_LIMIT, state.value)
+        return list(found.values())
 
     async def _claim(self, run_id: str) -> Claimed | None:
         token = await self.lease.acquire(run_lease_key(run_id), self.holder,
