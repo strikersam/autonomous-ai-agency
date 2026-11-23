@@ -407,14 +407,16 @@ class DurableLedger:
             return False
         return _monotonic() - self._renewed.get(run_id, 0.0) < self._window.get(run_id, 0.0)
 
-    async def renew_all(self, on_lost: Callable[[str], None] | None = None) -> list[str]:
+    async def renew_all(self, on_lost: Callable[[str], None] | None = None, *,
+                        flush: bool = True) -> list[str]:
         """Extend every lease this process holds; a lost one is forgotten (its fenced writes fail).
 
         A lease that cannot be renewed (taken over, or errors for the whole safe window) counts as
         lost, so the caller stops executing it before another process can take it over. The
         renewals run concurrently, each bounded by its own timeout, and *on_lost* is called for a
         lease the moment its own renewal settles: one slow store call cannot delay the fencing of
-        the others. Returns the run ids whose lease was lost.
+        the others. Returns the run ids whose lease was lost. ``flush=False`` skips the retry of
+        pending settlement writes, so a stalled store write cannot delay a renewal pass.
         """
         async def one(run_id: str, token: int) -> str | None:
             if await self._renew_one(run_id, token):
@@ -425,7 +427,8 @@ class DurableLedger:
             return run_id
 
         results = await asyncio.gather(*(one(r, t) for r, t in list(self._tokens.items())))
-        await self.flush_pending()
+        if flush:
+            await self.flush_pending()
         return [run_id for run_id in results if run_id is not None]
 
     async def _renew_one(self, run_id: str, token: int) -> bool:

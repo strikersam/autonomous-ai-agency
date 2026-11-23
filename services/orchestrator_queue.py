@@ -65,6 +65,7 @@ class OrchestratorQueue:
         self._store, self._lease = store, lease
         self._ledger: DurableLedger | None = None
         self._lease_task: asyncio.Task | None = None
+        self._housekeeping: asyncio.Task | None = None  # settlement retry and reconcile, off the renewal path
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._queue: deque[_QueueEntry] = deque()
         self._active: dict[str, asyncio.Task] = {}
@@ -158,26 +159,54 @@ class OrchestratorQueue:
 
     async def _lease_loop(self) -> None:
         # Outlives stop() while a task ignored its cancellation, so that lease keeps being renewed.
-        while self._running or self._active or (self._ledger and self._ledger.pending_ids()):
-            await asyncio.sleep(runs_settings.lease_renew_s())
-            try:
-                await self._maintain()
-            except Exception:
-                log.warning("OrchestratorQueue: lease maintenance failed", exc_info=True)
+        try:
+            while self._running or self._active or (self._ledger and self._ledger.pending_ids()):
+                await asyncio.sleep(runs_settings.lease_renew_s())
+                try:
+                    await self._maintain()
+                except Exception:
+                    log.warning("OrchestratorQueue: lease maintenance failed", exc_info=True)
+        finally:
+            if self._housekeeping is not None:
+                self._housekeeping.cancel()
         if self._ledger is not None:
             await self._ledger.release_all()
 
     async def _maintain(self) -> None:
-        """One lease pass: renew held leases (even if the flag was turned off meanwhile), stop
-        tasks whose lease was lost, and re-dispatch orphans while durability is enabled."""
+        """One lease pass: renew held leases (even if the flag was turned off meanwhile) and stop
+        tasks whose lease was lost; settlement retries and orphan recovery run beside it, never in it."""
         held = self.ledger or self._ledger
         lost: list[str] = []
         if held is not None:
-            lost = await held.renew_all(on_lost=self._cancel_lost)
+            lost = await held.renew_all(on_lost=self._cancel_lost, flush=False)
             await self._stop_lost(lost)
         # A pass that lost a lease does not re-claim at once: the cancelled task has not finished
         # leaving the queue yet, and the next pass sees the settled state.
-        if self._running and not lost and self.ledger is not None:
+        reconcile = self._running and not lost and self.ledger is not None
+        self._start_housekeeping(reconcile)
+
+    def _start_housekeeping(self, reconcile: bool) -> None:
+        """Run the slow work of a pass as a background task; at most one at a time."""
+        if self._housekeeping is not None and not self._housekeeping.done():
+            return  # the previous one is still inside its own timeout
+        self._housekeeping = asyncio.create_task(self._housekeep(reconcile))
+
+    async def _housekeep(self, reconcile: bool) -> None:
+        """Retry pending settlements and reconcile, bounded by one renew interval so a stalled
+        store call can neither pile up tasks nor hold anything the renewals need."""
+        try:
+            await asyncio.wait_for(self._flush_and_reconcile(reconcile),
+                                   timeout=runs_settings.lease_renew_s())
+        except asyncio.TimeoutError:
+            log.warning("OrchestratorQueue: settlement retry or reconcile exceeded one renew interval; "
+                        "abandoned until the next pass")
+        except Exception:
+            log.warning("OrchestratorQueue: lease housekeeping failed", exc_info=True)
+
+    async def _flush_and_reconcile(self, reconcile: bool) -> None:
+        if self._ledger is not None:
+            await self._ledger.flush_pending()
+        if reconcile:
             await self.reconcile()
 
     def _cancel_lost(self, run_id: str) -> None:

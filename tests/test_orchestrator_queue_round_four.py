@@ -631,3 +631,47 @@ async def test_a_fresh_approve_async_refused_by_the_orchestrator_settles_the_dur
     await q.stop()
     assert rec.state is RunState.FAILED
     assert "WorkflowRunFailed" in (rec.failure_reason or "")
+
+
+# ── round five, 4664657058: renewal and self fencing never wait for reconcile or settlement ──
+
+@pytest.mark.parametrize("stalled", ["reconcile", "settlement"])
+async def test_a_stalled_reconcile_or_settlement_does_not_delay_renewal_or_self_fencing(
+        monkeypatch, stalled):
+    from tests.test_orchestrator_queue_round_three import _running_job_queue
+
+    q, lease, clock = await _running_job_queue(monkeypatch)
+
+    async def forever(*a, **kw):
+        await asyncio.sleep(3600)
+
+    if stalled == "reconcile":
+        monkeypatch.setattr(q, "reconcile", forever)
+    else:
+        real_flush = q._ledger.flush_pending
+        monkeypatch.setattr(q._ledger, "flush_pending", forever)
+    real_renew, renewals = lease.renew, []
+
+    async def counting(*a, **kw):
+        renewals.append(1)
+        return await real_renew(*a, **kw)
+
+    lease.renew = counting
+    for _ in range(3):  # healthy renewals while the stall is in progress
+        clock["t"] += 4
+        await asyncio.wait_for(q._maintain(), timeout=1.0)
+    assert len(renewals) == 3, "a stalled reconcile or settlement write blocked the renewal passes"
+    assert q.is_active("R")
+
+    async def broken(*a, **kw):
+        raise RuntimeError("store unreachable")
+
+    lease.renew = broken
+    for _ in range(2):  # renewals now fail: 8 s without one is past ttl 12 minus one renew interval
+        clock["t"] += 4
+        await asyncio.wait_for(q._maintain(), timeout=1.0)
+    assert await _until(lambda: not q.is_active("R")), "the job outlived its safe lease window"
+    assert remaining_s(await lease.current(run_lease_key("R"))) > 0  # cancelled before the store expiry
+    if stalled == "settlement":
+        monkeypatch.setattr(q._ledger, "flush_pending", real_flush)  # so stop() can flush
+    await q.stop()
