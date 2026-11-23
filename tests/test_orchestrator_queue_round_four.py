@@ -413,3 +413,23 @@ async def test_an_orphan_requeued_but_never_executed_is_still_resumed_on_the_nex
     again = {c.run_id: c for c in await second.reconcile()}
     assert again["orphan"].kwargs == {"resumed": True}  # still needs its checkpoint
     assert again["fresh"].kwargs == {}  # a never started entry runs normally
+
+
+# ── follow-up 4664299710: a queue owned run left in STARTING is recovered ──────────
+
+async def test_a_queue_owned_run_left_in_starting_is_redispatched_as_a_fresh_run():
+    from tests.test_orchestrator_queue_round_three import KIND as SEEDED_KIND, _seed
+
+    async def job(resumed: bool = False) -> None:
+        return None
+
+    durable.register_job_kind(SEEDED_KIND, lambda p, rid: (job, (), {}))
+    store, lease = RunStore(), RunLease()
+    await _seed(store, "mid-start", RunState.STARTING, None, created_at=1.0)  # crashed between two writes
+    ledger = DurableLedger(store, lease, holder="h")
+    claimed = await ledger.reconcile()
+    assert [c.run_id for c in claimed] == ["mid-start"]
+    assert claimed[0].kwargs == {}  # the job never ran, so it is not a resumed orphan
+    assert (await store.get("mid-start")).state is RunState.QUEUED
+    kinds = [e.kind for e in await store.list_events("mid-start")]
+    assert "redispatched" in kinds

@@ -45,6 +45,8 @@ _SCAN_PAGES = 10   # pages per state: 5000 queue-owned records, so held ones can
 _SETTLE_ATTEMPTS = 3
 _SETTLE_BACKOFF_S = 0.05
 _FINAL = (RunState.SUCCEEDED, RunState.CANCELLED)  # never re-run; FAILED may be retried
+# STARTING is the crash window between QUEUED and RUNNING: the job never ran, so it is a fresh run
+_SCANNED = (RunState.QUEUED, RunState.STARTING, RunState.RUNNING)
 _monotonic = time.monotonic  # a seam so tests can move the lease clock
 _FINAL_OUTCOMES = (RunState.SUCCEEDED, RunState.FAILED)  # what a finished entry settles to
 
@@ -510,7 +512,7 @@ class DurableLedger:
         return item
 
     async def _scan(self) -> list[RunRecord]:
-        """Queue-owned QUEUED and RUNNING records, paged (newest first) so records that are held
+        """Queue-owned QUEUED, STARTING and RUNNING records, paged (newest first) so records that are held
         or skipped cannot push an older recoverable one out of the window.
 
         One pass reads at most ``_SCAN_PAGES`` pages of ``_SCAN_LIMIT`` records per state, from a
@@ -518,7 +520,7 @@ class DurableLedger:
         backlog deeper than one window is therefore walked over several passes, not truncated.
         """
         found: dict[str, RunRecord] = {}
-        for state in (RunState.QUEUED, RunState.RUNNING):
+        for state in _SCANNED:
             for rec in await self._scan_state(state):
                 found[rec.run_id] = rec
         return list(found.values())
@@ -546,7 +548,7 @@ class DurableLedger:
             return None  # a live process owns it, or another restart won
         self._hold(run_id, token, asked, ttl)
         run = await self.store.get(run_id)  # re-read: it may have settled since the scan
-        if run is None or run.state not in (RunState.QUEUED, RunState.RUNNING):
+        if run is None or run.state not in _SCANNED:
             await self._release(run_id)
             return None
         if not await self._install(run_id, token):
