@@ -49,6 +49,10 @@ def _rebuild_workflow_execute(payload: dict[str, Any], run_id: str):
     return _resume_workflow, (orchestrator, ExecutionRequest.model_validate(payload), run_id), {}
 
 
+class WorkflowRunFailed(RuntimeError):
+    """``execute`` returned a failed ``WorkflowRun`` (refusal, quota, exhausted retries): the queued job failed."""
+
+
 class CheckpointUnavailable(RuntimeError):
     """A run a previous process had started has no loadable checkpoint; it must not restart blank."""
 
@@ -69,7 +73,10 @@ async def _resume_workflow(orchestrator: Any, req: Any, run_id: str, resumed: bo
         run = None
     if resumed and run is None:
         raise CheckpointUnavailable(f"run {run_id} was running but has no checkpoint to resume from")
-    return await orchestrator.execute(req, resume_run_id=run_id)
+    run = await orchestrator.execute(req, resume_run_id=run_id)
+    if getattr(run, "status", None) == "failed":  # execute() reports a refusal by return, not by raising
+        raise WorkflowRunFailed(f"run {run_id} failed: {getattr(run, 'error', None)}")
+    return run
 
 
 def register_queue_jobs() -> None:

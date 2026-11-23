@@ -433,3 +433,40 @@ async def test_a_queue_owned_run_left_in_starting_is_redispatched_as_a_fresh_run
     assert (await store.get("mid-start")).state is RunState.QUEUED
     kinds = [e.kind for e in await store.list_events("mid-start")]
     assert "redispatched" in kinds
+
+
+# ── follow-up helpers: fakes shared by the workflow adapter follow-ups below ────
+
+class _FakeCheckpoints:
+    def __init__(self, docs) -> None:
+        self.docs = docs
+
+    async def save(self, run) -> None:
+        return None
+
+    async def restore_in_flight_runs(self):
+        return self.docs
+
+
+def _orchestrator(monkeypatch, docs, *, kill_switch: bool = False):
+    from services import workflow_orchestrator as wfo
+    monkeypatch.setattr("packages.config.autonomy_limits.kill_switch_engaged", lambda: kill_switch)
+    orch = wfo.WorkflowOrchestrator()
+    orch._checkpoint_store = _FakeCheckpoints(docs)
+    return orch
+
+
+# ── follow-up 4664299764: a refused workflow settles the durable run as failed ───
+
+async def test_a_workflow_refused_by_the_kill_switch_settles_the_durable_run_as_failed(monkeypatch):
+    from services import orchestrator_supervisor as sup
+    from services.workflow_orchestrator import ExecutionRequest
+
+    orch = _orchestrator(monkeypatch, [], kill_switch=True)
+    with pytest.raises(RuntimeError):
+        await sup._resume_workflow(orch, ExecutionRequest(request="do it"), "wf-refused")
+    # the direct execute() contract is unchanged: it still returns the failed run
+    run = await orch.execute(ExecutionRequest(request="do it"), resume_run_id="wf-direct")
+    assert run.status == "failed"
+
+

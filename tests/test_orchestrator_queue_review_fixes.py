@@ -249,17 +249,22 @@ async def _recover(payload_request: str, run_id: str):
 
 
 async def test_recovered_workflow_execute_reuses_the_original_run_id(monkeypatch):
+    from services import orchestrator_supervisor as sv
     orch = _orchestrator(monkeypatch, [])  # not in memory, no checkpoint
-    run = await _recover("do it", "wfo_original")
-    assert run.run_id == "wfo_original"
+    with pytest.raises(sv.WorkflowRunFailed):  # the kill switch is on: the run is refused, under its own id
+        await _recover("do it", "wfo_original")
+    assert orch._runs["wfo_original"].run_id == "wfo_original"
     assert list(orch._runs) == ["wfo_original"]
 
 
 async def test_recovered_workflow_execute_loads_the_checkpointed_run(monkeypatch):
     doc = {"run_id": "wfo_ckpt", "snapshot": {"status": "running", "user_id": "u1",
                                               "retry_count": 2, "_request": {"request": "do it"}}}
+    from services import orchestrator_supervisor as sv
     orch = _orchestrator(monkeypatch, [doc])
-    run = await _recover("do it", "wfo_ckpt")
+    with pytest.raises(sv.WorkflowRunFailed):
+        await _recover("do it", "wfo_ckpt")
+    run = orch._runs["wfo_ckpt"]
     assert run.run_id == "wfo_ckpt"
     assert run.user_id == "u1" and run.retry_count == 2  # state restored, not a blank run
     assert list(orch._runs) == ["wfo_ckpt"]
