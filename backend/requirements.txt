@@ -1,8 +1,8 @@
 fastapi>=0.165.0
 uvicorn[standard]>=0.54.0
 motor>=3.7.1
-pymongo>=4.20.0
-pydantic>=2.14.3
+pymongo>=4.20.1
+pydantic>=2.14.4
 python-dotenv>=1.2.4
 httpx>=0.28.1
 bcrypt>=5.0.0
@@ -31,7 +31,7 @@ dnspython>=2.9.2
 # Headless-browser rendering for the website scanner (JS-rendered / bot-protected
 # sites). The Chromium binary is installed in the Docker image (see Dockerfile.backend);
 # where it is absent the scanner gracefully falls back to static-HTML detection.
-playwright>=1.65.1
+playwright>=1.65.2
 
 # CTO-level PDF export for SEO/GEO/AEO/AIO audit reports (services/seo_report_pdf.py).
 # Must stay in sync with the root requirements.txt entry.
