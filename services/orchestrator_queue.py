@@ -272,8 +272,12 @@ class OrchestratorQueue:
         started = time.time()
         ledger = self._ledger if ent.durable else None
         try:
-            if ledger is not None:
-                await ledger.started(ent.run_id)
+            if ledger is not None and not await ledger.started(ent.run_id):
+                # Not the owner (or the store is down): never run without the durable start. The
+                # record stays QUEUED/RUNNING for whoever owns it, or for a later reconcile.
+                log.error("OrchestratorQueue: run_id=%s not started: no durable ownership", ent.run_id)
+                await ledger.release(ent.run_id)
+                return
             result = await asyncio.wait_for(
                 ent.fn(*ent.args, **ent.kwargs),
                 timeout=_ORCHESTRATOR_TIMEOUT_SEC * 11,  # generous overall timeout

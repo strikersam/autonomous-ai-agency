@@ -185,9 +185,13 @@ class DurableLedger:
             log.warning("OrchestratorQueue: duplicate check failed for run_id=%s", run_id, exc_info=True)
             return False
 
-    async def started(self, run_id: str) -> None:
-        """QUEUED to RUNNING, fenced by this process's token."""
-        await self._settle(run_id, RunState.RUNNING, None, release=False)
+    async def started(self, run_id: str) -> bool:
+        """QUEUED to RUNNING, fenced by this process's token; False when this process does not own the run.
+
+        The job must not run on False: the store refused the fenced transition (a newer holder
+        owns the run, or the store is unavailable), so running it would execute it twice.
+        """
+        return await self._settle(run_id, RunState.RUNNING, None, release=False)
 
     async def finished(self, run_id: str, ok: bool, reason: str | None = None) -> None:
         """Settle SUCCEEDED or FAILED (a record already terminal is left alone) and free the lease."""

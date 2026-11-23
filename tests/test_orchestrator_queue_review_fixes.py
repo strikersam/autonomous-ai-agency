@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Callable
 
 import pytest
@@ -125,3 +126,61 @@ async def test_enqueue_during_reconcile_claim_does_not_double_queue():
     assert await rec_task == ["dup"]
     assert await enq is False
     assert [e.run_id for e in q._queue] == ["dup"]
+
+
+async def _take_over(store: RunStore, lease: RunLease, run_id: str, holder: str) -> int:
+    """Another process takes the (expired) lease and installs its newer fence."""
+    token = await lease.acquire(run_lease_key(run_id), holder, 60.0, run_id, now=time.time() + 10_000)
+    assert token is not None
+    assert await store.update(run_id, {"lease_token": token})
+    return token
+
+
+# ── finding 4: the job must not run without a durable start ─────────────────────
+
+async def test_job_does_not_run_when_the_durable_start_is_fenced_out():
+    store, lease = RunStore(), RunLease()
+    calls: list[str] = []
+
+    async def job() -> None:
+        calls.append("ran")
+
+    q = _queue(store, lease)
+    assert await q.enqueue("fenced", job, durable_job=(KIND, {})) is True
+    await _take_over(store, lease, "fenced", "other-process")
+    await q.start()
+    try:
+        assert await _until(lambda: q.queue_depth == 0 and q.active_count == 0)
+        assert calls == []
+        assert "fenced" not in q.ledger._tokens
+        assert "fenced" not in q._claimed
+    finally:
+        await q.stop()
+
+
+async def test_transient_start_failure_leaves_the_entry_recoverable(monkeypatch):
+    store, lease = RunStore(), RunLease()
+    calls: list[str] = []
+
+    async def job() -> None:
+        calls.append("ran")
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (), {}))
+    q = _queue(store, lease)
+    assert await q.enqueue("flaky", job, durable_job=(KIND, {})) is True
+    real = store.transition
+
+    async def broken(*a, **kw):
+        raise ConnectionError("store down")
+
+    monkeypatch.setattr(store, "transition", broken)
+    await q.start()
+    try:
+        assert await _until(lambda: q.queue_depth == 0 and q.active_count == 0)
+        assert calls == []
+        monkeypatch.setattr(store, "transition", real)
+        assert "flaky" not in q.ledger._tokens and "flaky" not in q._claimed
+        assert (await store.get("flaky")).state is RunState.QUEUED
+        assert [c.run_id for c in await q.ledger.reconcile(skip=q._claimed)] == ["flaky"]
+    finally:
+        await q.stop()
