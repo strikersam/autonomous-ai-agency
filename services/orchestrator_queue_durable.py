@@ -102,6 +102,7 @@ class DurableLedger:
         self._tokens: dict[str, int] = {}
         self._renewed: dict[str, float] = {}  # run_id -> monotonic time the lease was last known good
         self._pending: dict[str, tuple[RunState, str | None]] = {}  # settles to retry, lease kept
+        self._settling: set[str] = set()  # run ids whose settle is writing right now
 
     async def record(self, run_id: str, job: JobSpec | None) -> RecordOutcome:
         """Take the run lease, then write or refresh the QUEUED record under it.
@@ -294,6 +295,24 @@ class DurableLedger:
         token = self._tokens.get(run_id)
         if token is None:
             return False
+        if release:  # recorded before the first write, so a cancel anywhere below keeps the lease
+            self._pending[run_id] = (target, reason)
+            self._settling.add(run_id)
+        try:
+            result = await self._write_outcome(run_id, token, target, reason)
+        finally:
+            self._settling.discard(run_id)
+        if result is None and release:
+            log.error("OrchestratorQueue: run_id=%s finished but %s could not be written; "
+                      "keeping its lease and retrying", run_id, target.value)
+            return False
+        if release:
+            await self._release(run_id)
+        return bool(result)
+
+    async def _write_outcome(self, run_id: str, token: int, target: RunState,
+                             reason: str | None) -> bool | None:
+        """``_attempt`` retried with a backoff; None when every attempt hit a store error."""
         result: bool | None = None
         for attempt in range(_SETTLE_ATTEMPTS):
             result = await self._attempt(run_id, token, target, reason)
@@ -301,18 +320,13 @@ class DurableLedger:
                 break
             if attempt + 1 < _SETTLE_ATTEMPTS:
                 await asyncio.sleep(_SETTLE_BACKOFF_S * (attempt + 1))
-        if result is None and release:
-            log.error("OrchestratorQueue: run_id=%s finished but %s could not be written; "
-                      "keeping its lease and retrying", run_id, target.value)
-            self._pending[run_id] = (target, reason)
-            return False
-        if release:
-            await self._release(run_id)
-        return bool(result)
+        return result
 
     async def flush_pending(self) -> None:
         """Retry the completion writes that failed; free each lease once its outcome is final."""
         for run_id, (target, reason) in list(self._pending.items()):
+            if run_id in self._settling:  # its own settle is still writing
+                continue
             token = self._tokens.get(run_id)
             if token is None:
                 self._pending.pop(run_id, None)

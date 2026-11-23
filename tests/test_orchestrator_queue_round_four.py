@@ -69,3 +69,51 @@ async def test_a_claimant_whose_lease_moved_on_during_the_created_event_is_not_a
     assert rec.lease_token == b._tokens["first-insert"] == 2
 
 
+# ── follow-up 4664168325: a cancelled settle keeps the completion pending ─────────
+
+def _db_queue(db) -> OrchestratorQueue:
+    return OrchestratorQueue(max_concurrent=2, store=RunStore(db), lease=RunLease(db))
+
+
+async def test_stopping_during_the_settle_backoff_keeps_the_lease_so_the_job_is_not_rerun(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(durable, "_SETTLE_BACKOFF_S", 30.0)
+    db = SQLiteStore(str(tmp_path / "s.sqlite"))
+    calls: list[str] = []
+    qa = _db_queue(db)
+    down = {"on": False, "failed": asyncio.Event()}
+    real_get = qa._store.get
+
+    async def flaky_get(*args, **kwargs):
+        if down["on"]:
+            down["failed"].set()
+            raise RuntimeError("store down")
+        return await real_get(*args, **kwargs)
+
+    qa._store.get = flaky_get
+
+    async def job(run_id: str) -> str:
+        calls.append(run_id)
+        down["on"] = True
+        return "ok"
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (rid,), {}))
+    assert await qa.enqueue("R", job, "R", durable_job=(KIND, {})) is True
+    await qa.start()
+    await asyncio.wait_for(down["failed"].wait(), 5)  # the first write failed: the settle is backing off
+    await qa.stop()  # cancels the task inside the backoff; the store is still down
+    assert "R" in qa._ledger._pending
+    qb = _db_queue(db)
+    await qb.start()
+    for _ in range(100):
+        if qb.queue_depth == 0 and qb.active_count == 0:
+            break
+        await asyncio.sleep(0.02)
+    await asyncio.sleep(0.2)
+    assert calls == ["R"]
+    for q in (qa, qb):
+        if q._lease_task is not None:
+            q._lease_task.cancel()
+    await qb.stop()
+
+
