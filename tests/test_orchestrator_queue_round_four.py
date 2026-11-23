@@ -675,3 +675,66 @@ async def test_a_stalled_reconcile_or_settlement_does_not_delay_renewal_or_self_
     if stalled == "settlement":
         monkeypatch.setattr(q._ledger, "flush_pending", real_flush)  # so stop() can flush
     await q.stop()
+
+
+# ── round five, 4664681085: no admission path reports success on a lease that moved on ──
+
+async def test_a_claimant_whose_lease_moved_on_during_the_queued_walk_is_not_admitted():
+    from packages.runs.models import RunRecord
+
+    store, lease = RunStore(), RunLease()
+    await store.create(RunRecord(run_id="queued-race", workflow_id="queued-race",
+                                 state=RunState.QUEUED, initiated_by=durable.ACTOR))
+    reached, gate = asyncio.Event(), asyncio.Event()
+    real_get, calls = store.get, {"n": 0}
+
+    async def pausing_get(run_id):
+        calls["n"] += 1
+        if calls["n"] == 2:  # record() read it first; the second read is the walk to QUEUED
+            reached.set()
+            await gate.wait()
+        return await real_get(run_id)
+
+    store.get = pausing_get
+    a = DurableLedger(store, lease, holder="a")
+    b = DurableLedger(store, lease, holder="b")
+    task = asyncio.create_task(a.record("queued-race", (KIND, {})))
+    await asyncio.wait_for(reached.wait(), 5)
+    await lease.release(run_lease_key("queued-race"), "a", a._tokens["queued-race"])
+    assert await b.record("queued-race", (KIND, {})) is RecordOutcome.CLAIMED
+    gate.set()
+    assert await asyncio.wait_for(task, 5) is RecordOutcome.HELD_ELSEWHERE
+    assert "queued-race" not in a._tokens
+    assert (await store.get("queued-race")).lease_token == b._tokens["queued-race"]
+
+
+async def test_a_claim_whose_lease_moved_on_during_the_redispatch_event_is_not_returned():
+    from tests.test_orchestrator_queue_round_three import KIND as SEEDED_KIND, _seed
+
+    async def job(resumed: bool = False) -> None:
+        return None
+
+    durable.register_job_kind(SEEDED_KIND, lambda p, rid: (job, (), {}))
+    store, lease = RunStore(), RunLease()
+    await _seed(store, "claim-race", RunState.QUEUED, None, created_at=1.0)
+    reached, gate = asyncio.Event(), asyncio.Event()
+    real_append, first = store.append_event, {"pending": True}
+
+    async def pausing_append(run_id, kind, *a, **kw):
+        if kind == "redispatched" and first["pending"]:
+            first["pending"] = False
+            reached.set()
+            await gate.wait()
+        return await real_append(run_id, kind, *a, **kw)
+
+    store.append_event = pausing_append
+    a = DurableLedger(store, lease, holder="a")
+    b = DurableLedger(store, lease, holder="b")
+    task = asyncio.create_task(a.reconcile())
+    await asyncio.wait_for(reached.wait(), 5)
+    await lease.release(run_lease_key("claim-race"), "a", a._tokens["claim-race"])
+    assert [c.run_id for c in await b.reconcile()] == ["claim-race"]
+    gate.set()
+    assert await asyncio.wait_for(task, 5) == []  # A must not run what B now owns
+    assert "claim-race" not in a._tokens
+    assert (await store.get("claim-race")).lease_token == b._tokens["claim-race"]

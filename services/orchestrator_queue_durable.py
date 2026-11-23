@@ -208,7 +208,8 @@ class DurableLedger:
             log.warning("OrchestratorQueue: run_id=%s has a newer lease token; not recorded", run_id)
             return False
         await walk(self.store, run_id, RunState.QUEUED, token=token, actor=ACTOR)
-        return True
+        # The walk awaits store reads and an event write; the lease may have moved on meanwhile.
+        return await self._still_admitted(run_id, token)
 
     async def _still_admitted(self, run_id: str, token: int) -> bool:
         """After the first insert: the record still carries *token* and this process still holds the lease.
@@ -586,6 +587,9 @@ class DurableLedger:
                    actor=ACTOR)
         await self.store.append_event(run_id, "redispatched", {
             "from": run.state.value, "attempt": attempt, "kind": spec.get("kind")}, actor=ACTOR)
+        if not await self._still_admitted(run_id, token):  # the walk and events above awaited
+            await self._release(run_id)
+            return None
         log.warning("OrchestratorQueue: re-dispatching run_id=%s (was %s, attempt %d)", run_id,
                     run.state.value, attempt)
         return Claimed(run_id, fn, args, kwargs, run.created_at or time.time())
