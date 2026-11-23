@@ -37,7 +37,7 @@ log = logging.getLogger("qwen-proxy")
 ACTOR = "system:orchestrator-queue"
 LOST = "lost_on_restart"
 EXHAUSTED = "redispatch_attempts_exhausted"
-_SCAN_LIMIT = 200
+_SCAN_LIMIT = 500  # the store's page cap; the query already filters on queue ownership
 _FINAL = (RunState.SUCCEEDED, RunState.CANCELLED)  # never re-run; FAILED may be retried
 
 
@@ -262,7 +262,7 @@ class DurableLedger:
         found: list[RunRecord] = []
         try:
             for state in (RunState.QUEUED, RunState.RUNNING):
-                found.extend(await self.store.list(state=state, limit=_SCAN_LIMIT))
+                found.extend(await self.store.list(state=state, initiated_by=ACTOR, limit=_SCAN_LIMIT))
         except Exception:
             log.warning("OrchestratorQueue: durable scan failed", exc_info=True)
             return []

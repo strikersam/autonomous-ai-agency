@@ -86,3 +86,16 @@ async def test_first_claim_and_newer_takeover_still_install_the_token():
     other = DurableLedger(store, lease, holder="second")
     assert [c.run_id for c in await other.reconcile()] == ["r3"]
     assert (await store.get("r3")).lease_token == 2
+
+
+# ── finding 3: reconcile scans queue-owned records, not the newest 200 of all ────
+
+async def test_reconcile_finds_an_old_queue_record_behind_many_foreign_ones():
+    store, lease = RunStore(), RunLease()
+    durable.register_job_kind(KIND, lambda p, rid: (asyncio.sleep, (0,), {}))
+    await _seed(store, "old-queue-run", RunState.QUEUED, None, created_at=1.0)
+    for i in range(durable._SCAN_LIMIT + 5):
+        await store.create(RunRecord(run_id=f"other-{i}", workflow_id=f"other-{i}",
+                                     state=RunState.QUEUED, initiated_by="system:dispatcher"))
+    ledger = DurableLedger(store, lease, holder="h")
+    assert [c.run_id for c in await ledger.reconcile()] == ["old-queue-run"]
