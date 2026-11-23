@@ -22,6 +22,9 @@ KIND = "race_kind"
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     monkeypatch.delenv("ORCHESTRATOR_QUEUE_DURABLE", raising=False)
+    # These races only exist on the durable path. Pin it: a control override applied by
+    # another test (it writes os.environ directly) must not switch it off mid test.
+    monkeypatch.setattr(oq.runs_settings, "orchestrator_queue_durable", lambda: True)
     monkeypatch.setattr(durable, "_REGISTRY", {})
     yield
     control_overrides.apply_overrides({})
@@ -63,6 +66,7 @@ async def test_run_finished_between_duplicate_check_and_claim_is_not_run_again(t
     ledger_b.is_duplicate = suspended_dup
     task_b = asyncio.create_task(qb.enqueue("R1", job, "R1", durable_job=(KIND, {})))
     await asyncio.wait_for(passed.wait(), 5)
+    assert not task_b.done(), "B must be suspended inside the durable duplicate check"
     assert await qa.enqueue("R1", job, "R1", durable_job=(KIND, {})) is True
     await qa.start()
     await _drain(qa)
