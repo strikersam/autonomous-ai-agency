@@ -185,3 +185,34 @@ async def test_store_list_skips_a_page_of_the_newest_first_order():
         await _seed(store, f"p{i}", RunState.QUEUED, None, created_at=float(i))
     page = await store.list(state=RunState.QUEUED, initiated_by=ACTOR, limit=2, skip=2)
     assert [r.run_id for r in page] == ["p2", "p1"]
+
+
+# ── follow-up 4663877546: a cancelled reconcile hands back what it claimed ────────
+
+async def test_cancelled_reconcile_releases_the_runs_it_already_claimed():
+    store, lease = RunStore(), RunLease()
+    durable.register_job_kind(KIND, lambda p, rid: (asyncio.sleep, (0,), {}))
+    await _seed(store, "run1", RunState.QUEUED, None, created_at=1.0)
+    await _seed(store, "run2", RunState.QUEUED, None, created_at=2.0)
+    q = OrchestratorQueue(max_concurrent=2, store=store, lease=lease)
+    reached, gate = asyncio.Event(), asyncio.Event()
+    real_acquire = lease.acquire
+
+    async def acquire(key, *a, **kw):
+        if key == run_lease_key("run2"):
+            reached.set()
+            await gate.wait()
+        return await real_acquire(key, *a, **kw)
+
+    lease.acquire = acquire
+    task = asyncio.create_task(q.reconcile())
+    await asyncio.wait_for(reached.wait(), 5)
+    assert "run1" in q._claimed  # claimed, not yet handed to the queue
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert q._claimed == set() and q.queue_depth == 0
+    assert q._ledger._tokens == {}
+    assert remaining_s(await lease.current(run_lease_key("run1"))) == 0
+    lease.acquire = real_acquire
+    assert sorted(await q.reconcile()) == ["run1", "run2"]

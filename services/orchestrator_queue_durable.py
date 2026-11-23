@@ -353,26 +353,39 @@ class DurableLedger:
             log.warning("OrchestratorQueue: durable scan failed", exc_info=True)
             return []
         claimed: list[Claimed] = []
-        for rec in sorted(found, key=lambda r: r.created_at):
-            if rec.initiated_by != ACTOR or rec.run_id in self._tokens or rec.run_id in skip:
-                continue
-            if reserve is not None:
-                reserve.add(rec.run_id)
-            item = None
-            try:
-                item = await self._claim(rec.run_id)
-            except Exception:
-                log.warning("OrchestratorQueue: could not claim run_id=%s", rec.run_id, exc_info=True)
-                await self._release(rec.run_id)
-            except BaseException:  # cancelled mid claim: do not leave the id reserved
+        try:
+            for rec in sorted(found, key=lambda r: r.created_at):
+                if rec.initiated_by != ACTOR or rec.run_id in self._tokens or rec.run_id in skip:
+                    continue
+                item = await self._claim_reserved(rec.run_id, reserve)
+                if item is not None:
+                    claimed.append(item)
+        except BaseException:  # cancelled: hand back every claim the caller never received
+            for item in claimed:
                 if reserve is not None:
-                    reserve.discard(rec.run_id)
-                raise
-            if item is not None:
-                claimed.append(item)
-            elif reserve is not None:
-                reserve.discard(rec.run_id)
+                    reserve.discard(item.run_id)
+                await self._release(item.run_id)
+            raise
         return claimed
+
+    async def _claim_reserved(self, run_id: str, reserve: MutableSet[str] | None) -> Claimed | None:
+        """Claim one entry with its id reserved first; the reservation is dropped unless it is claimed."""
+        if reserve is not None:
+            reserve.add(run_id)
+        item = None
+        try:
+            item = await self._claim(run_id)
+        except Exception:
+            log.warning("OrchestratorQueue: could not claim run_id=%s", run_id, exc_info=True)
+            await self._release(run_id)
+        except BaseException:  # cancelled mid claim: do not leave the id reserved or leased
+            if reserve is not None:
+                reserve.discard(run_id)
+            await self._release(run_id)
+            raise
+        if item is None and reserve is not None:
+            reserve.discard(run_id)
+        return item
 
     async def _scan(self) -> list[RunRecord]:
         """Queue-owned QUEUED and RUNNING records, paged (newest first) so records that are held
