@@ -506,3 +506,24 @@ async def test_a_takeover_reads_the_latest_checkpoint_not_the_cached_run(monkeyp
     assert orch._runs["wf-take"] is fresh
 
 
+# ── follow-up 4664299759: a resume uses the newer checkpoint request ─────────────
+
+async def test_resume_prefers_the_newer_checkpoint_request_without_its_credentials():
+    from services import orchestrator_supervisor as sup
+    from services.workflow_orchestrator import ExecutionRequest
+
+    executed: list = []
+
+    class _Orch:
+        async def load_checkpointed_run(self, run_id, refresh=False):
+            req = ExecutionRequest(request="do it", metadata={"additional_instructions": "redirected"})
+            return type("R", (), {"_request": req})()
+
+        async def execute(self, req, resume_run_id=None):
+            executed.append(req)
+            return type("R", (), {"status": "done", "error": None})()
+
+    dispatched = ExecutionRequest(request="do it", github_token="dummy-token-value")
+    await sup._resume_workflow(_Orch(), dispatched, "wf-redirect", resumed=True)
+    assert executed[0].metadata == {"additional_instructions": "redirected"}
+    assert executed[0].github_token == "dummy-token-value"  # the dispatch's own credential, never a stored one

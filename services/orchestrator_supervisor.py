@@ -57,6 +57,27 @@ class CheckpointUnavailable(RuntimeError):
     """A run a previous process had started has no loadable checkpoint; it must not restart blank."""
 
 
+def _latest_request(req: Any, run: Any) -> Any:
+    """The request to execute: the checkpoint's when it has one (``update_task`` writes a redirect
+    only there, after the dispatch payload was stored), else the dispatched *req*.
+
+    The checkpoint request is rebuilt from its credential free dump; the only credential of a
+    request, ``github_token``, is never read from a checkpoint and stays the dispatched one.
+    """
+    saved = getattr(run, "_request", None)
+    dump = getattr(saved, "model_dump", None)
+    if not callable(dump):
+        return req
+    try:
+        latest = type(req).model_validate(dump(mode="json"))
+    except Exception:
+        log.warning("OrchestratorSupervisor: checkpoint request is invalid; using the dispatched one",
+                    exc_info=True)
+        return req
+    latest.github_token = getattr(req, "github_token", None)
+    return latest
+
+
 async def _resume_workflow(orchestrator: Any, req: Any, run_id: str, resumed: bool = False) -> Any:
     """Resume *run_id* from its checkpoint (it may be absent from this process's memory).
 
@@ -74,7 +95,7 @@ async def _resume_workflow(orchestrator: Any, req: Any, run_id: str, resumed: bo
         run = None
     if resumed and run is None:
         raise CheckpointUnavailable(f"run {run_id} was running but has no checkpoint to resume from")
-    run = await orchestrator.execute(req, resume_run_id=run_id)
+    run = await orchestrator.execute(_latest_request(req, run), resume_run_id=run_id)
     if getattr(run, "status", None) == "failed":  # execute() reports a refusal by return, not by raising
         raise WorkflowRunFailed(f"run {run_id} failed: {getattr(run, 'error', None)}")
     return run
