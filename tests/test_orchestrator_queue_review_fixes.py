@@ -223,3 +223,43 @@ async def test_failed_completion_write_keeps_the_lease_and_is_retried(monkeypatc
         assert calls == ["ran"]
     finally:
         await q.stop()
+
+
+# ── finding 7: a recovered workflow_execute resumes its run, it does not start a new one ──
+
+class _FakeCheckpoints:
+    def __init__(self, docs): self.docs = docs
+    async def save(self, run): pass
+    async def restore_in_flight_runs(self): return self.docs
+
+
+def _orchestrator(monkeypatch, docs):
+    from services import workflow_orchestrator as wfo
+    monkeypatch.setattr("packages.config.autonomy_limits.kill_switch_engaged", lambda: True)
+    orch = wfo.WorkflowOrchestrator()
+    orch._checkpoint_store = _FakeCheckpoints(docs)
+    monkeypatch.setattr(wfo, "get_workflow_orchestrator", lambda: orch)
+    return orch
+
+
+async def _recover(payload_request: str, run_id: str):
+    from services import orchestrator_supervisor as sv
+    fn, args, kwargs = sv._rebuild_workflow_execute({"request": payload_request}, run_id)
+    return await fn(*args, **kwargs)
+
+
+async def test_recovered_workflow_execute_reuses_the_original_run_id(monkeypatch):
+    orch = _orchestrator(monkeypatch, [])  # not in memory, no checkpoint
+    run = await _recover("do it", "wfo_original")
+    assert run.run_id == "wfo_original"
+    assert list(orch._runs) == ["wfo_original"]
+
+
+async def test_recovered_workflow_execute_loads_the_checkpointed_run(monkeypatch):
+    doc = {"run_id": "wfo_ckpt", "snapshot": {"status": "running", "user_id": "u1",
+                                              "retry_count": 2, "_request": {"request": "do it"}}}
+    orch = _orchestrator(monkeypatch, [doc])
+    run = await _recover("do it", "wfo_ckpt")
+    assert run.run_id == "wfo_ckpt"
+    assert run.user_id == "u1" and run.retry_count == 2  # state restored, not a blank run
+    assert list(orch._runs) == ["wfo_ckpt"]

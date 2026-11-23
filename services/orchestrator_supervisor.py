@@ -46,7 +46,13 @@ def _rebuild_workflow_execute(payload: dict[str, Any], run_id: str):
     orchestrator = OrchestratorSupervisor._get_orchestrator()
     if orchestrator is None:
         raise RuntimeError("workflow orchestrator unavailable")
-    return orchestrator.execute, (ExecutionRequest.model_validate(payload),), {"resume_run_id": run_id}
+    return _resume_workflow, (orchestrator, ExecutionRequest.model_validate(payload), run_id), {}
+
+
+async def _resume_workflow(orchestrator: Any, req: Any, run_id: str) -> Any:
+    """Resume *run_id* from its checkpoint (it may be absent from this process's memory)."""
+    await orchestrator.load_checkpointed_run(run_id)
+    return await orchestrator.execute(req, resume_run_id=run_id)
 
 
 def register_queue_jobs() -> None:

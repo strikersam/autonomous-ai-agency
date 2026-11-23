@@ -231,6 +231,9 @@ async def test_supervisor_registers_the_workflow_job_and_rebuilds_the_request(mo
     seen = {}
 
     class Orch:
+        async def load_checkpointed_run(self, run_id):
+            seen["loaded"] = run_id
+
         async def execute(self, r, resume_run_id=None):
             seen["r"], seen["id"] = r, resume_run_id
 
