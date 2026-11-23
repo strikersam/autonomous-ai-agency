@@ -1011,8 +1011,10 @@ class WorkflowOrchestrator:
         """Re-queue one restored run, saying so when the queue refuses it."""
         try:
             from services.orchestrator_queue import get_orchestrator_queue
+            from services.orchestrator_supervisor import workflow_execute_job
             queued = await get_orchestrator_queue().enqueue(
-                run_id, self.execute, run._request, resume_run_id=run_id)
+                run_id, self.execute, run._request, resume_run_id=run_id,
+                durable_job=workflow_execute_job(run._request))
             if queued is False:
                 log.warning("Restored run %s was not re-queued (duplicate or run store unavailable)",
                             run_id)

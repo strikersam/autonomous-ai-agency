@@ -470,3 +470,25 @@ async def test_a_workflow_refused_by_the_kill_switch_settles_the_durable_run_as_
     assert run.status == "failed"
 
 
+# ── follow-up 4664299771: a restored run is requeued with its job descriptor ─────
+
+async def test_a_restored_run_is_requeued_with_a_job_descriptor(monkeypatch):
+    from services import orchestrator_supervisor as sup
+    from services.workflow_orchestrator import ExecutionRequest
+
+    seen: dict = {}
+
+    class _Queue:
+        async def enqueue(self, run_id, fn, *args, **kwargs):
+            seen.update(kwargs)
+            return True
+
+    monkeypatch.setattr(oq, "get_orchestrator_queue", lambda: _Queue())
+    orch = _orchestrator(monkeypatch, [])
+    req = ExecutionRequest(request="do it", user_id="u1")
+    run = type("R", (), {"_request": req})()
+    await orch._requeue_restored("wf-legacy", run)
+    assert seen["durable_job"] == sup.workflow_execute_job(req)
+    assert seen["durable_job"] is not None
+
+
