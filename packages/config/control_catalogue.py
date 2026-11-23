@@ -1707,8 +1707,9 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         "Record each queued orchestrator run in the database and start it again after "
         "a restart, instead of losing it with the process. An entry that cannot be "
         "described as data is marked failed (lost_on_restart) so the loss is visible. "
-        "Off (the default until the open review findings are fixed): the queue is in "
-        "memory only, as before.",
+        "Off (the default until the open review findings in issue #2036 are fixed): no "
+        "queue records, leases or restart re-dispatch; the queue's duplicate and stall "
+        "requeue fixes still apply.",
         live=True,
     ),
     _toggle(
