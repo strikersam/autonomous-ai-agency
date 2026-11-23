@@ -182,7 +182,7 @@ class DurableLedger:
                 dispatch=dispatch, lease_token=token)
             stored = await self.store.create(record)
             if stored is record:
-                return True
+                return await self._still_admitted(run_id, token)
             # Insert collision: the store returned another claimant's record, which did not install
             # our token. Revalidate it like any existing record instead of reporting an admission.
             if stored.is_terminal:
@@ -195,6 +195,23 @@ class DurableLedger:
             log.warning("OrchestratorQueue: run_id=%s has a newer lease token; not recorded", run_id)
             return False
         await walk(self.store, run_id, RunState.QUEUED, token=token, actor=ACTOR)
+        return True
+
+    async def _still_admitted(self, run_id: str, token: int) -> bool:
+        """After the first insert: the record still carries *token* and this process still holds the lease.
+
+        ``RunStore.create`` writes an event after the insert, so the lease may have moved on in
+        between. Both checks are atomic compare and sets (a fenced no-op update, a renew); False
+        means a newer claimant owns the run and this one must not report an admission.
+        """
+        asked = _monotonic()
+        if not await self.store.update(run_id, {}, token=token):
+            log.warning("OrchestratorQueue: run_id=%s changed hands during its first write; not admitted", run_id)
+            return False
+        if not await self.lease.renew(run_lease_key(run_id), self.holder, token, runs_settings.lease_ttl_s()):
+            log.warning("OrchestratorQueue: run_id=%s lost its lease during its first write; not admitted", run_id)
+            return False
+        self._renewed[run_id] = asked
         return True
 
     async def is_duplicate(self, run_id: str) -> bool:
