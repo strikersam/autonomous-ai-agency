@@ -80,3 +80,87 @@ async def test_stale_claimant_that_loses_the_insert_race_is_not_admitted():
     assert "race" not in a._tokens
     rec = await store.get("race")
     assert rec.lease_token == b._tokens["race"] == 2
+
+
+def _db_queue(db) -> OrchestratorQueue:
+    return OrchestratorQueue(max_concurrent=2, store=RunStore(db), lease=RunLease(db))
+
+
+async def _idle(*queues: OrchestratorQueue) -> None:
+    for _ in range(300):
+        if all(q.queue_depth == 0 and q.active_count == 0 for q in queues):
+            await asyncio.sleep(0.2)
+            return
+        await asyncio.sleep(0.02)
+
+
+def _stop_lease_loops(*queues: OrchestratorQueue) -> None:
+    for q in queues:
+        if q._lease_task is not None:
+            q._lease_task.cancel()
+
+
+# ── follow-up 4663875908: a completion that could not be written survives shutdown ──
+
+async def _finish_with_store_down(db, calls: list[str], *, fail: str) -> OrchestratorQueue:
+    """A queue whose job finishes while the store refuses the completion write."""
+    qa = _db_queue(db)
+    down = {"on": False}
+    real = getattr(qa._store, fail)
+
+    async def flaky(*a, **kw):
+        if down["on"]:
+            raise RuntimeError("store down")
+        return await real(*a, **kw)
+
+    setattr(qa._store, fail, flaky)
+
+    async def job(run_id: str) -> str:
+        calls.append(run_id)
+        down["on"] = True
+        return "ok"
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (rid,), {}))
+    assert await qa.enqueue("R", job, "R", durable_job=(KIND, {})) is True
+    await qa.start()
+    assert await _until(lambda: calls and qa.active_count == 0)
+    assert "R" in qa._ledger._pending
+    return qa
+
+
+async def test_stop_keeps_the_lease_of_an_unwritten_completion(tmp_path):
+    db = SQLiteStore(str(tmp_path / "s.sqlite"))
+    calls: list[str] = []
+    qa = await _finish_with_store_down(db, calls, fail="get")
+    await qa.stop()  # the completion write still fails: the lease must not be released
+    qb = _db_queue(db)
+    await qb.start()
+    await _idle(qb)
+    assert calls == ["R"]
+    _stop_lease_loops(qa, qb)
+    await qb.stop()
+
+
+async def test_a_completion_marker_stops_a_second_queue_rerunning_after_process_loss(tmp_path):
+    db = SQLiteStore(str(tmp_path / "s.sqlite"))
+    calls: list[str] = []
+    qa = await _finish_with_store_down(db, calls, fail="transition")
+    ledger = qa._ledger
+    # the process dies: its lease lapses, the state write never happened
+    await RunLease(db).release(run_lease_key("R"), ledger.holder, ledger._tokens["R"])
+    qb = _db_queue(db)
+    await qb.start()
+    await _idle(qb)
+    assert calls == ["R"]
+    assert (await qb._store.get("R")).state is RunState.SUCCEEDED
+    _stop_lease_loops(qa, qb)
+    await qb.stop()
+
+
+async def test_enqueueing_a_run_that_carries_a_completion_marker_does_not_run_it_again():
+    store, lease = RunStore(), RunLease()
+    await _seed(store, "m", RunState.RUNNING, None, completion={"state": "succeeded", "reason": None})
+    ledger = DurableLedger(store, lease, holder="h")
+    assert await ledger.record("m", (KIND, {})) is RecordOutcome.ALREADY_TERMINAL
+    assert (await store.get("m")).state is RunState.SUCCEEDED
+    assert "m" not in ledger._tokens

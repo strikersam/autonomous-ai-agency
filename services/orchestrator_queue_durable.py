@@ -43,6 +43,7 @@ _SCAN_LIMIT = 500  # the store's page cap; the query already filters on queue ow
 _SETTLE_ATTEMPTS = 3
 _SETTLE_BACKOFF_S = 0.05
 _FINAL = (RunState.SUCCEEDED, RunState.CANCELLED)  # never re-run; FAILED may be retried
+_FINAL_OUTCOMES = (RunState.SUCCEEDED, RunState.FAILED)  # what a finished entry settles to
 
 
 class RecordOutcome(str, Enum):
@@ -107,6 +108,10 @@ class DurableLedger:
                 return RecordOutcome.HELD_ELSEWHERE
             self._tokens[run_id] = token
             existing = await self.store.get(run_id)
+            if existing is not None and existing.completion and not existing.is_terminal:
+                await self._finish_marked(run_id, token, existing)
+                await self._release(run_id)
+                return RecordOutcome.ALREADY_TERMINAL
             if existing is not None and existing.is_terminal:
                 outcome = await self._retry_terminal(run_id, job, token, existing)
                 if outcome is not RecordOutcome.CLAIMED:
@@ -130,7 +135,7 @@ class DurableLedger:
             return RecordOutcome.ALREADY_TERMINAL
         changes: dict[str, Any] = {"state": RunState.QUEUED, "attempt": existing.attempt + 1,
                                    "initiated_by": ACTOR,
-                                   "completed_at": None, "failure_reason": None}
+                                   "completed_at": None, "failure_reason": None, "completion": None}
         if job:
             changes["dispatch"] = {"kind": job[0], "payload": redact_value(job[1])}
         if not await self._install(run_id, token, changes, expect={"state": existing.state.value}):
@@ -233,6 +238,10 @@ class DurableLedger:
         try:
             if await self.store.get(run_id) is None:
                 return False
+            if target in _FINAL_OUTCOMES and not await self.store.update(
+                    run_id, {"completion": {"state": target.value, "reason": redact_value(reason)}},
+                    token=token):
+                raise FencedOut(f"run {run_id}: completion marker refused")
             run = await walk(self.store, run_id, target, token=token, reason=reason, actor=ACTOR)
         except (FencedOut, KeyError, IllegalTransition):
             log.info("OrchestratorQueue: run_id=%s not settled as %s (fenced out or changed)",
@@ -270,7 +279,7 @@ class DurableLedger:
             await self._release(run_id)
         return bool(result)
 
-    async def _retry_pending(self) -> None:
+    async def flush_pending(self) -> None:
         """Retry the completion writes that failed; free each lease once its outcome is final."""
         for run_id, (target, reason) in list(self._pending.items()):
             token = self._tokens.get(run_id)
@@ -310,17 +319,24 @@ class DurableLedger:
                 self._tokens.pop(run_id, None)
                 self._pending.pop(run_id, None)
                 lost.append(run_id)
-        await self._retry_pending()
+        await self.flush_pending()
         return lost
 
     async def release_all(self, keep: Container[str] = ()) -> None:
         """Give the leases up (graceful stop) so another process can take the entries at once.
 
-        Leases of *keep* (runs whose callable is still executing here) are retained.
+        Leases of *keep* (runs whose callable is still executing here) are retained, and so are
+        those of finished runs whose completion could not be written even after one more retry:
+        freeing them would let another process run the job again.
         """
+        await self.flush_pending()
         for run_id in list(self._tokens):
-            if run_id not in keep:
+            if run_id not in keep and run_id not in self._pending:
                 await self._release(run_id)
+
+    def pending_ids(self) -> frozenset[str]:
+        """Run ids whose finished outcome is still waiting to be written (their leases are kept)."""
+        return frozenset(self._pending)
 
     async def reconcile(self, skip: Container[str] = (),
                         reserve: MutableSet[str] | None = None) -> list[Claimed]:
@@ -373,6 +389,10 @@ class DurableLedger:
             log.warning("OrchestratorQueue: run_id=%s has a newer lease token; not claimed", run_id)
             await self._release(run_id)
             return None
+        if run.completion:
+            await self._finish_marked(run_id, token, run)
+            await self._release(run_id)
+            return None
         orphan = run.state is RunState.RUNNING
         attempt = run.attempt + 1 if orphan else run.attempt
         if orphan and attempt > runs_settings.max_attempts():
@@ -393,6 +413,21 @@ class DurableLedger:
         log.warning("OrchestratorQueue: re-dispatching run_id=%s (was %s, attempt %d)", run_id,
                     run.state.value, attempt)
         return Claimed(run_id, fn, args, kwargs, run.created_at or time.time())
+
+    async def _finish_marked(self, run_id: str, token: int, run: RunRecord) -> None:
+        """Settle the outcome a previous owner recorded but did not write; never re-dispatch it."""
+        mark = run.completion or {}
+        try:
+            target = RunState(str(mark.get("state")))
+            if not await self._install(run_id, token):
+                return
+            if await self._attempt(run_id, token, target, mark.get("reason")):
+                await self.store.append_event(run_id, "completion_recovered",
+                                              {"state": target.value}, actor=ACTOR)
+        except Exception:
+            log.warning("OrchestratorQueue: could not settle the recorded completion of run_id=%s",
+                        run_id, exc_info=True)
+        log.warning("OrchestratorQueue: run_id=%s had a recorded completion; not re-dispatched", run_id)
 
     async def _lose(self, run_id: str, token: int, reason: str, detail: str) -> None:
         log.error("OrchestratorQueue: run_id=%s cannot be re-dispatched (%s): %s", run_id, reason, detail)

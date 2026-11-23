@@ -101,10 +101,16 @@ class OrchestratorQueue:
         # A finished task has left _active; what remains ignored the cancel and still executes,
         # so its lease stays held (and renewed by the lease loop) until it ends.
         stuck = set(self._active)
+        if self._ledger is not None:
+            await self._ledger.flush_pending()
+        unsettled = self._ledger.pending_ids() if self._ledger is not None else frozenset()
         if stuck:
             log.error("OrchestratorQueue: %d task(s) ignored cancellation; keeping their leases: %s",
                       len(stuck), sorted(stuck))
-        elif self._lease_task:
+        if unsettled:
+            log.error("OrchestratorQueue: %d finished run(s) could not write their outcome; keeping "
+                      "their leases and retrying: %s", len(unsettled), sorted(unsettled))
+        if not stuck and not unsettled and self._lease_task:
             self._lease_task.cancel()
             self._lease_task = None
         if self._ledger is not None:
@@ -147,7 +153,7 @@ class OrchestratorQueue:
 
     async def _lease_loop(self) -> None:
         # Outlives stop() while a task ignored its cancellation, so that lease keeps being renewed.
-        while self._running or self._active:
+        while self._running or self._active or (self._ledger and self._ledger.pending_ids()):
             await asyncio.sleep(runs_settings.lease_renew_s())
             try:
                 await self._maintain()
