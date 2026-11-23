@@ -157,11 +157,18 @@ class DurableLedger:
         dispatch = {"kind": job[0], "payload": redact_value(job[1])} if job else None
         if existing is None:
             payload = job[1] if job else {}
-            await self.store.create(RunRecord(
+            record = RunRecord(
                 run_id=run_id, workflow_id=run_id, state=RunState.QUEUED, initiated_by=ACTOR,
                 owner_id=payload.get("user_id"), company_id=payload.get("company_id"),
-                dispatch=dispatch, lease_token=token))
-            return True
+                dispatch=dispatch, lease_token=token)
+            stored = await self.store.create(record)
+            if stored is record:
+                return True
+            # Insert collision: the store returned another claimant's record, which did not install
+            # our token. Revalidate it like any existing record instead of reporting an admission.
+            if stored.is_terminal:
+                return False
+            existing = stored
         changes: dict[str, Any] = {"initiated_by": ACTOR}
         if dispatch is not None:  # a restore-path enqueue must not erase a stored dispatch
             changes["dispatch"] = dispatch
