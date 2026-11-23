@@ -389,3 +389,27 @@ async def test_a_start_that_committed_but_was_not_recorded_is_rolled_back_to_que
     assert calls == [("S", False)]  # a normal queued run: not resumed, so no checkpoint is required
     qb._lease_task.cancel()
     await qb.stop()
+
+
+# ── follow-up 4664299715: a requeued orphan still requires a checkpoint on the next claim ──
+
+async def test_an_orphan_requeued_but_never_executed_is_still_resumed_on_the_next_claim():
+    from tests.test_orchestrator_queue_round_three import KIND as SEEDED_KIND, _seed
+
+    async def job(resumed: bool = False) -> None:
+        return None
+
+    durable.register_job_kind(SEEDED_KIND, lambda p, rid: (job, (), {}))
+    store, lease = RunStore(), RunLease()
+    await _seed(store, "orphan", RunState.RUNNING, None, created_at=1.0)
+    await _seed(store, "fresh", RunState.QUEUED, None, created_at=2.0)
+    first = DurableLedger(store, lease, holder="first")
+    claimed = {c.run_id: c for c in await first.reconcile()}
+    assert claimed["orphan"].kwargs == {"resumed": True} and claimed["fresh"].kwargs == {}
+    # the process dies before executing either: leases lapse, the records are QUEUED
+    for run_id in claimed:
+        await lease.release(run_lease_key(run_id), "first", first._tokens[run_id])
+    second = DurableLedger(store, lease, holder="second")
+    again = {c.run_id: c for c in await second.reconcile()}
+    assert again["orphan"].kwargs == {"resumed": True}  # still needs its checkpoint
+    assert again["fresh"].kwargs == {}  # a never started entry runs normally

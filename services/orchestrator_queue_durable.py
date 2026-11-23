@@ -195,6 +195,8 @@ class DurableLedger:
             existing = stored
         changes: dict[str, Any] = {"initiated_by": ACTOR}
         if dispatch is not None:  # a restore-path enqueue must not erase a stored dispatch
+            if (existing.dispatch or {}).get("resumed"):  # nor the record that it already ran once
+                dispatch = {**dispatch, "resumed": True}
             changes["dispatch"] = dispatch
         if not await self._install(run_id, token, changes):
             log.warning("OrchestratorQueue: run_id=%s has a newer lease token; not recorded", run_id)
@@ -566,9 +568,11 @@ class DurableLedger:
         except Exception as exc:
             await self._lose(run_id, token, LOST, f"cannot rebuild job: {type(exc).__name__}: {spec.get('kind')}")
             return None
-        if orphan:
+        if orphan or spec.get("resumed"):
             kwargs = _tell_resumed(fn, kwargs)
-            await self.store.update(run_id, {"attempt": attempt}, token=token)
+        if orphan:  # persisted, so a claim after another restart still requires the checkpoint
+            await self.store.update(run_id, {"attempt": attempt, "dispatch": {**spec, "resumed": True}},
+                                    token=token)
         await walk(self.store, run_id, RunState.QUEUED, token=token, reason="redispatched_after_restart",
                    actor=ACTOR)
         await self.store.append_event(run_id, "redispatched", {
