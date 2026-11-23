@@ -78,6 +78,23 @@ def _latest_request(req: Any, run: Any) -> Any:
     return latest
 
 
+async def execute_workflow_job(execute: Any, req: Any, *, resume_run_id: str) -> Any:
+    """Queue callable for a fresh workflow: ``execute`` plus the failure translation.
+
+    ``execute`` reports a refusal (kill switch, quota, exhausted retries) by returning a failed
+    run, which the queue would settle as SUCCEEDED; raising ``WorkflowRunFailed`` settles it FAILED.
+    ``execute`` itself keeps its direct return contract.
+    """
+    run = await execute(req, resume_run_id=resume_run_id)
+    _raise_if_failed(run, resume_run_id)
+    return run
+
+
+def _raise_if_failed(run: Any, run_id: str) -> None:
+    if getattr(run, "status", None) == "failed":  # execute() reports a refusal by return, not by raising
+        raise WorkflowRunFailed(f"run {run_id} failed: {getattr(run, 'error', None)}")
+
+
 async def _resume_workflow(orchestrator: Any, req: Any, run_id: str, resumed: bool = False) -> Any:
     """Resume *run_id* from its checkpoint (it may be absent from this process's memory).
 
@@ -95,10 +112,8 @@ async def _resume_workflow(orchestrator: Any, req: Any, run_id: str, resumed: bo
         run = None
     if resumed and run is None:
         raise CheckpointUnavailable(f"run {run_id} was running but has no checkpoint to resume from")
-    run = await orchestrator.execute(_latest_request(req, run), resume_run_id=run_id)
-    if getattr(run, "status", None) == "failed":  # execute() reports a refusal by return, not by raising
-        raise WorkflowRunFailed(f"run {run_id} failed: {getattr(run, 'error', None)}")
-    return run
+    return await execute_workflow_job(orchestrator.execute, _latest_request(req, run),
+                                      resume_run_id=run_id)
 
 
 def register_queue_jobs() -> None:
@@ -255,6 +270,7 @@ class OrchestratorSupervisor:
                 return
             queued = await queue.enqueue(
                 run_id,
+                execute_workflow_job,
                 orchestrator.execute,
                 run._request,
                 resume_run_id=run_id,

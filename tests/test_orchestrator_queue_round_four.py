@@ -593,3 +593,40 @@ async def test_a_takeover_with_a_stale_cached_run_and_no_loadable_checkpoint_fai
     with pytest.raises(sup.CheckpointUnavailable):
         await sup._resume_workflow(orch, ExecutionRequest(request="do it"), "wf-stale", resumed=True)
     assert executed == []
+
+
+# ── round five, 4664665024: a fresh enqueue settles a refused workflow as failed ──
+
+@pytest.mark.parametrize("refusal", ["kill_switch", "quota"])
+async def test_a_fresh_approve_async_refused_by_the_orchestrator_settles_the_durable_run_failed(
+        monkeypatch, refusal):
+    from services.workflow_orchestrator import ExecutionRequest
+
+    orch = _orchestrator(monkeypatch, [], kill_switch=refusal == "kill_switch")
+    if refusal == "quota":
+        async def over(_user_id):
+            return "daily token cap reached"
+        monkeypatch.setattr("packages.ai.user_token_quota.user_quota_refusal_async", over)
+    req = ExecutionRequest(request="do it", user_id="u1")
+    run = orch._run_from_snapshot("wf-fresh", {"status": "awaiting_approval"})
+    run._request = req
+    orch._runs["wf-fresh"] = run
+    store = RunStore()
+    q = OrchestratorQueue(max_concurrent=2, store=store, lease=RunLease())
+    monkeypatch.setattr(oq, "get_orchestrator_queue", lambda: q)
+    await q.start()
+    await orch.approve_async("wf-fresh")
+
+    async def settled() -> bool:
+        rec = await store.get("wf-fresh")
+        return rec is not None and rec.is_terminal
+
+    for _ in range(200):
+        if await settled():
+            break
+        await asyncio.sleep(0.01)
+    rec = await store.get("wf-fresh")
+    q._lease_task.cancel()
+    await q.stop()
+    assert rec.state is RunState.FAILED
+    assert "WorkflowRunFailed" in (rec.failure_reason or "")
