@@ -202,6 +202,24 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     #          requesty.ai/models/openai/gpt-6.1-terra, 2026-10-30.
     "gpt-6.1-terra": (1.0, 5.0),          # direct OpenAI API id
     "openai/gpt-6.1-terra": (1.0, 5.0),  # OpenRouter router id
+    # --- OpenAI (paid) — GPT-6.2 family (added 2026-11-23) ---
+    # Released 2026-11-17. GPT-6.2 Astra is the successor to GPT-6 Astra (~same
+    # capability, 20 % cheaper), and GPT-6.2 Sol is the successor to GPT-6.1 Sol
+    # (same price, improved performance). Both available via OpenAI API and
+    # OpenRouter. Tool calling goes through the Responses API.
+    # Astra context: 1,050,000 tokens; max output 128K.
+    # Astra pricing: $8.00/$40.00 per MTok (standard ≤272K tokens);
+    #                long-context tier (>272K): $16.00/$60.00 per MTok.
+    # Astra cached input: $0.40/MTok (5 % of standard $8.00/MTok input rate).
+    # Sol pricing: $2.00/$10.00 per MTok (unchanged from GPT-6.1 Sol).
+    # Sol cached input: $0.10/MTok (5 % of $2.00/MTok input rate).
+    # Sources: ghacks.net/2026/11/18/openai-releases-gpt-6-2-astra-and-sol,
+    #          aiweekly.co/alerts/openai-ships-gpt-62-astra-at-840-per-million-tokens,
+    #          requesty.ai/blog/gpt-6-2-sol-astra-pricing-benchmarks, 2026-11-17.
+    "gpt-6.2-astra": (8.0, 40.0),         # direct OpenAI API id
+    "openai/gpt-6.2-astra": (8.0, 40.0), # OpenRouter id
+    "gpt-6.2-sol": (2.0, 10.0),           # direct OpenAI API id
+    "openai/gpt-6.2-sol": (2.0, 10.0),   # OpenRouter id
     # --- Moonshot AI / Kimi K3.1 Pro (added 2026-10-30) ---
     # Released 2026-10-23. Successor to Kimi K3 with a larger parameter count
     # and improved coding, reasoning, and long-context retrieval.
@@ -486,6 +504,14 @@ _CACHE_READ_FRACTIONS: tuple[tuple[str, float], ...] = (
     # Gemini Omni 1.2 Flash (OpenRouter ID): same 25 % Gemini cache rate as the
     # bare "gemini-" prefix, but the OpenRouter "google/" prefix doesn't match it.
     ("google/gemini-omni-1.2-flash", 0.25),
+    # OpenAI GPT-6.2 Astra: cached input $0.40/MTok = 5 % of $8.00/MTok input rate.
+    # OpenAI GPT-6.2 Sol: cached input $0.10/MTok = 5 % of $2.00/MTok input rate.
+    # Sources: aiweekly.co/alerts/openai-ships-gpt-62-astra-at-840-per-million-tokens,
+    #          requesty.ai/blog/gpt-6-2-sol-astra-pricing-benchmarks, 2026-11-17.
+    ("gpt-6.2-astra", 0.05),
+    ("openai/gpt-6.2-astra", 0.05),
+    ("gpt-6.2-sol", 0.05),
+    ("openai/gpt-6.2-sol", 0.05),
 )
 
 
@@ -504,6 +530,10 @@ _LONG_CONTEXT_TIERS: dict[str, tuple[int, float, float]] = {
     # GPT-6.1 Terra: $2.00/$7.50 per MTok above 272K input tokens (see table).
     "gpt-6.1-terra": (272_000, 2.0, 7.5),
     "openai/gpt-6.1-terra": (272_000, 2.0, 7.5),
+    # GPT-6.2 Astra: $16.00/$60.00 per MTok above 272K input tokens.
+    # Source: aiweekly.co/alerts/openai-ships-gpt-62-astra-at-840-per-million-tokens, 2026-11-17.
+    "gpt-6.2-astra": (272_000, 16.0, 60.0),
+    "openai/gpt-6.2-astra": (272_000, 16.0, 60.0),
 }
 
 

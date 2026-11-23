@@ -1948,3 +1948,62 @@ models:
     priority: 99
     speed_tier: medium
 
+  # ---------------------------------------------------------------------------
+  # OpenAI / GPT-6.2 Astra (added 2026-11-23)
+  # Released 2026-11-17. Successor to GPT-6 Astra — equivalent capability at
+  # 20 % lower cost. Frontier reasoning and coding; available via OpenAI API
+  # and OpenRouter. Tool calling via the Responses API.
+  # Context: 1,050,000 tokens. Max output: 128K tokens.
+  # Pricing: $8.00/$40.00 per MTok (standard ≤272K);
+  #          long-context tier (>272K): $16.00/$60.00 per MTok.
+  # Cached input: $0.40/MTok (5 % of standard $8.00/MTok input rate).
+  # priority: 99 — explicit-only; unprobed on this account;
+  # lower once catalogue-probe.yml sees a 200.
+  # OpenRouter ID: openai/gpt-6.2-astra.
+  # Sources: ghacks.net/2026/11/18/openai-releases-gpt-6-2-astra-and-sol,
+  #          aiweekly.co/alerts/openai-ships-gpt-62-astra-at-840-per-million-tokens,
+  #          requesty.ai/blog/gpt-6-2-sol-astra-pricing-benchmarks, 2026-11-17.
+  # ---------------------------------------------------------------------------
+  gpt-6.2-astra:
+    provider: openrouter
+    display_name: GPT-6.2 Astra (OpenAI via OpenRouter)
+    context_window: 1050000
+    max_output_tokens: 128000
+    supports_tools: true
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    input_cost_per_1m: 8.0
+    output_cost_per_1m: 40.0
+    priority: 99
+    speed_tier: slow
+
+  # ---------------------------------------------------------------------------
+  # OpenAI / GPT-6.2 Sol (added 2026-11-23)
+  # Released 2026-11-17. Successor to GPT-6.1 Sol — improved performance at the
+  # same price point. Available via OpenAI API and OpenRouter.
+  # Context: 1,050,000 tokens. Max output: 128K tokens.
+  # Pricing: $2.00/$10.00 per MTok (same as GPT-6.1 Sol).
+  # Cached input: $0.10/MTok (5 % of $2.00/MTok input rate).
+  # priority: 99 — explicit-only; unprobed on this account;
+  # lower once catalogue-probe.yml sees a 200.
+  # OpenRouter ID: openai/gpt-6.2-sol.
+  # Sources: ghacks.net/2026/11/18/openai-releases-gpt-6-2-astra-and-sol,
+  #          requesty.ai/blog/gpt-6-2-sol-astra-pricing-benchmarks, 2026-11-17.
+  # ---------------------------------------------------------------------------
+  gpt-6.2-sol:
+    provider: openrouter
+    display_name: GPT-6.2 Sol (OpenAI via OpenRouter)
+    context_window: 1050000
+    max_output_tokens: 128000
+    supports_tools: true
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    input_cost_per_1m: 2.0
+    output_cost_per_1m: 10.0
+    priority: 99
+    speed_tier: medium
+
