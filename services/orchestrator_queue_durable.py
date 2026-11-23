@@ -101,6 +101,7 @@ class DurableLedger:
         self.holder = holder or f"orchestrator-queue-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self._tokens: dict[str, int] = {}
         self._renewed: dict[str, float] = {}  # run_id -> monotonic time the lease was last known good
+        self._window: dict[str, float] = {}  # run_id -> safe seconds after that time, from the TTL granted
         self._pending: dict[str, tuple[RunState, str | None]] = {}  # settles to retry, lease kept
         self._settling: set[str] = set()  # run ids whose settle is writing right now
 
@@ -115,13 +116,12 @@ class DurableLedger:
         on its state, so only one instance wins the retry.
         """
         try:
-            asked = _monotonic()
-            token = await self.lease.acquire(run_lease_key(run_id), self.holder,
-                                             runs_settings.lease_ttl_s(), run_id)
+            asked, ttl = _monotonic(), runs_settings.lease_ttl_s()
+            token = await self.lease.acquire(run_lease_key(run_id), self.holder, ttl, run_id)
             if token is None:
                 log.warning("OrchestratorQueue: run_id=%s is leased elsewhere; not recorded", run_id)
                 return RecordOutcome.HELD_ELSEWHERE
-            self._hold(run_id, token, asked)
+            self._hold(run_id, token, asked, ttl)
             existing = await self.store.get(run_id)
             if existing is not None and existing.completion and not existing.is_terminal:
                 await self._finish_marked(run_id, token, existing)
@@ -208,14 +208,14 @@ class DurableLedger:
         between. Both checks are atomic compare and sets (a fenced no-op update, a renew); False
         means a newer claimant owns the run and this one must not report an admission.
         """
-        asked = _monotonic()
+        asked, ttl = _monotonic(), runs_settings.lease_ttl_s()
         if not await self.store.update(run_id, {}, token=token):
             log.warning("OrchestratorQueue: run_id=%s changed hands during its first write; not admitted", run_id)
             return False
-        if not await self.lease.renew(run_lease_key(run_id), self.holder, token, runs_settings.lease_ttl_s()):
+        if not await self.lease.renew(run_lease_key(run_id), self.holder, token, ttl):
             log.warning("OrchestratorQueue: run_id=%s lost its lease during its first write; not admitted", run_id)
             return False
-        self._renewed[run_id] = asked
+        self._hold(run_id, token, asked, ttl)
         return True
 
     async def is_duplicate(self, run_id: str) -> bool:
@@ -350,15 +350,18 @@ class DurableLedger:
         except Exception:
             log.warning("OrchestratorQueue: could not release lease of run_id=%s", run_id, exc_info=True)
 
-    def _hold(self, run_id: str, token: int, asked: float) -> None:
+    def _hold(self, run_id: str, token: int, asked: float, ttl: float) -> None:
         """Remember the lease token; *asked* is the monotonic time taken before the call that got it,
-        so the safe window is never overestimated by the call's own latency."""
+        so the safe window is never overestimated by the call's own latency. The window comes from
+        *ttl*, the TTL that call requested, never from the live setting, which may change later."""
         self._tokens[run_id] = token
         self._renewed[run_id] = asked
+        self._window[run_id] = ttl - runs_settings.lease_renew_s()
 
     def _forget(self, run_id: str) -> int | None:
         """Drop everything held for *run_id* and return its token."""
         self._renewed.pop(run_id, None)
+        self._window.pop(run_id, None)
         self._pending.pop(run_id, None)
         return self._tokens.pop(run_id, None)
 
@@ -371,8 +374,7 @@ class DurableLedger:
         """
         if run_id not in self._tokens:
             return False
-        margin = runs_settings.lease_ttl_s() - runs_settings.lease_renew_s()
-        return _monotonic() - self._renewed.get(run_id, 0.0) < margin
+        return _monotonic() - self._renewed.get(run_id, 0.0) < self._window.get(run_id, 0.0)
 
     async def renew_all(self) -> list[str]:
         """Extend every lease this process holds; a lost one is forgotten (its fenced writes fail).
@@ -391,10 +393,10 @@ class DurableLedger:
 
     async def _renew_one(self, run_id: str, token: int) -> bool:
         """Renew one lease; False when it was taken over or can no longer be trusted to hold."""
-        asked = _monotonic()
+        asked, ttl = _monotonic(), runs_settings.lease_ttl_s()
         try:
             ok = await asyncio.wait_for(
-                self.lease.renew(run_lease_key(run_id), self.holder, token, runs_settings.lease_ttl_s()),
+                self.lease.renew(run_lease_key(run_id), self.holder, token, ttl),
                 timeout=runs_settings.lease_renew_s())
         except Exception:
             log.warning("OrchestratorQueue: lease renewal failed for run_id=%s", run_id, exc_info=True)
@@ -405,6 +407,7 @@ class DurableLedger:
             return False
         if ok:
             self._renewed[run_id] = asked
+            self._window[run_id] = ttl - runs_settings.lease_renew_s()
         else:
             log.warning("OrchestratorQueue: lease of run_id=%s was taken over", run_id)
         return bool(ok)
@@ -492,12 +495,11 @@ class DurableLedger:
         return list(found.values())
 
     async def _claim(self, run_id: str) -> Claimed | None:
-        asked = _monotonic()
-        token = await self.lease.acquire(run_lease_key(run_id), self.holder,
-                                         runs_settings.lease_ttl_s(), run_id)
+        asked, ttl = _monotonic(), runs_settings.lease_ttl_s()
+        token = await self.lease.acquire(run_lease_key(run_id), self.holder, ttl, run_id)
         if token is None:
             return None  # a live process owns it, or another restart won
-        self._hold(run_id, token, asked)
+        self._hold(run_id, token, asked, ttl)
         run = await self.store.get(run_id)  # re-read: it may have settled since the scan
         if run is None or run.state not in (RunState.QUEUED, RunState.RUNNING):
             await self._release(run_id)

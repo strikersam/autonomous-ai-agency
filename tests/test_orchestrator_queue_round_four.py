@@ -195,6 +195,8 @@ async def test_a_claim_cancelled_after_its_token_keeps_the_reservation_until_the
     with pytest.raises(asyncio.CancelledError):
         await task
     assert "d" not in q._claimed
+
+
 # ── follow-up 4664299691: a cancelled record releases its claim ───────────────────
 
 async def test_a_cancelled_record_releases_its_lease_and_token():
@@ -219,3 +221,15 @@ async def test_a_cancelled_record_releases_its_lease_and_token():
     assert remaining_s(await lease.current(run_lease_key("cancelled-record"))) == 0
 
 
+# ── follow-up 4664299702: still_owns uses the TTL the lease was granted with ──────
+
+async def test_still_owns_ignores_a_ttl_raised_after_the_last_renewal(monkeypatch):
+    monkeypatch.setattr(durable.runs_settings, "lease_ttl_s", lambda: 12)
+    monkeypatch.setattr(durable.runs_settings, "lease_renew_s", lambda: 4)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(durable, "_monotonic", lambda: clock["t"])
+    ledger = DurableLedger(RunStore(), RunLease(), holder="h")
+    assert await ledger.record("ttl-run", (KIND, {})) is RecordOutcome.CLAIMED
+    monkeypatch.setattr(durable.runs_settings, "lease_ttl_s", lambda: 600)  # a live control, raised later
+    clock["t"] += 9  # past the 12 s grant minus one renew interval; far inside the new 600 s setting
+    assert ledger.still_owns("ttl-run") is False
