@@ -27,6 +27,104 @@ _SUPERVISOR_INTERVAL_SEC = int(os.environ.get("SUPERVISOR_INTERVAL_SEC", "30"))
 _STALL_TIMEOUT_SEC = int(os.environ.get("ORCHESTRATOR_STALL_TIMEOUT_SEC", "90"))
 _MAX_RETRIES = int(os.environ.get("ORCHESTRATOR_MAX_RETRIES", "3"))
 
+WORKFLOW_EXECUTE = "workflow_execute"
+
+
+def workflow_execute_job(req: Any) -> tuple[str, dict[str, Any]] | None:
+    """The durable description of ``orchestrator.execute(req, resume_run_id=...)``.
+
+    ``req`` is an ``ExecutionRequest``; its ``github_token`` is excluded from the dump, so a
+    re-dispatched run acts without the caller's token. ``None`` when *req* has no dump.
+    """
+    dump = getattr(req, "model_dump", None)
+    return (WORKFLOW_EXECUTE, dump(mode="json")) if callable(dump) else None
+
+
+def _rebuild_workflow_execute(payload: dict[str, Any], run_id: str):
+    from services.workflow_orchestrator import ExecutionRequest
+
+    orchestrator = OrchestratorSupervisor._get_orchestrator()
+    if orchestrator is None:
+        raise RuntimeError("workflow orchestrator unavailable")
+    return _resume_workflow, (orchestrator, ExecutionRequest.model_validate(payload), run_id), {}
+
+
+class WorkflowRunFailed(RuntimeError):
+    """``execute`` returned a failed ``WorkflowRun`` (refusal, quota, exhausted retries): the queued job failed."""
+
+
+class CheckpointUnavailable(RuntimeError):
+    """A run a previous process had started has no loadable checkpoint; it must not restart blank."""
+
+
+def _latest_request(req: Any, run: Any) -> Any:
+    """The request to execute: the checkpoint's when it has one (``update_task`` writes a redirect
+    only there, after the dispatch payload was stored), else the dispatched *req*.
+
+    The checkpoint request is rebuilt from its credential free dump; the only credential of a
+    request, ``github_token``, is never read from a checkpoint and stays the dispatched one.
+    """
+    saved = getattr(run, "_request", None)
+    dump = getattr(saved, "model_dump", None)
+    if not callable(dump):
+        return req
+    try:
+        latest = type(req).model_validate(dump(mode="json"))
+    except Exception:
+        log.warning("OrchestratorSupervisor: checkpoint request is invalid; using the dispatched one",
+                    exc_info=True)
+        return req
+    latest.github_token = getattr(req, "github_token", None)
+    return latest
+
+
+async def execute_workflow_job(execute: Any, req: Any, *, resume_run_id: str) -> Any:
+    """Queue callable for a fresh workflow: ``execute`` plus the failure translation.
+
+    ``execute`` reports a refusal (kill switch, quota, exhausted retries) by returning a failed
+    run, which the queue would settle as SUCCEEDED; raising ``WorkflowRunFailed`` settles it FAILED.
+    ``execute`` itself keeps its direct return contract.
+    """
+    run = await execute(req, resume_run_id=resume_run_id)
+    _raise_if_failed(run, resume_run_id)
+    return run
+
+
+def _raise_if_failed(run: Any, run_id: str) -> None:
+    if getattr(run, "status", None) == "failed":  # execute() reports a refusal by return, not by raising
+        raise WorkflowRunFailed(f"run {run_id} failed: {getattr(run, 'error', None)}")
+
+
+async def _resume_workflow(orchestrator: Any, req: Any, run_id: str, resumed: bool = False) -> Any:
+    """Resume *run_id* from its checkpoint (it may be absent from this process's memory).
+
+    *resumed* is set by the queue when a previous process had already started the run. If its
+    checkpoint cannot be loaded, ``execute`` would start a blank run under the same id and repeat
+    finished phases, so the entry fails with ``CheckpointUnavailable`` instead.
+    """
+    try:
+        run = await orchestrator.load_checkpointed_run(run_id, refresh=True) if resumed \
+            else await orchestrator.load_checkpointed_run(run_id)
+    except Exception as exc:
+        log.warning("OrchestratorSupervisor: checkpoint of run %s failed to load", run_id, exc_info=True)
+        if resumed:
+            raise CheckpointUnavailable(f"checkpoint of run {run_id} could not be loaded") from exc
+        run = None
+    if resumed and run is None:
+        raise CheckpointUnavailable(f"run {run_id} was running but has no checkpoint to resume from")
+    return await execute_workflow_job(orchestrator.execute, _latest_request(req, run),
+                                      resume_run_id=run_id)
+
+
+def register_queue_jobs() -> None:
+    """Register the job kinds the orchestrator queue may re-dispatch after a restart."""
+    from services.orchestrator_queue_durable import register_job_kind
+
+    register_job_kind(WORKFLOW_EXECUTE, _rebuild_workflow_execute)
+
+
+register_queue_jobs()
+
 
 @dataclass
 class SupervisorState:
@@ -113,10 +211,9 @@ class OrchestratorSupervisor:
     async def _handle_stalled(self, run: Any, orchestrator: Any) -> None:
         run_id = run.run_id
         self._stall_count[run_id] = self._stall_count.get(run_id, 0) + 1
-        stall_count = self._stall_count[run_id]
 
         # Only act on the 2nd consecutive detection (debounce)
-        if stall_count < 2:
+        if self._stall_count[run_id] < 2:
             return
 
         # A run without its persisted request can never be resumed —
@@ -130,13 +227,8 @@ class OrchestratorSupervisor:
             log.error(
                 "OrchestratorSupervisor: run_id=%s stalled with no _request — marked failed", run_id,
             )
-            await self._emit_alert(
-                f"P1: Run {run_id} failed — stalled with no persisted request (cannot resume)",
-                run_id=run_id,
-                severity="p1",
-            )
-            self._state.alerts_emitted += 1
-            self._stall_count.pop(run_id, None)
+            await self._fail_stalled(
+                run_id, f"P1: Run {run_id} failed — stalled with no persisted request (cannot resume)")
             return
 
         # Check retry budget
@@ -145,38 +237,59 @@ class OrchestratorSupervisor:
             run.status = "failed"
             run.error = (run.error or "") + f" | Stalled >{_STALL_TIMEOUT_SEC}s after {retry_count} retries"
             log.error("OrchestratorSupervisor: run_id=%s exceeded retry budget — marked failed", run_id)
-            await self._emit_alert(
-                f"P1: Run {run_id} failed after {retry_count} retries (stalled >{_STALL_TIMEOUT_SEC}s)",
-                run_id=run_id,
-                severity="p1",
-            )
-            self._state.alerts_emitted += 1
-            self._stall_count.pop(run_id, None)
+            await self._fail_stalled(
+                run_id, f"P1: Run {run_id} failed after {retry_count} retries (stalled >{_STALL_TIMEOUT_SEC}s)")
             return
 
-        # Re-queue the run -- actually enqueue it via the FIFO queue.
+        await self._requeue_stalled(run, orchestrator, retry_count)
+
+    async def _fail_stalled(self, run_id: str, message: str) -> None:
+        """Alert that a stalled run was failed and forget its stall counter."""
+        await self._emit_alert(message, run_id=run_id, severity="p1")
+        self._state.alerts_emitted += 1
+        self._stall_count.pop(run_id, None)
+
+    async def _requeue_stalled(self, run: Any, orchestrator: Any, retry_count: int) -> None:
+        """Re-queue the run -- actually enqueue it via the FIFO queue."""
+        run_id = run.run_id
+        self._stall_count.pop(run_id, None)
+        queued = False
+        try:
+            from services.orchestrator_queue import get_orchestrator_queue
+            queue = get_orchestrator_queue()
+            # A hung but cancellable task is stopped and released so the retry runs alone;
+            # one that ignores cancellation must not get a second copy.
+            if queue.is_active(run_id) and not await queue.cancel_active(run_id):
+                if not await queue.abandon_active(run_id, "stalled_not_cancellable"):
+                    log.error("OrchestratorSupervisor: run_id=%s hung; store did not agree to fail it", run_id)
+                    return
+                run.status = "failed"
+                run.error = (run.error or "") + " | Stalled and could not be cancelled — not restarted"
+                log.error("OrchestratorSupervisor: run_id=%s hung and not cancellable — marked failed", run_id)
+                await self._fail_stalled(run_id, f"P1: Run {run_id} failed — hung and could not be cancelled")
+                return
+            queued = await queue.enqueue(
+                run_id,
+                execute_workflow_job,
+                orchestrator.execute,
+                run._request,
+                resume_run_id=run_id,
+                durable_job=workflow_execute_job(run._request),
+            ) is not False
+        except Exception as exc:
+            log.error("Supervisor: failed to enqueue stalled run %s: %s", run_id, exc)
+        if not queued:  # a refused attempt does not use up a retry
+            log.warning("OrchestratorSupervisor: run_id=%s not re-queued: the queue refused it (already "
+                        "queued, running or done, or the run store is unavailable); will retry", run_id)
+            return
         run.retry_count = retry_count + 1
         run.status = "queued"
         run.error = (run.error or "") + f" | Auto-requeued after stall (retry {run.retry_count}/{_MAX_RETRIES})"
         log.warning(
-            "OrchestratorSupervisor: run_id=%s stalled for >%ds -- re-queuing (retry %d/%d)",
+            "OrchestratorSupervisor: run_id=%s stalled for >%ds -- re-queued (retry %d/%d)",
             run_id, _STALL_TIMEOUT_SEC, run.retry_count, _MAX_RETRIES,
         )
-        self._stall_count.pop(run_id, None)
         self._state.stalled_recovered += 1
-        # Actually enqueue the run via the FIFO queue.
-        try:
-            from services.orchestrator_queue import get_orchestrator_queue
-            queue = get_orchestrator_queue()
-            await queue.enqueue(
-                run_id,
-                orchestrator.execute,
-                run._request,
-                resume_run_id=run_id,
-            )
-        except Exception as exc:
-            log.error("Supervisor: failed to enqueue stalled run %s: %s", run_id, exc)
-
         await self._emit_alert(
             f"P1: Run {run_id} stalled — auto-requeued (retry {run.retry_count}/{_MAX_RETRIES})",
             run_id=run_id,
