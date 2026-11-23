@@ -39,6 +39,7 @@ log = logging.getLogger("qwen-proxy")
 
 ACTOR = "system:orchestrator-queue"
 LOST = "lost_on_restart"
+START_PENDING = "start_pending"  # dispatch marker: RUNNING was written but the start is not confirmed
 EXHAUSTED = "redispatch_attempts_exhausted"
 _SCAN_LIMIT = 500  # the store's page cap; the query already filters on queue ownership
 _SCAN_PAGES = 10   # pages per state: 5000 queue-owned records, so held ones cannot hide old ones
@@ -106,6 +107,7 @@ class DurableLedger:
         self._window: dict[str, float] = {}  # run_id -> safe seconds after that time, from the TTL granted
         self._pending: dict[str, tuple[RunState, str | None]] = {}  # settles to retry, lease kept
         self._cursor: dict[RunState, int] = {}  # per state offset the next reconcile scan resumes at
+        self._unstarts: set[str] = set()  # unconfirmed starts whose rollback to QUEUED is retried, lease kept
         self._settling: set[str] = set()  # run ids whose settle is writing right now
 
     async def record(self, run_id: str, job: JobSpec | None) -> RecordOutcome:
@@ -251,24 +253,53 @@ class DurableLedger:
         """QUEUED to RUNNING, fenced by this process's token; False when this process does not own the run.
 
         The job must not run on False: the store refused the fenced transition (a newer holder
-        owns the run, or the store is unavailable), so running it would execute it twice.
+        owns the run, or the store is unavailable), so running it would execute it twice. While the
+        start is unconfirmed the record carries ``start_pending`` in its dispatch; it is cleared only
+        once RUNNING and its event are both written, so a RUNNING record that still carries it never
+        ran and is not an orphan to resume.
         """
-        if await self._settle(run_id, RunState.RUNNING, None, release=False):
+        token = self._tokens.get(run_id)
+        if token is None or not await self._mark_start(run_id, token, pending=True):
+            return False
+        if await self._settle(run_id, RunState.RUNNING, None, release=False) \
+                and await self._mark_start(run_id, token, pending=False):
             return True
         await self._unstart(run_id)
         return False
+
+    async def _mark_start(self, run_id: str, token: int, *, pending: bool) -> bool:
+        """Set or clear ``dispatch["start_pending"]`` under the fence; False when it was not written."""
+        try:
+            run = await self.store.get(run_id)
+            if run is None:
+                return False
+            spec = {k: v for k, v in (run.dispatch or {}).items() if k != START_PENDING}
+            if pending:
+                spec[START_PENDING] = True
+            return await self.store.update(run_id, {"dispatch": spec}, token=token)
+        except Exception:
+            log.warning("OrchestratorQueue: could not mark the start of run_id=%s", run_id, exc_info=True)
+            return False
 
     async def _unstart(self, run_id: str) -> None:
         """Roll a start the job never acted on back to QUEUED, under this process's fence.
 
         The RUNNING (or STARTING) write may have committed while its evidence (the event, or a
         later read) failed. Left RUNNING, the next claim would take the run for an orphan and
-        require a checkpoint it never had; QUEUED redispatches it as the fresh run it is. Best
-        effort: if the store is still down, orphan recovery applies as before.
+        require a checkpoint it never had. If the store refuses the rollback with an error, the
+        rollback stays pending with its lease kept and ``flush_pending`` retries it; should the
+        process die first, the ``start_pending`` marker tells the next claim the run never ran.
         """
+        if run_id in self._tokens and not await self._try_unstart(run_id):
+            self._unstarts.add(run_id)
+            log.error("OrchestratorQueue: run_id=%s start not recorded and not rolled back; keeping its "
+                      "lease and retrying", run_id)
+
+    async def _try_unstart(self, run_id: str) -> bool:
+        """One rollback attempt: False only on a store error (a refused fence counts as done)."""
         token = self._tokens.get(run_id)
         if token is None:
-            return
+            return True
         try:
             await self.store.update(run_id, {"state": RunState.QUEUED, "started_at": None}, token=token,
                                     any_of=[{"state": RunState.STARTING.value},
@@ -276,6 +307,8 @@ class DurableLedger:
         except Exception:
             log.warning("OrchestratorQueue: could not roll back the unrecorded start of run_id=%s",
                         run_id, exc_info=True)
+            return False
+        return True
 
     async def finished(self, run_id: str, ok: bool, reason: str | None = None) -> None:
         """Settle SUCCEEDED or FAILED (a record already terminal is left alone) and free the lease."""
@@ -358,7 +391,11 @@ class DurableLedger:
         return result
 
     async def flush_pending(self) -> None:
-        """Retry the completion writes that failed; free each lease once its outcome is final."""
+        """Retry the completion writes and start rollbacks that failed; free each lease once final."""
+        for run_id in list(self._unstarts):
+            if await self._try_unstart(run_id):
+                self._unstarts.discard(run_id)
+                await self._release(run_id)
         for run_id, (target, reason) in list(self._pending.items()):
             if run_id in self._settling:  # its own settle is still writing
                 continue
@@ -370,8 +407,10 @@ class DurableLedger:
                 await self._release(run_id)
 
     async def release(self, run_id: str) -> None:
-        """Give up this process's lease on *run_id* (the run stays as recorded)."""
-        await self._release(run_id)
+        """Give up this process's lease on *run_id* (the run stays as recorded), unless its start
+        rollback is still pending: freeing it then would hand a never started run to an orphan claim."""
+        if run_id not in self._unstarts:
+            await self._release(run_id)
 
     async def _release(self, run_id: str) -> None:
         token = self._forget(run_id)
@@ -395,6 +434,7 @@ class DurableLedger:
         self._renewed.pop(run_id, None)
         self._window.pop(run_id, None)
         self._pending.pop(run_id, None)
+        self._unstarts.discard(run_id)
         return self._tokens.pop(run_id, None)
 
     def still_owns(self, run_id: str) -> bool:
@@ -462,12 +502,12 @@ class DurableLedger:
         """
         await self.flush_pending()
         for run_id in list(self._tokens):
-            if run_id not in keep and run_id not in self._pending:
+            if run_id not in keep and run_id not in self.pending_ids():
                 await self._release(run_id)
 
     def pending_ids(self) -> frozenset[str]:
-        """Run ids whose finished outcome is still waiting to be written (their leases are kept)."""
-        return frozenset(self._pending)
+        """Run ids whose outcome or start rollback is still waiting to be written (leases are kept)."""
+        return frozenset(self._pending) | frozenset(self._unstarts)
 
     async def reconcile(self, skip: Container[str] = (),
                         reserve: MutableSet[str] | None = None) -> list[Claimed]:
@@ -567,7 +607,8 @@ class DurableLedger:
             await self._finish_marked(run_id, token, run)
             await self._release(run_id)
             return None
-        orphan = run.state is RunState.RUNNING
+        # RUNNING with the start marker still set never ran (its start was not confirmed): a fresh run
+        orphan = run.state is RunState.RUNNING and not (run.dispatch or {}).get(START_PENDING)
         attempt = run.attempt + 1 if orphan else run.attempt
         if orphan and attempt > runs_settings.max_attempts():
             await self._lose(run_id, token, EXHAUSTED, f"{run.attempt} attempts used")

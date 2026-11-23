@@ -738,3 +738,81 @@ async def test_a_claim_whose_lease_moved_on_during_the_redispatch_event_is_not_r
     assert await asyncio.wait_for(task, 5) == []  # A must not run what B now owns
     assert "claim-race" not in a._tokens
     assert (await store.get("claim-race")).lease_token == b._tokens["claim-race"]
+
+
+# ── round five, 4664645540: a start whose event and rollback both failed is still a fresh run ──
+
+async def _failed_start_queue(monkeypatch):
+    """A queue whose first start commits RUNNING, then loses the event, the read and the rollback."""
+    monkeypatch.setattr(oq.runs_settings, "lease_renew_s", lambda: 0.2)
+    store, lease = RunStore(), RunLease()
+    calls: list[tuple[str, bool]] = []
+
+    async def job(run_id: str, resumed: bool = False) -> None:
+        calls.append((run_id, resumed))
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (rid,), {}))
+    real_append, real_get, real_update = store.append_event, store.get, store.update
+    outage = {"down": False, "fired": False}
+
+    async def append(run_id, kind, data=None, actor=None):
+        if kind == "state_changed" and (data or {}).get("to") == "running" and not outage["fired"]:
+            outage["fired"] = outage["down"] = True  # the store drops right after RUNNING committed
+            raise RuntimeError("event store down")
+        return await real_append(run_id, kind, data, actor)
+
+    async def get(run_id):
+        if outage["down"]:
+            raise RuntimeError("store down")
+        return await real_get(run_id)
+
+    async def update(run_id, fields, **kw):
+        if outage["down"]:
+            raise RuntimeError("store down")
+        return await real_update(run_id, fields, **kw)
+
+    store.append_event, store.get, store.update = append, get, update
+    q = OrchestratorQueue(max_concurrent=2, store=store, lease=lease)
+    assert await q.enqueue("S", job, "S", durable_job=(KIND, {})) is True
+    await q.start()
+    assert await _until(lambda: outage["fired"] and q.active_count == 0)
+    return q, store, lease, calls, outage, real_get
+
+
+async def test_a_failed_start_event_and_failed_rollback_is_retried_until_the_run_is_fresh_again(monkeypatch):
+    q, store, lease, calls, outage, real_get = await _failed_start_queue(monkeypatch)
+    assert calls == []  # never invoked
+    assert "S" in q._ledger.pending_ids() and "S" in q._ledger._tokens  # the lease is kept, the rollback pending
+    assert (await real_get("S")).state is RunState.RUNNING
+    outage["down"] = False  # the store recovers: the lease loop retries the rollback, then re-dispatches
+    assert await _until(lambda: calls), "the never started run was not dispatched again"
+    assert calls == [("S", False)]  # a fresh queued run: not resumed, not failed with CheckpointUnavailable
+    assert await _until(lambda: q.active_count == 0)
+    rec = await real_get("S")
+    assert rec.state is RunState.SUCCEEDED and rec.attempt == 1
+    await q.stop()
+
+
+async def test_a_run_left_running_by_an_unconfirmed_start_is_not_resumed_by_another_process(monkeypatch):
+    q, store, lease, calls, outage, real_get = await _failed_start_queue(monkeypatch)
+    q._lease_task.cancel()  # the process dies with the rollback still pending
+    await lease.release(run_lease_key("S"), q._ledger.holder, q._ledger._tokens["S"])
+    outage["down"] = False
+    assert (await real_get("S")).state is RunState.RUNNING
+    other = DurableLedger(store, lease, holder="other")
+    claimed = await other.reconcile()
+    assert [c.run_id for c in claimed] == ["S"]
+    assert claimed[0].kwargs == {}  # no start evidence: a fresh run, so no checkpoint is required
+    rec = await real_get("S")
+    assert rec.attempt == 1 and not (rec.dispatch or {}).get("resumed")
+
+
+async def test_stop_keeps_the_lease_of_a_start_whose_rollback_is_still_pending(monkeypatch):
+    q, store, lease, calls, outage, real_get = await _failed_start_queue(monkeypatch)
+    holder = q._ledger.holder
+    await q.stop()  # the store is still down
+    assert (await lease.current(run_lease_key("S")))["holder"] == holder
+    assert "S" in q._ledger.pending_ids() and calls == []
+    outage["down"] = False
+    assert await _until(lambda: (q._ledger is not None and "S" not in q._ledger.pending_ids()))
+    q._lease_task.cancel()
