@@ -1,3 +1,15 @@
+# NEXT_ACTION — updated 2026-11-23 (daily automation)
+
+**What shipped today:** GPT-6.2 Astra ($8/$40) and GPT-6.2 Sol ($2/$10) added to model catalogue.
+PR #2034 raised on `claude/intelligent-gates-4o218e`; auto-merge (squash) armed — will land on master once CI is green.
+
+## Open items
+
+1. GPT-6.2 Astra is `priority: 99` explicit-only. Lower priority once `catalogue-probe.yml` sees a 200 response from `openai/gpt-6.2-astra` on OpenRouter.
+2. Sonnet 4.5 retires 2026-11-30 per Anthropic release notes; Opus 4.8 fast mode also removed that day. Next run: add retirement notes/aliases.
+3. Anthropic Message Threads beta (server-side conversation state) — worth a follow-up once the beta header is confirmed in official docs (`platform.claude.com/docs/en/api/beta`).
+
+---
 # NEXT_ACTION — updated 2026-11-14 (daily routine)
 
 Backlog W46 items 2 and 3 were already on master (#1955, #1959); item 1 (per-role effort) is still open and is the next candidate. Shipped today: docs fix so `AGENT_PLANNER/EXECUTOR/VERIFIER_MODEL` defaults in `docs/configuration-reference.md` match `agent/loop.py` (the retired nemotron-3-super is no longer named as the default). Item 3 of the 2026-11-12 open list above is closed by this.
