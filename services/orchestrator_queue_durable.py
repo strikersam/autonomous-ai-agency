@@ -141,6 +141,9 @@ class DurableLedger:
                         run_id, exc_info=True)
             await self._release(run_id)
             return RecordOutcome.STORE_UNAVAILABLE
+        except BaseException:  # cancelled mid admission: hand the lease back, then propagate
+            await self._release(run_id)
+            raise
 
     async def _retry_terminal(self, run_id: str, job: JobSpec | None, token: int,
                               existing: RunRecord) -> RecordOutcome:

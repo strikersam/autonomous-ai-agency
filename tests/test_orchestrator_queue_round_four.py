@@ -195,3 +195,27 @@ async def test_a_claim_cancelled_after_its_token_keeps_the_reservation_until_the
     with pytest.raises(asyncio.CancelledError):
         await task
     assert "d" not in q._claimed
+# ── follow-up 4664299691: a cancelled record releases its claim ───────────────────
+
+async def test_a_cancelled_record_releases_its_lease_and_token():
+    store, lease = RunStore(), RunLease()
+    reached, gate = asyncio.Event(), asyncio.Event()
+    real_get = store.get
+
+    async def pausing_get(run_id):
+        reached.set()
+        await gate.wait()
+        return await real_get(run_id)
+
+    store.get = pausing_get
+    ledger = DurableLedger(store, lease, holder="h")
+    task = asyncio.create_task(ledger.record("cancelled-record", (KIND, {})))
+    await asyncio.wait_for(reached.wait(), 5)
+    assert "cancelled-record" in ledger._tokens
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ledger._tokens == {}
+    assert remaining_s(await lease.current(run_lease_key("cancelled-record"))) == 0
+
+
