@@ -79,8 +79,9 @@ Limits: the payload is redacted, so secrets in it are not restored, and the requ
 the in-memory concurrency semaphore is per process, so total concurrency across
 processes is the sum of their limits; a crash is picked up once the dead process's
 lease expires (`RUNS_LEASE_TTL_SEC`), a graceful stop at once. Only the queue's own
-re-dispatch is covered; nothing starts the queue in this repo's current wiring
-(`start_orchestrator_queue` has no caller), so re-dispatch begins when a caller starts it.
+re-dispatch is covered. `backend/server.py` awaits `start_orchestrator_queue()` at startup, so
+re-dispatch begins when the server starts; if it is missing after a restart, look for a
+startup error from that call (a failed start) rather than for missing wiring.
 
 **Lease loss and jobs that ignore cancellation.** The queue renews its leases every
 `RUNS_LEASE_RENEW_SEC`. A lease that was taken over, or that could not be renewed for
