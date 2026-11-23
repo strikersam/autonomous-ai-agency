@@ -347,3 +347,45 @@ async def test_enqueue_and_wait_refuses_a_run_id_that_is_already_active():
     assert await _until(lambda: q.active_count == 0)
     assert "dup" not in q._claimed
     await q.stop()
+
+
+# ── follow-up 4664299746: a start that was not recorded is redispatched as a fresh queued run ──
+
+async def test_a_start_that_committed_but_was_not_recorded_is_rolled_back_to_queued():
+    store, lease = RunStore(), RunLease()
+    calls: list[tuple[str, bool]] = []
+
+    async def job(run_id: str, resumed: bool = False) -> None:
+        calls.append((run_id, resumed))
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (rid,), {}))
+    real_append, real_get = store.append_event, store.get
+    outage = {"gets": 0, "fired": False}
+
+    async def append(run_id, kind, data=None, actor=None):
+        if kind == "state_changed" and (data or {}).get("to") == "running" and not outage["fired"]:
+            outage["fired"], outage["gets"] = True, 2  # the store drops right after the RUNNING update committed
+            raise RuntimeError("event store down")
+        return await real_append(run_id, kind, data, actor)
+
+    async def get(run_id):
+        if outage["gets"] > 0:
+            outage["gets"] -= 1
+            raise RuntimeError("store down")
+        return await real_get(run_id)
+
+    store.append_event, store.get = append, get
+    qa = OrchestratorQueue(max_concurrent=2, store=store, lease=lease)
+    assert await qa.enqueue("S", job, "S", durable_job=(KIND, {})) is True
+    await qa.start()
+    assert await _until(lambda: qa.active_count == 0 and qa.queue_depth == 0)
+    assert calls == []  # never started, so never invoked
+    assert (await store.get("S")).state is RunState.QUEUED  # not left RUNNING for orphan recovery
+    qa._lease_task.cancel()
+    await qa.stop()
+    qb = OrchestratorQueue(max_concurrent=2, store=store, lease=lease)
+    await qb.start()
+    assert await _until(lambda: calls)
+    assert calls == [("S", False)]  # a normal queued run: not resumed, so no checkpoint is required
+    qb._lease_task.cancel()
+    await qb.stop()

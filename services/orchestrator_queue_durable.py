@@ -244,7 +244,29 @@ class DurableLedger:
         The job must not run on False: the store refused the fenced transition (a newer holder
         owns the run, or the store is unavailable), so running it would execute it twice.
         """
-        return await self._settle(run_id, RunState.RUNNING, None, release=False)
+        if await self._settle(run_id, RunState.RUNNING, None, release=False):
+            return True
+        await self._unstart(run_id)
+        return False
+
+    async def _unstart(self, run_id: str) -> None:
+        """Roll a start the job never acted on back to QUEUED, under this process's fence.
+
+        The RUNNING (or STARTING) write may have committed while its evidence (the event, or a
+        later read) failed. Left RUNNING, the next claim would take the run for an orphan and
+        require a checkpoint it never had; QUEUED redispatches it as the fresh run it is. Best
+        effort: if the store is still down, orphan recovery applies as before.
+        """
+        token = self._tokens.get(run_id)
+        if token is None:
+            return
+        try:
+            await self.store.update(run_id, {"state": RunState.QUEUED, "started_at": None}, token=token,
+                                    any_of=[{"state": RunState.STARTING.value},
+                                            {"state": RunState.RUNNING.value}])
+        except Exception:
+            log.warning("OrchestratorQueue: could not roll back the unrecorded start of run_id=%s",
+                        run_id, exc_info=True)
 
     async def finished(self, run_id: str, ok: bool, reason: str | None = None) -> None:
         """Settle SUCCEEDED or FAILED (a record already terminal is left alone) and free the lease."""
