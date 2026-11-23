@@ -107,7 +107,9 @@ class DurableLedger:
                 if outcome is not RecordOutcome.CLAIMED:
                     await self._release(run_id)
                 return outcome
-            await self._write_queued(run_id, job, token, existing)
+            if not await self._write_queued(run_id, job, token, existing):
+                await self._release(run_id)
+                return RecordOutcome.HELD_ELSEWHERE
             return RecordOutcome.CLAIMED
         except Exception:
             log.warning("OrchestratorQueue: store unavailable for run_id=%s; not started (fail closed)",
@@ -122,19 +124,31 @@ class DurableLedger:
             log.info("OrchestratorQueue: run_id=%s already %s; not recorded", run_id, existing.state.value)
             return RecordOutcome.ALREADY_TERMINAL
         changes: dict[str, Any] = {"state": RunState.QUEUED, "attempt": existing.attempt + 1,
-                                   "lease_token": token, "initiated_by": ACTOR,
+                                   "initiated_by": ACTOR,
                                    "completed_at": None, "failure_reason": None}
         if job:
             changes["dispatch"] = {"kind": job[0], "payload": redact_value(job[1])}
-        if not await self.store.update(run_id, changes, expect={"state": existing.state.value}):
+        if not await self._install(run_id, token, changes, expect={"state": existing.state.value}):
             log.warning("OrchestratorQueue: run_id=%s retry was claimed by another instance", run_id)
             return RecordOutcome.HELD_ELSEWHERE
         await self.store.append_event(run_id, "retry_claimed", {
             "from": existing.state.value, "attempt": existing.attempt + 1}, actor=ACTOR)
         return RecordOutcome.CLAIMED
 
+    async def _install(self, run_id: str, token: int, changes: dict[str, Any] | None = None, *,
+                       expect: dict[str, Any] | None = None) -> bool:
+        """Write *changes* and the lease token only while the stored token is not newer.
+
+        A claimant whose lease expired must not lower the fence a newer holder installed, or
+        fenced writes would accept it and refuse the real owner. False when refused.
+        """
+        return await self.store.update(
+            run_id, {**(changes or {}), "lease_token": token}, expect=expect,
+            any_of=[{"lease_token": None}, {"lease_token": ("lt", token + 1)}])
+
     async def _write_queued(self, run_id: str, job: JobSpec | None, token: int,
-                            existing: RunRecord | None) -> None:
+                            existing: RunRecord | None) -> bool:
+        """Store the QUEUED record under *token*; False when a newer token owns the run."""
         dispatch = {"kind": job[0], "payload": redact_value(job[1])} if job else None
         if existing is None:
             payload = job[1] if job else {}
@@ -142,12 +156,15 @@ class DurableLedger:
                 run_id=run_id, workflow_id=run_id, state=RunState.QUEUED, initiated_by=ACTOR,
                 owner_id=payload.get("user_id"), company_id=payload.get("company_id"),
                 dispatch=dispatch, lease_token=token))
-            return
-        changes: dict[str, Any] = {"lease_token": token, "initiated_by": ACTOR}
+            return True
+        changes: dict[str, Any] = {"initiated_by": ACTOR}
         if dispatch is not None:  # a restore-path enqueue must not erase a stored dispatch
             changes["dispatch"] = dispatch
-        await self.store.update(run_id, changes)
+        if not await self._install(run_id, token, changes):
+            log.warning("OrchestratorQueue: run_id=%s has a newer lease token; not recorded", run_id)
+            return False
         await walk(self.store, run_id, RunState.QUEUED, token=token, actor=ACTOR)
+        return True
 
     async def is_duplicate(self, run_id: str) -> bool:
         """True when *run_id* is already owned or finished, so enqueueing it again would run it twice.
@@ -273,7 +290,10 @@ class DurableLedger:
         if run is None or run.state not in (RunState.QUEUED, RunState.RUNNING):
             await self._release(run_id)
             return None
-        await self.store.update(run_id, {"lease_token": token})
+        if not await self._install(run_id, token):
+            log.warning("OrchestratorQueue: run_id=%s has a newer lease token; not claimed", run_id)
+            await self._release(run_id)
+            return None
         orphan = run.state is RunState.RUNNING
         attempt = run.attempt + 1 if orphan else run.attempt
         if orphan and attempt > runs_settings.max_attempts():
