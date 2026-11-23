@@ -297,3 +297,27 @@ async def test_hanging_renewals_of_three_leases_are_all_fenced_in_one_renew_inte
     assert elapsed < 0.3 * 2, f"a pass of three hanging renewals took {elapsed:.2f}s"
     assert await _until(lambda: sorted(cancelled) == ids)
     await q.stop()
+
+
+# ── follow-up 4664299723: a start cancelled during reconcile can be started again ──
+
+async def test_a_start_cancelled_during_reconcile_leaves_the_queue_startable():
+    q = OrchestratorQueue(max_concurrent=2, store=RunStore(), lease=RunLease())
+    reached = asyncio.Event()
+    real_reconcile = q.reconcile
+
+    async def hanging_reconcile():
+        reached.set()
+        await asyncio.Event().wait()
+
+    q.reconcile = hanging_reconcile
+    task = asyncio.create_task(q.start())
+    await asyncio.wait_for(reached.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert q._running is False
+    q.reconcile = real_reconcile
+    await q.start()
+    assert q._running is True and q._lease_task is not None  # a restart creates the lease loop
+    await q.stop()

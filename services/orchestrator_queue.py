@@ -81,7 +81,12 @@ class OrchestratorQueue:
         self._drain_task = asyncio.create_task(self._drain_loop())
         log.info("OrchestratorQueue: drain loop started")
         if self.ledger is not None:
-            await self.reconcile()
+            try:
+                await self.reconcile()
+            except BaseException:  # cancelled or failed: leave the queue startable again
+                self._running = False
+                self._drain_task.cancel()
+                raise
         # Always started: the durable flag is a live control and may be switched on later.
         self._lease_task = asyncio.create_task(self._lease_loop())
 
