@@ -17,6 +17,7 @@ from its checkpoints. Every method here never raises: durability must not break 
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -29,7 +30,8 @@ from packages.config import runs_settings
 from packages.runs.lease import RunLease, remaining_s, run_lease_key
 from packages.runs.models import RunRecord, RunState
 from packages.runs.redaction import redact_value
-from packages.runs.store import RunStore
+from packages.lifecycle.machine import IllegalTransition
+from packages.runs.store import FencedOut, RunStore
 from packages.runs.task_binding import walk
 
 log = logging.getLogger("qwen-proxy")
@@ -38,6 +40,8 @@ ACTOR = "system:orchestrator-queue"
 LOST = "lost_on_restart"
 EXHAUSTED = "redispatch_attempts_exhausted"
 _SCAN_LIMIT = 500  # the store's page cap; the query already filters on queue ownership
+_SETTLE_ATTEMPTS = 3
+_SETTLE_BACKOFF_S = 0.05
 _FINAL = (RunState.SUCCEEDED, RunState.CANCELLED)  # never re-run; FAILED may be retried
 
 
@@ -83,6 +87,7 @@ class DurableLedger:
         self.store, self.lease = store, lease
         self.holder = holder or f"orchestrator-queue-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self._tokens: dict[str, int] = {}
+        self._pending: dict[str, tuple[RunState, str | None]] = {}  # settles to retry, lease kept
 
     async def record(self, run_id: str, job: JobSpec | None) -> RecordOutcome:
         """Take the run lease, then write or refresh the QUEUED record under it.
@@ -215,22 +220,58 @@ class DurableLedger:
                         exc_info=True)
         await self._release(run_id)
 
-    async def _settle(self, run_id: str, target: RunState, reason: str | None, *,
-                      release: bool) -> bool:
-        token = self._tokens.get(run_id)
-        settled = False
+    async def _attempt(self, run_id: str, token: int, target: RunState,
+                       reason: str | None) -> bool | None:
+        """One fenced write toward *target*: True settled, False refused for good, None store error."""
         try:
-            if token is not None and await self.store.get(run_id) is not None:
-                run = await walk(self.store, run_id, target, token=token, reason=reason, actor=ACTOR)
-                settled = run is not None
-                if run is None:
-                    log.info("OrchestratorQueue: run_id=%s has no path to %s", run_id, target.value)
+            if await self.store.get(run_id) is None:
+                return False
+            run = await walk(self.store, run_id, target, token=token, reason=reason, actor=ACTOR)
+        except (FencedOut, KeyError, IllegalTransition):
+            log.info("OrchestratorQueue: run_id=%s not settled as %s (fenced out or changed)",
+                     run_id, target.value)
+            return False
         except Exception:
             log.warning("OrchestratorQueue: could not settle run_id=%s as %s", run_id, target.value,
                         exc_info=True)
-        if release and token is not None:
+            return None
+        if run is None:
+            log.info("OrchestratorQueue: run_id=%s has no path to %s", run_id, target.value)
+        return run is not None
+
+    async def _settle(self, run_id: str, target: RunState, reason: str | None, *,
+                      release: bool) -> bool:
+        """Fenced settle, retried on store errors. With *release*, the lease is freed only once the
+        outcome is final; if the store stays down it is kept (and renewed) and the write is retried
+        by ``renew_all``, so a finished job is not re-dispatched as an orphan."""
+        token = self._tokens.get(run_id)
+        if token is None:
+            return False
+        result: bool | None = None
+        for attempt in range(_SETTLE_ATTEMPTS):
+            result = await self._attempt(run_id, token, target, reason)
+            if result is not None:
+                break
+            if attempt + 1 < _SETTLE_ATTEMPTS:
+                await asyncio.sleep(_SETTLE_BACKOFF_S * (attempt + 1))
+        if result is None and release:
+            log.error("OrchestratorQueue: run_id=%s finished but %s could not be written; "
+                      "keeping its lease and retrying", run_id, target.value)
+            self._pending[run_id] = (target, reason)
+            return False
+        if release:
             await self._release(run_id)
-        return settled
+        return bool(result)
+
+    async def _retry_pending(self) -> None:
+        """Retry the completion writes that failed; free each lease once its outcome is final."""
+        for run_id, (target, reason) in list(self._pending.items()):
+            token = self._tokens.get(run_id)
+            if token is None:
+                self._pending.pop(run_id, None)
+                continue
+            if await self._attempt(run_id, token, target, reason) is not None:
+                await self._release(run_id)
 
     async def release(self, run_id: str) -> None:
         """Give up this process's lease on *run_id* (the run stays as recorded)."""
@@ -238,6 +279,7 @@ class DurableLedger:
 
     async def _release(self, run_id: str) -> None:
         token = self._tokens.pop(run_id, None)
+        self._pending.pop(run_id, None)
         try:
             await self.lease.release(run_lease_key(run_id), self.holder, token)
         except Exception:
@@ -255,6 +297,8 @@ class DurableLedger:
             if not ok:
                 log.warning("OrchestratorQueue: lease of run_id=%s was taken over", run_id)
                 self._tokens.pop(run_id, None)
+                self._pending.pop(run_id, None)
+        await self._retry_pending()
 
     async def release_all(self) -> None:
         """Give every lease up (graceful stop) so another process can take the entries at once."""

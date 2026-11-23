@@ -184,3 +184,42 @@ async def test_transient_start_failure_leaves_the_entry_recoverable(monkeypatch)
         assert [c.run_id for c in await q.ledger.reconcile(skip=q._claimed)] == ["flaky"]
     finally:
         await q.stop()
+
+
+# ── finding 2: a failed completion write must not free the lease of a finished run ──
+
+async def test_failed_completion_write_keeps_the_lease_and_is_retried(monkeypatch):
+    store, lease = RunStore(), RunLease()
+    calls: list[str] = []
+
+    async def job() -> str:
+        calls.append("ran")
+        return "ok"
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (), {}))
+    monkeypatch.setattr(durable, "_SETTLE_BACKOFF_S", 0.0, raising=False)
+    q = _queue(store, lease)
+    assert await q.enqueue("done-run", job, durable_job=(KIND, {})) is True
+    real = store.transition
+    state = {"down": True}
+
+    async def flaky(run_id, to_state, **kw):
+        if state["down"] and to_state not in (RunState.STARTING, RunState.RUNNING):
+            raise ConnectionError("store down")
+        return await real(run_id, to_state, **kw)
+
+    monkeypatch.setattr(store, "transition", flaky)
+    await q.start()
+    try:
+        assert await _until(lambda: calls == ["ran"] and q.active_count == 0)
+        # still leased, so no other process can re-dispatch the finished job
+        assert await lease.acquire(run_lease_key("done-run"), "other", 60.0, "done-run") is None
+        assert (await store.get("done-run")).state is RunState.RUNNING
+        state["down"] = False
+        await q.ledger.renew_all()
+        assert (await store.get("done-run")).state is RunState.SUCCEEDED
+        assert "done-run" not in q.ledger._tokens
+        assert (await lease.current(run_lease_key("done-run")))["holder"] == ""
+        assert calls == ["ran"]
+    finally:
+        await q.stop()
