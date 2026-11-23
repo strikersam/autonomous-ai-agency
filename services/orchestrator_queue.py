@@ -226,6 +226,21 @@ class OrchestratorQueue:
         entry.durable = outcome is RecordOutcome.CLAIMED
         return entry.durable
 
+    def still_owns(self, run_id: str) -> bool:
+        """True while a task of this process may still act on *run_id* (cheap, no I/O).
+
+        A durable entry whose lease could not be renewed within its safety margin (or was taken
+        over) answers False; the queue also cancels the task then, but a job that ignores
+        cancellation must call this before each side effect and stop on False. A run that is not
+        executing here answers False; a non durable entry has no lease to lose and answers True.
+        """
+        ent = self._running_entries.get(run_id)
+        if ent is None:
+            return False
+        if not ent.durable or self._ledger is None:
+            return True
+        return self._ledger.still_owns(run_id)
+
     def is_active(self, run_id: str) -> bool:
         """True while a task of this process is executing *run_id*."""
         return run_id in self._active
@@ -378,6 +393,11 @@ def get_orchestrator_queue() -> OrchestratorQueue:
     if _queue is None:
         _queue = OrchestratorQueue()
     return _queue
+
+
+def still_owns(run_id: str) -> bool:
+    """Module level ``OrchestratorQueue.still_owns`` for jobs: True when no queue exists (no lease)."""
+    return True if _queue is None else _queue.still_owns(run_id)
 
 
 async def start_orchestrator_queue() -> None:

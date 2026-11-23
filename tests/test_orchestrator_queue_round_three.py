@@ -265,3 +265,57 @@ async def test_a_workflow_with_a_checkpoint_and_a_never_started_one_still_run(mo
     assert orch.executed == ["wf"] and rec.state is RunState.SUCCEEDED
     orch, rec = await _recover_workflow(monkeypatch, RunState.QUEUED, "none")
     assert orch.executed == ["wf"] and rec.state is RunState.SUCCEEDED
+
+
+# ── follow-up 4663879543: a process that cannot renew fences itself before expiry ──
+
+async def _running_job_queue(monkeypatch):
+    """A queue running one job that never ends, ttl 12 s, renew interval 4 s, a controllable clock."""
+    monkeypatch.setattr(durable.runs_settings, "lease_ttl_s", lambda: 12)
+    monkeypatch.setattr(durable.runs_settings, "lease_renew_s", lambda: 4)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(durable, "_monotonic", lambda: clock["t"])
+    store, lease = RunStore(), RunLease()
+
+    async def job() -> None:
+        await asyncio.sleep(3600)
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (), {}))
+    q = OrchestratorQueue(max_concurrent=2, store=store, lease=lease)
+    assert await q.enqueue("R", job, durable_job=(KIND, {})) is True
+    await q.start()
+    _stop_lease_loops(q)  # the test drives the lease passes itself
+    assert await _until(lambda: q.is_active("R"))
+    return q, lease, clock
+
+
+async def test_failing_renewals_cancel_the_local_task_before_the_lease_expires(monkeypatch):
+    q, lease, clock = await _running_job_queue(monkeypatch)
+
+    async def broken(*a, **kw):
+        raise RuntimeError("store unreachable")
+
+    lease.renew = broken
+    clock["t"] += 4
+    await q._maintain()
+    assert q.is_active("R")  # still inside the safe window
+    clock["t"] += 4
+    await q._maintain()  # 8 s without a renewal: ttl 12 minus one renew interval
+    assert await _until(lambda: not q.is_active("R")), "the task kept running on a lease it cannot renew"
+    assert remaining_s(await lease.current(run_lease_key("R"))) > 0  # fenced before another process could take over
+    assert q.still_owns("R") is False
+    await q.stop()
+
+
+async def test_still_owns_is_true_while_renewals_succeed_and_false_for_unknown_runs(monkeypatch):
+    q, lease, clock = await _running_job_queue(monkeypatch)
+    for _ in range(4):
+        clock["t"] += 4
+        await q._maintain()
+        assert q.still_owns("R") is True
+    clock["t"] += 3
+    assert q.still_owns("R") is True
+    assert q.still_owns("never-ran") is False
+    monkeypatch.setattr(oq, "_queue", q)
+    assert oq.still_owns("R") is True and oq.still_owns("never-ran") is False  # the module helper for jobs
+    await q.stop()

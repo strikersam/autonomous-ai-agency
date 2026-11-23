@@ -82,6 +82,32 @@ lease expires (`RUNS_LEASE_TTL_SEC`), a graceful stop at once. Only the queue's 
 re-dispatch is covered; nothing starts the queue in this repo's current wiring
 (`start_orchestrator_queue` has no caller), so re-dispatch begins when a caller starts it.
 
+**Lease loss and jobs that ignore cancellation.** The queue renews its leases every
+`RUNS_LEASE_RENEW_SEC`. A lease that was taken over, or that could not be renewed for
+`RUNS_LEASE_TTL_SEC` minus one renew interval (renewal errors count), is treated as lost:
+the process forgets its token (its fenced ledger writes fail) and cancels the local task,
+before another process can take the run over. Cancellation only reaches code that awaits.
+A job that ignores it (a blocking call, a swallowed `CancelledError`) can still produce side
+effects after the takeover, and the ledger fence does not stop them. Such a job must call
+`OrchestratorQueue.still_owns(run_id)` (module level: `services.orchestrator_queue.still_owns`)
+at every side-effect boundary (before a push, a deploy call, a message, a file write outside the
+workspace) and stop when it returns `False`. The check is synchronous and does no I/O; it is
+true only while the lease was renewed less than TTL minus one renew interval ago. It narrows the
+window, it does not close it: a side effect already in flight when the lease is lost completes.
+Proven by `test_failing_renewals_cancel_the_local_task_before_the_lease_expires` and
+`test_still_owns_is_true_while_renewals_succeed_and_false_for_unknown_runs`.
+
+**A finished run whose outcome could not be written.** The outcome is first written as a
+`completion` marker on the run record (one fenced update), then the state moves. If the store
+refuses the write, `stop()` and the lease loop retry it and keep the lease; another process that
+finds a marker settles it instead of re-dispatching the job. If the store stays down longer than
+`RUNS_LEASE_TTL_SEC` the lease lapses and the job may run again (unverified against a real store
+outage).
+
+**Recovered workflows.** An orphaned `running` `workflow_execute` whose checkpoint cannot be
+loaded is failed (`error: CheckpointUnavailable`) rather than restarted blank; a run that died
+before its first checkpoint is failed the same way and can be retried by hand.
+
 **Store outage fails closed.** With `ORCHESTRATOR_QUEUE_DURABLE` on, a run store or lease
 error during enqueue means the job is not started: `enqueue` returns `False` (a warning is
 logged, nothing is emitted as success) and the supervisor or restore path retries later. A

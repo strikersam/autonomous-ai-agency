@@ -45,6 +45,7 @@ _SCAN_PAGES = 10   # pages per state: 5000 queue-owned records, so held ones can
 _SETTLE_ATTEMPTS = 3
 _SETTLE_BACKOFF_S = 0.05
 _FINAL = (RunState.SUCCEEDED, RunState.CANCELLED)  # never re-run; FAILED may be retried
+_monotonic = time.monotonic  # a seam so tests can move the lease clock
 _FINAL_OUTCOMES = (RunState.SUCCEEDED, RunState.FAILED)  # what a finished entry settles to
 
 
@@ -99,6 +100,7 @@ class DurableLedger:
         self.store, self.lease = store, lease
         self.holder = holder or f"orchestrator-queue-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self._tokens: dict[str, int] = {}
+        self._renewed: dict[str, float] = {}  # run_id -> monotonic time the lease was last known good
         self._pending: dict[str, tuple[RunState, str | None]] = {}  # settles to retry, lease kept
 
     async def record(self, run_id: str, job: JobSpec | None) -> RecordOutcome:
@@ -112,12 +114,13 @@ class DurableLedger:
         on its state, so only one instance wins the retry.
         """
         try:
+            asked = _monotonic()
             token = await self.lease.acquire(run_lease_key(run_id), self.holder,
                                              runs_settings.lease_ttl_s(), run_id)
             if token is None:
                 log.warning("OrchestratorQueue: run_id=%s is leased elsewhere; not recorded", run_id)
                 return RecordOutcome.HELD_ELSEWHERE
-            self._tokens[run_id] = token
+            self._hold(run_id, token, asked)
             existing = await self.store.get(run_id)
             if existing is not None and existing.completion and not existing.is_terminal:
                 await self._finish_marked(run_id, token, existing)
@@ -305,33 +308,70 @@ class DurableLedger:
         await self._release(run_id)
 
     async def _release(self, run_id: str) -> None:
-        token = self._tokens.pop(run_id, None)
-        self._pending.pop(run_id, None)
+        token = self._forget(run_id)
         try:
             await self.lease.release(run_lease_key(run_id), self.holder, token)
         except Exception:
             log.warning("OrchestratorQueue: could not release lease of run_id=%s", run_id, exc_info=True)
 
+    def _hold(self, run_id: str, token: int, asked: float) -> None:
+        """Remember the lease token; *asked* is the monotonic time taken before the call that got it,
+        so the safe window is never overestimated by the call's own latency."""
+        self._tokens[run_id] = token
+        self._renewed[run_id] = asked
+
+    def _forget(self, run_id: str) -> int | None:
+        """Drop everything held for *run_id* and return its token."""
+        self._renewed.pop(run_id, None)
+        self._pending.pop(run_id, None)
+        return self._tokens.pop(run_id, None)
+
+    def still_owns(self, run_id: str) -> bool:
+        """True while this process may still act on *run_id*: it holds a token and the lease was
+        renewed recently enough to be safe (less than the TTL minus one renew interval ago).
+
+        Cheap and synchronous (no I/O): a job that ignores cancellation calls it before each side
+        effect and stops when it returns False.
+        """
+        if run_id not in self._tokens:
+            return False
+        margin = runs_settings.lease_ttl_s() - runs_settings.lease_renew_s()
+        return _monotonic() - self._renewed.get(run_id, 0.0) < margin
+
     async def renew_all(self) -> list[str]:
         """Extend every lease this process holds; a lost one is forgotten (its fenced writes fail).
 
-        Returns the run ids whose lease was lost, so the caller can stop executing them.
+        A lease that cannot be renewed (taken over, or errors for the whole safe window) counts as
+        lost, so the caller stops executing it before another process can take it over.
+        Returns the run ids whose lease was lost.
         """
-        ttl = runs_settings.lease_ttl_s()
         lost: list[str] = []
         for run_id, token in list(self._tokens.items()):
-            try:
-                ok = await self.lease.renew(run_lease_key(run_id), self.holder, token, ttl)
-            except Exception:
-                log.warning("OrchestratorQueue: lease renewal failed for run_id=%s", run_id, exc_info=True)
-                continue
-            if not ok:
-                log.warning("OrchestratorQueue: lease of run_id=%s was taken over", run_id)
-                self._tokens.pop(run_id, None)
-                self._pending.pop(run_id, None)
+            if not await self._renew_one(run_id, token):
+                self._forget(run_id)
                 lost.append(run_id)
         await self.flush_pending()
         return lost
+
+    async def _renew_one(self, run_id: str, token: int) -> bool:
+        """Renew one lease; False when it was taken over or can no longer be trusted to hold."""
+        asked = _monotonic()
+        try:
+            ok = await asyncio.wait_for(
+                self.lease.renew(run_lease_key(run_id), self.holder, token, runs_settings.lease_ttl_s()),
+                timeout=runs_settings.lease_renew_s())
+        except Exception:
+            log.warning("OrchestratorQueue: lease renewal failed for run_id=%s", run_id, exc_info=True)
+            if self.still_owns(run_id):
+                return True
+            log.error("OrchestratorQueue: lease of run_id=%s could not be renewed within its safety "
+                      "margin; fencing this process off it", run_id)
+            return False
+        if ok:
+            self._renewed[run_id] = asked
+        else:
+            log.warning("OrchestratorQueue: lease of run_id=%s was taken over", run_id)
+        return bool(ok)
 
     async def release_all(self, keep: Container[str] = ()) -> None:
         """Give the leases up (graceful stop) so another process can take the entries at once.
@@ -414,11 +454,12 @@ class DurableLedger:
         return list(found.values())
 
     async def _claim(self, run_id: str) -> Claimed | None:
+        asked = _monotonic()
         token = await self.lease.acquire(run_lease_key(run_id), self.holder,
                                          runs_settings.lease_ttl_s(), run_id)
         if token is None:
             return None  # a live process owns it, or another restart won
-        self._tokens[run_id] = token
+        self._hold(run_id, token, asked)
         run = await self.store.get(run_id)  # re-read: it may have settled since the scan
         if run is None or run.state not in (RunState.QUEUED, RunState.RUNNING):
             await self._release(run_id)
