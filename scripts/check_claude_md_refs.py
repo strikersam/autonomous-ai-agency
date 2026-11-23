@@ -27,6 +27,8 @@ SKIP_PREFIXES = (
 )
 SKIP_FILES = frozenset({
     "CHANGELOG.md", "docs/changelog.md", "scripts/claude_md_refs_baseline.txt",
+    # Their examples cite non-existent sections on purpose.
+    "scripts/check_claude_md_refs.py", "tests/test_claude_md_refs.py",
 })
 TEXT_SUFFIXES = frozenset({".md", ".py", ".yml", ".yaml", ".mdc", ".txt"})
 
