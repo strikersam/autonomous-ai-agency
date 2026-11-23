@@ -103,6 +103,7 @@ class DurableLedger:
         self._renewed: dict[str, float] = {}  # run_id -> monotonic time the lease was last known good
         self._window: dict[str, float] = {}  # run_id -> safe seconds after that time, from the TTL granted
         self._pending: dict[str, tuple[RunState, str | None]] = {}  # settles to retry, lease kept
+        self._cursor: dict[RunState, int] = {}  # per state offset the next reconcile scan resumes at
         self._settling: set[str] = set()  # run ids whose settle is writing right now
 
     async def record(self, run_id: str, job: JobSpec | None) -> RecordOutcome:
@@ -480,19 +481,33 @@ class DurableLedger:
 
     async def _scan(self) -> list[RunRecord]:
         """Queue-owned QUEUED and RUNNING records, paged (newest first) so records that are held
-        or skipped cannot push an older recoverable one out of the window; bounded by ``_SCAN_PAGES``."""
+        or skipped cannot push an older recoverable one out of the window.
+
+        One pass reads at most ``_SCAN_PAGES`` pages of ``_SCAN_LIMIT`` records per state, from a
+        per state cursor left by the previous pass; reaching the end wraps the cursor to zero. A
+        backlog deeper than one window is therefore walked over several passes, not truncated.
+        """
         found: dict[str, RunRecord] = {}
         for state in (RunState.QUEUED, RunState.RUNNING):
-            for page in range(_SCAN_PAGES):
-                rows = await self.store.list(state=state, initiated_by=ACTOR, limit=_SCAN_LIMIT,
-                                             skip=page * _SCAN_LIMIT)
-                found.update((r.run_id, r) for r in rows)
-                if len(rows) < _SCAN_LIMIT:
-                    break
-            else:
-                log.warning("OrchestratorQueue: more than %d %s queue records; older ones are not scanned",
-                            _SCAN_PAGES * _SCAN_LIMIT, state.value)
+            for rec in await self._scan_state(state):
+                found[rec.run_id] = rec
         return list(found.values())
+
+    async def _scan_state(self, state: RunState) -> list[RunRecord]:
+        """One window of *state* records from this state's cursor; moves the cursor on."""
+        rows: list[RunRecord] = []
+        offset = self._cursor.get(state, 0)
+        for _ in range(_SCAN_PAGES):
+            page = await self.store.list(state=state, initiated_by=ACTOR, limit=_SCAN_LIMIT, skip=offset)
+            rows.extend(page)
+            offset += _SCAN_LIMIT
+            if len(page) < _SCAN_LIMIT:
+                self._cursor[state] = 0  # reached the end: the next pass starts over
+                return rows
+        self._cursor[state] = offset
+        log.warning("OrchestratorQueue: more than %d %s queue records; this pass scanned a window "
+                    "of them and the next one continues after it", _SCAN_PAGES * _SCAN_LIMIT, state.value)
+        return rows
 
     async def _claim(self, run_id: str) -> Claimed | None:
         asked, ttl = _monotonic(), runs_settings.lease_ttl_s()

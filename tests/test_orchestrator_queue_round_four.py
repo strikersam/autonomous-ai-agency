@@ -233,3 +233,20 @@ async def test_still_owns_ignores_a_ttl_raised_after_the_last_renewal(monkeypatc
     monkeypatch.setattr(durable.runs_settings, "lease_ttl_s", lambda: 600)  # a live control, raised later
     clock["t"] += 9  # past the 12 s grant minus one renew interval; far inside the new 600 s setting
     assert ledger.still_owns("ttl-run") is False
+
+
+# ── follow-up 4664338734: the reconcile scan continues across passes ───────────────
+
+async def test_reconcile_reaches_an_old_record_behind_more_held_records_than_one_pass_scans(monkeypatch):
+    from tests.test_orchestrator_queue_round_three import KIND as SEEDED_KIND, _seed
+    monkeypatch.setattr(durable, "_SCAN_LIMIT", 5)
+    monkeypatch.setattr(durable, "_SCAN_PAGES", 2)  # one pass sees the 10 newest records per state
+    store, lease = RunStore(), RunLease()
+    durable.register_job_kind(SEEDED_KIND, lambda p, rid: (asyncio.sleep, (0,), {}))
+    await _seed(store, "old-recoverable", RunState.QUEUED, None, created_at=1.0)
+    held = {f"held-{i:02d}" for i in range(12)}
+    for i, run_id in enumerate(sorted(held)):
+        await _seed(store, run_id, RunState.QUEUED, None, created_at=100.0 + i)
+    ledger = DurableLedger(store, lease, holder="h")
+    assert await ledger.reconcile(skip=held) == []  # the first pass is filled by held records
+    assert [c.run_id for c in await ledger.reconcile(skip=held)] == ["old-recoverable"]
