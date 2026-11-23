@@ -321,3 +321,29 @@ async def test_a_start_cancelled_during_reconcile_leaves_the_queue_startable():
     await q.start()
     assert q._running is True and q._lease_task is not None  # a restart creates the lease loop
     await q.stop()
+
+
+# ── follow-up 4664299750: a waiting entry cannot replace the task that owns a run id ──
+
+async def test_enqueue_and_wait_refuses_a_run_id_that_is_already_active():
+    store, lease = RunStore(), RunLease()
+    release = asyncio.Event()
+
+    async def job(run_id: str) -> str:
+        await release.wait()
+        return "ok"
+
+    durable.register_job_kind(KIND, lambda p, rid: (job, (rid,), {}))
+    q = OrchestratorQueue(max_concurrent=2, store=store, lease=lease)
+    assert await q.enqueue("dup", job, "dup", durable_job=(KIND, {})) is True
+    await q.start()
+    assert await _until(lambda: q.is_active("dup"))
+    task, entry = q._active["dup"], q._running_entries["dup"]
+    with pytest.raises(RuntimeError):
+        await asyncio.wait_for(q.enqueue_and_wait("dup", job, "dup"), 5)
+    assert q._active["dup"] is task and q._running_entries["dup"] is entry and entry.durable
+    assert q.queue_depth == 0
+    release.set()
+    assert await _until(lambda: q.active_count == 0)
+    assert "dup" not in q._claimed
+    await q.stop()

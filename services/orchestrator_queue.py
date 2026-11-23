@@ -312,8 +312,15 @@ class OrchestratorQueue:
         await ledger.finished(ent.run_id, ok, reason)
 
     async def enqueue_and_wait(self, run_id: str, fn: Callable, *args: Any, **kwargs: Any) -> Any:
-        """Enqueue a run and return a future that resolves when it completes."""
-        entry = _QueueEntry(run_id=run_id, fn=fn, args=args, kwargs=kwargs, wait=True)
+        """Enqueue a run and return a future that resolves when it completes.
+
+        Not durable, but it shares ``enqueue``'s per run id admission: a *run_id* that is already
+        queued, running or being admitted raises ``RuntimeError`` instead of replacing its task.
+        """
+        if run_id in self._claimed:
+            raise RuntimeError(f"run {run_id} is already queued or running")
+        self._claimed.add(run_id)
+        entry = _QueueEntry(run_id=run_id, fn=fn, args=args, kwargs=kwargs, wait=True, claimed=True)
         self._queue.append(entry)
         log.info(
             "OrchestratorQueue: enqueued run_id=%s (waiting; queue depth=%d active=%d)",
