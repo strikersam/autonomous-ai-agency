@@ -81,8 +81,9 @@ processes is the sum of their limits; a crash is picked up once the dead process
 lease expires (`RUNS_LEASE_TTL_SEC`), a graceful stop at once. Only the queue's own
 re-dispatch is covered. `backend/server.py` awaits `start_orchestrator_queue()` at startup, so
 re-dispatch begins when the server starts. After a restart, check the startup log for the
-INFO line `Startup: orchestrator queue started`; if it is absent the start failed (that
-failure is logged only at DEBUG), and the wiring is not the cause.
+INFO line `Startup: orchestrator queue started`. If it is absent, either the start raised
+(its only trace is the DEBUG line `Startup: orchestrator queue start skipped`, so raise the
+log level to see it) or startup stopped before that step.
 
 **Lease loss and jobs that ignore cancellation.** The queue renews its leases every
 `RUNS_LEASE_RENEW_SEC`. A lease that was taken over, or that could not be renewed for
