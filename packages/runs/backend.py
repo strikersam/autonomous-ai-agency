@@ -38,7 +38,7 @@ class DocTable(Protocol):
                               any_of: Sequence[Expect] | None = None) -> bool: ...
     async def increment(self, doc_id: str, field: str, by: int = 1) -> int | None: ...
     async def find(self, query: dict[str, Any], *, sort: str | None = None,
-                   descending: bool = False, limit: int = 0) -> list[dict[str, Any]]: ...
+                   descending: bool = False, limit: int = 0, skip: int = 0) -> list[dict[str, Any]]: ...
 
 
 def _is_duplicate_key(exc: Exception) -> bool:
@@ -94,10 +94,12 @@ class MongoTable:
         return int(doc[field]) if doc else None
 
     async def find(self, query: dict[str, Any], *, sort: str | None = None,
-                   descending: bool = False, limit: int = 0) -> list[dict[str, Any]]:
+                   descending: bool = False, limit: int = 0, skip: int = 0) -> list[dict[str, Any]]:
         cursor = self._col.find(query)
         if sort:
             cursor = cursor.sort(sort, -1 if descending else 1)
+        if skip:
+            cursor = cursor.skip(skip)
         if limit:
             cursor = cursor.limit(limit)
         return await cursor.to_list(length=limit or None)
@@ -125,10 +127,12 @@ class SqliteTable:
         return await sqlite_atomic.increment_and_get(self._col, doc_id, field, by=by)
 
     async def find(self, query: dict[str, Any], *, sort: str | None = None,
-                   descending: bool = False, limit: int = 0) -> list[dict[str, Any]]:
+                   descending: bool = False, limit: int = 0, skip: int = 0) -> list[dict[str, Any]]:
         cursor = self._col.find(query)
         if sort:
             cursor = cursor.sort(sort, -1 if descending else 1)
+        if skip:
+            cursor = cursor.skip(skip)
         if limit:
             cursor = cursor.limit(limit)
         return await cursor.to_list(length=limit or None)
@@ -185,10 +189,11 @@ class MemoryTable:
         return doc[field]
 
     async def find(self, query: dict[str, Any], *, sort: str | None = None,
-                   descending: bool = False, limit: int = 0) -> list[dict[str, Any]]:
+                   descending: bool = False, limit: int = 0, skip: int = 0) -> list[dict[str, Any]]:
         rows = [copy.deepcopy(d) for d in self.docs.values() if _memory_matches(d, query)]
         if sort:
             rows.sort(key=lambda d: (d.get(sort) is None, d.get(sort) or 0), reverse=descending)
+        rows = rows[max(skip, 0):]
         return rows[:limit] if limit else rows
 
 
