@@ -32,6 +32,7 @@ _▶ **[Watch the full 64 s feature tour](https://autonomous-ai-agency-tour.onre
 
 | Date | Change |
 |------|--------|
+| 2026-11-24 | **Model deprecation prep** — `claude-haiku-5-5` added to brain routing candidates (10× cheaper than Haiku 4.5 at $0.10/$0.50/MTok). Emergent-Anthropic provider default updated from `claude-sonnet-4-5-20250929` (retires 2026-11-30) to `claude-sonnet-5-5`. |
 | 2026-11-16 | **Claude Fable 5.2 & Mythos 5.2** — both models added to the routing catalogue. Fable 5.2 is now the preferred Fable variant at $8/$40/MTok (~20 % cheaper than Fable 5.1). Request as `claude-fable-5-2` via any provider that holds an Anthropic key. |
 | 2026-11-15 | **Durable runs** — task executions survive process restarts; a recovered run will not repeat a git push or PR creation. |
 | 2026-11-15 | **Brain failover now stays deep** — a 429 on one NVIDIA model no longer cools the whole NVIDIA key. Providers that need funds are quarantined for 24 h and retry automatically. |
