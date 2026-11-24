@@ -1,3 +1,18 @@
+# NEXT_ACTION — updated 2026-11-24 (daily routine, branch `routine/daily-2026-11-24`)
+
+**What shipped:** deprecation prep ahead of `claude-sonnet-4-5-20250929` retirement (2026-11-30):
+1. `emergent-anthropic` provider default → `claude-sonnet-5-5` (was the deprecated snapshot id)
+2. `claude-haiku-5-5` added to `anthropic` + `aerolink` PROVIDER_CANDIDATES in `brain_config.py` and `config/models.yaml`
+3. `claude-sonnet-4-5` marked `deprecated:true / retire_on:2026-11-30 / successor:claude-sonnet-5-5` in `config/llm/models.yaml`
+
+**PR #2037** open on `routine/daily-2026-11-24`. CI green (end-to-end, frontend, lint, CodeQL, security all pass). CodeRabbit still running (not a merge gate).
+
+## Open items
+
+1. **Action needed:** merge PR #2037 to master (requires human approval — session cannot approve/merge).
+2. If PR #2013 (open, also adds haiku-5-5 to `config/models.yaml`) merges first, there will be a trivial conflict on those lines; resolve by keeping both PRs' additions.
+
+---
 # NEXT_ACTION — updated 2026-11-14 (daily routine)
 
 Backlog W46 items 2 and 3 were already on master (#1955, #1959); item 1 (per-role effort) is still open and is the next candidate. Shipped today: docs fix so `AGENT_PLANNER/EXECUTOR/VERIFIER_MODEL` defaults in `docs/configuration-reference.md` match `agent/loop.py` (the retired nemotron-3-super is no longer named as the default). Item 3 of the 2026-11-12 open list above is closed by this.
