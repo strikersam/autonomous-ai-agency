@@ -398,6 +398,12 @@ class OrchestratorQueue:
             if ent.wait and not ent.future.done():
                 ent.future.set_result(result)
             await self._settle_entry(ent, True)
+        except asyncio.CancelledError:
+            # A task the supervisor abandoned may swallow its cancel and finish late; wait_for
+            # then re-raises CancelledError, so the late completion must be recorded here.
+            if ent.abandoned:
+                await self._settle_entry(ent, False, "cancelled")
+            raise
         except asyncio.TimeoutError:
             log.error("OrchestratorQueue: run_id=%s timed out after %.0fs", ent.run_id, time.time() - started)
             if ent.wait and not ent.future.done():
