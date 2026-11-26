@@ -815,6 +815,13 @@ class WorkflowOrchestrator:
                 return True
         return False
 
+    @staticmethod
+    def _new_run(req: ExecutionRequest | None, run_id: str | None) -> WorkflowRun:
+        """A blank run; it keeps *run_id* when resuming so a recovery never forks a second run."""
+        extra = {"run_id": run_id} if run_id else {}
+        return WorkflowRun(user_id=req.user_id if req else None,
+                           company_id=req.company_id if req else None, **extra)
+
     async def execute(
         self, req: ExecutionRequest, *, resume_run_id: str | None = None
     ) -> WorkflowRun:
@@ -831,9 +838,7 @@ class WorkflowOrchestrator:
         from packages.config.autonomy_limits import kill_switch_engaged
 
         if kill_switch_engaged():
-            run = self._runs.get(resume_run_id or "") or WorkflowRun(
-                user_id=req.user_id, company_id=req.company_id
-            )
+            run = self._runs.get(resume_run_id or "") or self._new_run(req, resume_run_id)
             self._runs[run.run_id] = run
             run.status = "failed"
             run.error = "KillSwitchEngaged: AGENCY_KILL_SWITCH is on"
@@ -842,9 +847,7 @@ class WorkflowOrchestrator:
         # Per-user daily token cap (AGENT_USER_TOKENS_PER_DAY): refuse before any phase runs.
         refusal = await user_quota_refusal_async(req.user_id)
         if refusal:
-            run = self._runs.get(resume_run_id or "") or WorkflowRun(
-                user_id=req.user_id, company_id=req.company_id
-            )
+            run = self._runs.get(resume_run_id or "") or self._new_run(req, resume_run_id)
             self._runs[run.run_id] = run
             run.status = "failed"
             run.error = f"UserTokenQuotaExceeded: {refusal}"
@@ -857,10 +860,7 @@ class WorkflowOrchestrator:
     async def _execute_golden_path(
         self, req: ExecutionRequest, *, resume_run_id: str | None
     ) -> WorkflowRun:
-        if resume_run_id and resume_run_id in self._runs:
-            run = self._runs[resume_run_id]
-        else:
-            run = WorkflowRun()
+        run = self._runs.get(resume_run_id or "") or self._new_run(None, resume_run_id)
         run._request = req
         # Stamp ownership from the originating request (new runs only; resumed
         # runs keep their original owner so approval can't re-attribute them).
@@ -987,19 +987,110 @@ class WorkflowOrchestrator:
         run = self.approve(run_id, approved_by=approved_by)
         try:
             from services.orchestrator_queue import get_orchestrator_queue
+            from services.orchestrator_supervisor import execute_workflow_job, workflow_execute_job
             queue = get_orchestrator_queue()
-            await queue.enqueue(
+            queued = await queue.enqueue(
                 run_id,
+                execute_workflow_job,
                 self.execute,
                 run._request,
                 resume_run_id=run_id,
+                durable_job=workflow_execute_job(run._request),
             )
+            if queued is False:  # refused: never report a run as queued that is not
+                log.warning("Approved run %s was not queued (duplicate or run store unavailable); "
+                            "the supervisor will retry it", run_id)
+                return run
             run.status = "queued"
         except Exception:
             # Fall back to inline execution if queue is unavailable
             log.warning("Orchestrator queue unavailable — falling back to inline execution")
             return await self.execute(run._request, resume_run_id=run_id)
         return run
+
+    async def _requeue_restored(self, run_id: str, run: Any) -> None:
+        """Re-queue one restored run, saying so when the queue refuses it."""
+        try:
+            from services.orchestrator_queue import get_orchestrator_queue
+            from services.orchestrator_supervisor import execute_workflow_job, workflow_execute_job
+            queued = await get_orchestrator_queue().enqueue(
+                run_id, execute_workflow_job, self.execute, run._request, resume_run_id=run_id,
+                durable_job=workflow_execute_job(run._request))
+            if queued is False:
+                log.warning("Restored run %s was not re-queued (duplicate or run store unavailable)",
+                            run_id)
+        except Exception:
+            log.warning("Could not re-queue restored run %s", run_id, exc_info=True)
+
+    @staticmethod
+    def _run_from_snapshot(run_id: str, snapshot: dict[str, Any]) -> WorkflowRun:
+        """Rebuild a WorkflowRun (typed phase outputs, request) from a checkpoint snapshot."""
+        # Reconstruct a minimal run from the snapshot
+        run = WorkflowRun(run_id=run_id)
+        run.status = snapshot.get("status", "queued")
+        run.current_phase = snapshot.get("current_phase")
+        run.user_id = snapshot.get("user_id")
+        run.company_id = snapshot.get("company_id")
+        run.last_heartbeat = snapshot.get("last_heartbeat", time.time())
+        run.retry_count = snapshot.get("retry_count", 0)
+        run.llm_provenance = snapshot.get("llm_provenance", {})
+        run.phase_attempts = snapshot.get("phase_attempts", {})
+        run.approved = snapshot.get("approved", False)
+        run.error = snapshot.get("error")
+        # Restore phase outputs as their TYPED models (not raw dicts) so
+        # skip-detection and the post-loop run.verification.passed check
+        # work on resume without AttributeError.
+        _phase_models = {
+            "classify": ClassifyOutput,
+            "plan": PlanOutput,
+            "specialist": SpecialistSelection,
+            "preflight": PreflightReport,
+            "bound_context": BoundContext,
+            "execution": ExecutionResult,
+            "verification": VerificationResult,
+            "judge": JudgeVerdict,
+            "summary": SummaryOutput,
+            "persist": PersistOutput,
+            "monitor": MonitorOutput,
+        }
+        for _attr, _model in _phase_models.items():
+            _val = snapshot.get(_attr)
+            if _val is None:
+                continue
+            if isinstance(_val, dict):
+                try:
+                    setattr(run, _attr, _model(**_val))
+                except Exception:
+                    setattr(run, _attr, _val)
+            else:
+                setattr(run, _attr, _val)
+        # Restore _request so supervisor can requeue without losing the original task.
+        _req_dict = snapshot.get("_request")
+        if _req_dict and isinstance(_req_dict, dict):
+            try:
+                run._request = ExecutionRequest(**_req_dict)
+            except Exception:
+                pass
+        return run
+
+    async def load_checkpointed_run(self, run_id: str, *, refresh: bool = False) -> WorkflowRun | None:
+        """The in-memory run for *run_id*, restored from its checkpoint when absent. Never raises.
+
+        A takeover passes ``refresh=True``: another process may have checkpointed more phases
+        since this one cached the run, so the stored checkpoint replaces the cached state; when it
+        cannot be loaded the answer is ``None`` (fail closed), never the possibly stale cached run.
+        A local continuation keeps the cached run, which already holds the current state.
+        """
+        if run_id in self._runs and not refresh:
+            return self._runs[run_id]
+        try:
+            for doc in await self._get_checkpoint_store().restore_in_flight_runs():
+                if doc.get("run_id") == run_id and doc.get("snapshot"):
+                    self._runs[run_id] = run = self._run_from_snapshot(run_id, doc["snapshot"])
+                    return run
+        except Exception:
+            log.warning("Could not load the checkpoint of run %s", run_id, exc_info=True)
+        return None if refresh else self._runs.get(run_id)
 
     async def restore_in_flight(self) -> int:
         """#522: Restore in-flight runs from checkpoint store after a restart.
@@ -1014,52 +1105,7 @@ class WorkflowOrchestrator:
                 snapshot = doc.get("snapshot", {})
                 if not run_id or not snapshot:
                     continue
-                # Reconstruct a minimal run from the snapshot
-                run = WorkflowRun(run_id=run_id)
-                run.status = snapshot.get("status", "queued")
-                run.current_phase = snapshot.get("current_phase")
-                run.user_id = snapshot.get("user_id")
-                run.company_id = snapshot.get("company_id")
-                run.last_heartbeat = snapshot.get("last_heartbeat", time.time())
-                run.retry_count = snapshot.get("retry_count", 0)
-                run.llm_provenance = snapshot.get("llm_provenance", {})
-                run.phase_attempts = snapshot.get("phase_attempts", {})
-                run.approved = snapshot.get("approved", False)
-                run.error = snapshot.get("error")
-                # Restore phase outputs as their TYPED models (not raw dicts) so
-                # skip-detection and the post-loop run.verification.passed check
-                # work on resume without AttributeError.
-                _phase_models = {
-                    "classify": ClassifyOutput,
-                    "plan": PlanOutput,
-                    "specialist": SpecialistSelection,
-                    "preflight": PreflightReport,
-                    "bound_context": BoundContext,
-                    "execution": ExecutionResult,
-                    "verification": VerificationResult,
-                    "judge": JudgeVerdict,
-                    "summary": SummaryOutput,
-                    "persist": PersistOutput,
-                    "monitor": MonitorOutput,
-                }
-                for _attr, _model in _phase_models.items():
-                    _val = snapshot.get(_attr)
-                    if _val is None:
-                        continue
-                    if isinstance(_val, dict):
-                        try:
-                            setattr(run, _attr, _model(**_val))
-                        except Exception:
-                            setattr(run, _attr, _val)
-                    else:
-                        setattr(run, _attr, _val)
-                # Restore _request so supervisor can requeue without losing the original task.
-                _req_dict = snapshot.get("_request")
-                if _req_dict and isinstance(_req_dict, dict):
-                    try:
-                        run._request = ExecutionRequest(**_req_dict)
-                    except Exception:
-                        pass
+                run = self._run_from_snapshot(run_id, snapshot)
                 self._runs[run_id] = run
                 # A checkpointed run with no persisted request can never be
                 # resumed (execute() needs req.user_id/company_id). Mark it
@@ -1074,17 +1120,7 @@ class WorkflowOrchestrator:
                     continue
                 # Re-enqueue queued/pending runs so they resume execution.
                 if run.status in ("queued", "running", "pending") and run._request is not None:
-                    try:
-                        from services.orchestrator_queue import get_orchestrator_queue
-                        queue = get_orchestrator_queue()
-                        await queue.enqueue(
-                            run_id,
-                            self.execute,
-                            run._request,
-                            resume_run_id=run_id,
-                        )
-                    except Exception:
-                        pass
+                    await self._requeue_restored(run_id, run)
                 count += 1
             log.info("Restored %d in-flight run(s) from checkpoint store", count)
             return count
