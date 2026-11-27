@@ -340,6 +340,9 @@ class Settings:
         # MODEL_AUTO_HEAL_ENABLED — move stored model choices off ids a provider
         # has retired (packages/ai/model_retirement.py). Default on.
         self.model_auto_heal_raw: str = os.environ.get("MODEL_AUTO_HEAL_ENABLED", "true")
+        # IMPROVEMENT_TEST_SCAN_ENABLED — let the improvement loop run the whole
+        # pytest suite inside the serving container. Default off (see property).
+        self.improvement_test_scan_raw: str = os.environ.get("IMPROVEMENT_TEST_SCAN_ENABLED", "false")
         # PROVIDER_FUNDS_QUARANTINE_HOURS — how long a provider that answered a
         # credits/billing refusal (HTTP 402, or a body naming credit/billing) stays
         # out of the brain chain before it is probed again. 0 restores the old
@@ -542,6 +545,16 @@ class Settings:
     def governance_session_grants_enabled(self) -> bool:
         """When True, an approval may be widened into a session-scoped grant."""
         return self.governance_session_grants_enabled_raw in {"1", "true", "yes", "on"}
+
+    @property
+    def improvement_test_scan_enabled(self) -> bool:
+        """True only when an operator lets the improvement loop run pytest in production.
+
+        Off by default: the serving container (0.15 vCPU, 512 MB on Render free)
+        ran the full suite at every boot and every 6 h under a 120 s timeout it
+        could not meet, pinning the CPU and finding nothing. CI runs the suite.
+        """
+        return self.improvement_test_scan_raw.strip().lower() in {"1", "true", "yes", "on"}
 
     @property
     def model_auto_heal_enabled(self) -> bool:
