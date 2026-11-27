@@ -169,6 +169,23 @@ def _report_forever(interval: float) -> None:
             log.debug("egress meter: report failed", exc_info=True)
 
 
+def start_unless_testing() -> bool:
+    """Start the meter unless the test suite is running. Call before any DB client exists.
+
+    ``monitoring.register`` only reaches MongoDB clients created after it, so each
+    entry point (``proxy.py``, ``backend/server.py``, ``worker_main.py``) calls this
+    right after loading ``.env`` and before importing anything that opens a client.
+    """
+    try:
+        from packages.config import settings
+
+        if settings.is_testing:
+            return False
+    except Exception:  # noqa: BLE001 - an unreadable flag must not stop the server
+        return False
+    return start()
+
+
 def start(interval: float = REPORT_INTERVAL_SEC) -> bool:
     """Install both meters and the hourly reporter thread. Idempotent."""
     global _reporter

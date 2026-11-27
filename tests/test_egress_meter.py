@@ -83,3 +83,44 @@ def test_the_report_line_names_the_top_senders() -> None:
     assert "4.00 MB sent" in line
     assert line.index("integrate.api.nvidia.com") < line.index("mongodb:update")
     em.reset()
+
+
+# ── Started before any MongoDB client exists (verifier finding, 2026-11-27) ───
+# pymongo's monitoring.register only reaches clients created afterwards, and the
+# first version started the meter from packages/ai/brain.py, which the server only
+# imports lazily, after its main Motor client exists: Atlas writes went unmeasured.
+
+import re as _re
+from pathlib import Path as _Path
+
+_ROOT = _Path(__file__).resolve().parent.parent
+_CLIENT_IMPORT = _re.compile(
+    r"^\s*(from|import)\s+(db\b|motor|pymongo|backend\.|services\.|packages\.storage|tasks\.|agent\.)"
+)
+
+
+def _start_line_and_first_client_import(path: _Path) -> tuple[int, int]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, ln in enumerate(lines) if ln.strip() == "_start_egress_meter()")
+    first = next((i for i, ln in enumerate(lines) if _CLIENT_IMPORT.match(ln)), len(lines))
+    return start, first
+
+
+def test_every_entry_point_starts_the_meter_before_any_client_import() -> None:
+    for name in ("proxy.py", "backend/server.py", "worker_main.py"):
+        start, first = _start_line_and_first_client_import(_ROOT / name)
+        assert start < first, f"{name}: the meter must start before line {first + 1} imports a client"
+
+
+def test_the_live_service_entry_point_is_covered() -> None:
+    """The live Dockerfile runs `uvicorn proxy:app`; proxy.py must start the meter."""
+    dockerfile = (_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "proxy:app" in dockerfile
+    assert "_start_egress_meter()" in (_ROOT / "proxy.py").read_text(encoding="utf-8")
+
+
+def test_the_meter_stays_off_under_the_test_suite() -> None:
+    assert em.start_unless_testing() is False
+    from pymongo import monitoring
+
+    assert not any(type(l).__name__ == "_WriteBytes" for l in monitoring._LISTENERS.command_listeners)

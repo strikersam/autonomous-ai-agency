@@ -681,10 +681,8 @@ from packages.security.bedrock_guard import install_bedrock_http_guard  # noqa: 
 
 install_bedrock_http_guard()
 
-# Count outbound bytes per destination (Render bills outbound bandwidth; the free
-# workspace was suspended at 6.9 GB of 5 GB on 2026-11-16). Hourly log line names the
-# biggest senders. Not under the test suite: it registers a process-wide pymongo listener.
-if os.environ.get("TESTING", "").strip().lower() not in ("1", "true", "yes"):
-    from packages.telemetry import egress_meter as _egress_meter  # noqa: E402
+# Count outbound bytes per destination. The entry points start this before any
+# client exists; this call only covers a runtime that reaches here first (idempotent).
+from packages.telemetry.egress_meter import start_unless_testing as _start_egress_meter  # noqa: E402
 
-    _egress_meter.start()
+_start_egress_meter()
