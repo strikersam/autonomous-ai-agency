@@ -1,3 +1,14 @@
+# NEXT_ACTION — updated 2026-11-27 (daily automation)
+
+**What shipped:** GPT-6.2 Astra, GPT-6.2 Sol and Qwen4-Max added to model catalogue (PR #2040, branch `claude/intelligent-gates-kyzmi7`). 23 tests, parity OK, compileall clean.
+
+## Open items
+
+1. PR #2040 awaiting CI — merge to master when green.
+2. `graphify update .` could not run (graphify not installed in this container); regenerate the knowledge graph after merge.
+3. Loop registry check failed due to missing `pydantic` in this container's shell PATH — not a code regression; CI is the gate.
+
+---
 # NEXT_ACTION — updated 2026-11-14 (daily routine)
 
 Backlog W46 items 2 and 3 were already on master (#1955, #1959); item 1 (per-role effort) is still open and is the next candidate. Shipped today: docs fix so `AGENT_PLANNER/EXECUTOR/VERIFIER_MODEL` defaults in `docs/configuration-reference.md` match `agent/loop.py` (the retired nemotron-3-super is no longer named as the default). Item 3 of the 2026-11-12 open list above is closed by this.
