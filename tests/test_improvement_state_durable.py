@@ -191,3 +191,19 @@ def test_stopping_during_the_grace_period_skips_the_scan(tmp_path, monkeypatch) 
     obj.stop()
     obj._thread.join(7)
     assert not obj._thread.is_alive() and scans == []
+
+
+def test_the_sqlite_backend_can_hold_the_durable_copy(tmp_path) -> None:
+    """Verifier note: the SQLite store refused the collection, so durability was silently off."""
+    from packages.storage.sqlite import SQLiteStore
+
+    store = SQLiteStore(str(tmp_path / "s.db"))
+    col = getattr(store, durable.COLLECTION)
+
+    async def roundtrip():
+        await col.update_one({"key": durable.DOC_KEY},
+                             {"$set": {"key": durable.DOC_KEY, "state": {"scan_count": 3}}}, upsert=True)
+        return await col.find_one({"key": durable.DOC_KEY})
+
+    doc = asyncio.run(roundtrip())
+    assert doc and doc["state"]["scan_count"] == 3
