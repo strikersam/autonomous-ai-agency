@@ -1812,6 +1812,15 @@ async def lifespan(app_: "FastAPI"):
         await _warmup_step(get_run_store().ensure_indexes(), "run store indexes", warmup_deadline)
     except Exception as exc:  # noqa: BLE001 - the run store creates them lazily too
         log.warning("Run store indexes deferred: %s", exc)
+    try:
+        # Parse the LLM catalogue YAML in a thread now; the first routing call
+        # otherwise parsed it on the event loop (2-3 s stalls after each boot on
+        # the 0.15 vCPU instance, 2026-11-16). get_config() caches the result.
+        from packages.llm.config import get_config as _llm_get_config
+
+        await _warmup_step(asyncio.to_thread(_llm_get_config), "llm config", warmup_deadline)
+    except Exception as exc:  # noqa: BLE001 - the first caller loads it lazily as before
+        log.warning("LLM config warm-up deferred: %s", exc)
 
     # Dashboard-set platform controls, applied before anything reads them.
     # Ordered here deliberately: start_background_services() below builds the
