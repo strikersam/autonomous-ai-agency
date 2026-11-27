@@ -202,6 +202,31 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     #          requesty.ai/models/openai/gpt-6.1-terra, 2026-10-30.
     "gpt-6.1-terra": (1.0, 5.0),          # direct OpenAI API id
     "openai/gpt-6.1-terra": (1.0, 5.0),  # OpenRouter router id
+    # --- OpenAI (paid) — GPT-6.2 family (added 2026-11-27) ---
+    # Released 2026-11-17. Second GPT-6 generation: Astra is the flagship
+    # reasoning/coding model ($8/$40, down ~20 % from GPT-6 Astra $10/$50);
+    # Sol is the cost-efficient workhorse tier ($2/$10, unchanged from GPT-6.1 Sol).
+    # Both have a long-context tier above 272K input tokens.
+    # Astra long-context: $16/$60 per MTok. Sol long-context: $4/$15 per MTok.
+    # Cached input (standard tier): 5 % of input rate.
+    # Context window: ~1,048,576 tokens; max output: 128K tokens.
+    # Sources: explainx.ai/blog/openai-gpt-6-2-astra-sol-launch-pricing-benchmarks-november-2026,
+    #          computingforgeeks.com/gpt-6-2-astra-sol-pricing-api,
+    #          goremy.ai/blog/articles/gpt-6-2-astra-sol-api-pricing, 2026-11-17.
+    "gpt-6.2-astra": (8.0, 40.0),         # direct OpenAI API id
+    "openai/gpt-6.2-astra": (8.0, 40.0), # OpenRouter router id
+    "gpt-6.2-sol": (2.0, 10.0),           # direct OpenAI API id
+    "openai/gpt-6.2-sol": (2.0, 10.0),   # OpenRouter router id
+    # --- Alibaba Cloud / Qwen4-Max (added 2026-11-27) ---
+    # Released 2026-11-15/16. Alibaba's fourth-generation Qwen flagship;
+    # 1,000,000-token context. Supports text, image and video input, reasoning
+    # enabled by default, function calling, streaming, JSON mode.
+    # Pricing: $1.50/$4.50 per MTok (Singapore/international); cached input
+    # ~5 % of input rate ($0.075/MTok) via OpenRouter.
+    # Sources: openrouter.ai/qwen/qwen4-max, llmreference.com/model/qwen4-max/openrouter,
+    #          popularaitools.ai/llm-pricing-calculator/qwen/qwen4-max, 2026-11-16.
+    "qwen4-max": (1.50, 4.50),            # Alibaba Model Studio direct id
+    "qwen/qwen4-max": (1.50, 4.50),       # OpenRouter router id
     # --- Moonshot AI / Kimi K3.1 Pro (added 2026-10-30) ---
     # Released 2026-10-23. Successor to Kimi K3 with a larger parameter count
     # and improved coding, reasoning, and long-context retrieval.
@@ -458,6 +483,10 @@ _CACHE_READ_FRACTIONS: tuple[tuple[str, float], ...] = (
     ("deepseek-chat", 0.02),
     ("deepseek-reasoner", 0.02),
     ("deepseek-flash", 0.02),
+    # Qwen4-Max (OpenRouter): $0.075/MTok cache = 5 % of $1.50/MTok input (more specific
+    # than the general qwen/ rule below; must come first).
+    # Source: openrouter.ai/qwen/qwen4-max, 2026-11-16.
+    ("qwen/qwen4-max", 0.05),
     # Groq: qwen/ and meta-llama/ are paid models with 50 % implicit cache discount.
     ("qwen/", 0.50),
     ("meta-llama/", 0.50),
@@ -476,6 +505,18 @@ _CACHE_READ_FRACTIONS: tuple[tuple[str, float], ...] = (
     # Inception Mercury 3: cached input ~90 % cheaper → $0.01/MTok = 10 % of $0.10/MTok.
     # Source: mindstudio.ai/blog/mercury-3-pricing-api, 2026-10-30.
     ("inception/mercury-3", 0.10),
+    # OpenAI GPT-6.2 Astra: cached input $0.40/MTok = 5 % of $8.00/MTok input rate.
+    # Source: explainx.ai/blog/openai-gpt-6-2-astra-sol-launch-pricing-benchmarks-november-2026, 2026-11-17.
+    ("gpt-6.2-astra", 0.05),
+    ("openai/gpt-6.2-astra", 0.05),
+    # OpenAI GPT-6.2 Sol: cached input $0.10/MTok = 5 % of $2.00/MTok input rate.
+    # Source: explainx.ai/blog/openai-gpt-6-2-astra-sol-launch-pricing-benchmarks-november-2026, 2026-11-17.
+    ("gpt-6.2-sol", 0.05),
+    ("openai/gpt-6.2-sol", 0.05),
+    # Alibaba Qwen4-Max (direct API): cached input $0.075/MTok ≈ 5 % of $1.50/MTok input rate.
+    # OpenRouter path handled before qwen/ generic rule above.
+    # Source: openrouter.ai/qwen/qwen4-max, 2026-11-16.
+    ("qwen4-max", 0.05),
     # Meta Muse Wonder: cached input $0.20/MTok = 5 % of $4.00/MTok input rate.
     # Source: openrouter.ai/meta/muse-wonder, 2026-10-24.
     ("muse-wonder-1.0", 0.05),
@@ -504,6 +545,14 @@ _LONG_CONTEXT_TIERS: dict[str, tuple[int, float, float]] = {
     # GPT-6.1 Terra: $2.00/$7.50 per MTok above 272K input tokens (see table).
     "gpt-6.1-terra": (272_000, 2.0, 7.5),
     "openai/gpt-6.1-terra": (272_000, 2.0, 7.5),
+    # GPT-6.2 Astra: $16.00/$60.00 per MTok above 272K input tokens.
+    # Source: computingforgeeks.com/gpt-6-2-astra-sol-pricing-api, 2026-11-17.
+    "gpt-6.2-astra": (272_000, 16.0, 60.0),
+    "openai/gpt-6.2-astra": (272_000, 16.0, 60.0),
+    # GPT-6.2 Sol: $4.00/$15.00 per MTok above 272K input tokens.
+    # Source: computingforgeeks.com/gpt-6-2-astra-sol-pricing-api, 2026-11-17.
+    "gpt-6.2-sol": (272_000, 4.0, 15.0),
+    "openai/gpt-6.2-sol": (272_000, 4.0, 15.0),
 }
 
 

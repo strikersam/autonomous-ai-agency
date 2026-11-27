@@ -1923,6 +1923,90 @@ models:
     speed_tier: fast
 
   # ---------------------------------------------------------------------------
+  # OpenAI GPT-6.2 Astra (added 2026-11-27)
+  # Released 2026-11-17. Second-generation GPT-6 flagship; frontier reasoning
+  # and coding. ~20 % cheaper than GPT-6 Astra ($8/$40 vs $10/$50 per MTok).
+  # Long-context tier (>272K tokens): $16.00/$60.00 per MTok.
+  # Cached input: 5 % of input rate ($0.40/MTok).
+  # Context: 1,048,576 tokens; max output: 128K tokens.
+  # priority: 99 — explicit-only; unprobed on this account.
+  # OpenRouter ID: openai/gpt-6.2-astra.
+  # Sources: explainx.ai/blog/openai-gpt-6-2-astra-sol-launch-pricing-benchmarks-november-2026,
+  #          computingforgeeks.com/gpt-6-2-astra-sol-pricing-api,
+  #          goremy.ai/blog/articles/gpt-6-2-astra-sol-api-pricing, 2026-11-17.
+  # ---------------------------------------------------------------------------
+  gpt-6.2-astra:
+    provider: openrouter
+    display_name: GPT-6.2 Astra (OpenAI via OpenRouter)
+    context_window: 1048576
+    max_output_tokens: 128000
+    supports_tools: true
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    supports_reasoning: true
+    input_cost_per_1m: 8.0
+    output_cost_per_1m: 40.0
+    priority: 99
+    speed_tier: medium
+
+  # ---------------------------------------------------------------------------
+  # OpenAI GPT-6.2 Sol (added 2026-11-27)
+  # Released 2026-11-17. Cost-efficient tier of the GPT-6.2 family; keeps
+  # GPT-6.1 Sol's $2/$10 pricing with improved capabilities.
+  # Long-context tier (>272K tokens): $4.00/$15.00 per MTok.
+  # Cached input: 5 % of input rate ($0.10/MTok).
+  # Context: 1,048,576 tokens; max output: 128K tokens.
+  # priority: 99 — explicit-only; unprobed on this account.
+  # OpenRouter ID: openai/gpt-6.2-sol.
+  # Sources: explainx.ai/blog/openai-gpt-6-2-astra-sol-launch-pricing-benchmarks-november-2026,
+  #          computingforgeeks.com/gpt-6-2-astra-sol-pricing-api, 2026-11-17.
+  # ---------------------------------------------------------------------------
+  gpt-6.2-sol:
+    provider: openrouter
+    display_name: GPT-6.2 Sol (OpenAI via OpenRouter)
+    context_window: 1048576
+    max_output_tokens: 128000
+    supports_tools: true
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    input_cost_per_1m: 2.0
+    output_cost_per_1m: 10.0
+    priority: 99
+    speed_tier: medium
+
+  # ---------------------------------------------------------------------------
+  # Alibaba Cloud / Qwen4-Max (added 2026-11-27)
+  # Released 2026-11-15/16. Alibaba's fourth-generation Qwen flagship.
+  # Accepts text, image and video input; reasoning enabled by default.
+  # Pricing: $1.50/$4.50 per MTok (international); cached input ≈5 % ($0.075/MTok).
+  # Context: 1,000,000 tokens.
+  # priority: 99 — explicit-only; unprobed on this account.
+  # OpenRouter ID: qwen/qwen4-max.
+  # Sources: openrouter.ai/qwen/qwen4-max,
+  #          llmreference.com/model/qwen4-max/openrouter,
+  #          popularaitools.ai/llm-pricing-calculator/qwen/qwen4-max, 2026-11-16.
+  # ---------------------------------------------------------------------------
+  qwen4-max:
+    provider: openrouter
+    display_name: Qwen4 Max (Alibaba Cloud via OpenRouter)
+    context_window: 1000000
+    max_output_tokens: 65536
+    supports_tools: true
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    supports_reasoning: true
+    input_cost_per_1m: 1.50
+    output_cost_per_1m: 4.50
+    priority: 99
+    speed_tier: medium
+
+  # ---------------------------------------------------------------------------
   # Tencent Hy4 (added 2026-11-07)
   # Released 2026-08-28 on OpenRouter. Tencent's 770B MoE open-weight model.
   # 1,048,576-token context. Supports function calling, streaming, JSON mode.
