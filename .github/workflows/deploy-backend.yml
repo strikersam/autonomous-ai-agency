@@ -1,58 +1,11 @@
 name: Deploy Backend to Render
 
+# Manual deploys only (2026-11-27). Render auto-deploy is switched off to save the
+# free plan's monthly quota: ~100 deploys in two weeks (every merge, including
+# dependabot) restarted the agency every ~3.4 h and the workspace was suspended
+# for "Monthly Quota Exceeded" on 2026-11-16. Run this workflow (Actions ->
+# Deploy Backend to Render -> Run workflow) to ship master when you want it live.
 on:
-  push:
-    branches: [master]
-    paths:
-      # --- Dockerfile.backend copies all of these ---
-      - 'backend/**'
-      - 'agent/**'
-      - 'agents/**'
-      - 'router/**'
-      - 'runtimes/**'
-      - 'tasks/**'
-      - 'handlers/**'
-      - 'workflow/**'
-      - 'mcp_server/**'
-      - 'schedules/**'
-      - 'docker/**'
-      - 'sync/**'
-      - 'setup/**'
-      - 'hardware/**'
-      - 'services/**'
-      - 'models/**'
-      - 'db/**'
-      # These four are COPYed by Dockerfile.backend but were missing here, so a
-      # change confined to any of them shipped no deploy at all. packages/ holds
-      # the whole AI layer (router, brain config, providers, traffic director);
-      # loops/ the loop registry; voice/ the TTS + SAM pipeline; .claude/ the
-      # skill descriptors /api/skills indexes at runtime.
-      - 'packages/**'
-      - 'loops/**'
-      - 'voice/**'
-      - '.claude/**'
-      # config/ holds the LLM router's runtime YAML (providers, models,
-      # routing, keys, health, cache). Every file is optional by design, so a
-      # stale or absent config degrades silently to env-derived defaults
-      # instead of erroring — which means a routing change that never deploys
-      # looks exactly like one that did. Retuning a provider's
-      # tokens_per_minute must reach production on its own.
-      - 'config/**'
-      # Dockerfile.backend now builds the React SPA from frontend/ source (the
-      # multi-stage frontend-build stage) and bakes it into the image, so a
-      # frontend-only change must redeploy the backend too — otherwise the
-      # backend-served UI stays on the old bundle until an unrelated change.
-      - 'frontend/**'
-      # Dockerfile.backend ships root modules wholesale (`COPY *.py ./`) after
-      # one-by-one copying repeatedly dropped newly-added modules from the
-      # image. This filter listed 11 files by name, so the same drift lived on
-      # here: 24 root modules that ARE in the image — proxy.py, chat_handlers.py,
-      # telegram_bot.py, output_filter.py, app_settings.py and the rest — could
-      # change without deploying. Match the Dockerfile: take them all.
-      - '*.py'
-      # also deploy if the Dockerfile or this workflow changes
-      - 'Dockerfile.backend'
-      - '.github/workflows/deploy-backend.yml'
   workflow_dispatch:
     inputs:
       reason:

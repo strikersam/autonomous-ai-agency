@@ -157,7 +157,7 @@ logic belongs in helper modules, not here.
 
 | Service | Platform | Trigger |
 |---------|----------|---------|
-| Proxy + Backend | Render (`deploy-backend.yml`) | Push to `master` |
+| Proxy + Backend | Render (`deploy-backend.yml`) | Manual dispatch only (auto-deploy off to save the free quota) |
 | Frontend SPA | **GitHub Pages** (`deploy-frontend.yml`, `actions/deploy-pages`) | Push to `master` |
 | Remote Admin / Worker | Cloudflare Workers (`deploy-cloudflare.yml`) | Push to `master` |
 
