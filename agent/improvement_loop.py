@@ -24,6 +24,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
+from agent import improvement_state_durable
+
 log = logging.getLogger("qwen-proxy")
 
 _REPO_ROOT = Path(__file__).parent.parent
@@ -180,6 +182,9 @@ class ImprovementLoop:
         self._interval = scan_interval_hours * 3600
         self._state = self._load_state()
         self._lock = threading.Lock()
+        # The server loop the durable copy is written through (None outside the server).
+        self._main_loop = improvement_state_durable.current_loop()
+        self._hydrated = False
         self._running = False
         self._thread: threading.Thread | None = None
 
@@ -201,6 +206,7 @@ class ImprovementLoop:
 
     def trigger_scan(self) -> list[DetectedIssue]:
         """Run a scan immediately (blocking). Returns newly detected issues."""
+        self._hydrate()
         return self._scan_cycle()
 
     def get_status(self) -> dict[str, Any]:
@@ -245,7 +251,28 @@ class ImprovementLoop:
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
+    def _hydrate(self) -> None:
+        """Merge in the durable copy once, so a fresh container remembers its issues.
+
+        Runs on the scan thread. On the server loop's own thread it does nothing
+        (the read would block the loop) and leaves hydration for the scan thread.
+        """
+        if self._hydrated or improvement_state_durable.current_loop() is self._main_loop is not None:
+            return
+        self._hydrated = True
+        durable = improvement_state_durable.load(self._main_loop)
+        if not durable:
+            return
+        with self._lock:
+            merged = improvement_state_durable.merge(self._state.as_dict(), durable)
+            valid = set(ImprovementLoopState.__dataclass_fields__)
+            self._state = ImprovementLoopState(**{k: v for k, v in merged.items() if k in valid})
+            self._save_state()
+        log.info("ImprovementLoop: restored %d known issue(s) from the durable copy",
+                 len(self._state.active_issues))
+
     def _loop(self) -> None:
+        self._hydrate()
         while self._running:
             try:
                 self._scan_cycle()
@@ -493,6 +520,8 @@ class ImprovementLoop:
         sf = self._state_file()
         sf.parent.mkdir(parents=True, exist_ok=True)
         sf.write_text(json.dumps(self._state.as_dict(), indent=2))
+        # The file is wiped on every deploy; the durable copy is what survives it.
+        improvement_state_durable.save(self._main_loop, self._state.as_dict())
 
 
 # ── Singleton ─────────────────────────────────────────────────────────────────
