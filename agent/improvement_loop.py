@@ -32,6 +32,8 @@ _REPO_ROOT = Path(__file__).parent.parent
 _STATE_FILE = _REPO_ROOT / ".claude" / "state" / "improvement-state.json"
 
 SCAN_INTERVAL_HOURS = int(os.environ.get("IMPROVEMENT_SCAN_INTERVAL_HOURS", "6"))
+# Seconds after start before the first scan, so it does not join the boot rush.
+BOOT_GRACE_SEC: float = 15 * 60
 _MARKER_PATTERN = r"#[[:space:]]*(FIXME|TODO|HACK|XXX)[[:space:]]*[:(]"
 _CRITICAL_CRON = "* * * * *"    # fires within 60 s — for test failures
 _LOW_CRON = "0 9 * * *"         # daily at 9 am — for low-priority issues
@@ -272,6 +274,10 @@ class ImprovementLoop:
                  len(self._state.active_issues))
 
     def _loop(self) -> None:
+        # Let the boot rush (warm-up, runtime probes, the CEO's first cycle) finish
+        # first: on a 0.15 vCPU instance it all competed for the same CPU.
+        if not self._wait(BOOT_GRACE_SEC):
+            return
         self._hydrate()
         while self._running:
             try:
@@ -279,6 +285,13 @@ class ImprovementLoop:
             except Exception as exc:
                 log.error("ImprovementLoop scan error: %s", exc)
             time.sleep(self._interval)
+
+    def _wait(self, seconds: float) -> bool:
+        """Sleep up to *seconds* in short steps; False once the loop was stopped."""
+        end = time.monotonic() + seconds
+        while self._running and time.monotonic() < end:
+            time.sleep(min(5.0, max(0.0, end - time.monotonic())))
+        return self._running
 
     def _scan_cycle(self) -> list[DetectedIssue]:
         log.info("ImprovementLoop: starting scan cycle")
@@ -303,6 +316,8 @@ class ImprovementLoop:
         return new_issues
 
     def _scan_test_failures(self) -> list[DetectedIssue]:
+        if not _test_scan_enabled():
+            return []
         try:
             result = subprocess.run(  # nosec
                 ["python", "-m", "pytest", "--tb=short", "-q", "--no-header"],
@@ -536,6 +551,16 @@ def set_improvement_loop(instance: ImprovementLoop) -> None:
 
 def get_improvement_loop() -> ImprovementLoop | None:
     return _loop_instance
+
+
+def _test_scan_enabled() -> bool:
+    """The live ``IMPROVEMENT_TEST_SCAN_ENABLED`` control; unreadable reads as off."""
+    try:
+        from packages.config import settings
+
+        return bool(settings.improvement_test_scan_enabled)
+    except Exception:  # noqa: BLE001 - never run the suite on a broken read
+        return False
 
 
 def _now() -> str:

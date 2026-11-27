@@ -141,3 +141,53 @@ def test_the_durable_copy_keeps_a_bounded_resolved_history() -> None:
     snap = durable._snapshot(state)
     assert len(snap["resolved_issues"]) == durable._MAX_RESOLVED
     assert snap["resolved_issues"][-1]["issue_id"] == "499"
+
+
+# ── Boot cost on a small instance (2026-11-27) ───────────────────────────────
+
+def test_the_test_suite_scan_is_off_unless_enabled(tmp_path, monkeypatch) -> None:
+    import agent.improvement_loop as il
+    from packages.config import control_overrides
+
+    calls: list = []
+    monkeypatch.setattr(il.subprocess, "run", lambda *a, **k: calls.append(a) or None)
+    obj = ImprovementLoop(repo_root=tmp_path, on_task=None)
+    control_overrides.apply_overrides({"IMPROVEMENT_TEST_SCAN_ENABLED": "false"})
+    try:
+        assert obj._scan_test_failures() == []
+        assert calls == [], "the serving container must not run pytest by default"
+        control_overrides.apply_overrides({"IMPROVEMENT_TEST_SCAN_ENABLED": "true"})
+        obj._scan_test_failures()
+        assert calls, "an operator can switch the scan back on, live"
+    finally:
+        control_overrides.apply_overrides({})
+
+
+def test_the_first_scan_waits_out_the_boot_rush(tmp_path, monkeypatch) -> None:
+    import agent.improvement_loop as il
+
+    monkeypatch.setattr(il, "BOOT_GRACE_SEC", 0.6)
+    scans: list = []
+    obj = ImprovementLoop(repo_root=tmp_path, on_task=None)
+    monkeypatch.setattr(obj, "_scan_cycle", lambda: scans.append(time.monotonic()) or [])
+    start = time.monotonic()
+    obj.start()
+    try:
+        assert _wait_for(lambda: scans, timeout=3)
+        assert scans[0] - start >= 0.5, "the first scan ran during the boot rush"
+    finally:
+        obj.stop()
+
+
+def test_stopping_during_the_grace_period_skips_the_scan(tmp_path, monkeypatch) -> None:
+    import agent.improvement_loop as il
+
+    monkeypatch.setattr(il, "BOOT_GRACE_SEC", 30)
+    scans: list = []
+    obj = ImprovementLoop(repo_root=tmp_path, on_task=None)
+    monkeypatch.setattr(obj, "_scan_cycle", lambda: scans.append(1) or [])
+    obj.start()
+    time.sleep(0.2)
+    obj.stop()
+    obj._thread.join(7)
+    assert not obj._thread.is_alive() and scans == []

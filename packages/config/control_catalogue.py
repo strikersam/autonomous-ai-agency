@@ -1429,6 +1429,17 @@ _GOVERNANCE: tuple[ControlSpec, ...] = (
         risk=RISK_HIGH,
     ),
     _toggle(
+        "IMPROVEMENT_TEST_SCAN_ENABLED",
+        "Improvement loop runs the test suite",
+        "platform_ops",
+        "false",
+        "Let the improvement loop run the whole pytest suite inside the serving "
+        "container to look for failing tests. Off by default: on a small instance "
+        "it pinned the CPU for two minutes at every boot and every 6 hours and timed "
+        "out without a result; CI already runs the suite on every pull request.",
+        live=True,
+    ),
+    _toggle(
         "AGENCY_STATE_PERSISTENCE_ENABLED",
         "Durable shared state",
         "platform_ops",

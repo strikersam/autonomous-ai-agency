@@ -117,7 +117,7 @@ describes cannot fire.
 
 ### File-size exceptions
 
-Four files are past rule 28's 800-line limit with justification on record. Add to this
+Five files are past rule 28's 800-line limit with justification on record. Add to this
 list rather than silently exceeding it.
 
 **`packages/config/control_catalogue.py`** (1,064) is one flat declarative table — the
@@ -133,6 +133,11 @@ the EXECUTE hot path, so splitting it is a standalone refactor rather than a rid
 behaviour change. Decompose along the seam the CEO work already exposes: delegation and
 planning, supervised execution, ledger writes. `services/ceo_micromanager.py` was split
 at that seam — the judging half became `services/ceo_quality.py`.
+
+**`packages/config/settings.py`** (863) was already past the limit on master (850) when
+2026-11-27's `IMPROVEMENT_TEST_SCAN_ENABLED` control added one attribute and one property.
+It is one `Settings` object of independent env-backed fields and properties; split it by
+control group (as `control_catalogue.py` groups them) in a standalone refactor.
 
 **`tasks/store.py`** (854) and **`agent/skill_registry.py`** (853) were both
 already past the limit on master (833 and 839) when 2026-11-14's event-loop work touched
