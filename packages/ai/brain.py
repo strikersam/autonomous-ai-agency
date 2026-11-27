@@ -680,3 +680,11 @@ def bedrock_safe_env(env: "dict[str, str] | None" = None) -> "dict[str, str]":
 from packages.security.bedrock_guard import install_bedrock_http_guard  # noqa: E402
 
 install_bedrock_http_guard()
+
+# Count outbound bytes per destination (Render bills outbound bandwidth; the free
+# workspace was suspended at 6.9 GB of 5 GB on 2026-11-16). Hourly log line names the
+# biggest senders. Not under the test suite: it registers a process-wide pymongo listener.
+if os.environ.get("TESTING", "").strip().lower() not in ("1", "true", "yes"):
+    from packages.telemetry import egress_meter as _egress_meter  # noqa: E402
+
+    _egress_meter.start()
