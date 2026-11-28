@@ -894,14 +894,16 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         "AGENCY_TICK_MINUTES",
         "CEO cycle interval (minutes)",
         "autonomy",
-        "15",
+        "60",
         "How often the CEO loop assesses state and creates work — the single "
         "biggest driver of LLM call volume. Each tick runs an assessment and can "
         "materialise tasks, each of which then plans (more calls). On a free-tier "
         "brain (rate-limited / slow), a fast 5-minute cadence self-inflicts the "
         "provider serialization behind the `planning: TimeoutError` failures — "
         "raise this to make the agency calmer and let each call get through. "
-        "Recommended 15+ on the free tier; lower it once you have paid capacity. "
+        "Default 60: Render's free plan includes only 5 GB of outbound bandwidth a "
+        "month (the workspace was suspended at 6.9 GB), so a calm cadence matters. "
+        "Lower it once you have paid capacity. "
         "Takes effect on the next restart.",
         minimum=1,
         maximum=1440,
@@ -1176,8 +1178,11 @@ _AGENT_LOOP: tuple[ControlSpec, ...] = (
         "TASK_DISPATCH_CONCURRENCY",
         "Task dispatch concurrency",
         "agent_loop",
-        "5",
-        "How many tasks execute at once. Keep low on a free tier.",
+        "1",
+        "How many tasks execute at once. Default 1: the free instance has 512 MB and "
+        "0.15 vCPU, and every running task sends its prompts over the network "
+        "(Render's free plan includes 5 GB of outbound bandwidth a month). Raise it "
+        "on a larger instance.",
         minimum=1,
         maximum=64,
     ),
