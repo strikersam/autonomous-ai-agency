@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_the_worker_module_imports_in_a_fresh_interpreter() -> None:
     env = dict(os.environ, TESTING="true")
-    proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
+    proc = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell
         [sys.executable, "-c", "import worker_main; print('ok')"],
         cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=120,
     )
@@ -32,7 +32,7 @@ def test_the_worker_log_line_carries_the_default_worker_tag() -> None:
         "import logging, sys, worker_main\n"
         "logging.getLogger('worker').info('hello')\n"
     )
-    proc = subprocess.run(  # noqa: S603
+    proc = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell
         [sys.executable, "-c", code],
         cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=120,
     )
