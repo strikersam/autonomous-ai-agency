@@ -93,7 +93,7 @@ The Judge agent (`.claude/agents/judge.md`) runs the release-readiness skill at 
 Per-task git worktree isolation **is implemented** (not a future capability).
 
 - **Concurrent dispatch.** `tasks/dispatcher.py` pulls up to
-  `TASK_DISPATCH_CONCURRENCY` (default 5) pending tasks and runs them together
+  `TASK_DISPATCH_CONCURRENCY` (default 1) pending tasks and runs them together
   via `asyncio.gather(*(self._execute_task(t.task_id) for t in tasks))`.
 - **Per-task isolation.** Before executing, `runtimes/adapters/internal_agent.py`
   calls `_create_worktree(workspace, task_id)`, which runs
