@@ -437,8 +437,8 @@ services:
         value: "300"
       - key: BG_AGENT_HEARTBEAT_INTERVAL_SEC  # background-agent heartbeat: 30s -> 5m
         value: "300"
-      - key: AGENCY_TICK_MINUTES              # CEO agency cycle: 15m -> 30m
-        value: "30"
+      - key: AGENCY_TICK_MINUTES              # CEO agency cycle: 15m -> 60m (5 GB/month outbound cap)
+        value: "60"
       - key: SELF_HEAL_INTERVAL_SEC           # self-heal sweep: 5m -> 15m
         value: "900"
       - key: HEAL_SWEEP_INTERVAL_SEC          # heal re-dispatch sweep: 5m -> 15m

@@ -120,7 +120,7 @@ class TaskDispatcher:
         self.max_concurrency = max(
             1,
             int(max_concurrency or 0)
-            or int(os.environ.get("TASK_DISPATCH_CONCURRENCY", "5")),
+            or int(os.environ.get("TASK_DISPATCH_CONCURRENCY", "1")),
         )
         self.store = store or get_task_store()
         self.coordinator = coordinator or TaskExecutionCoordinator(
