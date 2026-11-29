@@ -685,7 +685,7 @@ async def _trend_watch_loop() -> None:
             raise
         except Exception as exc:  # noqa: BLE001
             log.warning("TrendWatcher fetch cycle error: %s", exc)
-        await asyncio.sleep(_env_float("TREND_WATCH_POLL_SEC", 3600.0))
+        await asyncio.sleep(_env_float("TREND_WATCH_POLL_SEC", 86400.0))
 
 
 def _start_ceo_agency() -> None:

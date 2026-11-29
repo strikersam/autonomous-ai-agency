@@ -35,11 +35,20 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(worker)s %(message)s",
+# Count outbound bytes per destination before any MongoDB client exists (Render bills
+# outbound bandwidth; packages/telemetry/egress_meter.py).
+from packages.telemetry.egress_meter import start_unless_testing as _start_egress_meter  # noqa: E402
+
+_start_egress_meter()
+
+# `defaults` belongs to Formatter, not basicConfig: passing it to basicConfig raised
+# ValueError at import, so this worker could never start.
+_log_handler = logging.StreamHandler()
+_log_handler.setFormatter(logging.Formatter(
+    "%(asctime)s [%(levelname)s] %(worker)s %(message)s",
     defaults={"worker": "[worker]"},
-)
+))
+logging.basicConfig(level=logging.INFO, handlers=[_log_handler])
 log = logging.getLogger("worker")
 
 
