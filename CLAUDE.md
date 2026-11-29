@@ -277,8 +277,9 @@ test fails, fix the code, not the test.
 `CONNECTION_CLOSED`; the separate **Render connector** (`mcp__Render__*` tools, loaded via
 tool search) works. Use it before concluding Render is unreachable: workspace
 `tea-d7car44p3tds739qdrs0`, backend service `srv-d7cb43beo5us73e1leug` (`local-llm-server`).
-The backend deploys once per merge, from Render's own auto-deploy; `deploy-backend.yml`
-only verifies the commit goes live (and deploys on manual dispatch).
+The backend deploys **manually** (since 2026-11-27): Render auto-deploy is off to save the
+free plan's monthly quota, and `deploy-backend.yml` runs only on manual dispatch (fires the
+deploy hook, then verifies the commit goes live). A merge does not ship until you run it.
 
 ---
 

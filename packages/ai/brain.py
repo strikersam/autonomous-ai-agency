@@ -680,3 +680,9 @@ def bedrock_safe_env(env: "dict[str, str] | None" = None) -> "dict[str, str]":
 from packages.security.bedrock_guard import install_bedrock_http_guard  # noqa: E402
 
 install_bedrock_http_guard()
+
+# Count outbound bytes per destination. The entry points start this before any
+# client exists; this call only covers a runtime that reaches here first (idempotent).
+from packages.telemetry.egress_meter import start_unless_testing as _start_egress_meter  # noqa: E402
+
+_start_egress_meter()

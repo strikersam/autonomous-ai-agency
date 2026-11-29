@@ -165,12 +165,12 @@ def _build_quick_note_instruction(issue: dict) -> str:
     )
 
 _REPO_ROOT = Path(__file__).parent.parent
-# Default raised 5 → 15: the CEO tick is the biggest driver of LLM call volume
-# (assess + materialise tasks that then plan). A 5-minute cadence self-inflicts
-# free-tier provider serialization behind the `planning: TimeoutError` failures.
+# Default 60 (was 15, 5 before that): the CEO tick is the biggest driver of LLM call
+# volume (assess + materialise tasks that then plan), and Render's free workspace
+# includes only 5 GB of outbound bandwidth a month (suspended 2026-11-16 at 6.9 GB).
 # Adjustable from Platform Controls (AGENCY_TICK_MINUTES); lower it once paid
 # capacity is available.
-TICK_INTERVAL_MINUTES = int(os.environ.get("AGENCY_TICK_MINUTES", "15"))
+TICK_INTERVAL_MINUTES = int(os.environ.get("AGENCY_TICK_MINUTES", "60"))
 PROXY_BASE_URL = os.environ.get("AGENCY_PROXY_URL", "http://localhost:8000")
 CEO_MODEL = os.environ.get("AGENCY_CEO_MODEL", "qwen3-coder:14b")
 

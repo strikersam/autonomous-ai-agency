@@ -106,7 +106,7 @@ def test_agency_tick_minutes_throttle_exists():
     spec = get_control("AGENCY_TICK_MINUTES")
     assert spec is not None and spec.kind == KIND_NUMBER
     assert spec.group == "autonomy"
-    assert int(spec.default) == 15
+    assert int(spec.default) == 60  # free plan: 5 GB/month of outbound bandwidth
     assert agency.TICK_INTERVAL_MINUTES == int(spec.default) or "AGENCY_TICK_MINUTES" in os.environ
 
 
@@ -767,3 +767,21 @@ def test_orchestrator_queue_durable_control_is_live_and_override_takes_effect(cl
     assert runs_settings.orchestrator_queue_durable() is True
     control_overrides.apply_overrides({"ORCHESTRATOR_QUEUE_DURABLE": "false"})
     assert runs_settings.orchestrator_queue_durable() is False
+
+
+def test_free_plan_defaults_match_their_code_readers(monkeypatch):
+    """The catalogue default is what the code uses when nothing overrides it (2026-11-27).
+
+    Render's free plan includes 5 GB of outbound bandwidth a month and the workspace
+    was suspended at 6.9 GB, so the calm values are the defaults, in the catalogue and
+    in the code that reads them.
+    """
+    from tasks.dispatcher import TaskDispatcher
+
+    monkeypatch.delenv("TASK_DISPATCH_CONCURRENCY", raising=False)
+    spec = get_control("TASK_DISPATCH_CONCURRENCY")
+    assert int(spec.default) == 1
+    assert TaskDispatcher(workspace_root=".", store=object(), coordinator=object()).max_concurrency == 1
+
+    src = open("services/background.py", encoding="utf-8").read()
+    assert '_env_float("TREND_WATCH_POLL_SEC", 86400.0)' in src, "trend scans run once a day by default"
