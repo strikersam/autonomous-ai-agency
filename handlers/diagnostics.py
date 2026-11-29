@@ -269,6 +269,48 @@ def _check_ci_parity() -> dict[str, Any]:
         return {"error": str(exc)}
 
 
+def _lint_skill_file(skill_md: Path) -> str | None:
+    """Return a generic reason a SKILL.md is broken, or None if it parses."""
+    try:
+        text = skill_md.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return "unreadable"
+    if not text.strip():
+        return "empty file"
+    if not text.startswith("---"):
+        return "missing frontmatter"
+    parts = text.split("---", 2)
+    if len(parts) < 3:
+        return "unterminated frontmatter"
+    try:
+        import yaml
+        meta = yaml.safe_load(parts[1])
+    except Exception:  # noqa: BLE001 -- detail deliberately not surfaced (rule 27)
+        return "invalid frontmatter yaml"
+    if not isinstance(meta, dict):
+        return "frontmatter is not a mapping"
+    for key in ("name", "description"):
+        if not meta.get(key):
+            return f"frontmatter missing '{key}'"
+    return None
+
+
+def _check_skill_files(skills_dir: str = ".claude/skills") -> dict[str, Any]:
+    """Report SKILL.md files that are broken (path + generic reason only)."""
+    import glob
+
+    root = Path(skills_dir)
+    if not root.exists():
+        return {"skills_found": 0, "broken": []}
+    files = sorted(Path(p) for p in glob.glob(str(root / "**" / "SKILL.md"), recursive=True))
+    broken = []
+    for f in files:
+        reason = _lint_skill_file(f)
+        if reason:
+            broken.append({"path": f.as_posix(), "reason": reason})
+    return {"skills_found": len(files), "broken": broken}
+
+
 def _check_background_liveness() -> dict[str, Any]:
     """Check background agent is alive and processing tasks via proxy module."""
     try:
@@ -365,6 +407,7 @@ async def run_deep_diagnostics() -> dict[str, Any]:
     - feature matrix sanity: maturity levels and availability
     - CI parity: workflow files are syntactically valid
     - background liveness: background agent worker is alive
+    - skill files: SKILL.md files that fail to parse (path + generic reason)
     """
     import asyncio
     base = os.environ.get("OLLAMA_BASE", "http://localhost:11434")
@@ -384,6 +427,7 @@ async def run_deep_diagnostics() -> dict[str, Any]:
         asyncio.to_thread(_check_feature_matrix),
         asyncio.to_thread(_check_ci_parity),
         asyncio.to_thread(_check_background_liveness),
+        asyncio.to_thread(_check_skill_files),
     )
 
     return {
@@ -400,6 +444,7 @@ async def run_deep_diagnostics() -> dict[str, Any]:
         "feature_matrix": results[10],
         "ci_parity": results[11],
         "background_liveness": results[12],
+        "skill_files": results[13],
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
