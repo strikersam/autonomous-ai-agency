@@ -24,6 +24,7 @@ wins (GitHub), and the server token serves a user-initiated run only when
 """
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import re
@@ -185,7 +186,27 @@ def _parse(raw: object) -> OpenApiConnectorSpec | None:
     )
 
 
+# (path, mtime_ns, size) -> parsed connector entries. The file was re-parsed on every
+# agent run's prompt build, on the event loop (2026-11-16 stall frame).
+_YAML_CACHE: dict[str, tuple[int, int, list[Any]]] = {}
+
+
 def _load_yaml(path: Path) -> list[Any]:
+    try:
+        st = path.stat()
+    except OSError:
+        st = None
+    if st is not None:
+        hit = _YAML_CACHE.get(str(path))
+        if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            return copy.deepcopy(hit[2])  # callers may not mutate the cached entries
+    entries = _parse_yaml_file(path)
+    if st is not None:
+        _YAML_CACHE[str(path)] = (st.st_mtime_ns, st.st_size, copy.deepcopy(entries))
+    return entries
+
+
+def _parse_yaml_file(path: Path) -> list[Any]:
     try:
         import yaml
 

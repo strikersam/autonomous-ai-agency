@@ -50,6 +50,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+# Count outbound bytes per destination before any MongoDB client exists (Render bills
+# outbound bandwidth; packages/telemetry/egress_meter.py).
+from packages.telemetry.egress_meter import start_unless_testing as _start_egress_meter  # noqa: E402
+
+_start_egress_meter()
+
 from collections import defaultdict
 
 from dataclasses import dataclass

@@ -24,12 +24,16 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
+from agent import improvement_state_durable
+
 log = logging.getLogger("qwen-proxy")
 
 _REPO_ROOT = Path(__file__).parent.parent
 _STATE_FILE = _REPO_ROOT / ".claude" / "state" / "improvement-state.json"
 
 SCAN_INTERVAL_HOURS = int(os.environ.get("IMPROVEMENT_SCAN_INTERVAL_HOURS", "6"))
+# Seconds after start before the first scan, so it does not join the boot rush.
+BOOT_GRACE_SEC: float = 15 * 60
 _MARKER_PATTERN = r"#[[:space:]]*(FIXME|TODO|HACK|XXX)[[:space:]]*[:(]"
 _CRITICAL_CRON = "* * * * *"    # fires within 60 s — for test failures
 _LOW_CRON = "0 9 * * *"         # daily at 9 am — for low-priority issues
@@ -180,6 +184,9 @@ class ImprovementLoop:
         self._interval = scan_interval_hours * 3600
         self._state = self._load_state()
         self._lock = threading.Lock()
+        # The server loop the durable copy is written through (None outside the server).
+        self._main_loop = improvement_state_durable.current_loop()
+        self._hydrated = False
         self._running = False
         self._thread: threading.Thread | None = None
 
@@ -201,6 +208,7 @@ class ImprovementLoop:
 
     def trigger_scan(self) -> list[DetectedIssue]:
         """Run a scan immediately (blocking). Returns newly detected issues."""
+        self._hydrate()
         return self._scan_cycle()
 
     def get_status(self) -> dict[str, Any]:
@@ -245,13 +253,45 @@ class ImprovementLoop:
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
+    def _hydrate(self) -> None:
+        """Merge in the durable copy once, so a fresh container remembers its issues.
+
+        Runs on the scan thread. On the server loop's own thread it does nothing
+        (the read would block the loop) and leaves hydration for the scan thread.
+        """
+        if self._hydrated or improvement_state_durable.current_loop() is self._main_loop is not None:
+            return
+        self._hydrated = True
+        durable = improvement_state_durable.load(self._main_loop)
+        if not durable:
+            return
+        with self._lock:
+            merged = improvement_state_durable.merge(self._state.as_dict(), durable)
+            valid = set(ImprovementLoopState.__dataclass_fields__)
+            self._state = ImprovementLoopState(**{k: v for k, v in merged.items() if k in valid})
+            self._save_state()
+        log.info("ImprovementLoop: restored %d known issue(s) from the durable copy",
+                 len(self._state.active_issues))
+
     def _loop(self) -> None:
+        # Let the boot rush (warm-up, runtime probes, the CEO's first cycle) finish
+        # first: on a 0.15 vCPU instance it all competed for the same CPU.
+        if not self._wait(BOOT_GRACE_SEC):
+            return
+        self._hydrate()
         while self._running:
             try:
                 self._scan_cycle()
             except Exception as exc:
                 log.error("ImprovementLoop scan error: %s", exc)
             time.sleep(self._interval)
+
+    def _wait(self, seconds: float) -> bool:
+        """Sleep up to *seconds* in short steps; False once the loop was stopped."""
+        end = time.monotonic() + seconds
+        while self._running and time.monotonic() < end:
+            time.sleep(min(5.0, max(0.0, end - time.monotonic())))
+        return self._running
 
     def _scan_cycle(self) -> list[DetectedIssue]:
         log.info("ImprovementLoop: starting scan cycle")
@@ -276,6 +316,8 @@ class ImprovementLoop:
         return new_issues
 
     def _scan_test_failures(self) -> list[DetectedIssue]:
+        if not _test_scan_enabled():
+            return []
         try:
             result = subprocess.run(  # nosec
                 ["python", "-m", "pytest", "--tb=short", "-q", "--no-header"],
@@ -493,6 +535,8 @@ class ImprovementLoop:
         sf = self._state_file()
         sf.parent.mkdir(parents=True, exist_ok=True)
         sf.write_text(json.dumps(self._state.as_dict(), indent=2))
+        # The file is wiped on every deploy; the durable copy is what survives it.
+        improvement_state_durable.save(self._main_loop, self._state.as_dict())
 
 
 # ── Singleton ─────────────────────────────────────────────────────────────────
@@ -507,6 +551,16 @@ def set_improvement_loop(instance: ImprovementLoop) -> None:
 
 def get_improvement_loop() -> ImprovementLoop | None:
     return _loop_instance
+
+
+def _test_scan_enabled() -> bool:
+    """The live ``IMPROVEMENT_TEST_SCAN_ENABLED`` control; unreadable reads as off."""
+    try:
+        from packages.config import settings
+
+        return bool(settings.improvement_test_scan_enabled)
+    except Exception:  # noqa: BLE001 - never run the suite on a broken read
+        return False
 
 
 def _now() -> str:
