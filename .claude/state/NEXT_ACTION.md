@@ -1,3 +1,14 @@
+# NEXT_ACTION — updated 2026-11-29 (daily automation)
+
+**What shipped:** PR #2045 — `claude-sonnet-4-5-20250929` Emergent-Anthropic default retired (retires 2026-11-30); `claude-haiku-5-5` added to anthropic+aerolink routing chains; `claude-sonnet-4-5` marked deprecated in llm models catalog. 6 regression tests, all gates pass.
+
+## Open items
+
+1. PR #2045 needs CI green and squash-merge.
+2. The `routine/daily-2026-11-24` branch (unmerged) has overlapping changes — will conflict with #2045; can be closed after merge.
+3. Fast mode on claude-opus-4-8 ends 2026-11-30 per Claude Code release notes — verify this doesn't affect our fallback chain (opus-4-8 is in the aerolink chain).
+
+---
 # NEXT_ACTION — updated 2026-11-14 (daily routine)
 
 Backlog W46 items 2 and 3 were already on master (#1955, #1959); item 1 (per-role effort) is still open and is the next candidate. Shipped today: docs fix so `AGENT_PLANNER/EXECUTOR/VERIFIER_MODEL` defaults in `docs/configuration-reference.md` match `agent/loop.py` (the retired nemotron-3-super is no longer named as the default). Item 3 of the 2026-11-12 open list above is closed by this.
