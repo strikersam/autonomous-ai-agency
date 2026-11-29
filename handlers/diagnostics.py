@@ -279,12 +279,14 @@ def _lint_skill_file(skill_md: Path) -> str | None:
         return "empty file"
     if not text.startswith("---"):
         return "missing frontmatter"
-    parts = text.split("---", 2)
-    if len(parts) < 3:
+    # Delimiters are whole lines; a '---' inside a quoted value must not split.
+    import re
+    fm = re.match(r"---[ \t]*\r?\n(.*?)^---[ \t]*$", text, re.DOTALL | re.MULTILINE)
+    if fm is None:
         return "unterminated frontmatter"
     try:
         import yaml
-        meta = yaml.safe_load(parts[1])
+        meta = yaml.safe_load(fm.group(1))
     except Exception:  # noqa: BLE001 -- detail deliberately not surfaced (rule 27)
         return "invalid frontmatter yaml"
     if not isinstance(meta, dict):

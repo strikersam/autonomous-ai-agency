@@ -35,3 +35,10 @@ def test_missing_dir_is_empty(tmp_path):
 
 def test_repo_skills_all_parse():
     assert _check_skill_files()["broken"] == []
+
+
+def test_dashes_inside_quoted_value_not_flagged(tmp_path):
+    _write(tmp_path, "dashes", '---\nname: d\ndescription: "a --- b"\n---\nbody\n')
+    _write(tmp_path, "unterminated", "---\nname: u\ndescription: x\nbody\n")
+    res = _check_skill_files(str(tmp_path))
+    assert [Path_name(b["path"]) for b in res["broken"]] == ["unterminated"]
