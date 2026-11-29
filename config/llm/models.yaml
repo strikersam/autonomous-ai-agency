@@ -1022,6 +1022,8 @@ models:
     speed_tier: medium
     aliases: [claude-sonnet, sonnet]
 
+  # Deprecated 2026-11-29: Anthropic retires claude-sonnet-4-5-20250929 on 2026-11-30.
+  # Migrate to claude-sonnet-5-5 (same $2/$10/MTok, 1M context, full tool support).
   claude-sonnet-4-5:
     provider: anthropic
     display_name: Claude Sonnet 4.5
@@ -1037,6 +1039,9 @@ models:
     output_cost_per_1m: 15.0
     priority: 65
     speed_tier: medium
+    deprecated: true
+    retire_on: "2026-11-30"
+    successor: claude-sonnet-5-5
 
   claude-haiku-4-5:
     provider: anthropic
