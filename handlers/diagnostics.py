@@ -400,9 +400,9 @@ def run_public_status(*, start_time: float | None = None) -> dict[str, Any]:
 async def run_deep_diagnostics() -> dict[str, Any]:
     """Full system scan — requires authentication.
 
-    Covers all 8 Doctor check categories from issue #467 Section F:
+    Covers the 8 Doctor check categories from issue #467 Section F, plus skill files:
     - providers: LLM provider chain health
-    - runtimes: all registered runtime health and circuit-breaker states
+    - runtimes: registered runtime health and circuit-breaker states
     - workspaces: workspace directory structure and isolation
     - GitHub readiness: token validity, scopes, repo access
     - company graph integrity: DB connectivity and index health
@@ -413,8 +413,6 @@ async def run_deep_diagnostics() -> dict[str, Any]:
     """
     import asyncio
     base = os.environ.get("OLLAMA_BASE", "http://localhost:11434")
-
-    # Run blocking checks concurrently in thread pool
     results = await asyncio.gather(
         asyncio.to_thread(_check_ollama, base),
         asyncio.to_thread(_check_sessions),
