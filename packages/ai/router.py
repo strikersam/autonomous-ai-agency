@@ -1178,7 +1178,7 @@ class ProviderRouter:
                     base_url="emergent://anthropic",
                     api_key=emergent_key,
                     default_model=os.environ.get("EMERGENT_ANTHROPIC_MODEL")
-                    or "claude-sonnet-4-5-20250929",
+                    or "claude-sonnet-5-5",
                     priority=60,
                 )
             )

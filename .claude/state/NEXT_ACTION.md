@@ -1,3 +1,18 @@
+# NEXT_ACTION — updated 2026-11-30 (daily routine)
+
+**What shipped:** daily automation 2026-11-30 on branch `routine/daily-2026-11-30`:
+1. `claude-haiku-5-5` and `claude-haiku-5-5-20261007` added to `anthropic` and `aerolink` routing candidates in `config/models.yaml` and `packages/ai/brain_config.py`.
+2. `packages/ai/router.py` emergent-anthropic default updated from retired `claude-sonnet-4-5-20250929` to `claude-sonnet-5-5`.
+3. `claude-sonnet-4-5` marked `deprecated: true`, `retire_on: 2026-11-30`, `successor: claude-sonnet-5-5` in `config/llm/models.yaml`.
+4. 8 regression tests added in `tests/test_daily_automation_2026_11_30.py` — all pass.
+
+## Open items
+
+1. Previous daily run `routine/daily-2026-11-24` was never merged to master — today's branch contains the same changes (haiku-5-5, router default fix). After this PR merges, that branch can be closed.
+2. Item 2 from 2026-11-16: pre-dispatch window guard in `router/` (rule 40 flag) — still unstarted.
+3. Item 3 from 2026-11-16: JSON structured log mode — still unstarted.
+
+---
 # NEXT_ACTION — updated 2026-11-14 (daily routine)
 
 Backlog W46 items 2 and 3 were already on master (#1955, #1959); item 1 (per-role effort) is still open and is the next candidate. Shipped today: docs fix so `AGENT_PLANNER/EXECUTOR/VERIFIER_MODEL` defaults in `docs/configuration-reference.md` match `agent/loop.py` (the retired nemotron-3-super is no longer named as the default). Item 3 of the 2026-11-12 open list above is closed by this.
