@@ -73,7 +73,7 @@ instabox-sdk>=0.5.3,<1.0.0
 # config/models.yaml catalog loader (packages/ai/brain_config.py and 4 other
 # call sites). Present transitively via uvicorn[standard] today; pinned here so
 # a transitive change can't remove the model catalog.
-PyYAML>=6.0.3
+PyYAML>=6.0.4
 
 # handlers/v3_models.py /stats imports psutil unguarded — absent it 500s.
 psutil>=7.2.2
