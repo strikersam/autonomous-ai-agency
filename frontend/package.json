@@ -5,13 +5,13 @@
   "dependencies": {
     "@tootallnate/once": "^3.0.1",
     "axios": "^1.21.1",
-    "fast-uri": "^4.2.3",
-    "livekit-client": "^2.24.1",
-    "lucide-react": "^1.77.0",
+    "fast-uri": "^4.2.4",
+    "livekit-client": "^2.25.0",
+    "lucide-react": "^1.82.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
-    "react-router-dom": "^7.18.6",
+    "react-router-dom": "^7.18.7",
     "remark-gfm": "^4.0.1",
     "underscore": "^1.13.8",
     "web-vitals": "^6.2.3"
@@ -43,8 +43,8 @@
     "jsdom": "^31.0.1",
     "postcss": "^8.5.33",
     "tailwindcss": "^4.3.3",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "nth-check": ">=2.1.1",
