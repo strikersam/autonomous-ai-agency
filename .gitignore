@@ -146,3 +146,4 @@ agency_core.db*
 
 # Hallmark design lint output (local screenshots and records)
 .hallmark/
+graphify-out/.graphify_partition_cache.json
