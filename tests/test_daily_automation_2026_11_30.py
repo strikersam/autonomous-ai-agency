@@ -102,3 +102,12 @@ def test_haiku_5_5_in_models_yaml_aerolink() -> None:
     assert "claude-haiku-5-5" in aerolink, (
         "claude-haiku-5-5 missing from config/models.yaml aerolink candidates"
     )
+
+
+def test_backend_emergent_anthropic_default_not_retired() -> None:
+    """backend/server.py must not default EMERGENT_ANTHROPIC_MODEL to the retired 4.5 id."""
+    source = (_ROOT / "backend" / "server.py").read_text()
+    assert "claude-sonnet-4-5-20250929" not in source, (
+        "claude-sonnet-4-5-20250929 retired 2026-11-30; backend/server.py "
+        "must not default EMERGENT_ANTHROPIC_MODEL to it"
+    )

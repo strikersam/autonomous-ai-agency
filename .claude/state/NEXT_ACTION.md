@@ -11,6 +11,14 @@
 1. Previous daily run `routine/daily-2026-11-24` was never merged to master — today's branch contains the same changes (haiku-5-5, router default fix). After this PR merges, that branch can be closed.
 2. Item 2 from 2026-11-16: pre-dispatch window guard in `router/` (rule 40 flag) — still unstarted.
 3. Item 3 from 2026-11-16: JSON structured log mode — still unstarted.
+# NEXT_ACTION — updated 2026-11-30 (daily routine, branch `routine/daily-2026-11-30`)
+
+**What shipped:** backlog #2018 item 1: `ProviderRouter.chat_completion` runs in an `llm.chat` span with GenAI attributes (`packages/ai/llm_tracing.py`).
+
+## Open items
+
+1. Backlog #2018 items 2 to 4 not started (item 3 has a rule 40 flag).
+2. Baseline: `tests/test_provider_chain_refresh.py::test_402_quarantines_the_provider_and_fails_over` fails on clean master under `-k "router or provider or failover"` (passes in isolation) — order-dependent, not investigated.
 
 ---
 # NEXT_ACTION — updated 2026-11-14 (daily routine)
