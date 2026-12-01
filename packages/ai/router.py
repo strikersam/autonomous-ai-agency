@@ -1593,6 +1593,28 @@ class ProviderRouter:
         allow_commercial_fallback: bool = True,
         provider_timeout_sec: float = 300.0,
     ) -> ProviderResult:
+        """Route one chat completion through the provider chain, inside an ``llm.chat`` span."""
+        from packages.ai.llm_tracing import traced_chat_completion
+
+        return await traced_chat_completion(
+            lambda: self._chat_completion(
+                payload,
+                model_fallbacks=model_fallbacks,
+                max_retries=max_retries,
+                allow_commercial_fallback=allow_commercial_fallback,
+                provider_timeout_sec=provider_timeout_sec,
+            )
+        )
+
+    async def _chat_completion(
+        self,
+        payload: dict[str, Any],
+        *,
+        model_fallbacks: list[str] | None = None,
+        max_retries: int = 2,
+        allow_commercial_fallback: bool = True,
+        provider_timeout_sec: float = 300.0,
+    ) -> ProviderResult:
         # Kill switch and per-agent daily cap. A no-op for calls with no bound
         # agent (human proxy traffic); see packages/ai/agent_budget.py.
         ensure_agent_can_spend()
