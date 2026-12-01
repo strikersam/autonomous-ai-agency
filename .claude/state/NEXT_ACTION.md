@@ -1,3 +1,13 @@
+# NEXT_ACTION — updated 2026-11-30 (daily routine, branch `routine/daily-2026-11-30`)
+
+**What shipped:** backlog #2018 item 1: `ProviderRouter.chat_completion` runs in an `llm.chat` span with GenAI attributes (`packages/ai/llm_tracing.py`).
+
+## Open items
+
+1. Backlog #2018 items 2 to 4 not started (item 3 has a rule 40 flag).
+2. Baseline: `tests/test_provider_chain_refresh.py::test_402_quarantines_the_provider_and_fails_over` fails on clean master under `-k "router or provider or failover"` (passes in isolation) — order-dependent, not investigated.
+
+---
 # NEXT_ACTION — updated 2026-11-14 (daily routine)
 
 Backlog W46 items 2 and 3 were already on master (#1955, #1959); item 1 (per-role effort) is still open and is the next candidate. Shipped today: docs fix so `AGENT_PLANNER/EXECUTOR/VERIFIER_MODEL` defaults in `docs/configuration-reference.md` match `agent/loop.py` (the retired nemotron-3-super is no longer named as the default). Item 3 of the 2026-11-12 open list above is closed by this.
