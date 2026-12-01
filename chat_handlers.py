@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -36,11 +37,13 @@ async def _post_with_fallback(
     body: bytes,
     headers: dict[str, str],
     fallback_models: list[str],
-) -> httpx.Response:
+) -> tuple[httpx.Response, int]:
     """POST to *url*; on 5xx retry with each model in *fallback_models*.
 
     The body is a JSON object with a ``"model"`` key.  Each retry swaps in the
-    next model name.  Returns the last response regardless of status.
+    next model name.  Returns ``(response, fallback_count)`` where
+    ``fallback_count`` is the number of fallback attempts that fired (0 = primary
+    succeeded, 1 = one fallback was needed, etc.).
     """
     retries = _gw_config.upstream_retries()
     try:
@@ -49,8 +52,9 @@ async def _post_with_fallback(
         raise HTTPException(status_code=503, detail=f"LLM backend unreachable: {exc}") from exc
 
     if resp.status_code < 500 or not fallback_models:
-        return resp
+        return resp, 0
 
+    fallback_count = 0
     for fallback in fallback_models:
         log.warning(
             "Upstream returned %d — retrying with fallback model %r",
@@ -68,10 +72,11 @@ async def _post_with_fallback(
             resp = await post_with_retries(url, retry_body, headers, retries)
         except httpx.ConnectError as exc:
             raise HTTPException(status_code=503, detail=f"LLM backend unreachable: {exc}") from exc
+        fallback_count += 1
         if resp.status_code < 500:
-            return resp
+            return resp, fallback_count
 
-    return resp
+    return resp, fallback_count
 
 _INJECT_STREAM_USAGE = os.environ.get("PROXY_INJECT_STREAM_USAGE", "true").strip().lower() in (
     "1",
@@ -281,7 +286,15 @@ def _openai_chat_stream_bytes(content: str, model: str) -> bytes:
     return b"".join(payload)
 
 
-def _gateway_headers(mode: str, model: str, consumer: str, cache_state: str | None, provider: str | None = None) -> dict[str, str]:
+def _gateway_headers(
+    mode: str,
+    model: str,
+    consumer: str,
+    cache_state: str | None,
+    provider: str | None = None,
+    latency_ms: int = 0,
+    fallback_count: int = 0,
+) -> dict[str, str]:
     """Response headers for a non-streaming completion: routing, token quota, X-Cache."""
     headers = {"X-Routing-Mode": mode, "X-Routing-Model": model, **_gw_quota.rate_limit_headers(consumer)}
     if cache_state:
@@ -290,6 +303,10 @@ def _gateway_headers(mode: str, model: str, consumer: str, cache_state: str | No
         headers["X-LLM-Model"] = model
     if provider:
         headers["X-LLM-Provider"] = provider
+    if latency_ms > 0:
+        headers["X-Request-Latency-Ms"] = str(latency_ms)
+    if fallback_count > 0:
+        headers["X-Fallback-Count"] = str(fallback_count)
     return headers
 
 
@@ -417,11 +434,13 @@ async def handle_openai_chat_completions(
         gw.finish(model, 0, 0, outcome="cache_hit")
         return JSONResponse(content=cached, headers=_gateway_headers(routing.mode, model, gw.consumer, cache_state, provider=routing.provider))
 
+    t_req_start = time.monotonic()
     try:
-        resp = await _post_with_fallback(target_url, forward, headers, routing.fallback_chain)
+        resp, fallback_count = await _post_with_fallback(target_url, forward, headers, routing.fallback_chain)
     except HTTPException:
         gw.finish(model, 0, 0, outcome="error")
         raise
+    latency_ms = int((time.monotonic() - t_req_start) * 1000)
     gw.status = resp.status_code
 
     if resp.headers.get("content-type", "").startswith("application/json"):
@@ -431,12 +450,12 @@ async def handle_openai_chat_completions(
         return JSONResponse(content=resp.text, status_code=resp.status_code)
 
     out_text, pt, ct = _openai_usage_from_response(data)
-    await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id)
+    await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id, latency_ms=latency_ms)
     await _gw_cache.store(gw.consumer, payload, data, resp.status_code)
     return JSONResponse(
         content=data,
         status_code=resp.status_code,
-        headers=_gateway_headers(routing.mode, model, gw.consumer, cache_state, provider=routing.provider),
+        headers=_gateway_headers(routing.mode, model, gw.consumer, cache_state, provider=routing.provider, latency_ms=latency_ms, fallback_count=fallback_count),
     )
 
 
@@ -476,6 +495,8 @@ async def _emit_safely(
     routing_meta: dict[str, Any] | None = None,
     session_id: str | None = None,
     prompt_id: str | None = None,
+    latency_ms: int = 0,
+    ttft_ms: int = 0,
 ) -> None:
     finish_current(model, pt, ct)
     try:
@@ -492,6 +513,8 @@ async def _emit_safely(
             routing_meta=routing_meta,
             session_id=session_id,
             prompt_id=prompt_id,
+            latency_ms=latency_ms,
+            ttft_ms=ttft_ms,
         )
     except Exception as e:
         log.warning("Observation emit error: %s", e)
@@ -550,12 +573,18 @@ async def _stream_openai_chat(
     buf = bytearray()
     line_buf = bytearray()
     in_think = False
+    t_start = time.monotonic()
+    ttft_ms = 0
+    first_chunk = True
     async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
         async with client.stream("POST", url, content=body, headers=headers) as resp:
             if resp.status_code >= 400:
                 yield await resp.aread()
                 return
             async for chunk in resp.aiter_bytes(chunk_size=1024):
+                if first_chunk:
+                    ttft_ms = int((time.monotonic() - t_start) * 1000)
+                    first_chunk = False
                 buf.extend(chunk)
                 if not _STRIP_THINK_TAGS:
                     yield chunk
@@ -577,6 +606,7 @@ async def _stream_openai_chat(
         if filtered_line:
             yield filtered_line
 
+    latency_ms = int((time.monotonic() - t_start) * 1000)
     out_text, pt, ct, _tot = _parse_openai_sse(bytes(buf))
     if _STRIP_THINK_TAGS:
         out_text = _strip_think_blocks(out_text)
@@ -584,7 +614,7 @@ async def _stream_openai_chat(
         # Rough fallback if usage was not present in stream
         est = max(len(out_text) // 4, 1)
         ct = est
-    await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id)
+    await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id, latency_ms=latency_ms, ttft_ms=ttft_ms)
 
 
 async def handle_ollama_native_chat(
@@ -651,7 +681,9 @@ async def handle_ollama_native_chat(
             media_type="application/x-ndjson",
         )
 
-    resp = await _post_with_fallback(target_url, body, headers, routing.fallback_chain)
+    t_ollama_start = time.monotonic()
+    resp, _fallback_count = await _post_with_fallback(target_url, body, headers, routing.fallback_chain)
+    ollama_latency_ms = int((time.monotonic() - t_ollama_start) * 1000)
 
     if not resp.headers.get("content-type", "").startswith("application/json"):
         return JSONResponse(content=resp.text, status_code=resp.status_code)
@@ -667,7 +699,7 @@ async def handle_ollama_native_chat(
         pt = int(data.get("prompt_eval_count") or 0)
         ct = int(data.get("eval_count") or 0)
 
-    await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id)
+    await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id, latency_ms=ollama_latency_ms)
     return JSONResponse(content=data, status_code=resp.status_code)
 
 
@@ -685,20 +717,27 @@ async def _stream_ollama_chat(
     prompt_id: str | None = None,
 ) -> AsyncIterator[bytes]:
     buf = bytearray()
+    t_start = time.monotonic()
+    ttft_ms = 0
+    first_chunk = True
     async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
         async with client.stream("POST", url, content=body, headers=headers) as resp:
             if resp.status_code >= 400:
                 yield await resp.aread()
                 return
             async for chunk in resp.aiter_bytes(chunk_size=1024):
+                if first_chunk:
+                    ttft_ms = int((time.monotonic() - t_start) * 1000)
+                    first_chunk = False
                 buf.extend(chunk)
                 yield chunk
 
+    latency_ms = int((time.monotonic() - t_start) * 1000)
     out_text, pt, ct = _parse_ollama_ndjson(bytes(buf))
     if pt == 0 and ct == 0 and out_text:
         est = max(len(out_text) // 4, 1)
         ct = est
-    await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id)
+    await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id, latency_ms=latency_ms, ttft_ms=ttft_ms)
 
 
 def _parse_ollama_ndjson(buffer: bytes) -> tuple[str, int, int]:
