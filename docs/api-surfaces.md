@@ -84,6 +84,7 @@ The `backend/` app powers the separate React control plane and includes routes f
   - Optional `group_by=model|tag` adds `group_by` and a `groups` list sorted by spend. Omitted, the response is unchanged.
   - `group_by=provider` returns `400`: a model's entry keeps the providers that served it as a set, so its spend cannot be split between them.
   - There is no time-window parameter: the aggregates keep no timestamps.
+  - Optional `label=<label>` narrows the snapshot (`models`, `by_tag`, `totals`) to calls recorded under that attribution label and adds `label`; it combines with `group_by`. An unknown label returns empty aggregates. Once any labelled call exists, the unfiltered response also carries a `by_label` rollup; with no labelled calls (`COST_ATTRIBUTION_LABEL` unset and no caller label) it is unchanged.
 - `GET /api/metrics/cost-table` — the active per-model price table, useful for confirming `MODEL_COST_INPUT` / `MODEL_COST_OUTPUT` overrides.
 - `DELETE /api/metrics/cost-attribution` — admin-only reset of the counters.
 
