@@ -2,23 +2,23 @@
 
 Changes shipped today:
 - **Gemini 4 Neon declared in model catalogue** (``google/gemini-4-neon``).
-  Mid-tier Gemini 4 variant released 2026-11-14. Pricing: $3.00/$15.00 per MTok.
+  Mid-tier Gemini 4 variant released 2026-11-18. Pricing: $3.00/$15.00 per MTok.
   Cache reads: 5 % of input rate. Context: 1,048,576 tokens; max output: 65,536.
   Priority 99 (explicit-only). Sources: openrouter.ai/google/gemini-4-neon, 2026-11-28.
 
 - **Gemini 4 Hydrogen declared in model catalogue** (``google/gemini-4-hydrogen``).
-  Economy Gemini 4 variant released 2026-11-18. Pricing: $1.50/$7.50 per MTok.
+  Economy Gemini 4 variant released 2026-11-12. Pricing: $1.50/$7.50 per MTok.
   Cache reads: 5 % of input rate. Context: 1,048,576 tokens; max output: 65,536.
   Priority 99 (explicit-only). Sources: openrouter.ai/google/gemini-4-hydrogen, 2026-11-28.
 
 - **GPT-6.2 Astra declared in model catalogue** (``openai/gpt-6.2-astra``).
-  Flagship successor to GPT-6.1 Sol, released 2026-11-12. Pricing: $8.00/$40.00 per MTok.
+  Flagship successor to GPT-6 Astra, released 2026-11-17. Pricing: $8.00/$40.00 per MTok.
   Cache reads: 5 % of input rate. Long-context tier (>272K): $16.00/$60.00 per MTok.
   Context: 1,050,000 tokens; max output: 128,000.
   Priority 99 (explicit-only). Sources: openrouter.ai/openai/gpt-6.2-astra, 2026-11-28.
 
 - **GPT-6.2 Sol declared in model catalogue** (``openai/gpt-6.2-sol``).
-  Efficient GPT-6.2 family variant released 2026-11-14. Pricing: $2.00/$10.00 per MTok.
+  Efficient GPT-6.2 family variant released 2026-11-17. Pricing: $2.00/$10.00 per MTok.
   Cache reads: 5 % of input rate. Long-context tier (>272K): $4.00/$15.00 per MTok.
   Context: 1,050,000 tokens; max output: 128,000.
   Priority 99 (explicit-only). Sources: openrouter.ai/openai/gpt-6.2-sol, 2026-11-28.

@@ -1951,7 +1951,7 @@ models:
   # ---------------------------------------------------------------------------
   # OpenAI / GPT-6.2 Astra (added 2026-11-28)
   # Released 2026-11-17. OpenAI's latest frontier reasoning model; successor to
-  # GPT-6.1 Sol. 1,050,000-token context; 128K max output.
+  # GPT-6 Astra. 1,050,000-token context; 128K max output.
   # Pricing: $8.00/$40.00 per MTok (standard); cached input $0.40/MTok (5 %).
   # Long-context tier (above 272K tokens): $16.00/$60.00 per MTok.
   # Supports tool calling, images, streaming, and reasoning.
@@ -2067,8 +2067,8 @@ models:
     speed_tier: fast
 
   # ---------------------------------------------------------------------------
-  # Gemini 4 Neon — Google (via OpenRouter), declared 2026-11-14
-  # Released 2026-11-14. Mid-tier Gemini 4 variant.
+  # Gemini 4 Neon — Google (via OpenRouter), declared 2026-11-18
+  # Released 2026-11-18. Mid-tier Gemini 4 variant.
   # Context: 1,048,576 tokens. Supports tools, streaming, JSON, images.
   # Pricing: $3.00/$15.00 per MTok. Cache reads: 5 % of input rate.
   # Sources: openrouter.ai/google/gemini-4-neon, 2026-11-28.
@@ -2091,8 +2091,8 @@ models:
       - gemini4-neon
 
   # ---------------------------------------------------------------------------
-  # Gemini 4 Hydrogen — Google (via OpenRouter), declared 2026-11-18
-  # Released 2026-11-18. Economy Gemini 4 variant.
+  # Gemini 4 Hydrogen — Google (via OpenRouter), declared 2026-11-12
+  # Released 2026-11-12. Economy Gemini 4 variant.
   # Context: 1,048,576 tokens. Supports tools, streaming, JSON, images.
   # Pricing: $1.50/$7.50 per MTok. Cache reads: 5 % of input rate.
   # Sources: openrouter.ai/google/gemini-4-hydrogen, 2026-11-28.
@@ -2115,8 +2115,8 @@ models:
       - gemini4-hydrogen
 
   # ---------------------------------------------------------------------------
-  # OpenAI GPT-6.2 Astra — OpenAI (via OpenRouter), declared 2026-11-12
-  # Released 2026-11-12. Flagship successor to GPT-6.1 Sol.
+  # OpenAI GPT-6.2 Astra — OpenAI (via OpenRouter), declared 2026-11-17
+  # Released 2026-11-17. Flagship successor to GPT-6 Astra.
   # Context: 1,050,000 tokens. Max output: 128,000 tokens.
   # Pricing: $8.00/$40.00 per MTok. Cache reads: 5 % of input rate.
   # Long-context tier (>272K): $16.00/$60.00 per MTok.
@@ -2140,8 +2140,8 @@ models:
       - gpt6.2-astra
 
   # ---------------------------------------------------------------------------
-  # OpenAI GPT-6.2 Sol — OpenAI (via OpenRouter), declared 2026-11-14
-  # Released 2026-11-14. Efficient variant of GPT-6.2 family.
+  # OpenAI GPT-6.2 Sol — OpenAI (via OpenRouter), declared 2026-11-17
+  # Released 2026-11-17. Efficient variant of GPT-6.2 family.
   # Context: 1,050,000 tokens. Max output: 128,000 tokens.
   # Pricing: $2.00/$10.00 per MTok. Cache reads: 5 % of input rate.
   # Long-context tier (>272K): $4.00/$15.00 per MTok.
