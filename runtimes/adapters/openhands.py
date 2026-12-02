@@ -47,6 +47,9 @@ class OpenHandsAdapter(RuntimeAdapter):
 
     NOTE: OpenHands must be running as a separate Docker container.
     This adapter communicates with it via its REST API.
+
+    Cancel: local only (HTTP API exposes no cancel call here): the base-class default cancels the execute task
+    and stops any registered subprocess.
     """
 
     RUNTIME_ID      = "openhands"

@@ -167,7 +167,11 @@ def _remaining_budget_s(context: dict[str, Any]) -> float | None:
 
 
 class InternalAgentAdapter(RuntimeAdapter):
-    """Built-in agent loop — Nvidia NIM primary, Ollama fallback."""
+    """Built-in agent loop — Nvidia NIM primary, Ollama fallback.
+
+    Cancel: local only (in-process agent loop exposes no cancel call here): the base-class
+    default cancels the execute task and stops any registered subprocess.
+    """
 
     RUNTIME_ID = "internal_agent"
     DISPLAY_NAME = "Internal Agent (Nvidia NIM)"

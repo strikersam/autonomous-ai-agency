@@ -58,6 +58,9 @@ class E2BAdapter(RuntimeAdapter):
     false. When registered with e2b enabled, the manager also flips
     ``preferred_runtime_id`` for ``code_generation`` / ``repo_editing`` so new
     tasks route here automatically; ``internal_agent`` stays as fallback.
+
+    Cancel: local only (E2B sandbox SDK exposes no cancel call here): the base-class default cancels the execute task
+    and stops any registered subprocess.
     """
 
     RUNTIME_ID = "e2b"

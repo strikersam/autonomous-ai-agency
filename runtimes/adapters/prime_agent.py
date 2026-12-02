@@ -48,6 +48,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Iterable
 
+from runtimes.tracking import spawn_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -277,6 +278,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
     """Adapter for the Prime Agent / pi coding CLI."""
 
     RUNTIME_ID = "prime_agent"
+    OUTPUT_SUBDIR = "."  # writes into the task workspace root
     DISPLAY_NAME = "Prime Agent"
     DESCRIPTION = (
         "Prime Intellect's open-source coding and research agent — persistent "
@@ -335,7 +337,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
         flags: set[str] = set()
         proc: asyncio.subprocess.Process | None = None
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 bin_path, "--help",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -444,7 +446,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
         t0 = time.monotonic()
         proc: asyncio.subprocess.Process | None = None
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 bin_path, "--version",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -559,7 +561,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
 
         t0 = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -567,6 +569,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
                 cwd=workspace,
                 env=_child_env(),
             )
+            self.track_process(spec.task_id, proc)
         except Exception as exc:
             raise RuntimeExecutionError(self.RUNTIME_ID, f"Subprocess error: {exc}", spec.task_id) from exc
 
@@ -635,7 +638,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
                 f"{', '.join(missing_isolation)})",
             )
         cmd = self.build_command(bin_path, spec, supported)
-        proc = await asyncio.create_subprocess_exec(
+        proc = await spawn_process(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -643,6 +646,7 @@ class PrimeAgentAdapter(RuntimeAdapter):
             cwd=spec.workspace_path or self._workspace,
             env=_child_env(),
         )
+        self.track_process(spec.task_id, proc)
         assert proc.stdout is not None
         # The same deadline execute() enforces. Without it a stalled agent — or an
         # agent-spawned child holding the pipe open — streams nothing forever.

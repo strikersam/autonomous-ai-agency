@@ -50,6 +50,96 @@ Capabilities by backend (`GET /api/runs/capabilities`, decision D5):
 | SQLite file | across processes on one host | yes (tested with two connections on one file) |
 | memory | none | no (a restart loses the runs) |
 
+## 3a. Durable orchestrator queue
+
+`services/orchestrator_queue.py` keeps pending work in memory because it holds
+callables. With `ORCHESTRATOR_QUEUE_DURABLE` on (live control; off by default until the open review findings in issue #2036 are fixed) it also stores
+the intent, in `services/orchestrator_queue_durable.py`:
+
+- **Enqueue** writes a `RunRecord` (same `run_id`, `initiated_by = system:orchestrator-queue`,
+  state `queued`, `dispatch = {kind, payload}` redacted JSON) and takes the run lease
+  `run:<run_id>`. The queue renews its leases every `RUNS_LEASE_RENEW_SEC`.
+- **Execution** moves the run `running`, then `succeeded` or `failed` (fenced by the
+  lease token). A cancelled entry (process stop) stays `running` and its lease is released.
+- **Start up** (`OrchestratorQueue.start()`, and every renew interval) finds queue-owned
+  runs in `queued` or `running` whose lease is free, takes the lease (a new, higher token,
+  so two processes cannot both re-dispatch one entry), rebuilds the call from the job
+  kind registry and queues it again. An orphaned `running` entry counts an attempt
+  and is failed `redispatch_attempts_exhausted` past `RUNS_MAX_ATTEMPTS`.
+- **Job kinds** are registered with `register_job_kind`; the supervisor registers
+  `workflow_execute` (`orchestrator.execute(request, resume_run_id=run_id)`, which resumes
+  from checkpoints). The supervisor and `approve_async` pass it as `durable_job=`.
+- **Loss is never silent.** An entry with no descriptor (a bare callable), an unregistered
+  kind or a payload that no longer validates is marked `failed`, reason `lost_on_restart`,
+  with a `lost_on_restart` run event.
+
+Limits: the payload is redacted, so secrets in it are not restored, and the request's
+`github_token` is never stored (a re-dispatched run acts without the caller's token);
+`enqueue_and_wait` entries are not durable (a waiting caller dies with the process);
+the in-memory concurrency semaphore is per process, so total concurrency across
+processes is the sum of their limits; a crash is picked up once the dead process's
+lease expires (`RUNS_LEASE_TTL_SEC`), a graceful stop at once. Only the queue's own
+re-dispatch is covered. `backend/server.py` awaits `start_orchestrator_queue()` at startup, so
+re-dispatch begins when the server starts. After a restart, check the startup log for the
+INFO line `Startup: orchestrator queue started`. If it is absent, either the start raised
+(its only trace is the DEBUG line `Startup: orchestrator queue start skipped`, so raise the
+log level to see it) or startup stopped before that step.
+
+**Lease loss and jobs that ignore cancellation.** The queue renews its leases every
+`RUNS_LEASE_RENEW_SEC`. A lease that was taken over, or that could not be renewed for
+`RUNS_LEASE_TTL_SEC` minus one renew interval (renewal errors count), is treated as lost:
+the process forgets its token (its fenced ledger writes fail) and cancels the local task,
+before another process can take the run over. Cancellation only reaches code that awaits.
+A job that ignores it (a blocking call, a swallowed `CancelledError`) can still produce side
+effects after the takeover, and the ledger fence does not stop them. Such a job must call
+`OrchestratorQueue.still_owns(run_id)` (module level: `services.orchestrator_queue.still_owns`)
+at every side-effect boundary (before a push, a deploy call, a message, a file write outside the
+workspace) and stop when it returns `False`. The check is synchronous and does no I/O; it is
+true only while the lease was renewed less than TTL minus one renew interval ago. It narrows the
+window, it does not close it: a side effect already in flight when the lease is lost completes.
+Renewals of all held leases run concurrently, each bounded by one renew interval, and a lost lease
+cancels its own task as soon as that renewal settles. **The queue does not guarantee against
+duplicate external side effects for a job that ignores cancellation.** The ledger fences only its
+own writes; a job whose destination (a push, a deploy, a message, an external API) must not see the
+same effect twice needs destination side fencing or idempotency keys, which the queue does not
+provide.
+Proven by `test_failing_renewals_cancel_the_local_task_before_the_lease_expires` and
+`test_still_owns_is_true_while_renewals_succeed_and_false_for_unknown_runs`.
+
+**A finished run whose outcome could not be written.** The outcome is first written as a
+`completion` marker on the run record (one fenced update), then the state moves. If the store
+refuses the write, `stop()` and the lease loop retry it and keep the lease; another process that
+finds a marker settles it instead of re-dispatching the job. If the store stays down longer than
+`RUNS_LEASE_TTL_SEC` the lease lapses and the job may run again (unverified against a real store
+outage).
+
+**Recovered workflows.** An orphaned `running` `workflow_execute` whose checkpoint cannot be
+loaded is failed (`error: CheckpointUnavailable`) rather than restarted blank; a run that died
+before its first checkpoint is failed the same way and can be retried by hand.
+
+**Store outage fails closed.** With `ORCHESTRATOR_QUEUE_DURABLE` on, a run store or lease
+error during enqueue means the job is not started: `enqueue` returns `False` (a warning is
+logged, nothing is emitted as success) and the supervisor or restore path retries later. A
+store outage therefore pauses new orchestrator work rather than risking a double run. With the
+flag off the queue is the old in-memory one and does not consult the store.
+
+**Retrying a failed run** is a real claim: under the lease the record moves `failed` to
+`queued` (compare and set on the state, attempt bumped, a `retry_claimed` event), so when two
+instances retry the same run only one wins and the other is refused.
+
+**Abandoning a stuck run** (`OrchestratorQueue.abandon_active`) acts only on a task of this
+process, and only if the store accepts the fenced `failed` update; the supervisor never marks a
+run failed without that. A run held by another instance is not touched: it ends by lease
+expiry and the restart re-dispatch path.
+## 3b. Who can see a run
+
+Runs are scoped to their **owner**, not to the company. Another user, including a
+teammate in the same company, gets `404` on every `/api/runs/{id}` route and an empty
+list; admins see every run in every company. This is a deliberate policy (operator
+decision, 2026-11-22), proven by `test_isolation_is_per_owner_across_and_within_companies`
+in `tests/test_runs_api.py` and scenario 22 in `tests/reliability/`. Sharing runs inside a
+company or limiting admins to their own company would be a policy change, not a fix.
+
 ## 4. Cancel, kill switch, caps
 
 * Cancel: `POST /api/runs/{id}/cancel`. A queued or waiting run is cancelled at
@@ -73,6 +163,16 @@ child charges the root. With a cost cap the composer reserves each child's
 estimated cost before it starts, so parallel children cannot overspend; a child
 that does not fit is cancelled with a `budget_exhausted` event and the
 composition ends `failed` (`test_scenario_21`, `tests/test_runs_composer_phase4_fixes.py`).
+
+**Honest bound.** A child's cost is only known when it ends, so an admitted child can
+still cost more than it reserved. The ledger is never clamped: each child charges its
+true cost to the root and to its own run record (`spent_micro_usd`). Overspend is
+bounded by the in flight children's excess over their reservations, recorded
+truthfully; each excess is an `overspend` event, and admissions stop at the first one.
+When true spend exceeds `max_cost_usd` the root ends `failed` (`budget_exhausted
+(max_cost_usd)`), not `succeeded`, and outstanding children are cancelled. Estimates
+that are correct still let every child that fits run; budgets without a cap are
+unaffected.
 
 ## 6. Approvals
 
