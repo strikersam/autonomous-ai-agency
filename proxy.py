@@ -254,13 +254,9 @@ WEAK_API_KEYS = frozenset({
 
 
 
-logging.basicConfig(
+from packages.telemetry.structured_logging import configure_logging as _configure_logging
 
-    level=getattr(logging, LOG_LEVEL),
-
-    format="%(asctime)s [%(levelname)s] %(message)s",
-
-)
+_configure_logging(level=LOG_LEVEL)
 
 log = logging.getLogger("qwen-proxy")
 

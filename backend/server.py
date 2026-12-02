@@ -92,9 +92,9 @@ from packages.auth.oauth import (
     google_fetch_user,
 )
 
-logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
-)
+from packages.telemetry.structured_logging import configure_logging as _configure_logging
+
+_configure_logging(level="INFO")
 log = logging.getLogger("llm-wiki")
 
 

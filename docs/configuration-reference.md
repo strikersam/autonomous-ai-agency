@@ -37,6 +37,7 @@ Complete reference for every environment variable in `.env`. Copy `.env.example`
 | `RATE_LIMIT_RPM` | `60` | Max requests per minute per API key. Set to `0` to disable. |
 | `CORS_ORIGINS` | `*` | Comma-separated allowed browser origins, or `*` for any. Restrict for production: `https://myapp.example.com` |
 | `LOG_LEVEL` | `INFO` | Log verbosity: `DEBUG`, `INFO`, `WARNING`, `ERROR`. Use `DEBUG` during setup. |
+| `LOG_FORMAT` | `text` | Log output format: `text` (human-readable) or `json` (newline-delimited JSON for Loki / Datadog / Render log drains). Takes effect at startup. |
 
 ---
 

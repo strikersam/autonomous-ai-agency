@@ -41,14 +41,9 @@ from packages.telemetry.egress_meter import start_unless_testing as _start_egres
 
 _start_egress_meter()
 
-# `defaults` belongs to Formatter, not basicConfig: passing it to basicConfig raised
-# ValueError at import, so this worker could never start.
-_log_handler = logging.StreamHandler()
-_log_handler.setFormatter(logging.Formatter(
-    "%(asctime)s [%(levelname)s] %(worker)s %(message)s",
-    defaults={"worker": "[worker]"},
-))
-logging.basicConfig(level=logging.INFO, handlers=[_log_handler])
+from packages.telemetry.structured_logging import configure_logging as _configure_logging
+
+_configure_logging(level="INFO", extra_defaults={"worker": "[worker]"})
 log = logging.getLogger("worker")
 
 
