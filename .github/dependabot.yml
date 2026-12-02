@@ -12,6 +12,11 @@ updates:
     labels:
       - "dependabot"
       - "security"
+    ignore:
+      # services/daytona_sandbox.py is written for the 0.x API; 2.x broke it in production
+      # (2026-11-29..12-01) and needs a ported integration, not a version bump.
+      - dependency-name: "daytona"
+        update-types: ["version-update:semver-major"]
     groups:
       security-patches:
         applies-to: security-updates
