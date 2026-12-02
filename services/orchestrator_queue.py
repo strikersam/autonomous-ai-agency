@@ -52,6 +52,9 @@ class _QueueEntry:
     claimed: bool = False
     # True once the supervisor failed the run; a late completion must not overwrite that.
     abandoned: bool = False
+    # True once a late completion's discard was recorded; a cancel that interrupts that
+    # settlement must not append a second, conflicting discard event.
+    late_settled: bool = False
 
 
 class OrchestratorQueue:
@@ -342,6 +345,9 @@ class OrchestratorQueue:
         if ledger is None:
             return
         if ent.abandoned:
+            if ent.late_settled:
+                return
+            ent.late_settled = True
             log.warning("OrchestratorQueue: run_id=%s finished late after being failed; result discarded", ent.run_id)
             await ledger.discard_late(ent.run_id, ok, reason)
             return
