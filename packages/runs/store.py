@@ -19,7 +19,7 @@ import logging
 import time
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from packages.lifecycle.registry import get_machine
 from packages.runs.backend import MemoryTable, ensure_index, table_for
@@ -102,20 +102,24 @@ class RunStore:
 
     async def list(self, *, company_id: str | None = None, state: RunState | str | None = None,
                    parent_run_id: str | None = None, task_id: str | None = None,
-                   owner_id: str | None = None, limit: int = 50) -> list[RunRecord]:
-        """Runs matching every given filter, newest first."""
+                   owner_id: str | None = None, initiated_by: str | None = None,
+                   limit: int = 50, skip: int = 0) -> list[RunRecord]:
+        """Runs matching every given filter, newest first; *skip* pages past the first rows."""
         query = {k: _plain(v) for k, v in {
             "company_id": company_id, "state": state, "parent_run_id": parent_run_id,
             "task_id": task_id, "owner_id": owner_id,
+            "initiated_by": initiated_by,
         }.items() if v is not None}
         docs = await self.runs.find(query, sort="created_at", descending=True,
-                                    limit=max(1, min(int(limit), 500)))
+                                    limit=max(1, min(int(limit), 500)), skip=max(int(skip), 0))
         return [RunRecord.model_validate(d) for d in docs]
 
     async def update(self, run_id: str, fields: dict[str, Any], *, token: int | None = None,
-                     expect: dict[str, Any] | None = None) -> bool:
+                     expect: dict[str, Any] | None = None,
+                     any_of: Sequence[dict[str, Any]] | None = None) -> bool:
         """Set *fields* on the run; with *token*, only while ``lease_token == token``.
 
+        *any_of* adds alternatives of which one must also match (see ``compare_and_set``).
         Returns False when the run is missing or the fence (or *expect*) did not hold.
         """
         values = {k: _plain(v) for k, v in fields.items() if k not in _IMMUTABLE}
@@ -125,7 +129,7 @@ class RunStore:
         conditions = dict(expect or {})
         if token is not None:
             conditions["lease_token"] = token
-        return await self.runs.compare_and_set(run_id, conditions, values)
+        return await self.runs.compare_and_set(run_id, conditions, values, any_of=any_of)
 
     async def transition(self, run_id: str, to_state: RunState, *, token: int | None = None,
                          reason: str | None = None, actor: str | None = None) -> RunRecord:
