@@ -21,10 +21,11 @@ def test_second_settlement_of_an_abandoned_entry_appends_no_second_discard() -> 
     q = OrchestratorQueue.__new__(OrchestratorQueue)
     ledger = _Ledger()
     q._ledger = ledger
-    ent = _QueueEntry(run_id="L1", fn=lambda: None, args=(), kwargs={}, durable=True)
-    ent.abandoned = True
 
     async def scenario() -> None:
+        # Built inside the loop: _QueueEntry's future needs a running event loop.
+        ent = _QueueEntry(run_id="L1", fn=lambda: None, args=(), kwargs={}, durable=True)
+        ent.abandoned = True
         # The late success records its discard, then a stop() cancel reaches the
         # CancelledError handler, which settles the same entry again.
         await q._settle_entry(ent, True)
