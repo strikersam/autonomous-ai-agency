@@ -44,7 +44,11 @@ def _reachable() -> str | None:
 
 _PROBLEM = _reachable()
 _SKIP = _PROBLEM if not _URL else None
-pytestmark = pytest.mark.skipif(_SKIP is not None, reason=_SKIP or "")
+# requires_db: SKIP_DB_TESTS=1 (set by the pre-push hook when no MongoDB answers) skips it
+# locally. Other test modules setdefault MONGO_URL at import, so without the marker a
+# machine with no MongoDB fails here; CI never sets SKIP_DB_TESTS, so the contract holds.
+pytestmark = [pytest.mark.requires_db,
+              pytest.mark.skipif(_SKIP is not None, reason=_SKIP or "")]
 
 
 @pytest.fixture(autouse=True)
