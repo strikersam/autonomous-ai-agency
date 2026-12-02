@@ -965,7 +965,7 @@ HF_BASE_URL = os.environ.get("HF_BASE_URL", "https://router.huggingface.co")
 HF_MODEL_ID = os.environ.get("HF_MODEL_ID", "Qwen/Qwen2.5-Coder-7B-Instruct")
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
 EMERGENT_ANTHROPIC_MODEL = os.environ.get(
-    "EMERGENT_ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929"
+    "EMERGENT_ANTHROPIC_MODEL", "claude-sonnet-5-5"
 )
 
 LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "deepseek")
