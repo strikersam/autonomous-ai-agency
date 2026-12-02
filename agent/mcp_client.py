@@ -92,7 +92,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import quote, unquote_plus, urlsplit, urlunsplit
 
 import httpx
 
@@ -123,8 +123,25 @@ MCP_PROTOCOL_VERSION = "2025-11-25"
 # odd harmless over-match (``?monkey=``) is the safe direction to err in.
 _SECRET_QUERY_KEY_RE = re.compile(
     r"(?i)(?:key|token|secret|password|passwd|pwd|auth|authorization|"
-    r"sig|signature|credential|credentials)$"
+    r"sig|signature|credential|credentials|bearer|code|sessionid)$"
 )
+# A token shorter than this is not masked by plain substring replacement: it
+# would also mask every unrelated occurrence of those few characters.
+_MIN_SCRUB_TOKEN_LEN = 8
+
+
+def _redact_params(params: str) -> str:
+    """Mask credential-named values in a ``k=v`` list split on ``&`` or ``;``.
+
+    Everything else is kept byte for byte, so the non-secret parts stay readable.
+    """
+    out: list[str] = []
+    for seg in re.split(r"([&;])", params):
+        key = unquote_plus(seg.partition("=")[0]).rstrip("[]")
+        if seg not in ("&", ";") and key and _SECRET_QUERY_KEY_RE.search(key):
+            seg = seg.partition("=")[0] + "=***"
+        out.append(seg)
+    return "".join(out)
 
 
 def redact_url(url: str) -> str:
@@ -144,14 +161,11 @@ def redact_url(url: str) -> str:
     netloc = parts.netloc
     if "@" in netloc:
         netloc = "***@" + netloc.rsplit("@", 1)[1]
-    query = parts.query
-    if query:
-        pairs = parse_qsl(query, keep_blank_values=True)
-        query = urlencode(
-            [(k, "***" if _SECRET_QUERY_KEY_RE.search(k) else v) for k, v in pairs],
-            safe="*",
-        )
-    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+    # A fragment can carry a token too (``#access_token=…`` in OAuth redirects).
+    query, fragment = _redact_params(parts.query), _redact_params(parts.fragment)
+    # Path parameters (``/mcp;jsessionid=…``) use the same ``k=v`` form.
+    path = _redact_params(parts.path) if ";" in parts.path else parts.path
+    return urlunsplit((parts.scheme, netloc, path, query, fragment))
 
 
 # Any absolute URL inside free text, e.g. the one httpx embeds in
@@ -168,8 +182,9 @@ def scrub_text(text: str, token: str | None = None) -> str:
     """
     if not text:
         return text
-    if token:
-        text = text.replace(token, "***")
+    if token and len(token) >= _MIN_SCRUB_TOKEN_LEN:
+        for form in {token, quote(token, safe="")}:
+            text = text.replace(form, "***")
     return _URL_IN_TEXT_RE.sub(lambda m: redact_url(m.group(0)), text)
 
 
@@ -490,12 +505,23 @@ class MCPClient:
         headers = {**self._headers(), "Mcp-Method": method}
         if extra_headers:
             headers.update(extra_headers)
+        body = await self._post(payload, headers)
+        self._on_success()
+        if "error" in body:
+            err = body["error"]
+            raise RuntimeError(
+                self._scrub(f"MCP error {err.get('code')}: {err.get('message')}")
+            )
+        return body.get("result")
+
+    async def _post(self, payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+        """POST one JSON-RPC payload; raise a scrubbed ``MCPUnavailableError`` on failure."""
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 resp = await client.post(self.endpoint, json=payload, headers=headers)
                 resp.raise_for_status()
             self._capture_session(resp)
-            body = self._parse_body(resp)
+            return self._parse_body(resp)
         # ``from None``: the httpx cause carries the raw request URL, which a
         # caller's ``log.exception`` would print in the traceback.
         except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPStatusError) as exc:
@@ -508,14 +534,6 @@ class MCPClient:
             raise MCPUnavailableError(
                 self._scrub(f"MCP server returned invalid JSON: {exc}")
             ) from None
-
-        self._on_success()
-        if "error" in body:
-            err = body["error"]
-            raise RuntimeError(
-                self._scrub(f"MCP error {err.get('code')}: {err.get('message')}")
-            )
-        return body.get("result")
 
     def _scrub(self, text: str) -> str:
         """Mask this client's bearer token and any URL credential in ``text``."""

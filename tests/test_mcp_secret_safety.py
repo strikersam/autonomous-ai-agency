@@ -219,3 +219,40 @@ async def test_registry_status_reason_omits_url_secrets(monkeypatch):
     row = await mcp_registry._status_for(spec)
     assert row["status"] == "error"
     _assert_clean(repr(row))
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://h/mcp#access_token=SECRETVAL",
+        "https://h/mcp?a=1;token=SECRETVAL",
+        "https://h/mcp?code=SECRETVAL",
+        "https://h/mcp?bearer=SECRETVAL",
+        "https://h/mcp?apikey%5B%5D=SECRETVAL",
+        "https://h/mcp;jsessionid=SECRETVAL",
+    ],
+)
+def test_redact_url_masks_fragments_semicolons_and_more_key_names(url):
+    from agent.mcp_client import redact_url
+
+    assert "SECRETVAL" not in redact_url(url)
+
+
+def test_redact_url_keeps_non_secret_parameters_byte_for_byte():
+    from agent.mcp_client import redact_url
+
+    assert redact_url("https://h/mcp?a=1;b=x%20y&token=s") == "https://h/mcp?a=1;b=x%20y&token=***"
+
+
+def test_scrub_text_masks_a_percent_encoded_copy_of_the_token():
+    from agent.mcp_client import scrub_text
+
+    token = "tok/abc+123=="
+    out = scrub_text("echo tok%2Fabc%2B123%3D%3D and tok/abc+123==", token)
+    assert "abc" not in out
+
+
+def test_scrub_text_leaves_text_alone_for_a_very_short_token():
+    from agent.mcp_client import scrub_text
+
+    assert scrub_text("the cat sat", "at") == "the cat sat"
