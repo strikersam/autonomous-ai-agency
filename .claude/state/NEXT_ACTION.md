@@ -1,3 +1,20 @@
+# NEXT_ACTION — updated 2026-12-02 (daily routine, branch `claude/intelligent-gates-1vqxrr`)
+
+**What shipped:** daily automation 2026-12-02 on branch `claude/intelligent-gates-1vqxrr`:
+1. `LOG_FORMAT=json` env var — `packages/telemetry/structured_logging.py` with a shared `configure_logging()` helper.
+2. All three entry points (`proxy.py`, `backend/server.py`, `worker_main.py`) use it; default text format is unchanged.
+3. Documented in `docs/configuration-reference.md` and `.env.example`.
+4. 13 tests in `tests/test_structured_logging.py` — all pass.
+
+**PR:** Branch pushed to `claude/intelligent-gates-1vqxrr`. PR creation blocked (session scope is `strikersam/local-llm-server`, repo moved to `strikersam/autonomous-ai-agency`). Open PR manually: https://github.com/strikersam/autonomous-ai-agency/pull/new/claude/intelligent-gates-1vqxrr
+
+## Open items
+
+1. Item 2 from backlog #1980: pre-dispatch window guard in `router/` (rule 40 flag) — still unstarted, requires human decision.
+2. Backlog #2018 items 2 to 4 not started (item 3 has a rule 40 flag).
+3. Baseline: `tests/test_provider_chain_refresh.py::test_402_quarantines_the_provider_and_fails_over` fails on clean master under `-k "router or provider or failover"` (passes in isolation) — order-dependent, not investigated.
+
+---
 # NEXT_ACTION — updated 2026-11-30 (daily routine)
 
 **What shipped:** daily automation 2026-11-30 on branch `routine/daily-2026-11-30`:
