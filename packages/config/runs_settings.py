@@ -9,6 +9,8 @@ malformed value and clamps numbers to the bounds declared in the catalogue.
   Recording only; it changes no scheduling or execution decision.
 * ``RUNS_RECOVERY_ENABLED`` (off): let a worker take over and resume a run whose
   lease expired. Consumed from phase 2; off keeps today's behaviour.
+* ``AGENT_REPLAY_GUARD_ENABLED`` (off): record the agent loop's non-read-only tool
+  calls in the run's ledger so a resumed run does not repeat one that committed.
 * ``RUNS_LEASE_TTL_SEC`` (600): how long a run lease lives without a renewal.
 * ``RUNS_LEASE_RENEW_SEC`` (60): how often a live run renews its lease.
 * ``RUNS_OP_SKEW_SEC`` (30): clock skew margin added to every operation deadline.
@@ -16,6 +18,15 @@ malformed value and clamps numbers to the bounds declared in the catalogue.
 * ``RUNS_RETRY_BACKOFF_BASE_SEC`` (10): base of the exponential backoff (with
   jitter) before a recovered run is queued again.
 * ``RUNS_RECOVERY_TICK_SEC`` (30): how often the dispatcher runs the recovery tick.
+* ``RUNS_DURABLE_APPROVALS`` (on): run approvals are stored in ``run_approvals``
+  and bound to an action hash; off, the release gate and ``check`` refuse everything.
+* ``RUNS_ARTIFACT_MAX_BYTES`` (1048576): largest artifact a run may store.
+* ``RUNS_MAX_CHILDREN`` (16): child runs one parent may spawn (composer).
+* ``RUNS_MAX_DEPTH`` (4): deepest child run level below a root run (composer).
+* ``ORCHESTRATOR_QUEUE_DURABLE`` (off): the orchestrator queue records each entry's
+  intent as a durable run and re-dispatches it after a restart; off is the
+  in-memory only queue.
+* ``RUNS_MAX_PARALLEL`` (4): children of one fan out that execute at the same time.
 """
 from __future__ import annotations
 
@@ -52,9 +63,19 @@ def runs_ledger_enabled() -> bool:
     return _flag("RUNS_LEDGER_ENABLED", True)
 
 
+def orchestrator_queue_durable() -> bool:
+    """``ORCHESTRATOR_QUEUE_DURABLE``: persist queued orchestrator work (default off)."""
+    return _flag("ORCHESTRATOR_QUEUE_DURABLE", False)
+
+
 def runs_recovery_enabled() -> bool:
     """``RUNS_RECOVERY_ENABLED``: resume runs whose lease expired (default off)."""
     return _flag("RUNS_RECOVERY_ENABLED", False)
+
+
+def replay_guard_enabled() -> bool:
+    """``AGENT_REPLAY_GUARD_ENABLED``: skip a tool call a resumed run already committed (default off)."""
+    return _flag("AGENT_REPLAY_GUARD_ENABLED", False)
 
 
 def lease_ttl_s() -> int:
@@ -88,6 +109,31 @@ def recovery_tick_s() -> int:
     return _seconds("RUNS_RECOVERY_TICK_SEC", 30, 5, 3600)
 
 
+def max_children() -> int:
+    """``RUNS_MAX_CHILDREN``: child runs one parent may spawn, 1 to 500."""
+    return _seconds("RUNS_MAX_CHILDREN", 16, 1, 500)
+
+
+def max_depth() -> int:
+    """``RUNS_MAX_DEPTH``: deepest child run level below a root run, 1 to 10."""
+    return _seconds("RUNS_MAX_DEPTH", 4, 1, 10)
+
+
+def max_parallel() -> int:
+    """``RUNS_MAX_PARALLEL``: children of one fan out running at once, 1 to 64."""
+    return _seconds("RUNS_MAX_PARALLEL", 4, 1, 64)
+
+
 def task_auto_retry_cap() -> int:
     """``TASK_AUTO_RETRY_MAX`` (read by the task reconciler too): auto retries per task."""
     return _seconds("TASK_AUTO_RETRY_MAX", 5, 0, 1000)
+
+
+def durable_approvals_enabled() -> bool:
+    """``RUNS_DURABLE_APPROVALS``: durable, action bound run approvals (default on)."""
+    return _flag("RUNS_DURABLE_APPROVALS", True)
+
+
+def artifact_max_bytes() -> int:
+    """``RUNS_ARTIFACT_MAX_BYTES``: largest stored artifact, 1 KiB to 8 MiB."""
+    return _seconds("RUNS_ARTIFACT_MAX_BYTES", 1_048_576, 1024, 8 * 1024 * 1024)

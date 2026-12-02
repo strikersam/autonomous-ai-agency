@@ -67,6 +67,8 @@ class RunRecord(BaseModel):
     parent_run_id: str | None = None
     root_run_id: str | None = None
     retry_of: str | None = None
+    # Set once, atomically, by the retry that claimed this run (a second retry gets 409).
+    retried_by: str | None = None
     task_id: str | None = None
     company_id: str | None = None
     agent_id: str | None = None
@@ -89,6 +91,13 @@ class RunRecord(BaseModel):
     retry_history: list[dict[str, Any]] = Field(default_factory=list)
     budget: dict[str, Any] = Field(default_factory=dict)
     usage: dict[str, Any] = Field(default_factory=dict)
+    # Atomic spend counters on a root run (packages/runs/budget.py): every descendant
+    # charges the root. Integers so an increment is one atomic statement on every backend.
+    spent_micro_usd: int = 0
+    spent_tokens: int = 0
+    spent_steps: int = 0
+    # Cost reserved by children in flight (packages/runs/budget.py ``try_reserve``).
+    reserved_micro_usd: int = 0
     checkpoint_ref: str | None = None
     artifact_refs: list[str] = Field(default_factory=list)
     trace_id: str | None = None
@@ -105,6 +114,15 @@ class RunRecord(BaseModel):
     # Earliest time a recovered run may be queued again (backoff); cleared once requeued.
     not_before: float | None = None
     cancel_requested: bool = False
+    # Redacted, JSON-only description of how a queue entry is started again after a
+    # restart: {"kind": <registered job kind>, "payload": {...}} (services/orchestrator_queue_durable.py).
+    dispatch: dict[str, Any] | None = None
+    # The outcome a finished queue entry is about to settle, {"state": "succeeded"|"failed",
+    # "reason": ...}, written in one atomic update before the state walk so a crash between the
+    # two never lets another process run the job again (services/orchestrator_queue_durable.py).
+    completion: dict[str, Any] | None = None
+    # Skill name -> version resolved when the run opened; kept across resumes.
+    skill_versions: dict[str, str] = Field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
 
     @field_validator("created_at", "updated_at", mode="before")

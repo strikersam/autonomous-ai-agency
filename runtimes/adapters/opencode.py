@@ -29,6 +29,7 @@ from typing import Any
 
 import httpx
 
+from runtimes.tracking import spawn_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -67,6 +68,7 @@ class OpenCodeAdapter(RuntimeAdapter):
     """Adapter for OpenCode — FIRST CLASS coding runtime."""
 
     RUNTIME_ID      = "opencode"
+    OUTPUT_SUBDIR = "."  # writes into the task workspace root
     DISPLAY_NAME    = "OpenCode"
     DESCRIPTION     = (
         "SST OpenCode — local-first coding agent with repo-aware editing, "
@@ -126,7 +128,7 @@ class OpenCodeAdapter(RuntimeAdapter):
 
         # Run `opencode --version` to verify it works
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 bin_path, "--version",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -192,13 +194,14 @@ class OpenCodeAdapter(RuntimeAdapter):
 
         t0 = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=workspace,
                 env=bedrock_safe_env(),
             )
+            self.track_process(spec.task_id, proc)
             stdout, stderr = await asyncio.wait_for(
                 proc.communicate(), timeout=float(spec.timeout_sec)
             )

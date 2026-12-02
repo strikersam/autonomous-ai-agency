@@ -32,7 +32,9 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, TypeVar
 
 from packages.config import runs_settings
+from packages.config.autonomy_limits import kill_switch_engaged
 from packages.lifecycle.registry import get_machine
+from packages.runs import skill_versions, tracing
 from packages.runs.lease import LeaseHeartbeat, RunLease
 from packages.runs.models import RunRecord, RunState
 from packages.runs.store import FencedOut, RunStore
@@ -57,9 +59,14 @@ class TaskRunBinding:
     heartbeat: LeaseHeartbeat
     store: RunStore | None = None
     run_id: str | None = None
+    # Read only handle on the task's current run, so a cancel is seen with the ledger off.
+    watch_store: RunStore | None = None
+    watch_run_id: str | None = None
     fenced: bool = False
     occurrences: dict[str, int] = field(default_factory=dict)
+    cancel: asyncio.Event = field(default_factory=asyncio.Event)
     ctx_token: Token[Any] | None = None
+    span: Any = None
 
     @property
     def lease_key(self) -> str:
@@ -70,6 +77,10 @@ class TaskRunBinding:
     def recording(self) -> bool:
         """True when this execution writes to the run ledger."""
         return self.store is not None and self.run_id is not None
+
+
+class RunCancelled(Exception):
+    """The run's ``cancel_requested`` flag was seen; the worker must stop and settle it."""
 
 
 current_run: ContextVar[TaskRunBinding | None] = ContextVar("current_run", default=None)
@@ -150,6 +161,8 @@ async def bind(task_store: Any, task: Any, *, actor: str = "system:dispatcher") 
     binding = TaskRunBinding(task_id=task.task_id, holder=holder, token=token, lease=lease,
                              heartbeat=LeaseHeartbeat(lease, task.task_id, holder, token))
     claims.pin_local_claim(task.task_id)
+    if getattr(task, "current_run_id", None):
+        binding.watch_store, binding.watch_run_id = run_store_for(task_store), task.current_run_id
     binding.heartbeat.start()
     if runs_settings.runs_ledger_enabled():
         try:
@@ -158,6 +171,7 @@ async def bind(task_store: Any, task: Any, *, actor: str = "system:dispatcher") 
             log.warning("run ledger: could not open the run of task %s; continuing without it",
                         task.task_id, exc_info=True)
             binding.store = binding.run_id = None
+    binding.heartbeat.on_tick = lambda: _poll_cancel(binding)
     binding.ctx_token = current_run.set(binding)
     _ACTIVE[task.task_id] = binding
     return binding
@@ -174,11 +188,15 @@ async def _open_run(binding: TaskRunBinding, store: RunStore, task: Any, actor: 
     if run is None:
         raise KeyError(binding.run_id)
     fields: dict[str, Any] = {"lease_token": binding.token}
+    # Pin once: a resumed run keeps the skill versions it started with.
+    resolved = await skill_versions.resolve_skill_versions_async()
+    fields["skill_versions"] = skill_versions.pin(run.skill_versions, resolved)
     # A run the recovery tick queued already counted this attempt.
     if resumed and run.state is not RunState.QUEUED:
         fields["attempt"] = run.attempt + 1
     await store.update(run.run_id, fields)
     binding.store, binding.run_id = store, run.run_id
+    binding.span = tracing.open_run_span(run)
     await walk(store, run.run_id, RunState.STARTING, token=binding.token, actor=actor)
     current = await store.get(run.run_id)
     await store.append_event(run.run_id, "attempt_started", {
@@ -186,6 +204,25 @@ async def _open_run(binding: TaskRunBinding, store: RunStore, task: Any, actor: 
         "resumed": resumed,
     }, actor=actor)
     task.current_run_id = run.run_id
+
+
+async def _poll_cancel(binding: TaskRunBinding) -> None:
+    """One cheap check per heartbeat: set ``binding.cancel`` on a kill switch or a cancel request."""
+    if binding.cancel.is_set():
+        return
+    if kill_switch_engaged():
+        # The operator's hard stop: guarded work ends within one heartbeat.
+        log.warning("kill switch engaged; stopping task %s", binding.task_id)
+        await _event(binding, "kill_switch", {"task_id": binding.task_id})
+        binding.cancel.set()
+        return
+    store, run_id = ((binding.store, binding.run_id) if binding.recording
+                     else (binding.watch_store, binding.watch_run_id))
+    if store is None or run_id is None:
+        return
+    run = await store.get(run_id)
+    if run is not None and run.cancel_requested:
+        binding.cancel.set()
 
 
 async def mark(binding: TaskRunBinding | None, state: RunState, reason: str | None = None) -> None:
@@ -204,25 +241,31 @@ async def mark(binding: TaskRunBinding | None, state: RunState, reason: str | No
 
 
 async def guard(binding: TaskRunBinding | None, work: Awaitable[T]) -> T:
-    """Await *work*, but stop it and raise ``FencedOut`` the moment the lease is lost."""
+    """Await *work*, but stop it the moment the lease is lost (``FencedOut``) or a cancel
+    is requested (``RunCancelled``)."""
     if binding is None:
         return await work
     job = asyncio.ensure_future(work)
     lost = asyncio.ensure_future(binding.heartbeat.lost.wait())
+    cancel = asyncio.ensure_future(binding.cancel.wait())
     try:
-        await asyncio.wait({job, lost}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait({job, lost, cancel}, return_when=asyncio.FIRST_COMPLETED)
     except BaseException:
         job.cancel()
         lost.cancel()
+        cancel.cancel()
         raise
+    lost.cancel()
+    cancel.cancel()
     if job.done():
-        lost.cancel()
         return job.result()
     job.cancel()
     try:
         await job
-    except BaseException:  # noqa: BLE001 — the stale work's own outcome is irrelevant now
+    except BaseException:  # noqa: BLE001 — the stopped work's own outcome is irrelevant now
         pass
+    if binding.cancel.is_set() and not binding.heartbeat.lost.is_set():
+        raise RunCancelled(f"task {binding.task_id}: run cancelled")
     binding.fenced = True
     raise FencedOut(f"task {binding.task_id}: run lease lost (token {binding.token}); stopping")
 
@@ -275,9 +318,10 @@ async def unbind(binding: TaskRunBinding | None, task: Any) -> None:
     _ACTIVE.pop(binding.task_id, None)
     _reset_context(binding)
     await binding.heartbeat.stop()
+    state, reason = final_state(task)
+    tracing.close_run_span(binding.span, state.value if state is not None else None)
     if binding.fenced:
         return
-    state, reason = final_state(task)
     if state is not None:
         await mark(binding, state, reason)
 

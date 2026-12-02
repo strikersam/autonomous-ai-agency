@@ -894,14 +894,16 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         "AGENCY_TICK_MINUTES",
         "CEO cycle interval (minutes)",
         "autonomy",
-        "15",
+        "60",
         "How often the CEO loop assesses state and creates work — the single "
         "biggest driver of LLM call volume. Each tick runs an assessment and can "
         "materialise tasks, each of which then plans (more calls). On a free-tier "
         "brain (rate-limited / slow), a fast 5-minute cadence self-inflicts the "
         "provider serialization behind the `planning: TimeoutError` failures — "
         "raise this to make the agency calmer and let each call get through. "
-        "Recommended 15+ on the free tier; lower it once you have paid capacity. "
+        "Default 60: Render's free plan includes only 5 GB of outbound bandwidth a "
+        "month (the workspace was suspended at 6.9 GB), so a calm cadence matters. "
+        "Lower it once you have paid capacity. "
         "Takes effect on the next restart.",
         minimum=1,
         maximum=1440,
@@ -1176,8 +1178,11 @@ _AGENT_LOOP: tuple[ControlSpec, ...] = (
         "TASK_DISPATCH_CONCURRENCY",
         "Task dispatch concurrency",
         "agent_loop",
-        "5",
-        "How many tasks execute at once. Keep low on a free tier.",
+        "1",
+        "How many tasks execute at once. Default 1: the free instance has 512 MB and "
+        "0.15 vCPU, and every running task sends its prompts over the network "
+        "(Render's free plan includes 5 GB of outbound bandwidth a month). Raise it "
+        "on a larger instance.",
         minimum=1,
         maximum=64,
     ),
@@ -1429,6 +1434,17 @@ _GOVERNANCE: tuple[ControlSpec, ...] = (
         risk=RISK_HIGH,
     ),
     _toggle(
+        "IMPROVEMENT_TEST_SCAN_ENABLED",
+        "Improvement loop runs the test suite",
+        "platform_ops",
+        "false",
+        "Let the improvement loop run the whole pytest suite inside the serving "
+        "container to look for failing tests. Off by default: on a small instance "
+        "it pinned the CPU for two minutes at every boot and every 6 hours and timed "
+        "out without a result; CI already runs the suite on every pull request.",
+        live=True,
+    ),
+    _toggle(
         "AGENCY_STATE_PERSISTENCE_ENABLED",
         "Durable shared state",
         "platform_ops",
@@ -1588,6 +1604,19 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         live=True,
         risk=RISK_HIGH,
     ),
+    _toggle(
+        "AGENT_REPLAY_GUARD_ENABLED",
+        "Do not repeat tool calls after a resume",
+        "platform_ops",
+        "false",
+        "Record the agent's tool calls that change something (not reads) in the run "
+        "ledger. When a crashed run is resumed, a call that already committed with "
+        "the same arguments is skipped instead of repeated. A call that failed or "
+        "was rejected is never skipped. Needs the run ledger; off keeps today's "
+        "behaviour.",
+        live=True,
+        risk=RISK_MEDIUM,
+    ),
     _number(
         "RUNS_LEASE_TTL_SEC",
         "Run lease lifetime (seconds)",
@@ -1653,6 +1682,72 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         live=True,
         minimum=5,
         maximum=3600,
+    ),
+    _number(
+        "RUNS_MAX_CHILDREN",
+        "Child runs per parent run",
+        "platform_ops",
+        "16",
+        "The most child runs one parent run may spawn when a composition fans out. "
+        "A spawn past the cap is refused with an error and a run event.",
+        live=True,
+        minimum=1,
+        maximum=500,
+    ),
+    _number(
+        "RUNS_MAX_DEPTH",
+        "Composition depth limit",
+        "platform_ops",
+        "4",
+        "How many levels of child runs a root run may have. A spawn that would go "
+        "deeper is refused with an error and a run event.",
+        live=True,
+        minimum=1,
+        maximum=10,
+    ),
+    _number(
+        "RUNS_MAX_PARALLEL",
+        "Parallel child runs",
+        "platform_ops",
+        "4",
+        "How many children of one fan out run at the same time; the rest wait for a slot.",
+        live=True,
+        minimum=1,
+        maximum=64,
+    ),
+    _toggle(
+        "ORCHESTRATOR_QUEUE_DURABLE",
+        "Durable orchestrator queue",
+        "platform_ops",
+        "false",
+        "Record each queued orchestrator run in the database and start it again after "
+        "a restart, instead of losing it with the process. An entry that cannot be "
+        "described as data is marked failed (lost_on_restart) so the loss is visible. "
+        "Off (the default until the open review findings in issue #2036 are fixed): no "
+        "queue records, leases or restart re-dispatch; the queue's duplicate and stall "
+        "requeue fixes still apply.",
+        live=True,
+    ),
+    _toggle(
+        "RUNS_DURABLE_APPROVALS",
+        "Durable run approvals",
+        "platform_ops",
+        "true",
+        "Store approvals for run actions in the database, bound to the exact action "
+        "and target, with a wall clock expiry that denies. A restart keeps them. "
+        "Off: no run action counts as approved, so releases and deploys stay blocked.",
+        live=True,
+    ),
+    _number(
+        "RUNS_ARTIFACT_MAX_BYTES",
+        "Largest run artifact (bytes)",
+        "platform_ops",
+        "1048576",
+        "Largest artifact a run may store. Larger content is refused, not truncated. "
+        "Secrets are redacted from text and a binary artifact holding one is refused.",
+        live=True,
+        minimum=1024,
+        maximum=8388608,
     ),
     _toggle(
         "RENDER_OPS_ENABLED",

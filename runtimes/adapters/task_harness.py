@@ -27,6 +27,7 @@ import shutil
 import time
 from typing import Any, AsyncIterator
 
+from runtimes.tracking import spawn_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -43,9 +44,14 @@ log = logging.getLogger("runtime.task_harness")
 
 
 class TaskHarnessAdapter(RuntimeAdapter):
-    """Adapter for a compatible external task harness."""
+    """Adapter for a compatible external task harness.
+
+    Cancel: local only (in-process harness exposes no cancel call here): the base-class
+    default cancels the execute task and stops any registered subprocess.
+    """
 
     RUNTIME_ID = "task_harness"
+    OUTPUT_SUBDIR = "."  # writes into the task workspace root
     DISPLAY_NAME = "Task Harness"
     DESCRIPTION = (
         "Compatible external task harness for multi-file coding, repo workflows, "
@@ -96,7 +102,7 @@ class TaskHarnessAdapter(RuntimeAdapter):
                 ),
             )
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 bin_path,
                 "--version",
                 stdout=asyncio.subprocess.PIPE,
@@ -138,13 +144,14 @@ class TaskHarnessAdapter(RuntimeAdapter):
 
         t0 = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 *command,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=workspace,
                 env=bedrock_safe_env(),
             )
+            self.track_process(spec.task_id, proc)
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=float(spec.timeout_sec))
         except asyncio.TimeoutError as exc:
             raise RuntimeExecutionError(
@@ -216,13 +223,14 @@ class TaskHarnessAdapter(RuntimeAdapter):
         )
 
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_process(
                 *command,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=workspace,
                 env=bedrock_safe_env(),
             )
+            self.track_process(spec.task_id, proc)
         except Exception as exc:
             raise RuntimeExecutionError(self.RUNTIME_ID, str(exc), spec.task_id) from exc
 

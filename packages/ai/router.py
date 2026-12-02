@@ -1178,7 +1178,7 @@ class ProviderRouter:
                     base_url="emergent://anthropic",
                     api_key=emergent_key,
                     default_model=os.environ.get("EMERGENT_ANTHROPIC_MODEL")
-                    or "claude-sonnet-4-5-20250929",
+                    or "claude-sonnet-5-5",
                     priority=60,
                 )
             )
@@ -1585,6 +1585,28 @@ class ProviderRouter:
         return None
 
     async def chat_completion(
+        self,
+        payload: dict[str, Any],
+        *,
+        model_fallbacks: list[str] | None = None,
+        max_retries: int = 2,
+        allow_commercial_fallback: bool = True,
+        provider_timeout_sec: float = 300.0,
+    ) -> ProviderResult:
+        """Route one chat completion through the provider chain, inside an ``llm.chat`` span."""
+        from packages.ai.llm_tracing import traced_chat_completion
+
+        return await traced_chat_completion(
+            lambda: self._chat_completion(
+                payload,
+                model_fallbacks=model_fallbacks,
+                max_retries=max_retries,
+                allow_commercial_fallback=allow_commercial_fallback,
+                provider_timeout_sec=provider_timeout_sec,
+            )
+        )
+
+    async def _chat_completion(
         self,
         payload: dict[str, Any],
         *,
