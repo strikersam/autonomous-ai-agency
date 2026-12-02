@@ -88,9 +88,11 @@ import itertools
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
@@ -113,6 +115,62 @@ _DEFAULT_TOOLS_TTL_MS = int(os.environ.get("MCP_TOOLS_LIST_DEFAULT_TTL_MS", "600
 # against `mcp_server.server.MCP_PROTOCOL_VERSION` so client and server can't
 # drift apart again silently.
 MCP_PROTOCOL_VERSION = "2025-11-25"
+
+
+# Query parameters whose value is a credential. Hosted MCP gateways commonly
+# take a key as ``?api_key=``, ``?token=`` or ``?accessToken=``. Matched on the
+# name's suffix with no word boundary, so camelCase names are caught too; the
+# odd harmless over-match (``?monkey=``) is the safe direction to err in.
+_SECRET_QUERY_KEY_RE = re.compile(
+    r"(?i)(?:key|token|secret|password|passwd|pwd|auth|authorization|"
+    r"sig|signature|credential|credentials)$"
+)
+
+
+def redact_url(url: str) -> str:
+    """Return ``url`` with userinfo and credential-bearing query values masked.
+
+    An MCP endpoint URL may embed a credential (``https://user:key@host/mcp`` or
+    ``…/mcp?api_key=…``). The URL is fine to send — it is the operator's chosen
+    endpoint — but must never be copied into an error, a log line or a dashboard
+    row. Host, path and non-secret parameters stay readable for debugging.
+    """
+    if not url:
+        return url
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "<unparseable MCP URL>"
+    netloc = parts.netloc
+    if "@" in netloc:
+        netloc = "***@" + netloc.rsplit("@", 1)[1]
+    query = parts.query
+    if query:
+        pairs = parse_qsl(query, keep_blank_values=True)
+        query = urlencode(
+            [(k, "***" if _SECRET_QUERY_KEY_RE.search(k) else v) for k, v in pairs],
+            safe="*",
+        )
+    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+
+
+# Any absolute URL inside free text, e.g. the one httpx embeds in
+# ``HTTPStatusError`` ("Client error '401' for url 'https://…'").
+_URL_IN_TEXT_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s'\"<>]+")
+
+
+def scrub_text(text: str, token: str | None = None) -> str:
+    """Mask URL credentials and an exact ``token`` inside free text.
+
+    Applied to every message the MCP client raises or logs, because httpx puts
+    the full request URL into its exceptions and a misbehaving server can echo
+    the ``Authorization`` header back in an error body.
+    """
+    if not text:
+        return text
+    if token:
+        text = text.replace(token, "***")
+    return _URL_IN_TEXT_RE.sub(lambda m: redact_url(m.group(0)), text)
 
 
 class MCPUnavailableError(RuntimeError):
@@ -438,20 +496,30 @@ class MCPClient:
                 resp.raise_for_status()
             self._capture_session(resp)
             body = self._parse_body(resp)
+        # ``from None``: the httpx cause carries the raw request URL, which a
+        # caller's ``log.exception`` would print in the traceback.
         except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPStatusError) as exc:
             self._on_failure()
             raise MCPUnavailableError(
-                f"MCP server unreachable: {type(exc).__name__}: {exc}"
-            ) from exc
+                self._scrub(f"MCP server unreachable: {type(exc).__name__}: {exc}")
+            ) from None
         except (ValueError, Exception) as exc:
             self._on_failure()
-            raise MCPUnavailableError(f"MCP server returned invalid JSON: {exc}") from exc
+            raise MCPUnavailableError(
+                self._scrub(f"MCP server returned invalid JSON: {exc}")
+            ) from None
 
         self._on_success()
         if "error" in body:
             err = body["error"]
-            raise RuntimeError(f"MCP error {err.get('code')}: {err.get('message')}")
+            raise RuntimeError(
+                self._scrub(f"MCP error {err.get('code')}: {err.get('message')}")
+            )
         return body.get("result")
+
+    def _scrub(self, text: str) -> str:
+        """Mask this client's bearer token and any URL credential in ``text``."""
+        return scrub_text(text, self._secret_token)
 
     async def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         """Send a JSON-RPC notification (no ``id``, no response body expected).
@@ -479,7 +547,9 @@ class MCPClient:
                     method, resp.status_code,
                 )
         except Exception as exc:  # noqa: BLE001 - notifications are best-effort
-            log.warning("MCP notification %s failed (ignored): %s", method, exc)
+            log.warning(
+                "MCP notification %s failed (ignored): %s", method, self._scrub(str(exc))
+            )
 
     # ── public API ───────────────────────────────────────────────────────────
 
@@ -543,7 +613,7 @@ class MCPClient:
             text = content[0].get("text", "")
             is_error = result.get("isError", False)
             if is_error:
-                raise RuntimeError(text)
+                raise RuntimeError(self._scrub(text))
             return text
         return json.dumps(result, default=str)
 
@@ -578,7 +648,7 @@ class MCPClient:
             text = json.dumps(raw, default=str)
 
         if is_error:
-            raise RuntimeError(text)
+            raise RuntimeError(self._scrub(text))
 
         # ── Structured content (MCP spec 2025-11-25) ─────────────────────────
         structured: dict[str, Any] | None = raw.get("structuredContent") or None
