@@ -1,6 +1,6 @@
 fastapi>=0.165.0
 uvicorn[standard]>=0.55.0
-httpx>=0.29.0
+httpx>=0.28.1
 beautifulsoup4>=4.14.3
 lxml>=6.2.0
 pydantic>=2.14.4
