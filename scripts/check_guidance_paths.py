@@ -14,7 +14,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GUIDANCE = ("CLAUDE.md", "AGENTS.md", "agent/CLAUDE.md", "router/CLAUDE.md")
-_SPAN = re.compile(r"`([^`\n]+)`|\]\(([^)\s]+)\)")
+# A markdown link destination may be followed by a quoted title: [x](docs/a.md "Title").
+_SPAN = re.compile(r"`([^`\n]+)`|\]\(([^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\)")
 _PATH = re.compile(r"^[\w.][\w./-]*\.(?:py|md|yaml|yml|json|toml|sh|js|jsx|ts|tsx|mdc)$")
 
 
@@ -42,14 +43,16 @@ def missing_paths(name: str, root: pathlib.Path = ROOT) -> list[str]:
     ]
 
 
-def main() -> int:
+def main(root: pathlib.Path = ROOT) -> int:
     """Print each stale path and return 1 when any is found."""
-    bad = [(n, p) for n in GUIDANCE for p in missing_paths(n)]
+    present = [n for n in GUIDANCE if (root / n).exists()]
+    bad = [(n, p) for n in present for p in missing_paths(n, root)]
     for name, path in bad:
         print(f"STALE: {name} names {path}, which does not exist")
     if bad:
         return 1
-    print(f"GUIDANCE PATHS OK: {len(GUIDANCE)} files checked")
+    skipped = len(GUIDANCE) - len(present)
+    print(f"GUIDANCE PATHS OK: {len(present)} files checked, {skipped} skipped (absent)")
     return 0
 
 

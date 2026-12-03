@@ -33,3 +33,19 @@ def test_missing_file_is_not_an_error(tmp_path):
 
 def test_repo_guidance_has_no_stale_paths():
     assert mod.main() == 0
+
+
+def test_markdown_links_with_titles_are_candidates(tmp_path):
+    text = '[a](docs/gone.md "Guide") [b](docs/real.md \'T\')'
+    assert mod.candidate_paths(text) == ["docs/gone.md", "docs/real.md"]
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "real.md").write_text("x")
+    (tmp_path / "AGENTS.md").write_text(text)
+    assert mod.missing_paths("AGENTS.md", tmp_path) == ["docs/gone.md"]
+
+
+def test_report_counts_only_inspected_files(tmp_path, capsys):
+    (tmp_path / "AGENTS.md").write_text("nothing to check")
+    assert mod.main(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "1 files checked" in out and "3 skipped (absent)" in out
