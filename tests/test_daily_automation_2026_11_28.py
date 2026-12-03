@@ -410,3 +410,22 @@ class TestExistingModelsUnchanged:
     def test_gemini4_carbon_still_present(self, ct):
         cost = ct.cost_for_tokens("gemini-4-carbon", 1_000_000, 0)
         assert abs(cost - 4.0) < 0.01, "Gemini 4 Carbon input cost must remain $4/MTok"
+
+
+@pytest.mark.parametrize(
+    ("bare", "prefixed"),
+    [
+        ("gpt-6.2-astra", "openai/gpt-6.2-astra"),
+        ("gpt-6.2-sol", "openai/gpt-6.2-sol"),
+        ("gemini-4-neon", "google/gemini-4-neon"),
+        ("gemini-4-hydrogen", "google/gemini-4-hydrogen"),
+    ],
+)
+def test_bare_and_prefixed_entries_describe_the_same_model(bare: str, prefixed: str) -> None:
+    data = yaml.safe_load((REPO_ROOT / "config/llm/models.yaml").read_text())
+    models = data.get("models", data)
+    # Only the label and the prefixed-only aliases may differ between the two spellings.
+    ignore = {"display_name", "aliases", "provider", "description"}
+    a = {k: v for k, v in models[bare].items() if k not in ignore}
+    b = {k: v for k, v in models[prefixed].items() if k not in ignore}
+    assert a == b

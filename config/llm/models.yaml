@@ -2088,6 +2088,7 @@ models:
     supports_json: true
     supports_images: true
     supports_streaming: true
+    supports_reasoning: true
     input_cost_per_1m: 3.0
     output_cost_per_1m: 15.0
     priority: 99
@@ -2115,7 +2116,7 @@ models:
     input_cost_per_1m: 1.5
     output_cost_per_1m: 7.5
     priority: 99
-    speed_tier: medium
+    speed_tier: fast
     aliases:
       - gemini4-hydrogen
 
@@ -2137,6 +2138,7 @@ models:
     supports_json: true
     supports_images: true
     supports_streaming: true
+    supports_reasoning: true
     input_cost_per_1m: 8.0
     output_cost_per_1m: 40.0
     priority: 99
