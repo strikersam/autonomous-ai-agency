@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pathlib
 import re
-import subprocess
+import subprocess  # nosec B404 - fixed argv, no shell, used for `git ls-files` only
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -67,7 +67,9 @@ def read_baseline(path: pathlib.Path | None = None) -> set[tuple[str, str]]:
 
 def tracked_text_files(root: pathlib.Path = ROOT) -> dict[str, str]:
     """Read every tracked text file outside the skipped historical paths."""
-    names = subprocess.run(
+    # Fixed argv, list form, no shell (B603+B607). Bare nosec: bandit reads a
+    # comma-separated list on a multi-line call unreliably.
+    names = subprocess.run(  # nosec
         ["git", "ls-files"], cwd=root, check=True, capture_output=True, text=True
     ).stdout.splitlines()
     files: dict[str, str] = {}
