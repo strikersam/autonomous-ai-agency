@@ -1,7 +1,7 @@
-# Graph Report - wt-2038  (2026-12-02)
+# Graph Report - wt-testfix  (2026-12-01)
 
 ## Corpus Check
-- 1302 files · ~1,467,634 words
+- 1302 files · ~1,467,565 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 52 file(s) not represented in the graph (top: (none) 20, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `2ce8bf61`
+- Built from commit: `fccbf6ed`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
