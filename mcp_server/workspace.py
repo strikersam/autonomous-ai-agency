@@ -6,6 +6,7 @@ Git operations, file reads/writes, and command execution are scoped to the works
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import os
 import re
@@ -17,6 +18,72 @@ log = logging.getLogger("mcp-server")
 
 WORKSPACE_BASE = Path(os.environ.get("MCP_WORKSPACE_BASE", "/workspaces"))
 _SAFE_ID = re.compile(r"^[a-zA-Z0-9_\-]{1,128}$")
+
+
+# Names stripped from every child environment. The MCP app is also mounted
+# inside the backend (/mcp-internal), so the parent environment holds the
+# provider keys, MCP_SECRET_TOKEN, the GitHub token and DB connection strings;
+# none of that belongs to an agent-chosen command or to a workspace git hook.
+_SECRET_ENV_NAMES = frozenset({
+    "MCP_SECRET_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "GH_PAT", "API_KEYS",
+    "MONGO_URL", "MONGO_URI", "REDIS_URL", "DATABASE_URL",
+})
+# A whole underscore-separated component (so TOKEN matches AWS_BEARER_TOKEN_BEDROCK
+# but not AGENT_MAX_OUTPUT_TOKENS, and PAT matches GH_PAT but not PATH/MANPATH),
+# any PASSWORD substring, or a trailing _KEY.
+_SECRET_ENV_PATTERN = re.compile(
+    r"(?:^|_)(?:TOKEN|SECRET|PAT|PASSWD|CREDENTIALS?|API_KEYS?)(?:_|$)|PASSWORD|_KEY$"
+)
+_GITHUB_HTTPS = "https://github.com/"
+
+
+def _is_secret_env_name(name: str) -> bool:
+    upper = name.upper()
+    return upper in _SECRET_ENV_NAMES or bool(_SECRET_ENV_PATTERN.search(upper))
+
+
+def _child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Parent environment minus credential-bearing variables, plus ``extra``."""
+    env = {k: v for k, v in os.environ.items() if not _is_secret_env_name(k)}
+    env.update(extra or {})
+    return env
+
+
+def _github_token() -> str | None:
+    return os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or None
+
+
+def _basic_auth(token: str) -> str:
+    return base64.b64encode(f"x-access-token:{token}".encode()).decode()
+
+
+def _git_auth_env(token: str) -> dict[str, str]:
+    """Hand git the token through environment config, never argv or .git/config.
+
+    ``GIT_CONFIG_*`` entries are command-scope config: they outrank repo config,
+    are scoped to github.com by the extraheader key, and vanish with the process.
+    Hooks are disabled for the authenticated command so no workspace-controlled
+    script runs with the credential in its environment.
+    """
+    try:
+        base = int(os.environ.get("GIT_CONFIG_COUNT", "0") or 0)
+    except ValueError:
+        base = 0
+    return {
+        "GIT_CONFIG_COUNT": str(base + 2),
+        f"GIT_CONFIG_KEY_{base}": f"http.{_GITHUB_HTTPS}.extraheader",
+        f"GIT_CONFIG_VALUE_{base}": f"Authorization: Basic {_basic_auth(token)}",
+        f"GIT_CONFIG_KEY_{base + 1}": "core.hooksPath",
+        f"GIT_CONFIG_VALUE_{base + 1}": os.devnull,
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+
+def _scrub(text: str, token: str | None) -> str:
+    """Remove the token and its Basic-auth encoding from git output."""
+    if not token:
+        return text
+    return text.replace(token, "***").replace(_basic_auth(token), "***")
 
 
 def _validate_workspace_id(ws_id: str) -> None:
@@ -48,8 +115,8 @@ async def _run(
     timeout: int = 120,
     env: dict[str, str] | None = None,
 ) -> tuple[int, str, str]:
-    """Run a subprocess. Never uses shell=True."""
-    merged_env = {**os.environ, **(env or {})}
+    """Run a subprocess. Never uses shell=True; secrets are not inherited."""
+    merged_env = _child_env(env)
     proc = await asyncio.create_subprocess_exec(
         *args,
         cwd=str(cwd),
@@ -88,26 +155,20 @@ class Workspace:
     # ── git operations ──────────────────────────────────────────────────
 
     async def clone(self, repo_url: str, branch: str = "main") -> dict[str, Any]:
-        """Clone repo_url into this workspace. Injects token from env if available."""
+        """Clone repo_url into this workspace, authenticating with the env token.
+
+        The token goes to git only through the environment (see
+        ``_git_auth_env``): the URL in argv and in .git/config stays clean.
+        """
         self.ensure()
-        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-        authed_url = repo_url
-        if token and repo_url.startswith("https://github.com/"):
-            authed_url = repo_url.replace(
-                "https://github.com/", f"https://{token}@github.com/"
-            )
+        token = _github_token()
+        auth_env = _git_auth_env(token) if token and repo_url.startswith(_GITHUB_HTTPS) else None
         rc, out, err = await _run(
-            "git", "clone", "--depth=20", "--branch", branch, authed_url, ".",
-            cwd=self.root,
+            "git", "clone", "--depth=20", "--branch", branch, repo_url, ".",
+            cwd=self.root, env=auth_env,
         )
-        # Scrub token from any error messages before logging/returning
-        err = err.replace(token or "", "***") if token else err
         if rc != 0:
-            raise RuntimeError(f"git clone failed: {err.strip()}")
-        if token and authed_url != repo_url:
-            # Remove the token-embedded URL from .git/config so it is not
-            # persisted as plaintext in the workspace.
-            await _run("git", "remote", "set-url", "origin", repo_url, cwd=self.root)
+            raise RuntimeError(f"git clone failed: {_scrub(err, token).strip()}")
         return {"cloned": True, "branch": branch, "workspace_id": self.ws_id}
 
     async def status(self) -> str:
@@ -149,31 +210,22 @@ class Workspace:
         return {"committed": True, "message": message}
 
     async def push(self, branch: str | None = None) -> dict[str, Any]:
-        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        """Push to origin, authenticating via the environment (never the URL)."""
+        token = _github_token()
+        auth_env = None
         if token:
-            # Inject token into the remote URL so git never needs an interactive prompt.
-            # Mirror the same pattern used in clone() — rewrite origin URL then restore it.
-            rc_url, remote_url, _ = await _run("git", "remote", "get-url", "origin", cwd=self.root)
-            remote_url = remote_url.strip()
-            authed_url = remote_url
-            if remote_url.startswith("https://github.com/"):
-                authed_url = remote_url.replace("https://github.com/", f"https://{token}@github.com/")
-            await _run("git", "remote", "set-url", "origin", authed_url, cwd=self.root)
-        try:
-            if branch:
-                rc, out, err = await _run(
-                    "git", "push", "--set-upstream", "origin", branch,
-                    cwd=self.root,
-                )
-            else:
-                rc, out, err = await _run("git", "push", cwd=self.root)
-        finally:
-            if token and remote_url:
-                # Restore the clean URL so the token is not persisted in .git/config
-                await _run("git", "remote", "set-url", "origin", remote_url, cwd=self.root)
-        err_clean = err.replace(token or "", "***") if token else err
+            _rc, remote_url, _ = await _run("git", "remote", "get-url", "origin", cwd=self.root)
+            if remote_url.strip().startswith(_GITHUB_HTTPS):
+                auth_env = _git_auth_env(token)
+        if branch:
+            rc, out, err = await _run(
+                "git", "push", "--set-upstream", "origin", branch,
+                cwd=self.root, env=auth_env,
+            )
+        else:
+            rc, out, err = await _run("git", "push", cwd=self.root, env=auth_env)
         if rc != 0:
-            raise RuntimeError(f"git push failed: {err_clean.strip()}")
+            raise RuntimeError(f"git push failed: {_scrub(err, token).strip()}")
         return {"pushed": True}
 
     # ── file operations ─────────────────────────────────────────────────
@@ -234,7 +286,12 @@ class Workspace:
     # ── command execution ───────────────────────────────────────────────
 
     async def run_command(self, cmd: str, timeout: int = 60) -> dict[str, Any]:
-        """Run a shell command inside the workspace via an explicit shell binary."""
+        """Run a shell command inside the workspace via an explicit shell binary.
+
+        The command inherits the server environment minus credential-bearing
+        variables (``_is_secret_env_name``): PATH, HOME, locale and toolchain
+        settings are kept, tokens, API keys, passwords and DB URLs are not.
+        """
         if not cmd or not isinstance(cmd, str):
             raise ValueError("cmd must be a non-empty string")
         # Pick the platform shell: /bin/sh on Unix, ComSpec on Windows.
@@ -249,6 +306,7 @@ class Workspace:
             cwd=str(self.root),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=_child_env(),
         )
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
