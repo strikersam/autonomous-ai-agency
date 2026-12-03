@@ -92,6 +92,8 @@ from packages.auth.oauth import (
     google_fetch_user,
 )
 
+from packages.telemetry.json_logging import configure_if_enabled as _configure_json_logging
+_configure_json_logging()
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
 )

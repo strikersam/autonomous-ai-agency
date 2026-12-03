@@ -135,6 +135,7 @@ class Settings:
         self.langfuse_secret_key: str = os.environ.get("LANGFUSE_SECRET_KEY", "")
         self.langfuse_public_key: str = os.environ.get("LANGFUSE_PUBLIC_KEY", "")
         self.langfuse_host: str = os.environ.get("LANGFUSE_HOST", "")
+        self.json_log_mode: str = os.environ.get("JSON_LOG_MODE", "").lower()
 
         # App
         self.api_keys: str = os.environ.get("API_KEYS", "")
@@ -608,6 +609,11 @@ class Settings:
     @property
     def is_testing(self) -> bool:
         return self.testing == "true"
+
+    @property
+    def is_json_log_mode(self) -> bool:
+        """When True, log records are emitted as JSON lines (``JSON_LOG_MODE=true``)."""
+        return self.json_log_mode in ("1", "true", "yes")
 
     @property
     def render_service_id_list(self) -> list[str]:

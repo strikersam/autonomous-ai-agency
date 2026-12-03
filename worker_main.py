@@ -43,6 +43,8 @@ _start_egress_meter()
 
 # `defaults` belongs to Formatter, not basicConfig: passing it to basicConfig raised
 # ValueError at import, so this worker could never start.
+from packages.telemetry.json_logging import configure_if_enabled as _configure_json_logging  # noqa: E402
+_configure_json_logging()
 _log_handler = logging.StreamHandler()
 _log_handler.setFormatter(logging.Formatter(
     "%(asctime)s [%(levelname)s] %(worker)s %(message)s",

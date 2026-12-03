@@ -1445,6 +1445,18 @@ _GOVERNANCE: tuple[ControlSpec, ...] = (
         live=True,
     ),
     _toggle(
+        "JSON_LOG_MODE",
+        "JSON structured log output",
+        "platform_ops",
+        "false",
+        "Emit every log record as a single JSON line with fields ts, level, "
+        "logger, msg and source (file:lineno). Useful for cloud log aggregators "
+        "(Datadog, Loki, Google Cloud Logging) that parse JSON natively. Off by "
+        "default: human-readable text format. Restart required — logging is "
+        "configured at process start.",
+        live=False,
+    ),
+    _toggle(
         "AGENCY_STATE_PERSISTENCE_ENABLED",
         "Durable shared state",
         "platform_ops",
