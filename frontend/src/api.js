@@ -624,6 +624,13 @@ export const setPlatformControls = (updates) =>
 export const resetPlatformControl = (key) =>
   API.delete(`/api/admin/platform-controls/${encodeURIComponent(key)}`);
 
+// ── Scheduled tasks (backend/scheduled_tasks_router.py) ───────────────────
+// Admin-only. Scheduled loops from loops/registry.yaml plus in-flight runs.
+// Stop is rejected by the backend unless the body carries confirm: true.
+export const getScheduledTasks = () => API.get('/api/admin/scheduled-tasks');
+export const stopScheduledRun = (runId, reason = '') =>
+  API.post(`/api/admin/scheduled-tasks/runs/${encodeURIComponent(runId)}/stop`, { confirm: true, reason });
+
 // ── Render MCP + autonomous platform ops (services/render_ops.py) ─────────
 // Admin-only. The Render MCP server is the only view the agency has of
 // platform-level failures — build errors, OOM kills, restart loops — which

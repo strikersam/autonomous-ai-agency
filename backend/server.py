@@ -11386,6 +11386,11 @@ app.include_router(
     platform_controls_module.build_platform_controls_router(get_current_user)
 )
 
+# Scheduled loops (loops/registry.yaml) and in-flight runs, with a confirmed stop
+# that reuses the run-tree cancellation. Admin-gated inside the router.
+import backend.scheduled_tasks_router as scheduled_tasks_module  # noqa: E402
+app.include_router(scheduled_tasks_module.build_scheduled_tasks_router(get_current_user))
+
 # Read-only per-user agent token usage (own usage; admin sees everyone).
 import backend.usage_router as usage_router_module  # noqa: E402
 app.include_router(usage_router_module.build_usage_router(get_current_user))
