@@ -134,7 +134,7 @@ def test_push_error_is_scrubbed(workspaces, monkeypatch, leak):
 
 
 def _git(*args: str, cwd: Path) -> None:
-    subprocess.run(["git", *args], cwd=str(cwd), check=True, capture_output=True)
+    subprocess.run(["git", *args], cwd=str(cwd), check=True, capture_output=True)  # nosec B603 B607 - fixed git argv, no shell
 
 
 @pytest.fixture
@@ -196,7 +196,7 @@ def test_git_config_never_holds_token_during_clone_and_push(github_redirect, mon
     for text in snapshots:
         assert _FAKE_TOKEN not in text
         assert _FAKE_BASIC not in text
-    branches = subprocess.run(
+    branches = subprocess.run(  # nosec B603 B607 - fixed git argv, no shell
         ["git", "branch", "--list", "feature-x"], cwd=str(github_redirect),
         capture_output=True, text=True, check=True,
     ).stdout
