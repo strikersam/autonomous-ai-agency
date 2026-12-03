@@ -46,3 +46,23 @@ def test_infinite_timestamp_is_dead_without_raising() -> None:
     for ts in (float("-inf"), float("inf")):
         v = check_liveness(os.getpid(), ts, 30.0, now=1000.0)
         assert not v.alive and v.reason.startswith("signal 2 FAIL")
+
+
+def test_windows_never_calls_os_kill(monkeypatch) -> None:
+    # On Windows os.kill(pid, 0) sends CTRL_C_EVENT or terminates the target: never a probe.
+    from agent import liveness
+
+    def _boom(*_a, **_k):
+        raise AssertionError("os.kill must not be used on Windows")
+
+    monkeypatch.setattr(liveness, "_IS_WINDOWS", True, raising=False)
+    monkeypatch.setattr(liveness, "_pid_alive_windows", lambda pid: pid == 4242, raising=False)
+    monkeypatch.setattr(os, "kill", _boom)
+    assert pid_alive(4242) and not pid_alive(4243) and not pid_alive(0)
+
+
+def test_non_finite_max_age_is_dead_without_raising() -> None:
+    for limit in (float("nan"), float("inf"), float("-inf")):
+        v = check_liveness(os.getpid(), 100.0, limit, now=1000.0)
+        assert not v.alive and v.reason.startswith("signal 2 FAIL")
+    assert check_liveness(os.getpid(), 970.0, 30.0, now=1000.0).alive  # age == limit stays alive
