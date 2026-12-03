@@ -245,6 +245,15 @@ Example responses (captured from the test client, memory backend): the first `PO
 
 Not exposed over HTTP yet: starting a composition (`packages/runs/composer.py`) and deciding an approval (`packages/runs/approvals.py`) are Python level. Operating guide: `docs/runbooks/durable-runs.md`.
 
+### Scheduled tasks (`/api/admin/scheduled-tasks/*`, `backend/scheduled_tasks_router.py`, admin-only)
+
+The dashboard's Settings → Scheduled tasks panel. Lists the loop fleet from `loops/registry.yaml` (loaded through `agent/loop_registry.py`) and every non terminal run, and stops a run with the same run-tree cancellation as `POST /api/runs/{run_id}/cancel` (`packages/runs/tree.py`). No token is `401`; a non-admin is `403`.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/admin/scheduled-tasks` | `{loops: [LoopSpec], loops_error, in_flight: [{run_id, task_id, task_title, state, owner_id, initiated_by, agent_id, cancel_requested, created_at, updated_at}], ledger_enabled}`. `loops_error` is `true` (and `loops` empty) when the registry cannot be loaded. |
+| `POST /api/admin/scheduled-tasks/runs/{run_id}/stop` | Body `{confirm: true, reason?}`. Without `confirm: true` it is `400` and nothing changes. Flags the run and its descendants; a run with no worker settles to `cancelled` at once (its task to `wont_do`), a running one stops at its worker's next check. Returns `{run_id, state, cancel_requested, settled, flagged: [run_id]}`. Unknown run `404`, finished run `409`. |
+
 ## Observability request headers
 
 Optional, case-insensitive headers read on the chat-completion entry points
