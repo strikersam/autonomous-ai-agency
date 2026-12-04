@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-import subprocess
+import subprocess  # nosec B404 - fixed argv, no shell, test helper only
 import sys
 
 from agent.liveness import check_liveness, pid_alive
@@ -23,7 +23,7 @@ def test_missing_output_is_dead() -> None:
 
 
 def test_fresh_output_with_dead_process_is_dead() -> None:
-    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])  # nosec B603 - fixed argv
     proc.wait()
     v = check_liveness(proc.pid, 999.0, 30.0, now=1000.0)
     assert not v.alive and v.reason.startswith("signal 1 FAIL")
