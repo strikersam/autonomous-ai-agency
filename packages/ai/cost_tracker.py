@@ -617,8 +617,9 @@ def cost_for_tokens(
 # ── Aggregate store ───────────────────────────────────────────────────────────
 # Dict[model_id, Dict[field, value]]; no locking (best-effort counters).
 
-_stats: dict[str, dict[str, Any]] = defaultdict(
-    lambda: {
+
+def _new_model_entry() -> dict[str, Any]:
+    return {
         "calls": 0,
         "prompt_tokens": 0,
         "completion_tokens": 0,
@@ -626,16 +627,50 @@ _stats: dict[str, dict[str, Any]] = defaultdict(
         "estimated_cost_usd": 0.0,
         "providers": set(),
     }
-)
+
+
+def _new_tag_entry() -> dict[str, Any]:
+    return {"calls": 0, "total_tokens": 0, "estimated_cost_usd": 0.0}
+
+
+_stats: dict[str, dict[str, Any]] = defaultdict(_new_model_entry)
 # Per-task-category breakdown (e.g. "code_generation", "reasoning",
 # "fast_response" — see router/classifier.py). Populated only for callers
 # that pass ``tag``; existing untagged calls roll up under "untagged" so
 # totals still reconcile against get_stats()["totals"].
-_tag_stats: dict[str, dict[str, Any]] = defaultdict(
-    lambda: {"calls": 0, "total_tokens": 0, "estimated_cost_usd": 0.0}
-)
+_tag_stats: dict[str, dict[str, Any]] = defaultdict(_new_tag_entry)
 _total_calls: int = 0
 _total_cost_usd: float = 0.0
+# Per attribution label (project / billing group): each label keeps its own
+# models / by_tag / totals so ``get_stats(label=...)`` answers in the same shape.
+# Stays empty until a labelled call lands, so an unlabelled deployment's
+# snapshot is unchanged byte for byte.
+_label_stats: dict[str, dict[str, Any]] = {}
+
+
+def _accumulate(models: dict, tags: dict, model: str, provider_id: str,
+                prompt_tokens: int, completion_tokens: int, tag: str, cost: float) -> None:
+    entry = models[model]
+    entry["calls"] += 1
+    entry["prompt_tokens"] += prompt_tokens
+    entry["completion_tokens"] += completion_tokens
+    entry["total_tokens"] += prompt_tokens + completion_tokens
+    entry["estimated_cost_usd"] += cost
+    if provider_id:
+        entry["providers"].add(provider_id)
+    tag_entry = tags[tag or "untagged"]
+    tag_entry["calls"] += 1
+    tag_entry["total_tokens"] += prompt_tokens + completion_tokens
+    tag_entry["estimated_cost_usd"] += cost
+
+
+def _label_view(label: str) -> dict[str, Any]:
+    view = _label_stats.get(label)
+    if view is None:
+        view = {"models": defaultdict(_new_model_entry), "by_tag": defaultdict(_new_tag_entry),
+                "calls": 0, "cost": 0.0}
+        _label_stats[label] = view
+    return view
 
 
 def record_usage(
@@ -646,6 +681,7 @@ def record_usage(
     completion_tokens: int = 0,
     cached_tokens: int = 0,
     tag: str = "untagged",
+    label: str | None = None,
 ) -> None:
     """Record token usage for *model* (fire-and-forget, never raises).
 
@@ -654,32 +690,32 @@ def record_usage(
     by model — callers that don't have a category default to "untagged".
     ``cached_tokens`` is the subset of ``prompt_tokens`` served from cache;
     see ``cost_for_tokens`` for how providers discount them.
+    ``label`` is an optional project / billing-group label; ``None`` falls back
+    to the ``COST_ATTRIBUTION_LABEL`` control, read at call time.
     """
     global _total_calls, _total_cost_usd
     try:
+        from packages.config.cost_settings import resolve_cost_label
+
         cost = cost_for_tokens(model, prompt_tokens, completion_tokens, cached_tokens)
-        entry = _stats[model]
-        entry["calls"] += 1
-        entry["prompt_tokens"] += prompt_tokens
-        entry["completion_tokens"] += completion_tokens
-        entry["total_tokens"] += prompt_tokens + completion_tokens
-        entry["estimated_cost_usd"] += cost
-        if provider_id:
-            entry["providers"].add(provider_id)
-        tag_entry = _tag_stats[tag or "untagged"]
-        tag_entry["calls"] += 1
-        tag_entry["total_tokens"] += prompt_tokens + completion_tokens
-        tag_entry["estimated_cost_usd"] += cost
+        _accumulate(_stats, _tag_stats, model, provider_id,
+                    prompt_tokens, completion_tokens, tag, cost)
         _total_calls += 1
         _total_cost_usd += cost
+        resolved = resolve_cost_label(label)
+        if resolved:
+            view = _label_view(resolved)
+            _accumulate(view["models"], view["by_tag"], model, provider_id,
+                        prompt_tokens, completion_tokens, tag, cost)
+            view["calls"] += 1
+            view["cost"] += cost
     except Exception as exc:
         log.debug("cost_tracker.record_usage error (ignored): %s", exc)
 
 
-def get_stats() -> dict[str, Any]:
-    """Return a JSON-serialisable snapshot of per-model cost attribution."""
+def _snapshot(models: dict, tags: dict, calls: int, cost: float) -> dict[str, Any]:
     result: dict[str, Any] = {}
-    for model, entry in _stats.items():
+    for model, entry in models.items():
         result[model] = {
             "calls": entry["calls"],
             "prompt_tokens": entry["prompt_tokens"],
@@ -694,16 +730,40 @@ def get_stats() -> dict[str, Any]:
             "total_tokens": entry["total_tokens"],
             "estimated_cost_usd": round(entry["estimated_cost_usd"], 6),
         }
-        for tag, entry in _tag_stats.items()
+        for tag, entry in tags.items()
     }
     return {
         "models": result,
         "by_tag": by_tag,
-        "totals": {
-            "calls": _total_calls,
-            "estimated_cost_usd": round(_total_cost_usd, 6),
-        },
+        "totals": {"calls": calls, "estimated_cost_usd": round(cost, 6)},
     }
+
+
+def get_stats(label: str | None = None) -> dict[str, Any]:
+    """Return a JSON-serialisable snapshot of per-model cost attribution.
+
+    With *label*, the snapshot covers only the calls recorded under that
+    attribution label (same shape, plus ``"label"``). Without it, a ``by_label``
+    rollup is added once any labelled call exists.
+    """
+    if label:
+        from packages.config.cost_settings import normalize_cost_label
+
+        label = normalize_cost_label(label) or label
+        view = _label_stats.get(label) or {"models": {}, "by_tag": {}, "calls": 0, "cost": 0.0}
+        snap = _snapshot(view["models"], view["by_tag"], view["calls"], view["cost"])
+        return {**snap, "label": label}
+    snap = _snapshot(_stats, _tag_stats, _total_calls, _total_cost_usd)
+    if _label_stats:
+        snap["by_label"] = {
+            name: {
+                "calls": view["calls"],
+                "total_tokens": sum(e["total_tokens"] for e in view["models"].values()),
+                "estimated_cost_usd": round(view["cost"], 6),
+            }
+            for name, view in _label_stats.items()
+        }
+    return snap
 
 
 def clear_stats() -> None:
@@ -711,6 +771,7 @@ def clear_stats() -> None:
     global _total_calls, _total_cost_usd
     _stats.clear()
     _tag_stats.clear()
+    _label_stats.clear()
     _total_calls = 0
     _total_cost_usd = 0.0
 
