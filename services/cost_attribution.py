@@ -76,6 +76,7 @@ class UsageRecord:
     latency_ms: int = 0
     cost_usd: float = 0.0
     timestamp: float = field(default_factory=time.monotonic)
+    label: str | None = None  # project / billing group; None = unattributed
 
 
 @dataclass
@@ -133,8 +134,15 @@ class CostAttributor:
         completion_tokens: int = 0,
         phase: str = "chat",
         latency_ms: int = 0,
+        label: str | None = None,
     ) -> None:
-        """Record a single LLM call's usage."""
+        """Record a single LLM call's usage.
+
+        ``label`` is an optional project / billing-group label; ``None`` falls
+        back to the ``COST_ATTRIBUTION_LABEL`` control, read at call time.
+        """
+        from packages.config.cost_settings import resolve_cost_label
+
         cost = self.estimate_cost(model, prompt_tokens + completion_tokens)
 
         record = UsageRecord(
@@ -144,6 +152,7 @@ class CostAttributor:
             completion_tokens=completion_tokens,
             latency_ms=latency_ms,
             cost_usd=cost,
+            label=resolve_cost_label(label),
         )
         self._records.append(record)
         self._total_prompt_tokens += prompt_tokens
@@ -163,6 +172,7 @@ class CostAttributor:
                 completion_tokens=entry.get("completion_tokens", 0),
                 phase=entry.get("phase", "chat"),
                 latency_ms=entry.get("latency_ms", 0),
+                label=entry.get("label"),
             )
             count += 1
         return count
@@ -176,13 +186,21 @@ class CostAttributor:
         cost_per_1m = _MODEL_COSTS.get(model, LOCAL_COST_PER_1M_TOKEN)
         return (total_tokens / 1_000_000) * cost_per_1m
 
-    def generate_report(self) -> CostReport:
-        """Generate a full per-model cost attribution report."""
-        total_cost = sum(r.cost_usd for r in self._records)
+    def generate_report(self, label: str | None = None) -> CostReport:
+        """Generate a full per-model cost attribution report.
+
+        With *label*, only records carrying that attribution label count.
+        """
+        if label:
+            from packages.config.cost_settings import normalize_cost_label
+
+            label = normalize_cost_label(label) or label
+        records = [r for r in self._records if r.label == label] if label else self._records
+        total_cost = sum(r.cost_usd for r in records)
 
         # Per-model breakdown
         model_usage: dict[str, dict[str, Any]] = {}
-        for r in self._records:
+        for r in records:
             if r.model not in model_usage:
                 model_usage[r.model] = {"model": r.model, "calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0}
             model_usage[r.model]["calls"] += 1
@@ -194,7 +212,7 @@ class CostAttributor:
 
         # Per-phase breakdown
         phase_usage: dict[str, dict[str, Any]] = {}
-        for r in self._records:
+        for r in records:
             if r.phase not in phase_usage:
                 phase_usage[r.phase] = {"phase": r.phase, "calls": 0, "tokens": 0, "cost_usd": 0.0}
             phase_usage[r.phase]["calls"] += 1
@@ -204,21 +222,21 @@ class CostAttributor:
         per_phase = sorted(phase_usage.values(), key=lambda x: x["cost_usd"], reverse=True)
 
         # Per-provider breakdown (local vs cloud)
-        local_cost = sum(r.cost_usd for r in self._records if "/" not in r.model)
-        cloud_cost = sum(r.cost_usd for r in self._records if "/" in r.model)
-        local_tokens = sum(r.prompt_tokens + r.completion_tokens for r in self._records if "/" not in r.model)
-        cloud_tokens = sum(r.prompt_tokens + r.completion_tokens for r in self._records if "/" in r.model)
+        local_cost = sum(r.cost_usd for r in records if "/" not in r.model)
+        cloud_cost = sum(r.cost_usd for r in records if "/" in r.model)
+        local_tokens = sum(r.prompt_tokens + r.completion_tokens for r in records if "/" not in r.model)
+        cloud_tokens = sum(r.prompt_tokens + r.completion_tokens for r in records if "/" in r.model)
 
         per_provider = [
             {
                 "provider": "local",
-                "calls": sum(1 for r in self._records if "/" not in r.model),
+                "calls": sum(1 for r in records if "/" not in r.model),
                 "tokens": local_tokens,
                 "cost_usd": round(local_cost, 4),
             },
             {
                 "provider": "cloud",
-                "calls": sum(1 for r in self._records if "/" in r.model),
+                "calls": sum(1 for r in records if "/" in r.model),
                 "tokens": cloud_tokens,
                 "cost_usd": round(cloud_cost, 4),
             },
@@ -227,15 +245,17 @@ class CostAttributor:
         # Estimated savings vs all-cloud
         all_cloud_cost = sum(
             (r.prompt_tokens + r.completion_tokens) / 1_000_000 * CLOUD_COST_PER_1M_TOKEN
-            for r in self._records
+            for r in records
         )
         estimated_savings = max(0, all_cloud_cost - total_cost)
 
         return CostReport(
             total_cost_usd=total_cost,
-            total_prompt_tokens=self._total_prompt_tokens,
-            total_completion_tokens=self._total_completion_tokens,
-            total_calls=self._total_calls,
+            total_prompt_tokens=sum(r.prompt_tokens for r in records) if label else self._total_prompt_tokens,
+            total_completion_tokens=(
+                sum(r.completion_tokens for r in records) if label else self._total_completion_tokens
+            ),
+            total_calls=len(records) if label else self._total_calls,
             per_model=per_model,
             per_phase=per_phase,
             per_provider=per_provider,
@@ -253,6 +273,7 @@ class CostAttributor:
                 "completion_tokens": r.completion_tokens,
                 "latency_ms": r.latency_ms,
                 "cost_usd": round(r.cost_usd, 6),
+                **({"label": r.label} if r.label else {}),
             }
             for r in self._records
             if r.timestamp >= cutoff
