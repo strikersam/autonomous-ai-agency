@@ -442,3 +442,32 @@ def test_long_context_tier_respects_env_cost_override(ct, monkeypatch) -> None:
     monkeypatch.setattr(ct, "_COST_TABLE", ct._build_cost_table())
     cost = ct.cost_for_tokens(ASTRA_ID, 272_001, 1_000_000)
     assert cost == pytest.approx(272_001 * 1.0 / 1_000_000 + 2.0)
+
+
+_NEW_IDS = (
+    "google/gemini-4-neon",
+    "google/gemini-4-hydrogen",
+    ASTRA_ID,
+    "openai/gpt-6.2-sol",
+)
+
+
+def _aliases_of(model_id: str) -> list[str]:
+    data = yaml.safe_load((REPO_ROOT / "config/llm/models.yaml").read_text())
+    models = data.get("models", data)
+    return list(models[model_id].get("aliases") or [])
+
+
+@pytest.mark.parametrize("model_id", _NEW_IDS)
+def test_every_alias_costs_the_same_as_its_canonical_id(ct, model_id: str) -> None:
+    """A request naming an alias (e.g. gpt6.2-astra) is billed at the canonical rate, not $0.
+
+    Covers the standard rate, cache reads and, where one exists, the >272K tier.
+    """
+    aliases = _aliases_of(model_id)
+    assert aliases, f"{model_id} declares no aliases"
+    for alias in aliases:
+        for prompt, completion, cached in ((1_000, 500, 0), (10_000, 0, 8_000), (300_000, 1_000, 0)):
+            assert ct.cost_for_tokens(alias, prompt, completion, cached) == pytest.approx(
+                ct.cost_for_tokens(model_id, prompt, completion, cached)
+            ), f"{alias} {prompt}/{completion}/{cached}"

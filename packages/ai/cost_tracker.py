@@ -145,6 +145,7 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     # Sources: openrouter.ai/google/gemini-4-neon, 2026-11-28.
     # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
     "gemini-4-neon": (3.0, 15.0),
+    "gemini4-neon": (3.0, 15.0),  # catalogue alias
     "google/gemini-4-neon": (3.0, 15.0),
     # --- Gemini 4 Hydrogen (declared 2026-11-12, explicit-only) ---
     # Released 2026-11-12. Economy Gemini 4 variant with 1M-token context.
@@ -152,6 +153,7 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     # Sources: openrouter.ai/google/gemini-4-hydrogen, 2026-11-28.
     # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
     "gemini-4-hydrogen": (1.5, 7.5),
+    "gemini4-hydrogen": (1.5, 7.5),  # catalogue alias
     "google/gemini-4-hydrogen": (1.5, 7.5),
     # --- Anthropic (paid) — Claude 5 family + Sonnet 4.x / Opus 4.x ---
     # Prices verified from platform.claude.com/docs/en/about-claude/pricing 2026-09-06.
@@ -224,6 +226,7 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     # Sources: openrouter.ai/openai/gpt-6.2-astra, 2026-11-28.
     # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
     "gpt-6.2-astra": (8.0, 40.0),
+    "gpt6.2-astra": (8.0, 40.0),  # catalogue alias
     "openai/gpt-6.2-astra": (8.0, 40.0),
     # --- OpenAI GPT-6.2 Sol (declared 2026-11-17, explicit-only) ---
     # Released 2026-11-17. Efficient variant of GPT-6.2 family.
@@ -233,6 +236,7 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     # Sources: openrouter.ai/openai/gpt-6.2-sol, 2026-11-28.
     # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
     "gpt-6.2-sol": (2.0, 10.0),
+    "gpt6.2-sol": (2.0, 10.0),  # catalogue alias
     "openai/gpt-6.2-sol": (2.0, 10.0),
     # --- Moonshot AI / Kimi K3.1 Pro (added 2026-10-30) ---
     # Released 2026-10-23. Successor to Kimi K3 with a larger parameter count
@@ -495,11 +499,13 @@ _CACHE_READ_FRACTIONS: tuple[tuple[str, float], ...] = (
     # Must appear before the generic "gemini-" 25 % fallback.
     # Source: openrouter.ai/google/gemini-4-neon, 2026-11-28.
     ("gemini-4-neon", 0.05),
+    ("gemini4-neon", 0.05),  # catalogue alias
     ("google/gemini-4-neon", 0.05),
     # Gemini 4 Hydrogen: cache reads at $0.075/MTok = 5 % of $1.50/MTok input rate.
     # Must appear before the generic "gemini-" 25 % fallback.
     # Source: openrouter.ai/google/gemini-4-hydrogen, 2026-11-28.
     ("gemini-4-hydrogen", 0.05),
+    ("gemini4-hydrogen", 0.05),  # catalogue alias
     ("google/gemini-4-hydrogen", 0.05),
     # Generic fallbacks.
     ("claude-", 0.10),
@@ -525,10 +531,12 @@ _CACHE_READ_FRACTIONS: tuple[tuple[str, float], ...] = (
     # OpenAI GPT-6.2 Astra: cache reads at $0.40/MTok = 5 % of $8.00/MTok input rate.
     # Source: openrouter.ai/openai/gpt-6.2-astra, 2026-11-28.
     ("gpt-6.2-astra", 0.05),
+    ("gpt6.2-astra", 0.05),  # catalogue alias
     ("openai/gpt-6.2-astra", 0.05),
     # OpenAI GPT-6.2 Sol: cache reads at $0.10/MTok = 5 % of $2.00/MTok input rate.
     # Source: openrouter.ai/openai/gpt-6.2-sol, 2026-11-28.
     ("gpt-6.2-sol", 0.05),
+    ("gpt6.2-sol", 0.05),  # catalogue alias
     ("openai/gpt-6.2-sol", 0.05),
     # Inception Mercury 3: cached input ~90 % cheaper → $0.01/MTok = 10 % of $0.10/MTok.
     # Source: mindstudio.ai/blog/mercury-3-pricing-api, 2026-10-30.
@@ -563,9 +571,11 @@ _LONG_CONTEXT_TIERS: dict[str, tuple[int, float, float]] = {
     "openai/gpt-6.1-terra": (272_000, 2.0, 7.5),
     # GPT-6.2 Astra: long-context tier (>272K): $16.00/$60.00 per MTok.
     "gpt-6.2-astra": (272_000, 16.0, 60.0),
+    "gpt6.2-astra": (272_000, 16.0, 60.0),  # catalogue alias
     "openai/gpt-6.2-astra": (272_000, 16.0, 60.0),
     # GPT-6.2 Sol: long-context tier (>272K): $4.00/$15.00 per MTok.
     "gpt-6.2-sol": (272_000, 4.0, 15.0),
+    "gpt6.2-sol": (272_000, 4.0, 15.0),  # catalogue alias
     "openai/gpt-6.2-sol": (272_000, 4.0, 15.0),
 }
 
