@@ -86,17 +86,30 @@ class OrchestratorQueue:
         if self._running:
             return
         self._running = True
+        # Lease maintenance first: the drain may run a durable entry admitted before start() while
+        # the first reconcile is still scanning, and that lease must be renewed (and its loss
+        # noticed) from the start. Always started: the durable flag is a live control. A loop
+        # kept alive by stop() for a stuck task is reused, not duplicated.
+        if self._lease_task is None or self._lease_task.done():
+            self._lease_task = asyncio.create_task(self._lease_loop())
         self._drain_task = asyncio.create_task(self._drain_loop())
         log.info("OrchestratorQueue: drain loop started")
         if self.ledger is not None:
             try:
                 await self.reconcile()
             except BaseException:  # cancelled or failed: leave the queue startable again
-                self._running = False
-                self._drain_task.cancel()
+                self._abort_start()
                 raise
-        # Always started: the durable flag is a live control and may be switched on later.
-        self._lease_task = asyncio.create_task(self._lease_loop())
+
+    def _abort_start(self) -> None:
+        """Undo a start whose reconcile failed; a lease loop a running task still needs is kept."""
+        self._running = False
+        if self._drain_task is not None:
+            self._drain_task.cancel()
+        if self._lease_task is not None and not self._active and not (
+                self._ledger is not None and self._ledger.pending_ids()):
+            self._lease_task.cancel()
+            self._lease_task = None
 
     async def stop(self) -> None:
         self._running = False
@@ -115,7 +128,10 @@ class OrchestratorQueue:
         # so its lease stays held (and renewed by the lease loop) until it ends.
         stuck = set(self._active)
         if self._ledger is not None:
-            await self._ledger.flush_pending()
+            try:  # bounded: a hung store must not hold shutdown; the lease loop keeps retrying
+                await asyncio.wait_for(self._ledger.flush_pending(), timeout=_STOP_GRACE_S)
+            except asyncio.TimeoutError:
+                log.error("OrchestratorQueue: settlement retry did not finish within %ss at stop", _STOP_GRACE_S)
         unsettled = self._ledger.pending_ids() if self._ledger is not None else frozenset()
         if stuck:
             log.error("OrchestratorQueue: %d task(s) ignored cancellation; keeping their leases: %s",
@@ -127,7 +143,7 @@ class OrchestratorQueue:
             self._lease_task.cancel()
             self._lease_task = None
         if self._ledger is not None:
-            await self._ledger.release_all(keep=stuck)
+            await self._ledger.release_all(keep=stuck, flush=False)  # flushed above, under the deadline
         log.info("OrchestratorQueue: stopped (active=%d queued=%d)", len(self._active), len(self._queue))
 
     @property
@@ -144,7 +160,7 @@ class OrchestratorQueue:
             self._ledger = DurableLedger(store, lease)
         return self._ledger
 
-    async def reconcile(self) -> list[str]:
+    async def reconcile(self, deadline: float | None = None) -> list[str]:
         """Re-dispatch durable entries a previous process left QUEUED or RUNNING.
 
         Returns the run ids this process took over; entries it cannot rebuild are marked
@@ -157,7 +173,7 @@ class OrchestratorQueue:
             from services import orchestrator_supervisor  # noqa: F401  registers the job kinds
         except Exception:
             log.warning("OrchestratorQueue: job kinds unavailable; entries will be marked lost", exc_info=True)
-        claimed = await ledger.reconcile(skip=self._claimed, reserve=self._claimed)
+        claimed = await ledger.reconcile(skip=self._claimed, reserve=self._claimed, deadline=deadline)
         for item in claimed:
             self._claimed.add(item.run_id)
             self._queue.append(_QueueEntry(run_id=item.run_id, fn=item.fn, args=item.args,
@@ -185,8 +201,9 @@ class OrchestratorQueue:
         held = self.ledger or self._ledger
         lost: list[str] = []
         if held is not None:
+            # _cancel_lost is the only cancellation path: replaying it by run id after the pass
+            # could reach a successor that took the id once the lost task had exited.
             lost = await held.renew_all(on_lost=self._cancel_lost, flush=False)
-            await self._stop_lost(lost)
         # A pass that lost a lease does not re-claim at once: the cancelled task has not finished
         # leaving the queue yet, and the next pass sees the settled state.
         reconcile = self._running and not lost and self.ledger is not None
@@ -207,20 +224,23 @@ class OrchestratorQueue:
         a large backlog ever being recovered, while no bound would let one hung store call stop
         settlement retries and recovery for the life of the process.
         """
+        bound = _HOUSEKEEP_INTERVALS * runs_settings.lease_renew_s()
+        # Reconcile stops claiming at half the bound and hands over what it took: a backlog whose
+        # claims are each quick but slow in total is not released wholesale by the timeout below.
+        deadline = time.monotonic() + bound / 2
         try:
-            await asyncio.wait_for(self._flush_and_reconcile(reconcile),
-                                   timeout=_HOUSEKEEP_INTERVALS * runs_settings.lease_renew_s())
+            await asyncio.wait_for(self._flush_and_reconcile(reconcile, deadline), timeout=bound)
         except asyncio.TimeoutError:
             log.warning("OrchestratorQueue: settlement retry or reconcile hung for %s renew intervals; "
                         "abandoned so the next pass can retry", _HOUSEKEEP_INTERVALS)
         except Exception:
             log.warning("OrchestratorQueue: lease housekeeping failed", exc_info=True)
 
-    async def _flush_and_reconcile(self, reconcile: bool) -> None:
+    async def _flush_and_reconcile(self, reconcile: bool, deadline: float | None = None) -> None:
         if self._ledger is not None:
             await self._ledger.flush_pending()
         if reconcile:
-            await self.reconcile()
+            await self.reconcile(deadline)
 
     def _cancel_lost(self, run_id: str) -> None:
         """Cancel the local execution of a run whose lease another process may now take over."""
@@ -228,11 +248,6 @@ class OrchestratorQueue:
         if task is not None and not task.cancelled():
             log.error("OrchestratorQueue: lease of run_id=%s lost; cancelling its local execution", run_id)
             task.cancel()
-
-    async def _stop_lost(self, run_ids: list[str]) -> None:
-        """Cancel every lost run still active (``renew_all`` already did, as each lease settled)."""
-        for run_id in run_ids:
-            self._cancel_lost(run_id)
 
     async def enqueue(self, run_id: str, fn: Callable, *args: Any,
                       durable_job: JobSpec | None = None, **kwargs: Any) -> bool:

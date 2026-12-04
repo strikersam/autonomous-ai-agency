@@ -1981,6 +1981,19 @@ _OBSERVABILITY: tuple[ControlSpec, ...] = (
         "false",
         "Remove reasoning blocks from proxy responses before they reach the client.",
     ),
+    ControlSpec(
+        key="COST_ATTRIBUTION_LABEL",
+        label="Cost attribution label",
+        group="observability",
+        kind=KIND_TEXT,
+        default="",
+        help=(
+            "Project / billing-group label stamped on every cost record whose caller "
+            "passes none; filter with GET /api/metrics/cost-attribution?label=<label>. "
+            "One label (only the first comma entry is used). Empty records no label."
+        ),
+        live=True,
+    ),
 )
 
 _GATEWAY: tuple[ControlSpec, ...] = (

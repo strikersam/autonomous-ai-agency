@@ -105,9 +105,10 @@ class DurableLedger:
         self._tokens: dict[str, int] = {}
         self._renewed: dict[str, float] = {}  # run_id -> monotonic time the lease was last known good
         self._window: dict[str, float] = {}  # run_id -> safe seconds after that time, from the TTL granted
-        self._pending: dict[str, tuple[RunState, str | None]] = {}  # settles to retry, lease kept
+        # settles to retry, lease kept; each bound to the token it was recorded under
+        self._pending: dict[str, tuple[int, RunState, str | None]] = {}
         self._cursor: dict[RunState, int] = {}  # per state offset the next reconcile scan resumes at
-        self._unstarts: set[str] = set()  # unconfirmed starts whose rollback to QUEUED is retried, lease kept
+        self._unstarts: dict[str, int] = {}  # unconfirmed starts (and their token) whose rollback is retried
         self._settling: set[str] = set()  # run ids whose settle is writing right now
 
     async def record(self, run_id: str, job: JobSpec | None) -> RecordOutcome:
@@ -262,10 +263,32 @@ class DurableLedger:
         if token is None or not await self._mark_start(run_id, token, pending=True):
             return False
         if await self._settle(run_id, RunState.RUNNING, None, release=False) \
+                and await self._lease_held(run_id, token) \
                 and await self._mark_start(run_id, token, pending=False):
             return True
         await self._unstart(run_id)
         return False
+
+    async def _lease_held(self, run_id: str, token: int) -> bool:
+        """Renew the lease right before the job runs; False when this process no longer holds it.
+
+        The fenced RUNNING write checks only the record's token, and a successor takes the lease
+        before it installs its token there, so the record alone cannot show that the lease moved on.
+        A successful renewal grants a full TTL, so no successor can take it before the job starts.
+        """
+        asked, ttl = _monotonic(), runs_settings.lease_ttl_s()
+        try:
+            ok = await self.lease.renew(run_lease_key(run_id), self.holder, token, ttl)
+        except Exception:
+            log.warning("OrchestratorQueue: could not confirm the lease of run_id=%s at its start", run_id,
+                        exc_info=True)
+            return False
+        if not ok:
+            log.warning("OrchestratorQueue: run_id=%s lease moved on before its start; not run", run_id)
+            return False
+        if self._tokens.get(run_id) == token:
+            self._hold(run_id, token, asked, ttl)
+        return True
 
     async def _mark_start(self, run_id: str, token: int, *, pending: bool) -> bool:
         """Set or clear ``dispatch["start_pending"]`` under the fence; False when it was not written."""
@@ -290,16 +313,14 @@ class DurableLedger:
         rollback stays pending with its lease kept and ``flush_pending`` retries it; should the
         process die first, the ``start_pending`` marker tells the next claim the run never ran.
         """
-        if run_id in self._tokens and not await self._try_unstart(run_id):
-            self._unstarts.add(run_id)
+        token = self._tokens.get(run_id)
+        if token is not None and not await self._try_unstart(run_id, token):
+            self._unstarts[run_id] = token
             log.error("OrchestratorQueue: run_id=%s start not recorded and not rolled back; keeping its "
                       "lease and retrying", run_id)
 
-    async def _try_unstart(self, run_id: str) -> bool:
+    async def _try_unstart(self, run_id: str, token: int) -> bool:
         """One rollback attempt: False only on a store error (a refused fence counts as done)."""
-        token = self._tokens.get(run_id)
-        if token is None:
-            return True
         try:
             await self.store.update(run_id, {"state": RunState.QUEUED, "started_at": None}, token=token,
                                     any_of=[{"state": RunState.STARTING.value},
@@ -364,7 +385,7 @@ class DurableLedger:
         if token is None:
             return False
         if release:  # recorded before the first write, so a cancel anywhere below keeps the lease
-            self._pending[run_id] = (target, reason)
+            self._pending[run_id] = (token, target, reason)
             self._settling.add(run_id)
         try:
             result = await self._write_outcome(run_id, token, target, reason)
@@ -391,25 +412,38 @@ class DurableLedger:
         return result
 
     async def flush_pending(self) -> None:
-        """Retry the completion writes and start rollbacks that failed; free each lease once final."""
-        for run_id in list(self._unstarts):
-            if await self._try_unstart(run_id):
-                self._unstarts.discard(run_id)
-                await self._release(run_id)
-        for run_id, (target, reason) in list(self._pending.items()):
-            if run_id in self._settling:  # its own settle is still writing
+        """Retry the completion writes and start rollbacks that failed; free each lease once final.
+
+        Each item is retried under the token it was recorded with, and only while that token is
+        still this process's: an overlapping flush may have settled it and a new claim may hold
+        the run id under a newer token, which this stale item must never write to or release.
+        """
+        for run_id, token in list(self._unstarts.items()):
+            if self._unstarts.get(run_id) != token or self._tokens.get(run_id) != token:
                 continue
-            token = self._tokens.get(run_id)
-            if token is None:
-                self._pending.pop(run_id, None)
+            if await self._try_unstart(run_id, token):
+                if self._unstarts.get(run_id) == token:
+                    self._unstarts.pop(run_id)
+                await self._release_token(run_id, token)
+        for run_id, item in list(self._pending.items()):
+            if run_id in self._settling or self._pending.get(run_id) != item:
+                continue  # its own settle is still writing, or it was settled meanwhile
+            token, target, reason = item
+            if self._tokens.get(run_id) != token:
                 continue
             if await self._attempt(run_id, token, target, reason) is not None:
-                await self._release(run_id)
+                await self._release_token(run_id, token)
 
     async def release(self, run_id: str) -> None:
-        """Give up this process's lease on *run_id* (the run stays as recorded), unless its start
-        rollback is still pending: freeing it then would hand a never started run to an orphan claim."""
-        if run_id not in self._unstarts:
+        """Give up this process's lease on *run_id* (the run stays as recorded), unless its outcome or
+        start rollback is still pending: freeing it then would let another claim run the job again.
+        ``flush_pending`` frees it once that write is done."""
+        if run_id not in self.pending_ids():
+            await self._release(run_id)
+
+    async def _release_token(self, run_id: str, token: int) -> None:
+        """``_release`` only while *token* is still the one held for *run_id*."""
+        if self._tokens.get(run_id) == token:
             await self._release(run_id)
 
     async def _release(self, run_id: str) -> None:
@@ -434,7 +468,7 @@ class DurableLedger:
         self._renewed.pop(run_id, None)
         self._window.pop(run_id, None)
         self._pending.pop(run_id, None)
-        self._unstarts.discard(run_id)
+        self._unstarts.pop(run_id, None)
         return self._tokens.pop(run_id, None)
 
     def still_owns(self, run_id: str) -> bool:
@@ -460,7 +494,8 @@ class DurableLedger:
         pending settlement writes, so a stalled store write cannot delay a renewal pass.
         """
         async def one(run_id: str, token: int) -> str | None:
-            if await self._renew_one(run_id, token):
+            # A retry may hold the run id under a newer token by now: this result is not about it.
+            if await self._renew_one(run_id, token) or self._tokens.get(run_id) != token:
                 return None
             self._forget(run_id)
             if on_lost is not None:
@@ -486,21 +521,23 @@ class DurableLedger:
             log.error("OrchestratorQueue: lease of run_id=%s could not be renewed within its safety "
                       "margin; fencing this process off it", run_id)
             return False
-        if ok:
+        if ok and self._tokens.get(run_id) == token:
             self._renewed[run_id] = asked
             self._window[run_id] = ttl - runs_settings.lease_renew_s()
         else:
             log.warning("OrchestratorQueue: lease of run_id=%s was taken over", run_id)
         return bool(ok)
 
-    async def release_all(self, keep: Container[str] = ()) -> None:
+    async def release_all(self, keep: Container[str] = (), *, flush: bool = True) -> None:
         """Give the leases up (graceful stop) so another process can take the entries at once.
 
         Leases of *keep* (runs whose callable is still executing here) are retained, and so are
         those of finished runs whose completion could not be written even after one more retry:
-        freeing them would let another process run the job again.
+        freeing them would let another process run the job again. ``flush=False`` skips that retry
+        (a caller that already ran it under its own deadline).
         """
-        await self.flush_pending()
+        if flush:
+            await self.flush_pending()
         for run_id in list(self._tokens):
             if run_id not in keep and run_id not in self.pending_ids():
                 await self._release(run_id)
@@ -510,12 +547,16 @@ class DurableLedger:
         return frozenset(self._pending) | frozenset(self._unstarts)
 
     async def reconcile(self, skip: Container[str] = (),
-                        reserve: MutableSet[str] | None = None) -> list[Claimed]:
+                        reserve: MutableSet[str] | None = None,
+                        deadline: float | None = None) -> list[Claimed]:
         """Claim queue-owned QUEUED and orphaned RUNNING entries; oldest first. Never raises.
 
         *reserve* is the queue's in-process claim set: a run_id is added to it before the first
         await of its claim, so a concurrent enqueue of that id is refused, and it is removed
         again when the entry is not claimed. A claimed id stays reserved for the caller.
+        *deadline* (``time.monotonic``) stops the pass before its next claim once reached, and
+        the claims taken so far are returned: a caller bounded by a timeout receives them instead
+        of having its cancel release a whole batch that only took long in total.
         """
         try:
             found = await self._scan()
@@ -527,6 +568,9 @@ class DurableLedger:
             for rec in sorted(found, key=lambda r: r.created_at):
                 if rec.initiated_by != ACTOR or rec.run_id in self._tokens or rec.run_id in skip:
                     continue
+                if deadline is not None and time.monotonic() >= deadline:
+                    log.info("OrchestratorQueue: reconcile deadline reached; the next pass continues")
+                    break
                 item = await self._claim_reserved(rec.run_id, reserve)
                 if item is not None:
                     claimed.append(item)
@@ -595,12 +639,8 @@ class DurableLedger:
         if token is None:
             return None  # a live process owns it, or another restart won
         self._hold(run_id, token, asked, ttl)
-        run = await self.store.get(run_id)  # re-read: it may have settled since the scan
-        if run is None or run.state not in _SCANNED:
-            await self._release(run_id)
-            return None
-        if not await self._install(run_id, token):
-            log.warning("OrchestratorQueue: run_id=%s has a newer lease token; not claimed", run_id)
+        run = await self._fenced_read(run_id, token)
+        if run is None:
             await self._release(run_id)
             return None
         if run.completion:
@@ -634,6 +674,22 @@ class DurableLedger:
         log.warning("OrchestratorQueue: re-dispatching run_id=%s (was %s, attempt %d)", run_id,
                     run.state.value, attempt)
         return Claimed(run_id, fn, args, kwargs, run.created_at or time.time())
+
+    async def _fenced_read(self, run_id: str, token: int) -> RunRecord | None:
+        """Install *token* on a still recoverable record, then read it again under the new fence.
+
+        The previous owner can write its completion marker until the install, so the record read
+        before it may miss one; only the read after it decides between settling and redispatching.
+        None when the run settled since the scan or a newer token owns it.
+        """
+        run = await self.store.get(run_id)  # re-read: it may have settled since the scan
+        if run is None or run.state not in _SCANNED:
+            return None
+        if not await self._install(run_id, token):
+            log.warning("OrchestratorQueue: run_id=%s has a newer lease token; not claimed", run_id)
+            return None
+        run = await self.store.get(run_id)
+        return run if run is not None and run.state in _SCANNED else None
 
     async def _finish_marked(self, run_id: str, token: int, run: RunRecord) -> None:
         """Settle the outcome a previous owner recorded but did not write; never re-dispatch it."""
