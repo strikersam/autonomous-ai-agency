@@ -8888,6 +8888,7 @@ async def clear_response_cache(user: dict = Depends(get_current_user)) -> dict[s
 @app.get("/api/metrics/cost-attribution")
 async def cost_attribution_stats(
     group_by: str | None = None,
+    label: str | None = None,
     user: dict = Depends(get_current_user),
 ) -> dict[str, object]:
     """Per-model cost attribution — token usage and estimated USD spend.
@@ -8901,9 +8902,12 @@ async def cost_attribution_stats(
     (one row per model or task tag, ranked by spend).  Without it the response
     is unchanged, byte for byte.  ``provider`` is not accepted: the aggregates
     keep a provider *set* per model, so spend cannot be split between providers.
+
+    Optional ``label=<project>`` narrows the snapshot to calls recorded under
+    that attribution label (``COST_ATTRIBUTION_LABEL`` or a caller-supplied one).
     """
     from packages.ai.cost_tracker import get_stats
-    snapshot = get_stats()
+    snapshot = get_stats(label=label)
     if group_by is None:
         return snapshot
     from services.cost_attribution import GROUP_BY_CHOICES, group_cost_snapshot
@@ -11515,6 +11519,7 @@ from services.workflow_orchestrator import (
     ExecutionRequest,
     get_workflow_orchestrator,
 )
+from services.workflow_run_guards import ApprovalNotPersisted
 
 
 from backend.company_api import _resolve_user_id as _wfo_resolve_user_id
@@ -11593,6 +11598,10 @@ async def workflow_orchestrator_approve(
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     except ValueError:
         raise HTTPException(status_code=409, detail="Run is not awaiting approval")
+    except ApprovalNotPersisted:
+        # The run stays parked and the approval can be retried (issue 2036).
+        log.exception("Approval of workflow run %s could not be saved", run_id)
+        raise HTTPException(status_code=503, detail="Approval could not be saved; retry shortly")
 
 
 

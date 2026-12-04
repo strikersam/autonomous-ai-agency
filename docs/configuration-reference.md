@@ -262,6 +262,7 @@ Measure your actual values with GPU-Z, HWiNFO64 (Windows) or `nvidia-smi` (Linux
 | `INFRA_AMORTIZATION_MONTHS` | `36` | How many months to spread the hardware cost over (36 = 3 years). |
 | `INFRA_MODEL_STORAGE_GB` | (optional) | Model weights disk footprint (GB). Informational only. |
 | `INFRA_STORAGE_USD_GB_MO` | `0.023` | Storage cost per GB/month. Default: AWS S3 pricing. Adjust for your NAS/SSD cost. |
+| `COST_ATTRIBUTION_LABEL` | (unset) | Project / billing-group label stamped on every cost record (`packages/ai/cost_tracker.py`, `services/cost_attribution.py`) whose caller passes none. One label; only the first comma entry is used. Unset records no label and the cost summary is unchanged. Admin-panel control (Settings → Platform controls), read at call time, so an override applies without a restart. Filter with `GET /api/metrics/cost-attribution?label=<label>`. |
 
 **Preset examples:**
 
