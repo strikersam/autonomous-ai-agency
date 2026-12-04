@@ -1,3 +1,25 @@
+# NEXT_ACTION — updated 2026-12-04 (daily routine)
+
+**What shipped:** daily automation 2026-12-04 on branch `claude/intelligent-gates-f6451z`:
+1. README `What's New` table updated with three features merged 2026-12-01 to 2026-12-04:
+   - MCP workspace secret isolation (#2074)
+   - Scheduled-task admin panel (#2072)
+   - OpenTelemetry GenAI semantic-convention attributes (#2063)
+2. `graphify-out/GRAPH_REPORT.md` refreshed.
+
+**Research findings (no new model declarations needed):**
+- No new Anthropic models in December 2026 (Claude Opus 5.6 forecast ~Dec 21, not released).
+- NVIDIA Nemotron 3.5 Decision (8B agentic) previewed Dec 1; API not released yet.
+- `meta-llama/llama-4-scout-17b-16e-instruct` on Groq is at `priority: 99` (explicit-only); research suggests possible shutdown but contradicts the 2026-10-04 addition date — needs live probe to confirm before retiring.
+
+## Open items
+
+1. **Groq llama-4-scout probe**: research says shut down July 17, but repo added it Oct 4 (contradiction). Confirm via live endpoint probe before retiring.
+2. **NVIDIA Nemotron 3.5 Decision**: expected mid-December; add once API ID is confirmed.
+3. **Claude Opus 5.6**: forecast ~Dec 21; add once released.
+4. Backlog #2018 items 2–3 (rule 40 flag on item 3) not started.
+5. Active task #54 (enterprise reliability) in progress on `claude/enterprise-reliability-plan`.
+
 # NEXT_ACTION — updated 2026-11-30 (daily routine)
 
 **What shipped:** daily automation 2026-11-30 on branch `routine/daily-2026-11-30`:
