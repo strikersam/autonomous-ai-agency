@@ -437,8 +437,9 @@ def test_long_context_tier_respects_env_cost_override(ct, monkeypatch) -> None:
     """An operator MODEL_COST override beats the >272K tier rate (was silently ignored)."""
     monkeypatch.setenv("MODEL_COST_INPUT", f"{ASTRA_ID}=1.0")
     monkeypatch.setenv("MODEL_COST_OUTPUT", f"{ASTRA_ID}=2.0")
-    # _build_cost_table rebinds _ENV_OVERRIDES; register it so monkeypatch restores it.
-    monkeypatch.setattr(ct, "_ENV_OVERRIDES", ct._ENV_OVERRIDES)
+    # _build_cost_table rebinds the override maps; register them so monkeypatch restores them.
+    monkeypatch.setattr(ct, "_ENV_INPUT_OVERRIDES", ct._ENV_INPUT_OVERRIDES)
+    monkeypatch.setattr(ct, "_ENV_OUTPUT_OVERRIDES", ct._ENV_OUTPUT_OVERRIDES)
     monkeypatch.setattr(ct, "_COST_TABLE", ct._build_cost_table())
     cost = ct.cost_for_tokens(ASTRA_ID, 272_001, 1_000_000)
     assert cost == pytest.approx(272_001 * 1.0 / 1_000_000 + 2.0)
@@ -471,3 +472,26 @@ def test_every_alias_costs_the_same_as_its_canonical_id(ct, model_id: str) -> No
             assert ct.cost_for_tokens(alias, prompt, completion, cached) == pytest.approx(
                 ct.cost_for_tokens(model_id, prompt, completion, cached)
             ), f"{alias} {prompt}/{completion}/{cached}"
+
+
+@pytest.mark.parametrize(
+    ("env_in", "env_out", "want_in", "want_out"),
+    [
+        ("1.0", None, 1.0, 60.0),  # input overridden; output keeps the >272K tier rate
+        (None, "2.0", 16.0, 2.0),  # output overridden; input keeps the >272K tier rate
+    ],
+)
+def test_one_sided_override_keeps_the_tier_rate_for_the_unset_side(
+    ct, monkeypatch, env_in, env_out, want_in, want_out
+) -> None:
+    """A partial MODEL_COST override must not price the side it leaves unset at $0."""
+    for var, val in (("MODEL_COST_INPUT", env_in), ("MODEL_COST_OUTPUT", env_out)):
+        if val is None:
+            monkeypatch.delenv(var, raising=False)
+        else:
+            monkeypatch.setenv(var, f"{ASTRA_ID}={val}")
+    for name in ("_ENV_INPUT_OVERRIDES", "_ENV_OUTPUT_OVERRIDES"):
+        monkeypatch.setattr(ct, name, getattr(ct, name))
+    monkeypatch.setattr(ct, "_COST_TABLE", ct._build_cost_table())
+    cost = ct.cost_for_tokens(ASTRA_ID, 1_000_000, 1_000_000)
+    assert cost == pytest.approx(want_in + want_out)

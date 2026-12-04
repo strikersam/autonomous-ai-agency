@@ -425,45 +425,45 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
 }
 
 
-def _load_env_overrides() -> dict[str, tuple[float, float]]:
-    """Parse MODEL_COST_INPUT / MODEL_COST_OUTPUT env overrides.
+def _parse_env_cost_maps() -> tuple[dict[str, float], dict[str, float]]:
+    """Parse MODEL_COST_INPUT / MODEL_COST_OUTPUT into per-side ``{model: rate}`` maps.
 
     Format: ``MODEL_COST_INPUT=gpt-4o=2.5,gpt-4o-mini=0.15``
             ``MODEL_COST_OUTPUT=gpt-4o=10.0,gpt-4o-mini=0.6``
     """
-    overrides: dict[str, tuple[float, float]] = {}
+    maps: tuple[dict[str, float], dict[str, float]] = ({}, {})
     try:
-        raw_in = os.environ.get("MODEL_COST_INPUT", "")
-        raw_out = os.environ.get("MODEL_COST_OUTPUT", "")
-        in_map: dict[str, float] = {}
-        out_map: dict[str, float] = {}
-        for pair in raw_in.split(","):
-            pair = pair.strip()
-            if "=" in pair:
-                k, v = pair.split("=", 1)
-                in_map[k.strip()] = float(v.strip())
-        for pair in raw_out.split(","):
-            pair = pair.strip()
-            if "=" in pair:
-                k, v = pair.split("=", 1)
-                out_map[k.strip()] = float(v.strip())
-        for model in set(in_map) | set(out_map):
-            overrides[model] = (in_map.get(model, 0.0), out_map.get(model, 0.0))
+        for var, side in (("MODEL_COST_INPUT", maps[0]), ("MODEL_COST_OUTPUT", maps[1])):
+            for pair in os.environ.get(var, "").split(","):
+                pair = pair.strip()
+                if "=" in pair:
+                    k, v = pair.split("=", 1)
+                    side[k.strip()] = float(v.strip())
     except Exception as exc:
         log.debug("MODEL_COST env override parse error (ignored): %s", exc)
-    return overrides
+    return maps
 
 
-# Models the operator priced via MODEL_COST_INPUT/OUTPUT; rebuilt with the table so
-# long-context tiers can defer to the operator's rate instead of replacing it.
-_ENV_OVERRIDES: dict[str, tuple[float, float]] = {}
+def _load_env_overrides() -> dict[str, tuple[float, float]]:
+    """MODEL_COST_INPUT / MODEL_COST_OUTPUT overrides as ``{model: (in, out)}``; unset side 0.0."""
+    in_map, out_map = _parse_env_cost_maps()
+    return {
+        model: (in_map.get(model, 0.0), out_map.get(model, 0.0))
+        for model in set(in_map) | set(out_map)
+    }
+
+
+# Per-side operator rates from MODEL_COST_INPUT/OUTPUT, rebuilt with the table. Above a
+# long-context threshold the side the operator set wins and the unset side keeps the tier rate.
+_ENV_INPUT_OVERRIDES: dict[str, float] = {}
+_ENV_OUTPUT_OVERRIDES: dict[str, float] = {}
 
 
 def _build_cost_table() -> dict[str, tuple[float, float]]:
-    global _ENV_OVERRIDES
+    global _ENV_INPUT_OVERRIDES, _ENV_OUTPUT_OVERRIDES
     table = dict(_DEFAULT_COST_TABLE)
-    _ENV_OVERRIDES = _load_env_overrides()
-    table.update(_ENV_OVERRIDES)
+    _ENV_INPUT_OVERRIDES, _ENV_OUTPUT_OVERRIDES = _parse_env_cost_maps()
+    table.update(_load_env_overrides())
     return table
 
 
@@ -674,8 +674,9 @@ def cost_for_tokens(
         return 0.0
     input_per_m, output_per_m = costs
     tier = _LONG_CONTEXT_TIERS.get(model)
-    if tier is not None and prompt_tokens > tier[0] and model not in _ENV_OVERRIDES:
-        input_per_m, output_per_m = tier[1], tier[2]
+    if tier is not None and prompt_tokens > tier[0]:
+        input_per_m = _ENV_INPUT_OVERRIDES.get(model, tier[1])
+        output_per_m = _ENV_OUTPUT_OVERRIDES.get(model, tier[2])
     # Price cached and non-cached input tokens separately.
     cached = max(0, min(cached_tokens, prompt_tokens))
     non_cached = prompt_tokens - cached
