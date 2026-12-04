@@ -1953,3 +1953,107 @@ models:
     priority: 99
     speed_tier: medium
 
+  # ---------------------------------------------------------------------------
+  # Gemini 4 Neon — Google (via OpenRouter), declared 2026-11-18
+  # Released 2026-11-18. Mid-tier Gemini 4 variant.
+  # Context: 1,048,576 tokens. Supports tools, streaming, JSON, images.
+  # Pricing: $3.00/$15.00 per MTok. Cache reads: 5 % of input rate.
+  # Sources: openrouter.ai/google/gemini-4-neon, 2026-11-28.
+  # ---------------------------------------------------------------------------
+  google/gemini-4-neon:
+    provider: openrouter
+    display_name: Gemini 4 Neon (Google via OpenRouter)
+    context_window: 1048576
+    max_output_tokens: 65536
+    supports_tools: true
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    supports_reasoning: true
+    input_cost_per_1m: 3.0
+    output_cost_per_1m: 15.0
+    priority: 99
+    speed_tier: medium
+    aliases:
+      - gemini4-neon
+      - gemini-4-neon
+
+  # ---------------------------------------------------------------------------
+  # Gemini 4 Hydrogen — Google (via OpenRouter), declared 2026-11-12
+  # Released 2026-11-12. Economy Gemini 4 variant.
+  # Context: 1,048,576 tokens. Supports tools, streaming, JSON, images.
+  # Pricing: $1.50/$7.50 per MTok. Cache reads: 5 % of input rate.
+  # Sources: openrouter.ai/google/gemini-4-hydrogen, 2026-11-28.
+  # ---------------------------------------------------------------------------
+  google/gemini-4-hydrogen:
+    provider: openrouter
+    display_name: Gemini 4 Hydrogen (Google via OpenRouter)
+    context_window: 1048576
+    max_output_tokens: 65536
+    supports_tools: true
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    input_cost_per_1m: 1.5
+    output_cost_per_1m: 7.5
+    priority: 99
+    speed_tier: fast
+    aliases:
+      - gemini4-hydrogen
+      - gemini-4-hydrogen
+
+  # ---------------------------------------------------------------------------
+  # OpenAI GPT-6.2 Astra — OpenAI (via OpenRouter), declared 2026-11-17
+  # Released 2026-11-17. Flagship successor to GPT-6 Astra.
+  # Context: 1,050,000 tokens. Max output: 128,000 tokens.
+  # Pricing: $8.00/$40.00 per MTok. Cache reads: 5 % of input rate.
+  # Long-context tier (>272K): $16.00/$60.00 per MTok.
+  # Sources: openrouter.ai/openai/gpt-6.2-astra, 2026-11-28.
+  # ---------------------------------------------------------------------------
+  openai/gpt-6.2-astra:
+    provider: openrouter
+    display_name: GPT-6.2 Astra (OpenAI via OpenRouter)
+    context_window: 1050000
+    max_output_tokens: 128000
+    supports_tools: true
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    supports_reasoning: true
+    input_cost_per_1m: 8.0
+    output_cost_per_1m: 40.0
+    priority: 99
+    speed_tier: slow
+    aliases:
+      - gpt6.2-astra
+      - gpt-6.2-astra
+
+  # ---------------------------------------------------------------------------
+  # OpenAI GPT-6.2 Sol — OpenAI (via OpenRouter), declared 2026-11-17
+  # Released 2026-11-17. Efficient variant of GPT-6.2 family.
+  # Context: 1,050,000 tokens. Max output: 128,000 tokens.
+  # Pricing: $2.00/$10.00 per MTok. Cache reads: 5 % of input rate.
+  # Long-context tier (>272K): $4.00/$15.00 per MTok.
+  # Sources: openrouter.ai/openai/gpt-6.2-sol, 2026-11-28.
+  # ---------------------------------------------------------------------------
+  openai/gpt-6.2-sol:
+    provider: openrouter
+    display_name: GPT-6.2 Sol (OpenAI via OpenRouter)
+    context_window: 1050000
+    max_output_tokens: 128000
+    supports_tools: true
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    input_cost_per_1m: 2.0
+    output_cost_per_1m: 10.0
+    priority: 99
+    speed_tier: medium
+    aliases:
+      - gpt6.2-sol
+      - gpt-6.2-sol
+

@@ -406,12 +406,16 @@ class TestMercury3Yaml:
 # ---------------------------------------------------------------------------
 
 class TestCatalogueSize:
-    def test_catalogue_has_93_models(self, llm_models):
-        """models.yaml declares 93 model entries: the 91 counted on 2026-11-14 plus
-        claude-fable-5-2 and claude-mythos-5-2 (added 2026-11-16)."""
+    def test_catalogue_has_97_models(self, llm_models):
+        """config/llm/models.yaml declares 97 model entries: the 91 counted on 2026-11-14,
+        plus claude-fable-5-2 and claude-mythos-5-2 (added 2026-11-16), giving 93 on master,
+        plus the four OpenRouter-prefixed GPT-6.2 / Gemini 4 explicit-only keys added
+        2026-11-28 (openai/gpt-6.2-astra, openai/gpt-6.2-sol, google/gemini-4-neon,
+        google/gemini-4-hydrogen), which is 4 more entries. Their bare ids are aliases,
+        not separate entries."""
         models = llm_models.get("models", {})
-        assert len(models) == 93, (
-            f"Expected 93 model IDs in models.yaml, got {len(models)}. "
+        assert len(models) == 97, (
+            f"Expected 97 model IDs in models.yaml, got {len(models)}. "
             "If you added or removed other models, update this count."
         )
 

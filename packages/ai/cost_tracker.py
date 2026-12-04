@@ -22,6 +22,14 @@ import os
 from collections import defaultdict
 from typing import Any
 
+# Re-exported: callers import these from cost_tracker.
+from packages.ai.usage_tokens import (  # noqa: F401
+    _usage_int,
+    anthropic_prompt_tokens,
+    cached_prompt_tokens,
+    usage_counts,
+)
+
 log = logging.getLogger("llm-cost-tracker")
 
 # ── Per-million-token cost table (USD) ────────────────────────────────────────
@@ -139,6 +147,22 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     # Rate as declared in config/llm/models.yaml ($4.00/$20.00 per MTok);
     # an estimate until catalogue-probe.yml sees a live 200 on this account.
     "gemini-4-carbon": (4.0, 20.0),
+    # --- Gemini 4 Neon (declared 2026-11-18, explicit-only) ---
+    # Released 2026-11-18. Mid-tier Gemini 4 variant with 1M-token context.
+    # Pricing: $3.00/$15.00 per MTok. Cache reads: 5 % of input rate.
+    # Sources: openrouter.ai/google/gemini-4-neon, 2026-11-28.
+    # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
+    "gemini-4-neon": (3.0, 15.0),
+    "gemini4-neon": (3.0, 15.0),  # catalogue alias
+    "google/gemini-4-neon": (3.0, 15.0),
+    # --- Gemini 4 Hydrogen (declared 2026-11-12, explicit-only) ---
+    # Released 2026-11-12. Economy Gemini 4 variant with 1M-token context.
+    # Pricing: $1.50/$7.50 per MTok. Cache reads: 5 % of input rate.
+    # Sources: openrouter.ai/google/gemini-4-hydrogen, 2026-11-28.
+    # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
+    "gemini-4-hydrogen": (1.5, 7.5),
+    "gemini4-hydrogen": (1.5, 7.5),  # catalogue alias
+    "google/gemini-4-hydrogen": (1.5, 7.5),
     # --- Anthropic (paid) — Claude 5 family + Sonnet 4.x / Opus 4.x ---
     # Prices verified from platform.claude.com/docs/en/about-claude/pricing 2026-09-06.
     "claude-opus-5": (5.0, 25.0),          # Opus 5 — $5/$25 per MTok
@@ -202,6 +226,26 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     #          requesty.ai/models/openai/gpt-6.1-terra, 2026-10-30.
     "gpt-6.1-terra": (1.0, 5.0),          # direct OpenAI API id
     "openai/gpt-6.1-terra": (1.0, 5.0),  # OpenRouter router id
+    # --- OpenAI GPT-6.2 Astra (declared 2026-11-17, explicit-only) ---
+    # Released 2026-11-17. Successor to GPT-6 Astra; flagship reasoning model.
+    # Context: 1,050,000 tokens. Max output: 128,000 tokens.
+    # Pricing: $8.00/$40.00 per MTok. Cache reads: 5 % of input rate.
+    # Long-context tier (>272K): $16.00/$60.00 per MTok.
+    # Sources: openrouter.ai/openai/gpt-6.2-astra, 2026-11-28.
+    # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
+    "gpt-6.2-astra": (8.0, 40.0),
+    "gpt6.2-astra": (8.0, 40.0),  # catalogue alias
+    "openai/gpt-6.2-astra": (8.0, 40.0),
+    # --- OpenAI GPT-6.2 Sol (declared 2026-11-17, explicit-only) ---
+    # Released 2026-11-17. Efficient variant of GPT-6.2 family.
+    # Context: 1,050,000 tokens. Max output: 128,000 tokens.
+    # Pricing: $2.00/$10.00 per MTok. Cache reads: 5 % of input rate.
+    # Long-context tier (>272K): $4.00/$15.00 per MTok.
+    # Sources: openrouter.ai/openai/gpt-6.2-sol, 2026-11-28.
+    # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
+    "gpt-6.2-sol": (2.0, 10.0),
+    "gpt6.2-sol": (2.0, 10.0),  # catalogue alias
+    "openai/gpt-6.2-sol": (2.0, 10.0),
     # --- Moonshot AI / Kimi K3.1 Pro (added 2026-10-30) ---
     # Released 2026-10-23. Successor to Kimi K3 with a larger parameter count
     # and improved coding, reasoning, and long-context retrieval.
@@ -389,37 +433,44 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
 }
 
 
-def _load_env_overrides() -> dict[str, tuple[float, float]]:
-    """Parse MODEL_COST_INPUT / MODEL_COST_OUTPUT env overrides.
+def _parse_env_cost_maps() -> tuple[dict[str, float], dict[str, float]]:
+    """Parse MODEL_COST_INPUT / MODEL_COST_OUTPUT into per-side ``{model: rate}`` maps.
 
     Format: ``MODEL_COST_INPUT=gpt-4o=2.5,gpt-4o-mini=0.15``
             ``MODEL_COST_OUTPUT=gpt-4o=10.0,gpt-4o-mini=0.6``
     """
-    overrides: dict[str, tuple[float, float]] = {}
+    maps: tuple[dict[str, float], dict[str, float]] = ({}, {})
     try:
-        raw_in = os.environ.get("MODEL_COST_INPUT", "")
-        raw_out = os.environ.get("MODEL_COST_OUTPUT", "")
-        in_map: dict[str, float] = {}
-        out_map: dict[str, float] = {}
-        for pair in raw_in.split(","):
-            pair = pair.strip()
-            if "=" in pair:
-                k, v = pair.split("=", 1)
-                in_map[k.strip()] = float(v.strip())
-        for pair in raw_out.split(","):
-            pair = pair.strip()
-            if "=" in pair:
-                k, v = pair.split("=", 1)
-                out_map[k.strip()] = float(v.strip())
-        for model in set(in_map) | set(out_map):
-            overrides[model] = (in_map.get(model, 0.0), out_map.get(model, 0.0))
+        for var, side in (("MODEL_COST_INPUT", maps[0]), ("MODEL_COST_OUTPUT", maps[1])):
+            for pair in os.environ.get(var, "").split(","):
+                pair = pair.strip()
+                if "=" in pair:
+                    k, v = pair.split("=", 1)
+                    side[k.strip()] = float(v.strip())
     except Exception as exc:
         log.debug("MODEL_COST env override parse error (ignored): %s", exc)
-    return overrides
+    return maps
+
+
+def _load_env_overrides() -> dict[str, tuple[float, float]]:
+    """MODEL_COST_INPUT / MODEL_COST_OUTPUT overrides as ``{model: (in, out)}``; unset side 0.0."""
+    in_map, out_map = _parse_env_cost_maps()
+    return {
+        model: (in_map.get(model, 0.0), out_map.get(model, 0.0))
+        for model in set(in_map) | set(out_map)
+    }
+
+
+# Per-side operator rates from MODEL_COST_INPUT/OUTPUT, rebuilt with the table. Above a
+# long-context threshold the side the operator set wins and the unset side keeps the tier rate.
+_ENV_INPUT_OVERRIDES: dict[str, float] = {}
+_ENV_OUTPUT_OVERRIDES: dict[str, float] = {}
 
 
 def _build_cost_table() -> dict[str, tuple[float, float]]:
+    global _ENV_INPUT_OVERRIDES, _ENV_OUTPUT_OVERRIDES
     table = dict(_DEFAULT_COST_TABLE)
+    _ENV_INPUT_OVERRIDES, _ENV_OUTPUT_OVERRIDES = _parse_env_cost_maps()
     table.update(_load_env_overrides())
     return table
 
@@ -452,6 +503,18 @@ _CACHE_READ_FRACTIONS: tuple[tuple[str, float], ...] = (
     # Source: computingforgeeks.com/gemini-4-argon-released-features-benchmarks/, 2026-10-25.
     ("gemini-4-argon", 0.05),
     ("google/gemini-4-argon", 0.05),
+    # Gemini 4 Neon: cache reads at $0.15/MTok = 5 % of $3.00/MTok input rate.
+    # Must appear before the generic "gemini-" 25 % fallback.
+    # Source: openrouter.ai/google/gemini-4-neon, 2026-11-28.
+    ("gemini-4-neon", 0.05),
+    ("gemini4-neon", 0.05),  # catalogue alias
+    ("google/gemini-4-neon", 0.05),
+    # Gemini 4 Hydrogen: cache reads at $0.075/MTok = 5 % of $1.50/MTok input rate.
+    # Must appear before the generic "gemini-" 25 % fallback.
+    # Source: openrouter.ai/google/gemini-4-hydrogen, 2026-11-28.
+    ("gemini-4-hydrogen", 0.05),
+    ("gemini4-hydrogen", 0.05),  # catalogue alias
+    ("google/gemini-4-hydrogen", 0.05),
     # Generic fallbacks.
     ("claude-", 0.10),
     ("gemini-", 0.25),
@@ -473,6 +536,16 @@ _CACHE_READ_FRACTIONS: tuple[tuple[str, float], ...] = (
     # Source: openrouter.ai/openai/gpt-6.1-terra, 2026-10-30.
     ("gpt-6.1-terra", 0.05),
     ("openai/gpt-6.1-terra", 0.05),
+    # OpenAI GPT-6.2 Astra: cache reads at $0.40/MTok = 5 % of $8.00/MTok input rate.
+    # Source: openrouter.ai/openai/gpt-6.2-astra, 2026-11-28.
+    ("gpt-6.2-astra", 0.05),
+    ("gpt6.2-astra", 0.05),  # catalogue alias
+    ("openai/gpt-6.2-astra", 0.05),
+    # OpenAI GPT-6.2 Sol: cache reads at $0.10/MTok = 5 % of $2.00/MTok input rate.
+    # Source: openrouter.ai/openai/gpt-6.2-sol, 2026-11-28.
+    ("gpt-6.2-sol", 0.05),
+    ("gpt6.2-sol", 0.05),  # catalogue alias
+    ("openai/gpt-6.2-sol", 0.05),
     # Inception Mercury 3: cached input ~90 % cheaper → $0.01/MTok = 10 % of $0.10/MTok.
     # Source: mindstudio.ai/blog/mercury-3-pricing-api, 2026-10-30.
     ("inception/mercury-3", 0.10),
@@ -504,77 +577,15 @@ _LONG_CONTEXT_TIERS: dict[str, tuple[int, float, float]] = {
     # GPT-6.1 Terra: $2.00/$7.50 per MTok above 272K input tokens (see table).
     "gpt-6.1-terra": (272_000, 2.0, 7.5),
     "openai/gpt-6.1-terra": (272_000, 2.0, 7.5),
+    # GPT-6.2 Astra: long-context tier (>272K): $16.00/$60.00 per MTok.
+    "gpt-6.2-astra": (272_000, 16.0, 60.0),
+    "gpt6.2-astra": (272_000, 16.0, 60.0),  # catalogue alias
+    "openai/gpt-6.2-astra": (272_000, 16.0, 60.0),
+    # GPT-6.2 Sol: long-context tier (>272K): $4.00/$15.00 per MTok.
+    "gpt-6.2-sol": (272_000, 4.0, 15.0),
+    "gpt6.2-sol": (272_000, 4.0, 15.0),  # catalogue alias
+    "openai/gpt-6.2-sol": (272_000, 4.0, 15.0),
 }
-
-
-def _usage_int(value) -> int:
-    """Read a provider usage count as a non-negative int, never raising.
-
-    A provider that sends a non-numeric count must not break cost accounting: the
-    router's cost hook calls this inside a block whose ``except Exception`` would
-    skip the response's cost, user-token and agent-spend recording, leaving later
-    budget checks with understated totals. An unreadable count reads as 0, which
-    estimates the tokens at the full input rate instead of dropping the charge.
-    """
-    try:
-        return max(0, int(value or 0))
-    except (TypeError, ValueError, OverflowError):  # OverflowError: float("inf")
-        return 0
-
-
-def cached_prompt_tokens(usage: dict) -> int:
-    """Prompt tokens served from cache, whichever usage shape the provider sent.
-
-    Anthropic reports ``cache_read_input_tokens``; OpenAI-shaped APIs (OpenAI,
-    Mistral and the other OpenAI-compatible providers) report
-    ``prompt_tokens_details.cached_tokens``, and the Responses API
-    ``input_tokens_details.cached_tokens``. Reading only the Anthropic field left
-    every other provider's cache-read discount unused.
-    """
-    anthropic = _usage_int(usage.get("cache_read_input_tokens"))
-    if anthropic:
-        return anthropic
-    for key in ("prompt_tokens_details", "input_tokens_details"):
-        details = usage.get(key)
-        if isinstance(details, dict):
-            nested = _usage_int(details.get("cached_tokens"))
-            if nested:
-                return nested
-    return 0
-
-
-def anthropic_prompt_tokens(usage: dict) -> int:
-    """Total prompt tokens for an Anthropic ``usage`` block.
-
-    Anthropic's ``input_tokens`` excludes cache reads and cache writes, which it
-    reports separately. Everything else here (``cost_for_tokens``, OpenAI- and
-    Gemini-shaped usage) treats cached tokens as a subset of the prompt count,
-    so an Anthropic count passed through unchanged clamps cache reads to the
-    uncached remainder and prices a cache-heavy call as nearly free. Cache
-    writes are counted at the plain input rate (Anthropic bills them at 1.25x
-    or 2x), which understates them slightly but no longer drops them.
-    """
-    return (
-        _usage_int(usage.get("input_tokens", usage.get("prompt_tokens")))
-        + _usage_int(usage.get("cache_read_input_tokens"))
-        + _usage_int(usage.get("cache_creation_input_tokens"))
-    )
-
-
-def usage_counts(usage: dict, *, anthropic: bool = False) -> tuple[int, int, int, int]:
-    """``(prompt, completion, cached, total)`` from a provider usage block.
-
-    Every count goes through ``_usage_int``, so no malformed value can raise in
-    the router's cost hook and make it skip cost, user-token and agent-spend
-    recording. ``total`` falls back to prompt + completion when the provider
-    sends none.
-    """
-    prompt = _usage_int(usage.get("prompt_tokens"))
-    completion = _usage_int(usage.get("completion_tokens"))
-    total = _usage_int(usage.get("total_tokens")) or (prompt + completion)
-    if anthropic:
-        prompt = anthropic_prompt_tokens(usage)
-    return prompt, completion, cached_prompt_tokens(usage), total
 
 
 def cost_for_tokens(
@@ -602,7 +613,8 @@ def cost_for_tokens(
     input_per_m, output_per_m = costs
     tier = _LONG_CONTEXT_TIERS.get(model)
     if tier is not None and prompt_tokens > tier[0]:
-        input_per_m, output_per_m = tier[1], tier[2]
+        input_per_m = _ENV_INPUT_OVERRIDES.get(model, tier[1])
+        output_per_m = _ENV_OUTPUT_OVERRIDES.get(model, tier[2])
     # Price cached and non-cached input tokens separately.
     cached = max(0, min(cached_tokens, prompt_tokens))
     non_cached = prompt_tokens - cached
