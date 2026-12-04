@@ -49,3 +49,13 @@ def test_report_counts_only_inspected_files(tmp_path, capsys):
     assert mod.main(tmp_path) == 0
     out = capsys.readouterr().out
     assert "1 files checked" in out and "3 skipped (absent)" in out
+
+
+def test_markdown_links_with_parenthesized_titles_are_candidates(tmp_path):
+    # GFM also allows a link title in parentheses: [x](docs/a.md (Title)).
+    text = "[a](docs/gone.md (Guide)) [b](docs/real.md (T))"
+    assert mod.candidate_paths(text) == ["docs/gone.md", "docs/real.md"]
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "real.md").write_text("x")
+    (tmp_path / "CLAUDE.md").write_text(text)
+    assert mod.missing_paths("CLAUDE.md", tmp_path) == ["docs/gone.md"]

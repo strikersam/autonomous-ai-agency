@@ -14,8 +14,11 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GUIDANCE = ("CLAUDE.md", "AGENTS.md", "agent/CLAUDE.md", "router/CLAUDE.md")
-# A markdown link destination may be followed by a quoted title: [x](docs/a.md "Title").
-_SPAN = re.compile(r"`([^`\n]+)`|\]\(([^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\)")
+# A markdown link destination may be followed by a title in double quotes, single
+# quotes or parentheses (GFM): [x](docs/a.md "Title"), [x](docs/a.md (Title)).
+_SPAN = re.compile(
+    r"`([^`\n]+)`|\]\(([^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\)"
+)
 _PATH = re.compile(r"^[\w.][\w./-]*\.(?:py|md|yaml|yml|json|toml|sh|js|jsx|ts|tsx|mdc)$")
 
 
