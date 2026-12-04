@@ -1,0 +1,74 @@
+"""services/workflow_run_guards.py — state guards of a ``WorkflowRun`` under the durable queue.
+
+Kept out of ``workflow_orchestrator.py`` (past the file size limit). Three guards (issue 2036):
+
+* attempt identity: each ``_execute_golden_path`` call owns the run through a token; when the
+  supervisor abandons a hung attempt (or a newer attempt starts) the old token is revoked, so a
+  handler that ignored cancellation cannot publish its late outcome over the recorded failure;
+* the approval is written before a durable job can resume the run;
+* a takeover loads its checkpoint by run id, not from the bounded startup scan.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+log = logging.getLogger("qwen-proxy")
+
+_SETTLED = ("done", "failed", "cancelled")
+
+
+class ApprovalNotPersisted(RuntimeError):
+    """The approval could not be saved, so the run was neither approved nor queued."""
+
+
+def begin_attempt(run: Any) -> object:
+    """Make the caller the only attempt allowed to publish state for *run*; returns its token."""
+    token = object()
+    run._attempt = token
+    return token
+
+
+def revoke_attempt(run: Any) -> None:
+    """Stop the attempt currently executing *run* from publishing anything more."""
+    run._attempt = None
+
+
+def is_current(run: Any, token: object) -> bool:
+    """True while *token* is the attempt that owns *run*."""
+    return getattr(run, "_attempt", None) is token
+
+
+async def persist_approval(store: Any, run: Any) -> None:
+    """Write the approved *run* before a durable job can resume it; raises when it is not saved.
+
+    ``OrchestratorCheckpointStore.save`` swallows write errors, so the raising ``save_strict`` is
+    used where the store has one. On failure the in-memory approval is undone, so the run stays
+    parked exactly as before the call and the approval can be retried.
+    """
+    strict = getattr(store, "save_strict", None)
+    try:
+        await (strict(run) if callable(strict) else store.save(run))
+    except Exception as exc:
+        run.approved, run.approved_by, run.approved_at = False, None, None
+        log.warning("WorkflowOrchestrator: approval of run %s could not be saved; not queued",
+                    run.run_id, exc_info=True)
+        raise ApprovalNotPersisted(f"approval of run {run.run_id} could not be saved") from exc
+
+
+async def load_in_flight_snapshot(store: Any, run_id: str) -> dict[str, Any] | None:
+    """The checkpoint snapshot of *run_id* while it is still in flight, looked up by id.
+
+    The startup scan (``restore_in_flight_runs``) is bounded, so a run outside it would read as
+    missing. A settled checkpoint answers ``None``, as before. Store errors propagate.
+    """
+    load = getattr(store, "load", None)
+    if callable(load):
+        doc = await load(run_id)
+    else:  # a store without a by-id lookup
+        doc = next((d for d in await store.restore_in_flight_runs() if d.get("run_id") == run_id), None)
+    snapshot = (doc or {}).get("snapshot")
+    if not snapshot or (doc.get("status") or snapshot.get("status")) in _SETTLED:
+        return None
+    return snapshot

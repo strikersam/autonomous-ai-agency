@@ -177,6 +177,11 @@ async def test_an_approved_run_the_queue_refuses_is_not_reported_queued(monkeypa
 
     monkeypatch.setattr(oq, "_queue", _Refusing())
     orch = object.__new__(wo.WorkflowOrchestrator)
+
+    class _Checkpoints:  # issue 2036: with the flag on the approval is saved before the enqueue
+        async def save_strict(self, run): return None
+
+    orch._checkpoint_store = _Checkpoints()
     run = SimpleNamespace(run_id="A1", status="approved", _request=SimpleNamespace())
     monkeypatch.setattr(orch, "approve", lambda run_id, approved_by="human": run, raising=False)
     monkeypatch.setattr(sup_mod, "workflow_execute_job", lambda req: (KIND, {}))

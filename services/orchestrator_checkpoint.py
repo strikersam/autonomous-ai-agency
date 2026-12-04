@@ -52,15 +52,7 @@ class OrchestratorCheckpointStore:
             db._data[run.run_id] = run.as_dict() if hasattr(run, 'as_dict') else str(run)
             return
 
-        doc = {
-            "run_id": run.run_id,
-            "status": getattr(run, "status", "unknown"),
-            "current_phase": getattr(run, "current_phase", None),
-            "last_heartbeat": getattr(run, "last_heartbeat", time.time()),
-            "snapshot": run.as_dict() if hasattr(run, 'as_dict') else {},
-            "updated_at": time.time(),
-            "schema_version": SCHEMA_VERSION,
-        }
+        doc = _document(run)
         try:
             col = getattr(db, _CHECKPOINT_COLLECTION, None)
             if col is None:
@@ -72,6 +64,17 @@ class OrchestratorCheckpointStore:
             )
         except Exception as exc:
             log.debug("Checkpoint save failed for run_id=%s: %s", run.run_id, exc)
+
+    async def save_strict(self, run: Any) -> None:
+        """Persist a WorkflowRun snapshot, raising when it was not written (``save`` swallows errors)."""
+        db = await self._db()
+        if isinstance(db, _NoopDB):
+            await self.save(run)
+            return
+        col = getattr(db, _CHECKPOINT_COLLECTION, None)
+        if col is None:
+            raise RuntimeError("checkpoint collection unavailable")
+        await col.replace_one({"run_id": run.run_id}, _document(run), upsert=True)
 
     async def load(self, run_id: str) -> dict[str, Any] | None:
         """Load a persisted run snapshot."""
@@ -135,6 +138,19 @@ class OrchestratorCheckpointStore:
         docs = await self.list_in_flight()
         log.info("OrchestratorCheckpointStore: restoring %d in-flight run(s)", len(docs))
         return docs
+
+
+def _document(run: Any) -> dict[str, Any]:
+    """The stored checkpoint document of *run*."""
+    return {
+        "run_id": run.run_id,
+        "status": getattr(run, "status", "unknown"),
+        "current_phase": getattr(run, "current_phase", None),
+        "last_heartbeat": getattr(run, "last_heartbeat", time.time()),
+        "snapshot": run.as_dict() if hasattr(run, 'as_dict') else {},
+        "updated_at": time.time(),
+        "schema_version": SCHEMA_VERSION,
+    }
 
 
 class _NoopDB:
