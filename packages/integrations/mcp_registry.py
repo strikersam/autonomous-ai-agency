@@ -36,6 +36,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from agent.mcp_client import redact_url, scrub_text
 from packages.config import settings
 
 log = logging.getLogger("qwen-agent")
@@ -190,7 +191,7 @@ def _playwright_spec() -> MCPServerSpec:
         return MCPServerSpec(
             server_id="playwright", name="playwright", description=description,
             category="browser", transport="http",
-            command=settings.playwright_mcp_url,
+            command=redact_url(settings.playwright_mcp_url),
             requires=("PLAYWRIGHT_MCP_URL",),
             is_configured=lambda: (True, ""),
             probe=lambda: _probe_http(settings.playwright_mcp_url, None),
@@ -292,7 +293,7 @@ def _specs() -> list[MCPServerSpec]:
             ),
             category="infrastructure",
             transport="http",
-            command=settings.render_mcp_url or "(RENDER_MCP_URL unset)",
+            command=redact_url(settings.render_mcp_url) or "(RENDER_MCP_URL unset)",
             requires=("RENDER_API_KEY", "RENDER_MCP_URL"),
             is_configured=_render_configured,
             probe=_probe_render,
@@ -356,7 +357,7 @@ async def _status_for(spec: MCPServerSpec) -> dict[str, Any]:
         return entry
     except Exception as exc:  # noqa: BLE001 - a probe must never break the page
         entry["status"] = "error"
-        entry["reason"] = str(exc)
+        entry["reason"] = scrub_text(str(exc))
         return entry
 
     if reachable:
@@ -373,7 +374,7 @@ async def _status_for(spec: MCPServerSpec) -> dict[str, Any]:
         # A server we expected to reach and could not is the only real fault.
         entry["status"] = "error"
     entry["tools"] = tool_count
-    entry["reason"] = probe_reason
+    entry["reason"] = scrub_text(probe_reason)
     return entry
 
 
@@ -391,10 +392,13 @@ async def status_all() -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for spec, result in zip(specs, results):
         if isinstance(result, BaseException):
-            log.warning("MCP registry: status for %s failed: %s", spec.server_id, result)
+            log.warning(
+                "MCP registry: status for %s failed: %s",
+                spec.server_id, scrub_text(str(result)),
+            )
             row = spec.as_dict()
             row.update(
-                {"status": "error", "reason": str(result), "tools": 0,
+                {"status": "error", "reason": scrub_text(str(result)), "tools": 0,
                  "configured": False, "managed": True, "editable": False}
             )
             rows.append(row)
