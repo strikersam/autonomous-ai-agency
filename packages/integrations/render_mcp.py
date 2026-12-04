@@ -54,7 +54,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-from agent.mcp_client import MCPClient, MCPUnavailableError
+from agent.mcp_client import MCPClient, MCPUnavailableError, redact_url, scrub_text
 from packages.config import settings
 
 log = logging.getLogger("qwen-agent")
@@ -306,12 +306,13 @@ class RenderMCPClient:
         try:
             tools = await self.list_tools()
         except (MCPUnavailableError, RuntimeError) as exc:
-            return {"configured": True, "reachable": False, "reason": str(exc)}
+            reason = scrub_text(str(exc), self.api_key or None)
+            return {"configured": True, "reachable": False, "reason": reason}
         return {
             "configured": True,
             "reachable": True,
             "tool_count": len(tools),
-            "url": self.url,
+            "url": redact_url(self.url),
             "writes_allowed": self.allow_writes,
         }
 
