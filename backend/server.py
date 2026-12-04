@@ -8888,6 +8888,7 @@ async def clear_response_cache(user: dict = Depends(get_current_user)) -> dict[s
 @app.get("/api/metrics/cost-attribution")
 async def cost_attribution_stats(
     group_by: str | None = None,
+    label: str | None = None,
     user: dict = Depends(get_current_user),
 ) -> dict[str, object]:
     """Per-model cost attribution — token usage and estimated USD spend.
@@ -8901,9 +8902,12 @@ async def cost_attribution_stats(
     (one row per model or task tag, ranked by spend).  Without it the response
     is unchanged, byte for byte.  ``provider`` is not accepted: the aggregates
     keep a provider *set* per model, so spend cannot be split between providers.
+
+    Optional ``label=<project>`` narrows the snapshot to calls recorded under
+    that attribution label (``COST_ATTRIBUTION_LABEL`` or a caller-supplied one).
     """
     from packages.ai.cost_tracker import get_stats
-    snapshot = get_stats()
+    snapshot = get_stats(label=label)
     if group_by is None:
         return snapshot
     from services.cost_attribution import GROUP_BY_CHOICES, group_cost_snapshot
