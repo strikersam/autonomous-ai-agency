@@ -55,6 +55,9 @@ class _QueueEntry:
     # True once a late completion's discard was recorded; a cancel that interrupts that
     # settlement must not append a second, conflicting discard event.
     late_settled: bool = False
+    # Set while abandon_active is writing FAILED: a completion that lands during that write
+    # waits for the decision instead of settling as an ordinary finish.
+    abandoning: asyncio.Future | None = None
 
 
 class OrchestratorQueue:
@@ -348,10 +351,14 @@ class OrchestratorQueue:
         ent = self._running_entries.get(run_id)
         if ent is None:
             return False
-        if ent.durable and self._ledger is not None and not await self._ledger.fail(run_id, reason):
-            log.error("OrchestratorQueue: run_id=%s not failed: the store refused the fenced update", run_id)
-            return False
-        ent.abandoned = True
+        ent.abandoning = asyncio.get_running_loop().create_future()
+        try:
+            if ent.durable and self._ledger is not None and not await self._ledger.fail(run_id, reason):
+                log.error("OrchestratorQueue: run_id=%s not failed: the store refused the fenced update", run_id)
+                return False
+            ent.abandoned = True
+        finally:
+            ent.abandoning.set_result(None)
         log.error("OrchestratorQueue: run_id=%s abandoned (%s); a late result will be discarded", run_id, reason)
         return True
 
@@ -359,6 +366,8 @@ class OrchestratorQueue:
         ledger = self._ledger if ent.durable else None
         if ledger is None:
             return
+        if ent.abandoning is not None:
+            await asyncio.shield(ent.abandoning)
         if ent.abandoned:
             if ent.late_settled:
                 return
