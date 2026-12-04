@@ -32,6 +32,9 @@ _▶ **[Watch the full 64 s feature tour](https://autonomous-ai-agency-tour.onre
 
 | Date | Change |
 |------|--------|
+| 2026-12-04 | **MCP workspace secret isolation** — `clone()` and `push()` no longer embed `GITHUB_TOKEN` / `GH_PAT` in the git remote URL or `.git/config`. Credentials reach git only via `GIT_CONFIG_*` env scoped to `github.com`; child processes started from the workspace no longer inherit any credential-bearing variables. |
+| 2026-12-03 | **Scheduled-task admin panel** — Settings → Scheduled Tasks lists every running loop from `loops/registry.yaml` and all in-flight runs. Each run has a two-click confirmed stop. API: `GET /api/admin/scheduled-tasks`, `POST /api/admin/scheduled-tasks/runs/{id}/stop` (body `{"confirm":true}`). |
+| 2026-12-01 | **OpenTelemetry GenAI attributes** — every routed LLM span now carries standard `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` attributes per the GenAI semantic conventions, making span data comparable across providers in any OTel-compatible backend. |
 | 2026-11-30 | **Claude Haiku 5.5 routing + Sonnet 4.5 retirement** — `claude-haiku-5-5` added to the anthropic and aerolink routing candidates ($0.10/$0.50/MTok, 1M context). `claude-sonnet-4-5` retired today; `emergent-anthropic` now defaults to `claude-sonnet-5-5`. |
 | 2026-11-16 | **Claude Fable 5.2 & Mythos 5.2** — both models added to the routing catalogue. Fable 5.2 is now the preferred Fable variant at $8/$40/MTok (~20 % cheaper than Fable 5.1). Request as `claude-fable-5-2` via any provider that holds an Anthropic key. |
 | 2026-11-15 | **Durable runs** — task executions survive process restarts; a recovered run will not repeat a git push or PR creation. |
