@@ -33,3 +33,38 @@ def test_second_settlement_of_an_abandoned_entry_appends_no_second_discard() -> 
 
     asyncio.run(scenario())
     assert ledger.discards == [("L1", True, None)]
+
+
+class _SlowFailLedger(_Ledger):
+    """``fail`` is a slow store write; the job finishes while it is in flight."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_started = asyncio.Event()
+        self.release_fail = asyncio.Event()
+
+    async def fail(self, run_id: str, reason: str) -> bool:
+        self.fail_started.set()
+        await self.release_fail.wait()
+        return True
+
+
+def test_completion_during_the_fail_write_is_discarded_not_finished() -> None:
+    q = OrchestratorQueue.__new__(OrchestratorQueue)
+    ledger = _SlowFailLedger()
+    q._ledger = ledger
+
+    async def scenario() -> None:
+        ent = _QueueEntry(run_id="L2", fn=lambda: None, args=(), kwargs={}, durable=True)
+        q._running_entries = {"L2": ent}
+        abandon = asyncio.create_task(q.abandon_active("L2", "stalled_not_cancellable"))
+        await ledger.fail_started.wait()
+        # The stuck job returns while the FAILED write is still in flight.
+        settle = asyncio.create_task(q._settle_entry(ent, True))
+        await asyncio.sleep(0)
+        ledger.release_fail.set()
+        assert await abandon is True
+        await settle
+
+    asyncio.run(scenario())
+    assert ledger.discards == [("L2", True, None)]

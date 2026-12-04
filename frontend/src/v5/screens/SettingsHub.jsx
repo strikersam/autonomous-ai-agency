@@ -6,6 +6,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 
 const ProvidersScreen = React.lazy(() => import('./ProvidersScreen'));
 const ControlsScreen = React.lazy(() => import('./ControlsScreen'));
+const ScheduledTasksScreen = React.lazy(() => import('./ScheduledTasksScreen'));
 const GovernanceScreen = React.lazy(() => import('./GovernanceScreen'));
 const AdminScreen = React.lazy(() => import('./AdminScreen'));
 const DoctorScreen = React.lazy(() => import('./DoctorScreen'));
@@ -25,6 +26,7 @@ const SkillsScreen = React.lazy(() => import('./SkillsScreen'));
 const SECTIONS = [
   { id: 'providers', label: 'AI models & providers', adminOnly: true },
   { id: 'controls', label: 'Platform controls', adminOnly: true },
+  { id: 'scheduled', label: 'Scheduled tasks', adminOnly: true },
   { id: 'governance', label: 'Safety & approvals', adminOnly: true },
   { id: 'admin', label: 'People & access', adminOnly: true },
   { id: 'doctor', label: 'System health' },
@@ -47,6 +49,7 @@ export default function SettingsHub({ initialSection, isAdmin, onNavigate }) {
       <React.Suspense fallback={<Spinner center />}>
         {section === 'providers' && <ProvidersScreen />}
         {section === 'controls' && <ControlsScreen />}
+        {section === 'scheduled' && <ScheduledTasksScreen />}
         {section === 'governance' && <GovernanceScreen />}
         {section === 'admin' && <AdminScreen />}
         {section === 'doctor' && <DoctorScreen onNavigate={onNavigate} />}
