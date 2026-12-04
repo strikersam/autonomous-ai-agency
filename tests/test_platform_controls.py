@@ -769,6 +769,30 @@ def test_orchestrator_queue_durable_control_is_live_and_override_takes_effect(cl
     assert runs_settings.orchestrator_queue_durable() is False
 
 
+def test_cost_attribution_label_control_is_live_and_override_takes_effect(clean_overrides):
+    """COST_ATTRIBUTION_LABEL is read per recorded call, so an override labels the next one."""
+    import packages.ai.cost_tracker as ct
+    from packages.config import cost_settings
+
+    spec = get_control("COST_ATTRIBUTION_LABEL")
+    assert spec is not None and spec.live is True and spec.default == ""
+    os.environ.pop("COST_ATTRIBUTION_LABEL", None)
+    assert cost_settings.default_cost_label() is None  # unset: no label, unchanged output
+    ct.clear_stats()
+    try:
+        ct.record_usage("gemma4:9b", prompt_tokens=10)
+        assert "by_label" not in ct.get_stats()
+        control_overrides.apply_overrides({"COST_ATTRIBUTION_LABEL": "billing-a"})
+        assert cost_settings.default_cost_label() == "billing-a"
+        ct.record_usage("gemma4:9b", prompt_tokens=10)
+        assert ct.get_stats()["by_label"] == {
+            "billing-a": {"calls": 1, "total_tokens": 10, "estimated_cost_usd": 0.0},
+        }
+        assert ct.get_stats(label="billing-a")["totals"]["calls"] == 1
+    finally:
+        ct.clear_stats()
+
+
 def test_free_plan_defaults_match_their_code_readers(monkeypatch):
     """The catalogue default is what the code uses when nothing overrides it (2026-11-27).
 
