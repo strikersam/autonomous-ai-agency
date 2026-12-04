@@ -1954,124 +1954,6 @@ models:
     speed_tier: medium
 
   # ---------------------------------------------------------------------------
-  # OpenAI / GPT-6.2 Astra (added 2026-11-28)
-  # Released 2026-11-17. OpenAI's latest frontier reasoning model; successor to
-  # GPT-6 Astra. 1,050,000-token context; 128K max output.
-  # Pricing: $8.00/$40.00 per MTok (standard); cached input $0.40/MTok (5 %).
-  # Long-context tier (above 272K tokens): $16.00/$60.00 per MTok.
-  # Supports tool calling, images, streaming, and reasoning.
-  # priority: 99 — explicit-only; unprobed on this account;
-  # lower once catalogue-probe.yml sees a 200.
-  # OpenRouter ID: openai/gpt-6.2-astra.
-  # Sources: openrouter.ai/openai/gpt-6.2-astra,
-  #          neurohive.io/en/news/gpt-6-2-astra-and-sol,
-  #          atomicagent.io/blog/gpt-6-2/, 2026-11-17.
-  # ---------------------------------------------------------------------------
-  gpt-6.2-astra:
-    provider: openrouter
-    display_name: GPT-6.2 Astra (OpenAI via OpenRouter)
-    context_window: 1050000
-    max_output_tokens: 128000
-    supports_tools: true
-    supports_function_calling: true
-    supports_json: true
-    supports_images: true
-    supports_streaming: true
-    supports_reasoning: true
-    input_cost_per_1m: 8.0
-    output_cost_per_1m: 40.0
-    priority: 99
-    speed_tier: slow
-
-  # ---------------------------------------------------------------------------
-  # OpenAI / GPT-6.2 Sol (added 2026-11-28)
-  # Released 2026-11-17. Cost-efficient tier of the GPT-6.2 family; same price
-  # point as GPT-6.1 Sol ($2/$10) with improved capability.
-  # 1,050,000-token context; 128K max output.
-  # Pricing: $2.00/$10.00 per MTok (standard); cached input $0.10/MTok (5 %).
-  # Long-context tier (above 272K tokens): $4.00/$15.00 per MTok.
-  # priority: 99 — explicit-only; unprobed on this account;
-  # lower once catalogue-probe.yml sees a 200.
-  # OpenRouter ID: openai/gpt-6.2-sol.
-  # Sources: openrouter.ai/openai/gpt-6.2-sol,
-  #          cellcog.ai/blog/gpt-6-2-sol/,
-  #          atomicagent.io/blog/gpt-6-2/, 2026-11-17.
-  # ---------------------------------------------------------------------------
-  gpt-6.2-sol:
-    provider: openrouter
-    display_name: GPT-6.2 Sol (OpenAI via OpenRouter)
-    context_window: 1050000
-    max_output_tokens: 128000
-    supports_tools: true
-    supports_function_calling: true
-    supports_json: true
-    supports_images: true
-    supports_streaming: true
-    input_cost_per_1m: 2.0
-    output_cost_per_1m: 10.0
-    priority: 99
-    speed_tier: medium
-
-  # ---------------------------------------------------------------------------
-  # Google / Gemini 4 Neon (added 2026-11-28)
-  # Released 2026-11-18. Google's balanced flagship Gemini 4 tier.
-  # 1,048,576-token context; 65,536 max output.
-  # Pricing: $3.00/$15.00 per MTok; cached input $0.15/MTok (5 % of input rate —
-  #   see _CACHE_READ_FRACTIONS override before generic "gemini-" 25 %).
-  # Supports tool calling, images, streaming, and reasoning.
-  # priority: 99 — explicit-only; unprobed on this account;
-  # lower once catalogue-probe.yml sees a 200.
-  # Available via Google Gemini API (id: gemini-4-neon) and
-  # OpenRouter (id: google/gemini-4-neon).
-  # Sources: maximem.ai/blog/gemini-api-pricing-2026,
-  #          labellerr.com/blog/gemini-4-models, 2026-11-18.
-  # ---------------------------------------------------------------------------
-  gemini-4-neon:
-    provider: openrouter
-    display_name: Gemini 4 Neon (Google via OpenRouter)
-    context_window: 1048576
-    max_output_tokens: 65536
-    supports_tools: true
-    supports_function_calling: true
-    supports_json: true
-    supports_images: true
-    supports_streaming: true
-    supports_reasoning: true
-    input_cost_per_1m: 3.0
-    output_cost_per_1m: 15.0
-    priority: 99
-    speed_tier: medium
-
-  # ---------------------------------------------------------------------------
-  # Google / Gemini 4 Hydrogen (added 2026-11-28)
-  # Released 2026-11-12. Google's fast, low-cost Gemini 4 tier with a free
-  # API quota. The cheapest Gemini 4 model.
-  # 1,048,576-token context; 65,536 max output.
-  # Pricing: $1.50/$7.50 per MTok; cached input $0.075/MTok (5 % of input rate —
-  #   see _CACHE_READ_FRACTIONS override before generic "gemini-" 25 %).
-  # priority: 99 — explicit-only; unprobed on this account;
-  # lower once catalogue-probe.yml sees a 200.
-  # Available via Google Gemini API (id: gemini-4-hydrogen) and
-  # OpenRouter (id: google/gemini-4-hydrogen).
-  # Sources: maximem.ai/blog/gemini-api-pricing-2026,
-  #          labellerr.com/blog/gemini-4-models, 2026-11-12.
-  # ---------------------------------------------------------------------------
-  gemini-4-hydrogen:
-    provider: openrouter
-    display_name: Gemini 4 Hydrogen (Google via OpenRouter)
-    context_window: 1048576
-    max_output_tokens: 65536
-    supports_tools: true
-    supports_function_calling: true
-    supports_json: true
-    supports_images: true
-    supports_streaming: true
-    input_cost_per_1m: 1.5
-    output_cost_per_1m: 7.5
-    priority: 99
-    speed_tier: fast
-
-  # ---------------------------------------------------------------------------
   # Gemini 4 Neon — Google (via OpenRouter), declared 2026-11-18
   # Released 2026-11-18. Mid-tier Gemini 4 variant.
   # Context: 1,048,576 tokens. Supports tools, streaming, JSON, images.
@@ -2095,6 +1977,7 @@ models:
     speed_tier: medium
     aliases:
       - gemini4-neon
+      - gemini-4-neon
 
   # ---------------------------------------------------------------------------
   # Gemini 4 Hydrogen — Google (via OpenRouter), declared 2026-11-12
@@ -2119,6 +2002,7 @@ models:
     speed_tier: fast
     aliases:
       - gemini4-hydrogen
+      - gemini-4-hydrogen
 
   # ---------------------------------------------------------------------------
   # OpenAI GPT-6.2 Astra — OpenAI (via OpenRouter), declared 2026-11-17
@@ -2145,6 +2029,7 @@ models:
     speed_tier: slow
     aliases:
       - gpt6.2-astra
+      - gpt-6.2-astra
 
   # ---------------------------------------------------------------------------
   # OpenAI GPT-6.2 Sol — OpenAI (via OpenRouter), declared 2026-11-17
@@ -2170,4 +2055,5 @@ models:
     speed_tier: medium
     aliases:
       - gpt6.2-sol
+      - gpt-6.2-sol
 

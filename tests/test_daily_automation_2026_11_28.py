@@ -421,11 +421,24 @@ class TestExistingModelsUnchanged:
         ("gemini-4-hydrogen", "google/gemini-4-hydrogen"),
     ],
 )
-def test_bare_and_prefixed_entries_describe_the_same_model(bare: str, prefixed: str) -> None:
+def test_bare_id_resolves_to_the_openrouter_entry(bare: str, prefixed: str) -> None:
+    """A bare id must be an alias, so the OpenRouter-prefixed id is what hits the wire."""
+    from packages.llm.registry import ModelRegistry
+
     data = yaml.safe_load((REPO_ROOT / "config/llm/models.yaml").read_text())
     models = data.get("models", data)
-    # Only the label and the prefixed-only aliases may differ between the two spellings.
-    ignore = {"display_name", "aliases", "provider", "description"}
-    a = {k: v for k, v in models[bare].items() if k not in ignore}
-    b = {k: v for k, v in models[prefixed].items() if k not in ignore}
-    assert a == b
+    assert bare not in models, f"{bare} must not be a top-level key; alias it on {prefixed}"
+    found = ModelRegistry().get(bare)
+    assert found is not None
+    assert found.id == prefixed
+
+
+def test_long_context_tier_respects_env_cost_override(ct, monkeypatch) -> None:
+    """An operator MODEL_COST override beats the >272K tier rate (was silently ignored)."""
+    monkeypatch.setenv("MODEL_COST_INPUT", f"{ASTRA_ID}=1.0")
+    monkeypatch.setenv("MODEL_COST_OUTPUT", f"{ASTRA_ID}=2.0")
+    # _build_cost_table rebinds _ENV_OVERRIDES; register it so monkeypatch restores it.
+    monkeypatch.setattr(ct, "_ENV_OVERRIDES", ct._ENV_OVERRIDES)
+    monkeypatch.setattr(ct, "_COST_TABLE", ct._build_cost_table())
+    cost = ct.cost_for_tokens(ASTRA_ID, 272_001, 1_000_000)
+    assert cost == pytest.approx(272_001 * 1.0 / 1_000_000 + 2.0)

@@ -143,12 +143,14 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     # Released 2026-11-18. Mid-tier Gemini 4 variant with 1M-token context.
     # Pricing: $3.00/$15.00 per MTok. Cache reads: 5 % of input rate.
     # Sources: openrouter.ai/google/gemini-4-neon, 2026-11-28.
+    # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
     "gemini-4-neon": (3.0, 15.0),
     "google/gemini-4-neon": (3.0, 15.0),
     # --- Gemini 4 Hydrogen (declared 2026-11-12, explicit-only) ---
     # Released 2026-11-12. Economy Gemini 4 variant with 1M-token context.
     # Pricing: $1.50/$7.50 per MTok. Cache reads: 5 % of input rate.
     # Sources: openrouter.ai/google/gemini-4-hydrogen, 2026-11-28.
+    # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
     "gemini-4-hydrogen": (1.5, 7.5),
     "google/gemini-4-hydrogen": (1.5, 7.5),
     # --- Anthropic (paid) — Claude 5 family + Sonnet 4.x / Opus 4.x ---
@@ -220,6 +222,7 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     # Pricing: $8.00/$40.00 per MTok. Cache reads: 5 % of input rate.
     # Long-context tier (>272K): $16.00/$60.00 per MTok.
     # Sources: openrouter.ai/openai/gpt-6.2-astra, 2026-11-28.
+    # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
     "gpt-6.2-astra": (8.0, 40.0),
     "openai/gpt-6.2-astra": (8.0, 40.0),
     # --- OpenAI GPT-6.2 Sol (declared 2026-11-17, explicit-only) ---
@@ -228,6 +231,7 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     # Pricing: $2.00/$10.00 per MTok. Cache reads: 5 % of input rate.
     # Long-context tier (>272K): $4.00/$15.00 per MTok.
     # Sources: openrouter.ai/openai/gpt-6.2-sol, 2026-11-28.
+    # Unprobed: an estimate until catalogue-probe.yml sees a live 200 on this account.
     "gpt-6.2-sol": (2.0, 10.0),
     "openai/gpt-6.2-sol": (2.0, 10.0),
     # --- Moonshot AI / Kimi K3.1 Pro (added 2026-10-30) ---
@@ -446,9 +450,16 @@ def _load_env_overrides() -> dict[str, tuple[float, float]]:
     return overrides
 
 
+# Models the operator priced via MODEL_COST_INPUT/OUTPUT; rebuilt with the table so
+# long-context tiers can defer to the operator's rate instead of replacing it.
+_ENV_OVERRIDES: dict[str, tuple[float, float]] = {}
+
+
 def _build_cost_table() -> dict[str, tuple[float, float]]:
+    global _ENV_OVERRIDES
     table = dict(_DEFAULT_COST_TABLE)
-    table.update(_load_env_overrides())
+    _ENV_OVERRIDES = _load_env_overrides()
+    table.update(_ENV_OVERRIDES)
     return table
 
 
@@ -653,7 +664,7 @@ def cost_for_tokens(
         return 0.0
     input_per_m, output_per_m = costs
     tier = _LONG_CONTEXT_TIERS.get(model)
-    if tier is not None and prompt_tokens > tier[0]:
+    if tier is not None and prompt_tokens > tier[0] and model not in _ENV_OVERRIDES:
         input_per_m, output_per_m = tier[1], tier[2]
     # Price cached and non-cached input tokens separately.
     cached = max(0, min(cached_tokens, prompt_tokens))
