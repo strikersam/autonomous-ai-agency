@@ -51,6 +51,7 @@ from typing import Any, Callable
 from pydantic import BaseModel, ConfigDict, Field
 
 from packages.runs.orchestrator_binding import mirror_run
+from services import workflow_run_guards as guards
 
 log = logging.getLogger("agency.orchestrator")
 
@@ -861,6 +862,7 @@ class WorkflowOrchestrator:
         self, req: ExecutionRequest, *, resume_run_id: str | None
     ) -> WorkflowRun:
         run = self._runs.get(resume_run_id or "") or self._new_run(None, resume_run_id)
+        attempt = guards.begin_attempt(run)  # an older attempt of this run may no longer publish
         run._request = req
         # Stamp ownership from the originating request (new runs only; resumed
         # runs keep their original owner so approval can't re-attribute them).
@@ -896,6 +898,8 @@ class WorkflowOrchestrator:
             attr_name = _PHASE_OUTPUT.get(phase)
             if attr_name and resume_run_id:
                 existing = getattr(run, attr_name, None)
+                if existing is not None and phase == Phase.PLAN and not req.auto_approve and not run.approved:
+                    return await self._park_unapproved_resume(run)
                 if existing is not None:
                     log.debug(
                         "WorkflowOrchestrator: run=%s skipping completed phase %s",
@@ -921,6 +925,8 @@ class WorkflowOrchestrator:
                 else:
                     await handler(run, req)
                     run.last_heartbeat = time.time()
+                if not guards.is_current(run, attempt):
+                    return run  # abandoned or superseded: its outcome is not this attempt's to publish
 
                 # Attribute the rest of the run's LLM spend to the chosen specialist.
                 if phase == Phase.SELECT_SPECIALIST and run.specialist and run.specialist.specialist_names:
@@ -944,11 +950,15 @@ class WorkflowOrchestrator:
 
             except Exception as exc:
                 log.exception("WorkflowOrchestrator: run=%s phase=%s FAILED", run.run_id, phase)
+                if not guards.is_current(run, attempt):
+                    return run
                 run.status = "failed"
                 run.error = f"{type(exc).__name__}: {exc}"
                 await self._checkpoint(run)
                 return run
 
+        if not guards.is_current(run, attempt):
+            return run
         if run.verification is not None and not run.verification.passed:
             run.status = "failed"
             run.error = run.error or "; ".join(
@@ -963,6 +973,13 @@ class WorkflowOrchestrator:
         run.status = "done"
         log.info("WorkflowOrchestrator: run=%s DONE", run.run_id)
         await mirror_run(run)
+        return run
+
+    async def _park_unapproved_resume(self, run: WorkflowRun) -> WorkflowRun:
+        """A resume reached a finished PLAN that was never approved: park it at the gate again."""
+        run.status = "awaiting_approval"
+        await self._checkpoint(run)
+        log.warning("WorkflowOrchestrator: run=%s resumed without approval; parked at the gate", run.run_id)
         return run
 
     async def approve_and_resume(
@@ -985,6 +1002,9 @@ class WorkflowOrchestrator:
         blocking (and timing out) on long-running executions.
         """
         run = self.approve(run_id, approved_by=approved_by)
+        from packages.config import runs_settings
+        if runs_settings.orchestrator_queue_durable():  # a durable job may resume it after a restart
+            await guards.persist_approval(self._get_checkpoint_store(), run)
         try:
             from services.orchestrator_queue import get_orchestrator_queue
             from services.orchestrator_supervisor import execute_workflow_job, workflow_execute_job
@@ -1012,9 +1032,9 @@ class WorkflowOrchestrator:
         """Re-queue one restored run, saying so when the queue refuses it."""
         try:
             from services.orchestrator_queue import get_orchestrator_queue
-            from services.orchestrator_supervisor import execute_workflow_job, workflow_execute_job
+            from services.orchestrator_supervisor import resume_restored_job, workflow_execute_job
             queued = await get_orchestrator_queue().enqueue(
-                run_id, execute_workflow_job, self.execute, run._request, resume_run_id=run_id,
+                run_id, resume_restored_job, self, run._request, run_id,
                 durable_job=workflow_execute_job(run._request))
             if queued is False:
                 log.warning("Restored run %s was not re-queued (duplicate or run store unavailable)",
@@ -1084,10 +1104,10 @@ class WorkflowOrchestrator:
         if run_id in self._runs and not refresh:
             return self._runs[run_id]
         try:
-            for doc in await self._get_checkpoint_store().restore_in_flight_runs():
-                if doc.get("run_id") == run_id and doc.get("snapshot"):
-                    self._runs[run_id] = run = self._run_from_snapshot(run_id, doc["snapshot"])
-                    return run
+            snapshot = await guards.load_in_flight_snapshot(self._get_checkpoint_store(), run_id)
+            if snapshot:
+                self._runs[run_id] = run = self._run_from_snapshot(run_id, snapshot)
+                return run
         except Exception:
             log.warning("Could not load the checkpoint of run %s", run_id, exc_info=True)
         return None if refresh else self._runs.get(run_id)
