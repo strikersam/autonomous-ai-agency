@@ -11519,6 +11519,7 @@ from services.workflow_orchestrator import (
     ExecutionRequest,
     get_workflow_orchestrator,
 )
+from services.workflow_run_guards import ApprovalNotPersisted
 
 
 from backend.company_api import _resolve_user_id as _wfo_resolve_user_id
@@ -11597,6 +11598,10 @@ async def workflow_orchestrator_approve(
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     except ValueError:
         raise HTTPException(status_code=409, detail="Run is not awaiting approval")
+    except ApprovalNotPersisted:
+        # The run stays parked and the approval can be retried (issue 2036).
+        log.exception("Approval of workflow run %s could not be saved", run_id)
+        raise HTTPException(status_code=503, detail="Approval could not be saved; retry shortly")
 
 
 

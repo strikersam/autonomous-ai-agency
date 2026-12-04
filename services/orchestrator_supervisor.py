@@ -21,6 +21,8 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from services.workflow_run_guards import revoke_attempt
+
 log = logging.getLogger("qwen-proxy")
 
 _SUPERVISOR_INTERVAL_SEC = int(os.environ.get("SUPERVISOR_INTERVAL_SEC", "30"))
@@ -116,6 +118,14 @@ async def _resume_workflow(orchestrator: Any, req: Any, run_id: str, resumed: bo
                                       resume_run_id=run_id)
 
 
+async def resume_restored_job(orchestrator: Any, req: Any, run_id: str) -> Any:
+    """Queue callable for a run restored at startup: a takeover, so once the queue has claimed
+    the run it re-reads the checkpoint (the startup snapshot may predate the previous owner's
+    last phase) and fails closed when that checkpoint cannot be loaded.
+    """
+    return await _resume_workflow(orchestrator, req, run_id, resumed=True)
+
+
 def register_queue_jobs() -> None:
     """Register the job kinds the orchestrator queue may re-dispatch after a restart."""
     from services.orchestrator_queue_durable import register_job_kind
@@ -197,6 +207,9 @@ class OrchestratorSupervisor:
         for run in runs:
             if run.status in ("done", "failed", "cancelled"):
                 continue
+            if run.status == "awaiting_approval" and not getattr(run, "approved", False):
+                self._stall_count.pop(run.run_id, None)  # parked by design: a retry would skip the gate
+                continue
 
             # Check heartbeat staleness
             heartbeat = getattr(run, "last_heartbeat", None)
@@ -264,6 +277,7 @@ class OrchestratorSupervisor:
                     log.error("OrchestratorSupervisor: run_id=%s hung; store did not agree to fail it", run_id)
                     return
                 run.status = "failed"
+                revoke_attempt(run)  # the stuck handler must not publish its late outcome over this
                 run.error = (run.error or "") + " | Stalled and could not be cancelled — not restarted"
                 log.error("OrchestratorSupervisor: run_id=%s hung and not cancellable — marked failed", run_id)
                 await self._fail_stalled(run_id, f"P1: Run {run_id} failed — hung and could not be cancelled")
