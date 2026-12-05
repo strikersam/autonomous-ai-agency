@@ -83,3 +83,14 @@ async def test_store_update_triggers_capture(db) -> None:
 def test_knowledge_item_accepts_company_id_and_legacy_rows() -> None:
     assert KnowledgeItem(company_id="c1", title="t", knowledge_type="learning", content="x").company_id == "c1"
     assert KnowledgeItem(title="t", knowledge_type="learning", content="x").company_id is None
+
+
+async def test_failed_company_write_is_retried_not_lost(db, monkeypatch) -> None:
+    store = MagicMock(create_knowledge_item=AsyncMock(side_effect=[RuntimeError("down"), None]))
+    monkeypatch.setattr("services.company_graph_store.get_company_graph_store", lambda: store)
+    task = _task(status=TaskStatus.DONE, company_id="c1")
+    assert await kc.record_task_knowledge(task) is False
+    db.wiki_pages.insert_one.assert_not_awaited()
+    assert await kc.record_task_knowledge(task) is True
+    assert store.create_knowledge_item.await_count == 2
+    db.wiki_pages.insert_one.assert_awaited_once()

@@ -84,16 +84,19 @@ def _tags(task: Task) -> list[str]:
     return tags
 
 
-async def _write_wiki_page(task: Task, content: str) -> bool:
-    """Insert the task's wiki page. Returns False when it already exists."""
+async def _page_exists(task: Task) -> bool:
     from backend.server import get_db
 
-    db = get_db()
+    return bool(await get_db().wiki_pages.find_one({"slug": task_slug(task)}))
+
+
+async def _write_wiki_page(task: Task, content: str) -> None:
+    """Insert the task's wiki page, the marker that capture is complete."""
+    from backend.server import get_db
+
     slug = task_slug(task)
-    if await db.wiki_pages.find_one({"slug": slug}):
-        return False
     now = datetime.now(timezone.utc).isoformat()
-    await db.wiki_pages.insert_one({
+    await get_db().wiki_pages.insert_one({
         "title": task.title,
         "slug": slug,
         "content": content,
@@ -106,7 +109,6 @@ async def _write_wiki_page(task: Task, content: str) -> bool:
         "task_id": task.task_id,
         "company_id": task.company_id,
     })
-    return True
 
 
 async def _write_company_knowledge(task: Task, content: str) -> None:
@@ -129,11 +131,15 @@ async def record_task_knowledge(task: Task) -> bool:
     if task.status is not TaskStatus.DONE or task.task_id in _captured:
         return False
     try:
-        content = render_task_markdown(task)
-        created = await _write_wiki_page(task, content)
-        _captured.add(task.task_id)
-        if not created:
+        if await _page_exists(task):
+            _captured.add(task.task_id)
             return False
+        content = render_task_markdown(task)
+        # The wiki page is written last: it is the "already captured" marker,
+        # so a failure in an earlier step leaves the task to be retried on its
+        # next save instead of dropping the company item or activity for good.
+        if task.company_id:
+            await _write_company_knowledge(task, content)
         from backend.server import log_activity
 
         await log_activity(
@@ -141,8 +147,8 @@ async def record_task_knowledge(task: Task) -> bool:
             f"Recorded finished task: {task.title}",
             meta={"task_id": task.task_id, "agent_id": task.agent_id, "slug": task_slug(task)},
         )
-        if task.company_id:
-            await _write_company_knowledge(task, content)
+        await _write_wiki_page(task, content)
+        _captured.add(task.task_id)
         return True
     except Exception as exc:  # noqa: BLE001 - capture must never break a task save
         log.warning("Knowledge capture skipped for task %s: %s", task.task_id, exc)
