@@ -1559,10 +1559,11 @@ async def _process_wfo_callback(
         try:
             await _answer_callback(bot_token, callback_id, "Approved — resuming…")
             async with state.lock:
-                await _edit_message(
-                    bot_token, chat_id, message_id,
-                    f"✅ Approved by telegram:{user_id}. Resuming run `{run_id}`…",
-                )
+                if state.latest is attempt:  # a newer tap owns the message now
+                    await _edit_message(
+                        bot_token, chat_id, message_id,
+                        f"✅ Approved by telegram:{user_id}. Resuming run `{run_id}`…",
+                    )
         finally:
             acked.set()
         return

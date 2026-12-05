@@ -139,3 +139,28 @@ async def test_slow_earlier_handler_leaves_no_state_behind(captured, monkeypatch
     await asyncio.gather(*list(tb._bg_tasks))
 
     assert tb._wfo_messages == {}
+
+
+async def test_slow_earlier_handler_does_not_hide_a_later_failure(captured, monkeypatch):
+    """Tap 1's answer is slow; tap 2's save fails. The correction must be the last edit."""
+    delays = iter([0.05, 0.0])
+
+    async def slow_answer(token, callback_id, text="", *, show_alert=False):
+        await asyncio.sleep(next(delays))
+        captured["answers"].append(text)
+
+    monkeypatch.setattr(tb, "_answer_callback", slow_answer)
+    monkeypatch.setattr(
+        "services.workflow_orchestrator.get_workflow_orchestrator",
+        lambda: _Orchestrator(ApprovalNotPersisted("not saved")),
+    )
+    await asyncio.gather(
+        tb._process_callback("tok", dict(_CALLBACK)),
+        tb._process_callback("tok", dict(_CALLBACK)),
+    )
+    await asyncio.gather(*list(tb._bg_tasks))
+
+    final_text, final_keyboard = captured["edits"][-1]
+    assert "could not be saved" in final_text
+    assert final_keyboard is not None
+    assert tb._wfo_messages == {}
