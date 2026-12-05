@@ -480,6 +480,15 @@ class Settings:
             "GOVERNANCE_SESSION_GRANTS_ENABLED", "true"
         ).strip().lower()
         self.governance_grant_ttl_s: int = _env_int("GOVERNANCE_GRANT_TTL_S", 3600)
+        # Organization baseline denies (config/agent_policy.yaml) block even in
+        # observe mode. Off: observe mode records them without blocking.
+        self.governance_baseline_enforced_raw: str = os.environ.get(
+            "GOVERNANCE_BASELINE_ENFORCED", "true"
+        ).strip().lower()
+        # The /mcp-internal shell surface answers only loopback callers.
+        self.mcp_loopback_only_raw: str = os.environ.get(
+            "MCP_LOOPBACK_ONLY", "true"
+        ).strip().lower()
         # Rule 49: a task reaches DONE only with an independent PASS verdict
         # (tasks/verification.py). Off restores the old "agent says done" path.
         self.task_verification_required_raw: str = os.environ.get(
@@ -569,6 +578,16 @@ class Settings:
         except ValueError:
             hours = 24.0
         return max(0.0, min(hours, 24.0 * 30)) * 3600.0
+
+    @property
+    def governance_baseline_enforced(self) -> bool:
+        """When True, baseline deny rules block even while the policy is in observe mode."""
+        return self.governance_baseline_enforced_raw in {"1", "true", "yes", "on"}
+
+    @property
+    def mcp_loopback_only(self) -> bool:
+        """When True, the in-process MCP server refuses non-loopback clients."""
+        return self.mcp_loopback_only_raw in {"1", "true", "yes", "on"}
 
     @property
     def task_verification_required(self) -> bool:

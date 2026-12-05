@@ -27,8 +27,10 @@ unchanged.
 Mode
 ----
 ``mode: observe`` (the default) evaluates every rule and records what *would*
-have been blocked without changing behaviour; ``mode: enforce`` acts on the
-verdict. Observe-first is required by this repo's Golden Rule — no user-visible
+have been blocked; ``mode: enforce`` acts on the verdict. The one exception to
+observe is a ``baseline.*.deny`` hit, which blocks in every mode while the live
+control ``GOVERNANCE_BASELINE_ENFORCED`` is on (the default): those rules name
+actions with no legitimate agent use, so there is nothing to observe first. Observe-first is required by this repo's Golden Rule — no user-visible
 behaviour may change unless explicitly requested — and it is also the only
 honest way to turn on a policy engine in a system with 34 live autonomous
 loops: you cannot know a rule is correct until you have seen what it would
@@ -101,6 +103,20 @@ class Decision(str, Enum):
     DENY = "deny"
 
 
+def _baseline_always_enforced() -> bool:
+    """Read the live ``GOVERNANCE_BASELINE_ENFORCED`` control; default on.
+
+    Fails closed: an unreadable control keeps baseline denies enforced.
+    """
+    try:
+        from packages.config import settings
+
+        return bool(getattr(settings, "governance_baseline_enforced", True))
+    except Exception:  # noqa: BLE001 - a settings failure must not open the baseline
+        log.warning("baseline enforcement control unreadable; enforcing", exc_info=True)
+        return True
+
+
 class Mode(str, Enum):
     """Whether verdicts are acted on or only recorded."""
 
@@ -138,7 +154,21 @@ class PolicyDecision:
         """
         if self.mode is Mode.ENFORCE:
             return self.decision
+        if self.is_baseline_deny and _baseline_always_enforced():
+            # Baseline denies name actions with no legitimate agent use
+            # (credential files, metadata IPs, rm -rf /). Observe mode exists
+            # to tune rules that might be too broad; these are not tuned.
+            return Decision.DENY
         return Decision.ALLOW
+
+    @property
+    def is_baseline_deny(self) -> bool:
+        """True when the verdict came from an organization ``baseline.*.deny`` rule."""
+        return (
+            self.decision is Decision.DENY
+            and self.rule_id.startswith("baseline.")
+            and ".deny[" in self.rule_id
+        )
 
     @property
     def would_block(self) -> bool:

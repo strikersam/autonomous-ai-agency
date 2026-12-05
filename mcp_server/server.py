@@ -299,6 +299,39 @@ def _ok(req_id: Any, result: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def _loopback_only() -> bool:
+    """Read the live ``MCP_LOOPBACK_ONLY`` control; default on, fail closed."""
+    try:
+        from packages.config import settings
+
+        return bool(getattr(settings, "mcp_loopback_only", True))
+    except Exception:  # noqa: BLE001 - unreadable control keeps the guard on
+        log.warning("MCP_LOOPBACK_ONLY unreadable; refusing non-loopback callers", exc_info=True)
+        return True
+
+
+def _check_origin(request: Request) -> None:
+    """Raise 403 for a non-loopback caller while ``MCP_LOOPBACK_ONLY`` is on.
+
+    This app runs shell commands. Mounted on the public backend, a leaked
+    bearer token alone would be remote code execution; requiring the caller
+    to be this machine makes the token a second factor, not the only one.
+    Uvicorn trusts X-Forwarded-For only from 127.0.0.1 by default, so an
+    external client cannot spoof a loopback address through a header.
+    """
+    from fastapi import HTTPException
+
+    if not _loopback_only():
+        return
+    host = request.client.host if request.client else ""
+    if host not in _LOOPBACK_HOSTS:
+        log.warning("MCP request refused from non-loopback client %s", host or "<unknown>")
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+
 def _err(req_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
@@ -316,6 +349,7 @@ async def health() -> dict[str, Any]:
 
 @app.post("/mcp")
 async def mcp_dispatch(request: Request) -> JSONResponse:
+    _check_origin(request)
     _check_auth(request)
     try:
         body = await request.json()

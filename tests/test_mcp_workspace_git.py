@@ -37,7 +37,11 @@ _MCP_HEADERS = {"Authorization": f"Bearer {_MCP_TOKEN}"}
 def _mcp_token(monkeypatch):
     """The MCP app fails closed without a token, so every test configures one."""
     import mcp_server.server as server
+    from packages.config import settings
     monkeypatch.setattr(server, "_SECRET_TOKEN", _MCP_TOKEN)
+    # These go through the backend `client` fixture, whose TestClient peer is
+    # not loopback; the loopback guard has its own tests in test_mcp_server.py.
+    monkeypatch.setattr(settings, "mcp_loopback_only_raw", "false")
 
 
 @pytest.fixture

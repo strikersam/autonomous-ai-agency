@@ -11684,8 +11684,9 @@ async def workflow_orchestrator_get_run(
 get_secrets_store(db=get_db())
 
 # ─── Mount MCP server in-process ────────────────────────────────────────────
-# Serves at /mcp-internal so MCP_SERVER_BASE_URL can point at this service's
-# own external URL without needing a separate container or paid disk.
+# Serves at /mcp-internal without needing a separate container or paid disk.
+# The agent reaches it over loopback (http://127.0.0.1:$PORT/mcp-internal);
+# MCP_LOOPBACK_ONLY refuses external callers.
 try:
     from mcp_server.server import app as _mcp_app
     app.mount("/mcp-internal", _mcp_app)

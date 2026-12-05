@@ -73,7 +73,7 @@ def mcp_server_client(tmp_path, monkeypatch):
     original = ws_mod.WORKSPACE_BASE
     ws_mod.WORKSPACE_BASE = tmp_path
     monkeypatch.setattr(server, "_SECRET_TOKEN", "test-mcp-token")
-    with TestClient(server.app, headers={"Authorization": "Bearer test-mcp-token"}) as client:
+    with TestClient(server.app, client=("127.0.0.1", 50000), headers={"Authorization": "Bearer test-mcp-token"}) as client:
         yield client
     ws_mod.WORKSPACE_BASE = original
 

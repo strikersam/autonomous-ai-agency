@@ -6,8 +6,10 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # READ THIS BEFORE CHANGING `mode`
 # ─────────────────────────────────────────────────────────────────────────────
-# mode: observe  → every rule is evaluated and every verdict is audited, but
-#                  NOTHING is blocked. This is the shipped default and it is
+# mode: observe  → every rule is evaluated and every verdict is audited, and
+#                  only `baseline.*.deny` rules block (admin control
+#                  GOVERNANCE_BASELINE_ENFORCED, on by default; turn it off
+#                  to make observe block nothing). This is the shipped default and it is
 #                  deliberate: this platform runs 34 autonomous loops, and you
 #                  cannot know a rule is correct until you have seen what it
 #                  would have caught.
