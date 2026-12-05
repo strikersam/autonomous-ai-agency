@@ -1,6 +1,7 @@
 # ICM restructure proposal — repo folder layout
 
-Status: **proposal, awaiting operator approval.** Nothing has been moved.
+Status: **partly executed 2026-12-05** (operator: "do the recommended"). See §7 for what
+shipped and what is held, and why.
 
 Source method: [RinDig/icm-architect](https://github.com/RinDig/icm-architect) (Interpretable
 Context Methodology, arXiv:2603.16021), *Restructure mode*: inventory → classify → find
@@ -88,3 +89,29 @@ Low-risk candidates also have referrers: `proof/` (a workflow + `loops/registry.
 ## 6. Decision needed
 
 Approve phases (1 / 1–2 / 1–4) and whether phase 3 may proceed under rule 40.
+
+## 7. Outcome (2026-12-05)
+
+Shipped:
+- `brag-output/` → `artifacts/brag/` (README image path updated).
+- `_scripts/*.py` → `scripts/oneoff/` (leading underscores dropped; dead test exclusion removed).
+- `memory/PRD.md` → `docs/product/PRD.md`.
+- `harness/skills/icm-architect/` vendored from upstream (docs and templates only; see its
+  `VENDORED.md`), linked from `.claude/skills/`, listed in the skills index.
+- Routing rows in `AGENTS.md` → Further reading.
+
+Held, with the referrer finding that stopped each:
+- `proof/` stays at the root: the public site (`frontend/public/home.html`) links to its
+  GitHub URLs, and outside links cannot be updated from this tree.
+- Phase 2 (Dockerfiles): `render.yaml` builds production (`local-llm-server`, worker, telegram,
+  hermes, render-mcp) from root `Dockerfile.*` paths. Whether Render re-reads the blueprint on
+  the next manual deploy could not be checked (Render MCP unreachable this session); a wrong
+  guess breaks the production build. Moving only the non-Render ones would split Dockerfiles
+  across two places, which is worse than now.
+- Phase 3 (root modules): with the shim approach the root keeps a file per moved module for a
+  release, so the root gets *more* crowded before it gets less; removing the shims touches
+  100+ references including `proxy.py` (rule 40). Needs its own reviewed PR.
+- Phase 4 `CONTEXT.md` per folder: `agent/CLAUDE.md` and `router/CLAUDE.md` already are those
+  contracts; a second file would store the same facts twice (ICM invariant 8). `AGENTS.md`
+  trim deferred: it carries the rule-49 mirror and the file-size exception list other rules
+  point at.

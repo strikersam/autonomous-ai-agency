@@ -118,7 +118,7 @@ def test_no_unregistered_motor_clients_exist() -> None:
     # `.claude/worktrees/` holds full checkouts made by agent sessions (git
     # worktrees); scanning them reports every real call site once per copy.
     excluded_prefixes = (
-        "tests/", "scripts/", "setup/", "docker/", "_scripts/", ".claude/worktrees/",
+        "tests/", "scripts/", "setup/", "docker/", ".claude/worktrees/",
     )
     offenders: list[str] = []
 
