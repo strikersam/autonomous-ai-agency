@@ -100,6 +100,20 @@ class TestValidatePolicy:
         assert not result.ok
         assert any("github_merge_pr" in e for e in result.errors)
 
+    def test_adding_a_baseline_deny_exception_is_refused(self) -> None:
+        """deny_except loosens a deny; the dashboard may never grow it."""
+        doc = yaml.safe_load(_CURRENT)
+        doc["baseline"]["filesystem"]["deny_except"] = ["**"]
+        result = validate_policy_text(yaml.safe_dump(doc), current_document=yaml.safe_load(_CURRENT))
+        assert not result.ok
+        assert any("adds exception" in e and "'**'" in e for e in result.errors)
+
+    def test_removing_a_baseline_deny_exception_is_allowed(self) -> None:
+        current = yaml.safe_load(_CURRENT)
+        current["baseline"]["filesystem"]["deny_except"] = [".env.example"]
+        result = validate_policy_text(_CURRENT, current_document=current)
+        assert result.ok, result.errors
+
     def test_tightening_the_baseline_is_allowed(self) -> None:
         tightened = _CURRENT + "      - '**/*.key'\n"
         # append under filesystem.deny by rebuilding cleanly

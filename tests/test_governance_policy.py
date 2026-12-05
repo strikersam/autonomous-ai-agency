@@ -90,6 +90,17 @@ def test_observe_mode_still_blocks_a_baseline_deny(shipped_engine):
     assert decision.would_block is True
 
 
+@pytest.mark.parametrize("path", [".env.example", "docs/.env.example", ".env.template"])
+def test_committed_env_templates_are_not_baseline_denied(shipped_engine, path):
+    """Regression: `.env.*` blocked .env.example, which rule 37 makes agents edit."""
+    assert shipped_engine.evaluate(Surface.FILESYSTEM, path).effective is Decision.ALLOW
+
+
+@pytest.mark.parametrize("path", [".env", ".env.production", "app/.env.local"])
+def test_real_env_files_stay_baseline_denied(shipped_engine, path):
+    assert shipped_engine.evaluate(Surface.FILESYSTEM, path).effective is Decision.DENY
+
+
 def test_baseline_enforcement_control_off_restores_pure_observe(shipped_engine, monkeypatch):
     """GOVERNANCE_BASELINE_ENFORCED=false: observe records the deny and blocks nothing."""
     from packages.config import settings

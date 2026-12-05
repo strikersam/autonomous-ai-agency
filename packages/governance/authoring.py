@@ -39,6 +39,9 @@ log = logging.getLogger("governance.authoring")
 # tighten on top, and this module lets an operator tighten the baseline itself,
 # but neither may loosen it.
 _LOCKED_EFFECTS = ("deny", "require_approval")
+# Baseline effects that *loosen* when they grow: a proposal may remove entries
+# but never add one, or a dashboard edit could exempt anything from a deny.
+_GROW_LOCKED_EFFECTS = ("deny_except",)
 
 POLICY_PATH = "config/agent_policy.yaml"
 
@@ -92,7 +95,7 @@ def _baseline_patterns(document: dict[str, Any]) -> dict[str, set[str]]:
         section = baseline.get(surface.value)
         if not isinstance(section, dict):
             continue
-        for effect in _LOCKED_EFFECTS:
+        for effect in _LOCKED_EFFECTS + _GROW_LOCKED_EFFECTS:
             values = section.get(effect)
             if isinstance(values, list):
                 out[f"{surface.value}:{effect}"] = {str(v) for v in values}
@@ -105,10 +108,18 @@ def _baseline_loosened(current: dict[str, Any], proposed: dict[str, Any]) -> lis
     new = _baseline_patterns(proposed)
     removed: list[str] = []
     for key, patterns in cur.items():
+        if key.split(":", 1)[1] in _GROW_LOCKED_EFFECTS:
+            continue
         missing = patterns - new.get(key, set())
         for pattern in sorted(missing):
             surface, effect = key.split(":", 1)
             removed.append(f"baseline.{surface}.{effect} drops {pattern!r}")
+    for key, patterns in new.items():
+        if key.split(":", 1)[1] not in _GROW_LOCKED_EFFECTS:
+            continue
+        for pattern in sorted(patterns - cur.get(key, set())):
+            surface, effect = key.split(":", 1)
+            removed.append(f"baseline.{surface}.{effect} adds exception {pattern!r}")
     return removed
 
 

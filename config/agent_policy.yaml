@@ -67,6 +67,13 @@ baseline:
       - "**/*.p12"
       - "**/credentials.json"
       - "**/service-account*.json"
+    # Committed templates match `.env.*` by name but hold no secrets, and
+    # agents must edit them (a new env var is documented in .env.example).
+    # Only honoured on the baseline; a group cannot add exceptions.
+    deny_except:
+      - .env.example
+      - .env.sample
+      - .env.template
 
   network:
     # Cloud metadata and private ranges — the SSRF-to-credentials pivot.

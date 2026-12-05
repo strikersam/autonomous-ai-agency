@@ -229,6 +229,8 @@ DEFAULT_POLICY: dict[str, Any] = {
                 "**/*.pem",
                 "**/credentials.json",
             ],
+            # Committed templates: no secrets, and agents must edit them.
+            "deny_except": [".env.example", ".env.sample", ".env.template"],
         },
         "network": {
             # Cloud metadata endpoints — the classic SSRF-to-credentials
@@ -598,7 +600,7 @@ class PolicyEngine:
             if not isinstance(raw, dict):
                 continue
             effects: dict[str, list[str]] = {}
-            for effect in ("deny", "require_approval", "allow", "read", "write"):
+            for effect in ("deny", "deny_except", "require_approval", "allow", "read", "write"):
                 if effect in raw:
                     effects[effect] = _as_list(raw.get(effect))
             if effects:
@@ -691,6 +693,12 @@ class PolicyEngine:
             baseline_rules = self._baseline.get(surface.value, {})
 
         hit = self._first_match(action, baseline_rules.get("deny", []), surface)
+        if hit is not None and self._first_match(
+            action, baseline_rules.get("deny_except", []), surface
+        ) is not None:
+            # Committed templates (.env.example) match the credential-file
+            # denies by name but hold no secrets, and agents must edit them.
+            hit = None
         if hit is not None:
             return verdict(
                 Decision.DENY,
