@@ -14,7 +14,7 @@ import pytest
 
 import packages.llm.router as router_mod
 from packages.llm.health import get_tracker
-from packages.llm.keys import get_ring
+from packages.llm.keys import get_ring, resolve_keys
 from packages.llm.router import LLMRouter
 from packages.llm.types import LLMRequest
 
@@ -31,6 +31,15 @@ _KEYS = {
 
 @pytest.fixture
 def router(monkeypatch: pytest.MonkeyPatch) -> Iterator[LLMRouter]:
+    import os
+    import re
+
+    # Rotation keys (GROQ_API_KEY_2 ...) in the ambient env would keep a
+    # "cooled" provider ready; drop every key var for these providers.
+    prefixes = tuple(name.rsplit("_API_KEY", 1)[0] for name in _KEYS) + ("GOOGLE",)
+    for name in list(os.environ):
+        if re.match(r"^(%s)_API_KEY" % "|".join(prefixes), name):
+            monkeypatch.delenv(name, raising=False)
     for key, value in _KEYS.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(router_mod, "disabled_provider_ids", lambda: frozenset())
@@ -56,7 +65,9 @@ def test_blocked_providers_yield_their_slots(router: LLMRouter) -> None:
     key = _KEYS_FOR(blocked[2])
     get_ring().acquire(blocked[2], [key])
     get_ring().record_rate_limit(blocked[2], key, retry_after=600)
-    assert get_ring().all_cooling(blocked[2], [key])
+    keys = resolve_keys(router.providers[blocked[2]].config.key_env)
+    assert keys == [key]
+    assert get_ring().all_cooling(blocked[2], keys)
 
     after = _providers(router)
     assert len(after) == cap

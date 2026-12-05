@@ -510,13 +510,18 @@ def describe_disabled_reason(reason: str) -> dict[str, str]:
     if until is not None:
         out = describe_disabled_reason(_QUARANTINE_RE.sub("", raw).strip())
         when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(until))
-        key_problem = out.get("code") in {"401", "403"}
+        if out.get("code") in {"401", "403"}:
+            action = ("Rotate the key, or switch it back on now; it is re-probed "
+                      "automatically when the window ends.")
+        elif "model" in (out.get("summary") or "").lower() and out.get("action"):
+            # Timed model-access failure: keep its own remedy, add the retry note.
+            action = f"{out['action']} It is re-probed automatically when the window ends."
+        else:
+            action = ("Top up the account or remove the key; it is re-tried "
+                      "automatically when the quarantine ends.")
         out.update(
             summary=f"{out['summary'] or 'Needs credits'} — out of the loop until {when}",
-            action=("Rotate the key; it is re-probed automatically when the window ends."
-                    if key_problem else
-                    "Top up the account or remove the key; it is re-tried "
-                    "automatically when the quarantine ends."),
+            action=action,
             until=when,
             reason=raw,
         )

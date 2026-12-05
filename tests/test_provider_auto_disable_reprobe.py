@@ -18,12 +18,17 @@ from packages.config import control_overrides
 
 @pytest.fixture(autouse=True)
 def isolated_kv(tmp_path, monkeypatch):
+    from packages.config import settings
+
     monkeypatch.setenv("SQLITE_PATH", str(tmp_path / "kv.db"))
     monkeypatch.setattr(bf, "_DISABLED_CACHE", ({}, 0.0))
+    # Effective value 6 h, and override bookkeeping restored afterwards.
     monkeypatch.setitem(control_overrides._BASE_ENV, "PROVIDER_AUTO_DISABLE_REPROBE_HOURS", "6")
-    control_overrides.apply_overrides({})
+    monkeypatch.setattr(control_overrides, "_applied", {})
+    monkeypatch.setenv("PROVIDER_AUTO_DISABLE_REPROBE_HOURS", "6")
+    monkeypatch.setattr(settings, "provider_auto_disable_reprobe_hours_raw", "6")
     yield
-    control_overrides.apply_overrides({})
+    control_overrides._applied.clear()
     monkeypatch.setattr(bf, "_DISABLED_CACHE", ({}, 0.0))
 
 
@@ -68,3 +73,17 @@ def test_reprobe_override_takes_effect_live() -> None:
     until = bf.quarantine_until(bf.disabled_providers(force=True)["mistral"])
     assert until is not None and until - time.time() <= 2 * 3600
     assert "openrouter" not in bf.disabled_providers(force=True), "legacy entry re-probed"
+
+
+def test_nan_window_falls_back_to_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "provider_auto_disable_reprobe_hours_raw", "nan")
+    assert settings.provider_auto_disable_reprobe_sec == 6 * 3600.0
+
+
+def test_a_timed_model_access_disable_keeps_its_remedy() -> None:
+    bf.auto_disable_provider("google", "no accessible model (404 model_not_found)")
+    out = bf.describe_disabled_reason(bf.disabled_providers(force=True)["google"])
+    assert out["code"] == "404"
+    assert "Top up" not in out["action"] and "re-probed automatically" in out["action"]

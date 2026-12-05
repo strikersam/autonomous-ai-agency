@@ -11,6 +11,7 @@ Usage:
 """
 from __future__ import annotations
 
+import math
 import os
 from functools import lru_cache
 
@@ -582,6 +583,8 @@ class Settings:
         try:
             hours = float(self.provider_auto_disable_reprobe_hours_raw.strip() or 6)
         except ValueError:
+            hours = 6.0
+        if not math.isfinite(hours):
             hours = 6.0
         return max(0.0, min(hours, 24.0 * 30)) * 3600.0
 
