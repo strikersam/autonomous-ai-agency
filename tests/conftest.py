@@ -391,6 +391,16 @@ def _clear_discovered_models() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _clear_sandbox_quota_cooldowns() -> Iterator[None]:
+    """Forget sandbox providers' quota cooldowns (services/sandbox_providers.py)."""
+    from services import sandbox_providers
+
+    sandbox_providers._cooling_until.clear()
+    yield
+    sandbox_providers._cooling_until.clear()
+
+
+@pytest.fixture(autouse=True)
 def _clear_checkpoint_mirror() -> Iterator[None]:
     """Forget mirrored agent checkpoints (packages/runs/checkpoints.py) between tests."""
     from packages.runs import checkpoints

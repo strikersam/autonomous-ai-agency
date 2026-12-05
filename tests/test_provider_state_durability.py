@@ -149,11 +149,11 @@ class TestKillSwitchDurability:
     def test_read_prefers_mongo_over_a_stale_local_mirror(self, fake_mongo) -> None:
         bf._write_disabled_sqlite("zhipu", False, "stale local value")
         fake_mongo.kv.docs[bf._DISABLED_KEY_PREFIX + "groq"] = {
-            "value": "auto: 401", "kind": "provider_disabled",
+            "value": "auto: 401 [permanent]", "kind": "provider_disabled",
         }
 
         off = bf.disabled_providers(force=True)
-        assert off == {"groq": "auto: 401"}, (
+        assert off == {"groq": "auto: 401 [permanent]"}, (
             "Mongo is the durable copy and must win — the local file is wiped on "
             "deploy and can lag behind another process"
         )
@@ -167,10 +167,10 @@ class TestKillSwitchDurability:
 
     def test_round_trip_survives_a_process_restart(self, fake_mongo) -> None:
         """A restart clears every in-memory cache; the state must still be there."""
-        bf.set_provider_enabled("zhipu", False, "auto: 401 invalid key")
+        bf.set_provider_enabled("zhipu", False, "auto: 401 invalid key [permanent]")
         bf.reset_kv_state()
 
-        assert bf.disabled_providers(force=True) == {"zhipu": "auto: 401 invalid key"}
+        assert bf.disabled_providers(force=True) == {"zhipu": "auto: 401 invalid key [permanent]"}
 
     def test_mongo_read_failure_falls_back_to_the_local_mirror(
         self, fake_mongo
@@ -324,13 +324,13 @@ def test_real_mongo_round_trip(monkeypatch, tmp_path) -> None:
     bf.reset_kv_state()
 
     try:
-        bf.set_provider_enabled("groq", False, "auto: 402 no credit")
+        bf.set_provider_enabled("groq", False, "auto: 402 no credit [permanent]")
         assert bf.state_is_durable() is True
 
         # Wipe the local mirror and every cache: only Mongo can answer now.
         (tmp_path / "live.db").unlink()
         bf.reset_kv_state()
-        assert bf.disabled_providers(force=True) == {"groq": "auto: 402 no credit"}
+        assert bf.disabled_providers(force=True) == {"groq": "auto: 402 no credit [permanent]"}
 
         bf.set_provider_enabled("groq", True)
         bf.reset_kv_state()
