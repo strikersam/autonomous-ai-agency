@@ -1,3 +1,14 @@
+# NEXT_ACTION — updated 2026-12-05 (daily routine, branch `routine/daily-2026-12-05`)
+
+**What shipped:** open item 7 from 2026-12-04 fixed: the Telegram workflow Approve button (`wfo:approve:<run_id>`) no longer leaves "Approved" on screen when `approve_async` raises `ApprovalNotPersisted`; the message is corrected and the Approve/Reject buttons return (`telegram_bot._resume_approved_run`, `tests/test_telegram_wfo_approval_persist.py`).
+
+## Open items (need the operator)
+
+1. `GH_PAT` still returns 401 (checked 2026-12-05): Process Quick Note, Autonomous Fix, Autonomous Agent, Bounty Hunter and the Quick-Note sweepers fail on master with `could not read Username` / `HTTP 401`. Rotate the secret.
+2. Render backend deploy is manual: dispatch `deploy-backend.yml` to ship merged backend changes.
+3. Items 3, 4, 5, 6, 8, 9 from 2026-12-04 below are still open.
+
+---
 # NEXT_ACTION — updated 2026-12-04 (/drill, branch `chore/drill-2026-12-04-state`)
 
 **What shipped:** the drill cleared the board. Every open PR and issue was merged or closed with a reason; the last merge was #2044 (`fd12678b`). `scripts/drill_inventory.py` reports 0 open items and no red workflows on master.

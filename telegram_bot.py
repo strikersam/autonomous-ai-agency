@@ -1414,6 +1414,41 @@ async def _process_task_callback(
         await _answer_callback(bot_token, callback_id, "Internal error \u2014 try again.")
 
 
+async def _resume_approved_run(
+    orchestrator: Any,
+    run_id: str,
+    approved_by: str,
+    acked: asyncio.Event,
+    message: tuple[str, int, int],
+) -> None:
+    """Queue an approved run; if the approval was not saved, replace the "Approved" message.
+
+    ``approve_async`` raises ``ApprovalNotPersisted`` when the durable queue cannot save the
+    approval; the run then stays parked at the gate. The correction waits for *acked* so the
+    optimistic "Approved" edit cannot land after it and hide the failure.
+    """
+    from services.workflow_run_guards import ApprovalNotPersisted
+
+    try:
+        await orchestrator.approve_async(run_id, approved_by=approved_by)
+    except ApprovalNotPersisted:
+        log.warning("Telegram approval of workflow run %s was not saved", run_id)
+        try:
+            await asyncio.wait_for(acked.wait(), timeout=30.0)
+        except asyncio.TimeoutError:
+            pass
+        bot_token, chat_id, message_id = message
+        await _edit_message(
+            bot_token, chat_id, message_id,
+            f"⚠️ Approval of run `{run_id}` could not be saved, so the run is still "
+            f"awaiting approval. Try again shortly.",
+            keyboard=[[
+                {"text": "✅ Approve", "callback_data": f"wfo:approve:{run_id}"},
+                {"text": "❌ Reject", "callback_data": f"wfo:reject:{run_id}"},
+            ]],
+        )
+
+
 async def _process_wfo_callback(
     bot_token: str,
     callback_id: str,
@@ -1466,17 +1501,22 @@ async def _process_wfo_callback(
         # idempotent on the approval transition (the sync approve() above
         # already validated + transitioned the run), and resumes via the FIFO
         # queue / inline fallback without blocking the bot's update loop.
-        _task = asyncio.create_task(
-            orchestrator.approve_async(run_id, approved_by=f"telegram:{user_id}")
-        )
+        acked = asyncio.Event()
+        _task = asyncio.create_task(_resume_approved_run(
+            orchestrator, run_id, f"telegram:{user_id}", acked,
+            (bot_token, chat_id, message_id),
+        ))
         _bg_tasks.add(_task)
         _task.add_done_callback(_bg_tasks.discard)
 
-        await _answer_callback(bot_token, callback_id, "Approved — resuming…")
-        await _edit_message(
-            bot_token, chat_id, message_id,
-            f"✅ Approved by telegram:{user_id}. Resuming run `{run_id}`…",
-        )
+        try:
+            await _answer_callback(bot_token, callback_id, "Approved — resuming…")
+            await _edit_message(
+                bot_token, chat_id, message_id,
+                f"✅ Approved by telegram:{user_id}. Resuming run `{run_id}`…",
+            )
+        finally:
+            acked.set()
         return
 
     if action == "wfo_reject":
