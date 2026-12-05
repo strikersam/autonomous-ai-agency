@@ -1458,6 +1458,8 @@ async def _resume_approved_run(
         except ApprovalNotPersisted:
             log.warning("Telegram approval of workflow run %s was not saved", run_id)
         await _wait_for_ack(acked)
+        if _wfo_attempts.get(key) is not attempt:  # stale: never recreate a cleaned-up lock
+            return
         async with _wfo_edit_lock(key):
             if _wfo_attempts.get(key) is not attempt:
                 return
