@@ -37,6 +37,7 @@ This index is generated: `python harness/scripts/index_skills.py`.
 | [`git-hygiene`](git-hygiene/SKILL.md) | Ensures the repository's git history, branch state, and commit messages are clean, meaningful, and follow project conventions before pushing or merging. Use bef… |
 | [`graphify`](graphify/SKILL.md) | Converts this codebase into a queryable knowledge graph so AI sessions query graph.json (71.5x fewer tokens) instead of reading raw source files. Integrates wit… |
 | [`hybrid-reasoning`](hybrid-reasoning/SKILL.md) | Hybrid AI combining deterministic rule engines with LLM reasoning for efficient, auditable, and reliable decision-making. |
+| [`icm-architect`](icm-architect/SKILL.md) | Design a process, idea or body of knowledge into an ICM (Interpretable Context Methodology) workspace, where folder structure is the agent architecture, or rest… |
 | [`implementation-planner`](implementation-planner/SKILL.md) | Plan a multi-file or multi-step implementation before writing any code. Use before any change touching more than two files, adding a new feature, or changing a … |
 | [`insights`](insights/SKILL.md) | Analytics, heatmaps, and trends from session history. Analyze checkpoint logs, learnings, and git history to surface patterns: which files change most, which st… |
 | [`issue-resolver`](issue-resolver/SKILL.md) | Provides a structured, repeatable process for resolving GitHub issues from start to finish — reading the issue, planning a solution, implementing it, testing it… |
