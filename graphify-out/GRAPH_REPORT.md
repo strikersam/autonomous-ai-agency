@@ -1,7 +1,7 @@
 # Graph Report - autonomous-ai-agency  (2026-12-05)
 
 ## Corpus Check
-- 1333 files · ~1,489,251 words
+- 1333 files · ~1,489,271 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 52 file(s) not represented in the graph (top: (none) 20, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `ffb2a233`
+- Built from commit: `2142d9af`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1234,16 +1234,16 @@
 10. `Glyph()` - 71 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `Prime Agent runtime — opt-in external executor` --references--> `RuntimeManager`  [INFERRED]
+  docs/configuration-reference.md → runtimes/manager.py
+- `1. Task model extensions (`tasks/models.py`)` --references--> `TaskStatus`  [INFERRED]
+  docs/context/agile-ui.md → tasks/models.py
+- `Decision` --references--> `ModelRouter`  [INFERRED]
+  docs/adr/010-model-routing.md → router/model_router.py
 - `TD-009 [LOW] — 50+ Env Vars with Inconsistent Defaults` --references--> `Settings`  [INFERRED]
   audit/technical-debt.md → packages/config/settings.py
 - `Step 1.2: Centralize configuration` --references--> `Settings`  [INFERRED]
   REWRITE_PLAN.md → packages/config/settings.py
-- `1. `LLMRouter` is the only gateway` --references--> `LLMRouter`  [INFERRED]
-  docs/adr/008-llm-router-multi-provider.md → packages/llm/router.py
-- `Environment variables` --references--> `LLMRouter`  [INFERRED]
-  docs/llm-router/configuration.md → packages/llm/router.py
-- `Connectors (`/api/connectors/*`, `backend/connectors_api.py`, admin-only)` --references--> `unsafe_target_reason()`  [INFERRED]
-  docs/api-surfaces.md → agent/web_reach.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5526,17 +5526,17 @@ Nodes (4): permissions, contents, issues, pull-requests
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `RepowiseIntelligence` connect `RepowiseIntelligence` to `typing`, `4. Agent Execution Performance`, `WorkspaceTools`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+- **Why does `profiles` connect `review` to `documentation`, `python`, `development`, `security`, `browser`, `node`, `docker`?**
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **What connects `OPENAI_API_BASE`, `OPENAI_API_KEY`, `react-app` to the rest of the system?**
   _29 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.010553728070175438 - nodes in this community are weakly interconnected._
-- **Why does `services` connect `services` to `cloudflared`, `mongo`, `ollama`, `ngrok`, `jcode`, `task-harness`, `goose`, `hermes`, `mcp-server`, `ollama`, `dashboard-backend`, `opencode`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `company_api.py`, `KnowledgeScreen.jsx`, `prompts.py`, `portfolio_intelligence.py`, `company_intel.py`, `verification.py`, `poller_heartbeat_age_sec`, `AdminScreen.jsx`, `delegate_seo_findings`, `_env_int`, `NotificationDispatcher`, `cost_tracker.py`, `PortfolioManager`, `._dispatch_tool`, `telegram_bot.py`, `services/self_heal.py`, `_process_callback`, `get_webhook_info`, `probe_catalogues.py`, `MCPClient`?**
+  _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.013494682801613495 - nodes in this community are weakly interconnected._
-- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `company_api.py`, `KnowledgeScreen.jsx`, `prompts.py`, `portfolio_intelligence.py`, `company_intel.py`, `verification.py`, `poller_heartbeat_age_sec`, `AdminScreen.jsx`, `delegate_seo_findings`, `_env_int`, `NotificationDispatcher`, `cost_tracker.py`, `PortfolioManager`, `._dispatch_tool`, `telegram_bot.py`, `services/self_heal.py`, `_process_callback`, `get_webhook_info`, `probe_catalogues.py`, `MCPClient`?**
-  _High betweenness centrality (0.018) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `TaskSpec`, `backend/server.py`, `WorkflowOrchestrator`, `github_tools.py`, `proxy.py`, `AgentPlan`, `ContextManager`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`, `write_gate.py`, `skill_registry.py`, `RepoConnection`, `ceo_micromanager.py`, `failover_client.py`, `code_mode_mcp_router.py`, `Killer TODO Roadmap — local-llm-server`, `ContextPruner`, `WorkspaceTools`, `CEODispatcher`, `AgentJobRequest`, `FreeBuffAgent`, `1. Capability-by-capability`, `AgentSessionStore`, `routing.py`, `prompts.py`, `GitHubTools`, `RepowiseIntelligence`, `direct_chat.py`, `._run_code_mode`, `call_llm`, `empirical_verify.py`, `build_governance_router`, `ContextPruner`, `agent/code_mode_connectors.py`, `ReactScratchpad`, `Issue #656: Bugs`, `.execute`, `TokenBudget`, `workflow_orchestrator.py`, `Session Log`, `loop.py`, `Universality: case-coverage matrix`, `._dispatch_tool`, `coordinator.py`, `MCPUnavailableError`, `verification_strategies.py`, `pr_gate.py`, `Evidence-driven verification`, `model_router.py`, `Security Analysis — local-llm-server`, `Competitor Analysis — Autonomous AI Agency`?**
+  _High betweenness centrality (0.013) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.02458136539287248 - nodes in this community are weakly interconnected._
