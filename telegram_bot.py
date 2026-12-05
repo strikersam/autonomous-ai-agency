@@ -1414,14 +1414,34 @@ async def _process_task_callback(
         await _answer_callback(bot_token, callback_id, "Internal error \u2014 try again.")
 
 
-# Latest Approve tap per (chat_id, message_id), and a lock that orders that message's edits.
-_wfo_attempts: dict[tuple[int, int], object] = {}
-_wfo_edit_locks: dict[tuple[int, int], asyncio.Lock] = {}
+class _WfoMessageState:
+    """Edit ordering for one approval message: the latest tap, a lock, and the taps in flight."""
+
+    __slots__ = ("latest", "lock", "refs")
+
+    def __init__(self) -> None:
+        self.latest: object | None = None
+        self.lock = asyncio.Lock()
+        self.refs = 0
 
 
-def _wfo_edit_lock(key: tuple[int, int]) -> asyncio.Lock:
-    """The lock that serialises edits to one approval message."""
-    return _wfo_edit_locks.setdefault(key, asyncio.Lock())
+# Keyed by (chat_id, message_id); an entry lives while any tap on that message is in flight.
+_wfo_messages: dict[tuple[int, int], _WfoMessageState] = {}
+
+
+def _begin_wfo_attempt(key: tuple[int, int], attempt: object) -> _WfoMessageState:
+    """Register *attempt* as the latest tap on the message; pair with ``_end_wfo_attempt``."""
+    state = _wfo_messages.setdefault(key, _WfoMessageState())
+    state.latest = attempt
+    state.refs += 1
+    return state
+
+
+def _end_wfo_attempt(key: tuple[int, int], state: _WfoMessageState) -> None:
+    """Release one tap; the message's entry goes once no tap on it is in flight."""
+    state.refs -= 1
+    if state.refs <= 0 and _wfo_messages.get(key) is state:
+        del _wfo_messages[key]
 
 
 async def _wait_for_ack(acked: asyncio.Event) -> None:
@@ -1439,18 +1459,18 @@ async def _resume_approved_run(
     acked: asyncio.Event,
     message: tuple[str, int, int],
     attempt: object,
+    state: _WfoMessageState,
 ) -> None:
     """Queue an approved run; if the approval was not saved, replace the "Approved" message.
 
     ``approve_async`` raises ``ApprovalNotPersisted`` when the durable queue cannot save the
     approval; the run then stays parked at the gate. The correction waits for *acked* so this
     tap's optimistic "Approved" edit cannot land after it, and is skipped when a later tap on
-    the same message (*attempt* is no longer the latest) has taken over that message.
+    the same message (*attempt* is no longer ``state.latest``) has taken over that message.
     """
     from services.workflow_run_guards import ApprovalNotPersisted
 
     bot_token, chat_id, message_id = message
-    key = (chat_id, message_id)
     try:
         try:
             await orchestrator.approve_async(run_id, approved_by=approved_by)
@@ -1458,10 +1478,8 @@ async def _resume_approved_run(
         except ApprovalNotPersisted:
             log.warning("Telegram approval of workflow run %s was not saved", run_id)
         await _wait_for_ack(acked)
-        if _wfo_attempts.get(key) is not attempt:  # stale: never recreate a cleaned-up lock
-            return
-        async with _wfo_edit_lock(key):
-            if _wfo_attempts.get(key) is not attempt:
+        async with state.lock:
+            if state.latest is not attempt:
                 return
             await _edit_message(
                 bot_token, chat_id, message_id,
@@ -1473,10 +1491,8 @@ async def _resume_approved_run(
                 ]],
             )
     finally:
-        await _wait_for_ack(acked)  # the handler's locked edit is done before cleanup
-        if _wfo_attempts.get(key) is attempt:
-            del _wfo_attempts[key]
-            _wfo_edit_locks.pop(key, None)
+        await _wait_for_ack(acked)  # this tap's handler no longer needs the state
+        _end_wfo_attempt((chat_id, message_id), state)
 
 
 async def _process_wfo_callback(
@@ -1532,17 +1548,17 @@ async def _process_wfo_callback(
         # already validated + transitioned the run), and resumes via the FIFO
         # queue / inline fallback without blocking the bot's update loop.
         acked, attempt = asyncio.Event(), object()
-        _wfo_attempts[(chat_id, message_id)] = attempt
+        state = _begin_wfo_attempt((chat_id, message_id), attempt)
         _task = asyncio.create_task(_resume_approved_run(
             orchestrator, run_id, f"telegram:{user_id}", acked,
-            (bot_token, chat_id, message_id), attempt,
+            (bot_token, chat_id, message_id), attempt, state,
         ))
         _bg_tasks.add(_task)
         _task.add_done_callback(_bg_tasks.discard)
 
         try:
             await _answer_callback(bot_token, callback_id, "Approved — resuming…")
-            async with _wfo_edit_lock((chat_id, message_id)):
+            async with state.lock:
                 await _edit_message(
                     bot_token, chat_id, message_id,
                     f"✅ Approved by telegram:{user_id}. Resuming run `{run_id}`…",

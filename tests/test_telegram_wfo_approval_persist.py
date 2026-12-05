@@ -110,13 +110,32 @@ async def test_stale_failure_does_not_overwrite_a_later_successful_tap(captured,
     final_text, final_keyboard = captured["edits"][-1]
     assert "Approved" in final_text
     assert final_keyboard is None
-    assert tb._wfo_attempts == {}
-    assert tb._wfo_edit_locks == {}
+    assert tb._wfo_messages == {}
 
 
 @pytest.mark.parametrize("exc", [None, ApprovalNotPersisted("not saved")])
 async def test_no_per_message_state_is_left_behind(captured, monkeypatch, exc):
     await _press_approve(monkeypatch, _Orchestrator(exc))
 
-    assert tb._wfo_attempts == {}
-    assert tb._wfo_edit_locks == {}
+    assert tb._wfo_messages == {}
+
+
+async def test_slow_earlier_handler_leaves_no_state_behind(captured, monkeypatch):
+    """Tap 1's Telegram answer is slow, so tap 2 finishes first; nothing may be left over."""
+    delays = iter([0.05, 0.0])
+
+    async def slow_answer(token, callback_id, text="", *, show_alert=False):
+        await asyncio.sleep(next(delays))
+        captured["answers"].append(text)
+
+    monkeypatch.setattr(tb, "_answer_callback", slow_answer)
+    monkeypatch.setattr(
+        "services.workflow_orchestrator.get_workflow_orchestrator", lambda: _Orchestrator()
+    )
+    await asyncio.gather(
+        tb._process_callback("tok", dict(_CALLBACK)),
+        tb._process_callback("tok", dict(_CALLBACK)),
+    )
+    await asyncio.gather(*list(tb._bg_tasks))
+
+    assert tb._wfo_messages == {}
