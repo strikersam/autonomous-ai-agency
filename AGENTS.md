@@ -322,3 +322,7 @@ mechanically what would otherwise have to be prose:
 | Configuration | `docs/configuration-reference.md` |
 | Runbooks, ADRs, changelog | `docs/` |
 | Rules audit — what was cut and why | `.claude/rules-archive/` |
+| Repo layout: what lives where, and the ICM restructure plan | `docs/plans/2026-12-05-icm-restructure-proposal.md` |
+| Restructuring a folder or client repo for agents (ICM method) | `harness/skills/icm-architect/SKILL.md` |
+| Product requirements (PRD) | `docs/product/PRD.md` |
+| Generated media and published proof | `artifacts/brag/`, `proof/` |
