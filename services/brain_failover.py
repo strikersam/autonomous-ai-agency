@@ -286,11 +286,39 @@ def quarantine_until(reason: str) -> float | None:
     return float(match.group(1)) if match else None
 
 
+_PERMANENT_TAG = "[permanent]"
+
+
+def _auto_disable_reprobe_sec() -> float:
+    """The live ``PROVIDER_AUTO_DISABLE_REPROBE_HOURS`` control, in seconds (0 = manual)."""
+    try:
+        from packages.config import settings
+        return float(settings.provider_auto_disable_reprobe_sec)
+    except Exception:  # noqa: BLE001 - an unreadable control keeps the default
+        return 6 * 3600.0
+
+
+def _is_legacy_auto(reason: str) -> bool:
+    """An untimed auto-disable written before re-probing existed (no expiry tag).
+
+    Production 2026-12-05: mistral, siliconflow, cerebras and openrouter sat in
+    this state indefinitely, so the brain chain shrank to three providers whose
+    free quotas were all spent and every Hermes task failed planning.
+    """
+    return (
+        reason.startswith("auto:")
+        and quarantine_until(reason) is None
+        and _PERMANENT_TAG not in reason
+    )
+
+
 def _without_expired(out: dict[str, str]) -> dict[str, str]:
     now = time.time()
+    reprobe_legacy = _auto_disable_reprobe_sec() > 0
     return {
         pid: why for pid, why in out.items()
-        if (until := quarantine_until(why)) is None or until > now
+        if ((until := quarantine_until(why)) is None or until > now)
+        and not (reprobe_legacy and _is_legacy_auto(why))
     }
 
 
@@ -420,15 +448,29 @@ def set_provider_enabled(provider_id: str, enabled: bool, reason: str = "") -> s
     return "local"
 
 
-def auto_disable_provider(provider_id: str, reason: str) -> None:
-    """Disable a provider that failed in a way only a human can fix.
+def auto_disable_provider(
+    provider_id: str, reason: str, *, reprobe_sec: float | None = None
+) -> None:
+    """Disable a provider that failed in a way a human usually has to fix.
+
+    The switch-off lasts ``PROVIDER_AUTO_DISABLE_REPROBE_HOURS`` (or
+    *reprobe_sec*), then the provider is probed once more: a rotated key or a
+    transient auth outage must not drop it from the chain for good. A window of
+    0 is a permanent switch-off until an operator re-enables it.
 
     Idempotent, and never overwrites an existing reason so the first (usually
     most specific) diagnosis is what the operator sees in the UI.
     """
     if provider_id in disabled_providers():
         return
-    set_provider_enabled(provider_id, False, f"auto: {reason}")
+    ttl = _auto_disable_reprobe_sec() if reprobe_sec is None else reprobe_sec
+    if ttl > 0:
+        until = int(time.time() + ttl)
+        set_provider_enabled(
+            provider_id, False, f"auto: {reason} [quarantine-until={until}]"
+        )
+        return
+    set_provider_enabled(provider_id, False, f"auto: {reason} {_PERMANENT_TAG}")
 
 
 # Stored reasons are written by ``packages/ai/failover_client._auto_disable`` and
@@ -460,14 +502,26 @@ def describe_disabled_reason(reason: str) -> dict[str, str]:
     raw = (reason or "").strip()
     if not raw:
         return {"code": "", "summary": "", "action": "", "auto": False, "reason": ""}
+    if _PERMANENT_TAG in raw:
+        out = describe_disabled_reason(raw.replace(_PERMANENT_TAG, "").strip())
+        out["reason"] = raw
+        return out
     until = quarantine_until(raw)
     if until is not None:
         out = describe_disabled_reason(_QUARANTINE_RE.sub("", raw).strip())
         when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(until))
+        if out.get("code") in {"401", "403"}:
+            action = ("Rotate the key, or switch it back on now; it is re-probed "
+                      "automatically when the window ends.")
+        elif "model" in (out.get("summary") or "").lower() and out.get("action"):
+            # Timed model-access failure: keep its own remedy, add the retry note.
+            action = f"{out['action']} It is re-probed automatically when the window ends."
+        else:
+            action = ("Top up the account or remove the key; it is re-tried "
+                      "automatically when the quarantine ends.")
         out.update(
             summary=f"{out['summary'] or 'Needs credits'} — out of the loop until {when}",
-            action="Top up the account or remove the key; it is re-tried "
-                   "automatically when the quarantine ends.",
+            action=action,
             until=when,
             reason=raw,
         )

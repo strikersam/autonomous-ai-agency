@@ -11,6 +11,7 @@ Usage:
 """
 from __future__ import annotations
 
+import math
 import os
 from functools import lru_cache
 
@@ -350,6 +351,12 @@ class Settings:
         self.provider_funds_quarantine_hours_raw: str = os.environ.get(
             "PROVIDER_FUNDS_QUARANTINE_HOURS", "24"
         )
+        # PROVIDER_AUTO_DISABLE_REPROBE_HOURS — how long a provider auto-disabled
+        # for a 401/403 (revoked key) stays out before it is probed once more.
+        # 0 restores the old behaviour: switched off until re-enabled by hand.
+        self.provider_auto_disable_reprobe_hours_raw: str = os.environ.get(
+            "PROVIDER_AUTO_DISABLE_REPROBE_HOURS", "6"
+        )
         # AGENT_TOOL_OUTPUT_OFFLOAD — keep the full text of tool output the agent
         # loop shortens, retrievable via read_tool_output. Default on.
         self.agent_tool_output_offload_raw: str = os.environ.get(
@@ -568,6 +575,17 @@ class Settings:
             hours = float(self.provider_funds_quarantine_hours_raw.strip() or 24)
         except ValueError:
             hours = 24.0
+        return max(0.0, min(hours, 24.0 * 30)) * 3600.0
+
+    @property
+    def provider_auto_disable_reprobe_sec(self) -> float:
+        """Seconds an auto-disabled provider stays out before a re-probe; 0 = manual."""
+        try:
+            hours = float(self.provider_auto_disable_reprobe_hours_raw.strip() or 6)
+        except ValueError:
+            hours = 6.0
+        if not math.isfinite(hours):
+            hours = 6.0
         return max(0.0, min(hours, 24.0 * 30)) * 3600.0
 
     @property
