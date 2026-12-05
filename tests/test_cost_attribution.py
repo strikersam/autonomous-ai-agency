@@ -383,3 +383,101 @@ class TestNoFuzzyCollisionWithPaidModels:
                 f"{free_id!r} returned ${cost} but should be free — "
                 "its explicit (0.0, 0.0) entry may be missing or shadowed"
             )
+
+
+# ── cache write premium (Anthropic 1.25× surcharge) ──────────────────────────
+
+
+class TestCacheWritePremium:
+    """cache_creation_tokens on Claude models are billed at 1.25× the input rate.
+
+    Anthropic charges a 25% premium on tokens written to the prompt cache
+    (``cache_creation_input_tokens`` in the usage block). This was previously
+    priced at 1× (plain input rate), understating cost by ~20% per cache-write
+    token.  Regression suite added 2026-12-05.
+    """
+
+    # claude-sonnet-4-6: $3.00/M input.  cache write = $3.75/M (1.25×).
+    _MODEL = "claude-sonnet-4-6"
+    _INPUT_RATE = 3.0  # USD per MTok
+
+    def test_no_cache_tokens_baseline(self):
+        """Sanity: no cache args → plain input pricing."""
+        cost = ct.cost_for_tokens(self._MODEL, 1_000_000, 0)
+        assert cost == pytest.approx(self._INPUT_RATE)
+
+    def test_cache_write_costs_more_than_plain_input(self):
+        """1M cache-write tokens must cost MORE than 1M plain input tokens."""
+        plain = ct.cost_for_tokens(self._MODEL, 1_000_000, 0)
+        with_write = ct.cost_for_tokens(
+            self._MODEL, 1_000_000, 0, cache_creation_tokens=1_000_000
+        )
+        assert with_write > plain
+
+    def test_cache_write_premium_is_1_25x(self):
+        """claude-sonnet-4-6: 1M cache-write tokens at 1.25× = $3.75."""
+        cost = ct.cost_for_tokens(
+            self._MODEL,
+            prompt_tokens=1_000_000,
+            completion_tokens=0,
+            cached_tokens=0,
+            cache_creation_tokens=1_000_000,
+        )
+        # prompt_tokens == cache_creation_tokens → all tokens are cache writes
+        expected = 1_000_000 * self._INPUT_RATE * 1.25 / 1_000_000
+        assert cost == pytest.approx(expected)
+
+    def test_cache_write_and_read_combined(self):
+        """Mixed call: some tokens from cache, some written to cache, some plain."""
+        # 2M total prompt tokens: 500K cache reads, 300K cache writes, 1.2M plain
+        # claude-sonnet-4-6 falls under the generic "claude-" prefix:
+        #   input $3/M, cache reads 10% = $0.30/M, cache writes 125% = $3.75/M
+        cost = ct.cost_for_tokens(
+            self._MODEL,
+            prompt_tokens=2_000_000,
+            completion_tokens=0,
+            cached_tokens=500_000,
+            cache_creation_tokens=300_000,
+        )
+        plain = 1_200_000 * self._INPUT_RATE / 1_000_000
+        reads = 500_000 * self._INPUT_RATE * 0.10 / 1_000_000  # generic claude- = 10%
+        writes = 300_000 * self._INPUT_RATE * 1.25 / 1_000_000
+        assert cost == pytest.approx(plain + reads + writes)
+
+    def test_non_anthropic_model_no_write_premium(self):
+        """Non-Claude models have no known cache-write surcharge (multiplier = 1.0)."""
+        # gpt-4o: $5/M input.  With 1M cache_creation, same as plain input.
+        cost_plain = ct.cost_for_tokens("gpt-4o", 1_000_000, 0)
+        cost_with_write = ct.cost_for_tokens(
+            "gpt-4o", 1_000_000, 0, cache_creation_tokens=1_000_000
+        )
+        # Both should equal $5 (1× rate, no surcharge for gpt-4o)
+        assert cost_plain == pytest.approx(cost_with_write)
+
+    def test_cache_creation_clamps_to_non_cached_remainder(self):
+        """cache_creation_tokens cannot exceed prompt_tokens - cached_tokens."""
+        # Pathological: cache_creation_tokens > prompt_tokens; should not raise.
+        cost = ct.cost_for_tokens(
+            self._MODEL,
+            prompt_tokens=100,
+            completion_tokens=0,
+            cached_tokens=0,
+            cache_creation_tokens=200,  # clamped to 100
+        )
+        assert cost > 0.0  # no crash, non-zero cost
+
+    def test_record_usage_accepts_cache_creation_tokens(self):
+        """record_usage smoke test: cache_creation_tokens kwarg is accepted."""
+        ct.record_usage(
+            self._MODEL,
+            provider_id="anthropic",
+            prompt_tokens=1_000_000,
+            completion_tokens=0,
+            cached_tokens=0,
+            cache_creation_tokens=1_000_000,
+        )
+        stats = ct.get_stats()
+        entry = stats["models"][self._MODEL]
+        assert entry["calls"] == 1
+        # Cost should reflect the 1.25× surcharge (greater than plain input rate)
+        assert entry["estimated_cost_usd"] > self._INPUT_RATE

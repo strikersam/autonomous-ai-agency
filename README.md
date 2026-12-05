@@ -32,6 +32,7 @@ _▶ **[Watch the full 64 s feature tour](https://autonomous-ai-agency-tour.onre
 
 | Date | Change |
 |------|--------|
+| 2026-12-05 | **Anthropic cache write cost corrected** — cache write tokens (`cache_creation_input_tokens`) are now billed at 1.25× the input rate instead of 1×. Affects Claude model cost estimates when the agent loop uses prompt caching. |
 | 2026-11-30 | **Claude Haiku 5.5 routing + Sonnet 4.5 retirement** — `claude-haiku-5-5` added to the anthropic and aerolink routing candidates ($0.10/$0.50/MTok, 1M context). `claude-sonnet-4-5` retired today; `emergent-anthropic` now defaults to `claude-sonnet-5-5`. |
 | 2026-11-16 | **Claude Fable 5.2 & Mythos 5.2** — both models added to the routing catalogue. Fable 5.2 is now the preferred Fable variant at $8/$40/MTok (~20 % cheaper than Fable 5.1). Request as `claude-fable-5-2` via any provider that holds an Anthropic key. |
 | 2026-11-15 | **Durable runs** — task executions survive process restarts; a recovered run will not repeat a git push or PR creation. |
