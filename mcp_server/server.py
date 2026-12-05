@@ -10,6 +10,8 @@ MCP methods implemented:
   initialize               — handshake, returns server info + capabilities
   tools/list               — list all available tools with input schemas
   tools/call               — call a tool by name with arguments
+  skills/list, skills/get  — MCP Skills extension: harness/skills as skill:// resources
+  resources/list, resources/read — read those skill files (see mcp_server/skills.py)
 
 Tools exposed (heavy lifting, runs in Docker container):
   clone_repo               — git clone a GitHub repo into an isolated workspace
@@ -36,7 +38,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from mcp_server import governance
+from mcp_server import governance, skills
 from mcp_server.workspace import Workspace
 
 log = logging.getLogger("mcp-server")
@@ -303,6 +305,23 @@ def _err(req_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
+async def _skills_method(req_id: Any, method: str, params: dict[str, Any]) -> JSONResponse | None:
+    """Answer a Skills-extension or resources method, or None if *method* is not one."""
+    handlers = {
+        "skills/list": skills.list_skills,
+        "skills/get": lambda c: skills.get_skill(c, str(params.get("uri", ""))),
+        "resources/list": skills.list_resources,
+        "resources/read": lambda c: skills.read_resource(c, str(params.get("uri", ""))),
+    }
+    handler = handlers.get(method)
+    if handler is None:
+        return None
+    try:
+        return JSONResponse(_ok(req_id, handler(await skills.get_catalog())))
+    except skills.SkillNotFound:
+        return JSONResponse(_err(req_id, -32602, "Unknown skill or resource URI"))
+
+
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
 @app.get("/health")
@@ -330,9 +349,14 @@ async def mcp_dispatch(request: Request) -> JSONResponse:
 
     # ── initialize ───────────────────────────────────────────────────────
     if method == "initialize":
+        capabilities: dict[str, Any] = {"tools": {"listChanged": False}}
+        if (await skills.get_catalog()).skills:
+            # Additive: clients that don't know the extension ignore both keys.
+            capabilities["resources"] = {"listChanged": False}
+            capabilities["extensions"] = {skills.EXTENSION_ID: {}}
         return JSONResponse(_ok(req_id, {
             "protocolVersion": MCP_PROTOCOL_VERSION,
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": capabilities,
             "serverInfo": {"name": "local-llm-mcp-server", "version": "1.0.0"},
         }))
 
@@ -400,6 +424,11 @@ async def mcp_dispatch(request: Request) -> JSONResponse:
                 "content": [{"type": "text", "text": "[tool error: internal error — check server logs]"}],
                 "isError": True,
             }))
+
+    # ── skills/* and resources/* (read-only skill files) ─────────────────
+    skills_response = await _skills_method(req_id, method, params)
+    if skills_response is not None:
+        return skills_response
 
     # ── unknown method ───────────────────────────────────────────────────
     return JSONResponse(_err(req_id, -32601, f"Method not found: {method}"))
