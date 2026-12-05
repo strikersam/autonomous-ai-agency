@@ -1424,6 +1424,14 @@ def _wfo_edit_lock(key: tuple[int, int]) -> asyncio.Lock:
     return _wfo_edit_locks.setdefault(key, asyncio.Lock())
 
 
+async def _wait_for_ack(acked: asyncio.Event) -> None:
+    """Wait until the handler's optimistic Telegram update is done, but never for long."""
+    try:
+        await asyncio.wait_for(acked.wait(), timeout=30.0)
+    except asyncio.TimeoutError:
+        pass
+
+
 async def _resume_approved_run(
     orchestrator: Any,
     run_id: str,
@@ -1449,10 +1457,7 @@ async def _resume_approved_run(
             return
         except ApprovalNotPersisted:
             log.warning("Telegram approval of workflow run %s was not saved", run_id)
-        try:
-            await asyncio.wait_for(acked.wait(), timeout=30.0)
-        except asyncio.TimeoutError:
-            pass
+        await _wait_for_ack(acked)
         async with _wfo_edit_lock(key):
             if _wfo_attempts.get(key) is not attempt:
                 return
@@ -1466,6 +1471,7 @@ async def _resume_approved_run(
                 ]],
             )
     finally:
+        await _wait_for_ack(acked)  # the handler's locked edit is done before cleanup
         if _wfo_attempts.get(key) is attempt:
             del _wfo_attempts[key]
             _wfo_edit_locks.pop(key, None)

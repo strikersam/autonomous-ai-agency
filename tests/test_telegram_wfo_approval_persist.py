@@ -110,3 +110,11 @@ async def test_stale_failure_does_not_overwrite_a_later_successful_tap(captured,
     final_text, final_keyboard = captured["edits"][-1]
     assert "Approved" in final_text
     assert final_keyboard is None
+
+
+@pytest.mark.parametrize("exc", [None, ApprovalNotPersisted("not saved")])
+async def test_no_per_message_state_is_left_behind(captured, monkeypatch, exc):
+    await _press_approve(monkeypatch, _Orchestrator(exc))
+
+    assert tb._wfo_attempts == {}
+    assert tb._wfo_edit_locks == {}
