@@ -10,18 +10,24 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _daytona_specs() -> list[str]:
-    text = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+def _daytona_specs(name: str = "requirements.txt") -> list[str]:
+    text = (ROOT / name).read_text(encoding="utf-8")
     return [ln.split("#", 1)[0].strip() for ln in text.splitlines()
             if re.match(r"\s*daytona\s*[<>=!~]", ln)]
 
 
-def test_requirements_keep_daytona_below_2() -> None:
-    specs = _daytona_specs()
-    assert specs, "requirements.txt must still list daytona"
+# backend/requirements.txt is what Dockerfile.backend installs on Render. On
+# 2026-12-05 it still pinned 2.x while requirements.txt held 0.x, so production
+# failed every Daytona open with the ImportError the root pin was meant to stop.
+@pytest.mark.parametrize("name", ["requirements.txt", "backend/requirements.txt"])
+def test_requirements_keep_daytona_below_2(name: str) -> None:
+    specs = _daytona_specs(name)
+    assert specs, f"{name} must still list daytona"
     for spec in specs:
         assert "<1.0.0" in spec.replace(" ", ""), f"daytona must stay on 0.x until the integration is ported: {spec}"
 
