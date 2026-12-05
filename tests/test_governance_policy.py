@@ -96,7 +96,12 @@ def test_committed_env_templates_are_not_baseline_denied(shipped_engine, path):
     assert shipped_engine.evaluate(Surface.FILESYSTEM, path).effective is Decision.ALLOW
 
 
-@pytest.mark.parametrize("path", [".env", ".env.production", "app/.env.local"])
+@pytest.mark.parametrize("path", [
+    ".env", ".env.production", "app/.env.local",
+    # The exception covers only the deny it was written for, not the surface.
+    "x/.ssh/.env.example", "home/u/.ssh/.env.sample",
+    "secrets/.env.example.bak", ".env.example/../.env",
+])
 def test_real_env_files_stay_baseline_denied(shipped_engine, path):
     assert shipped_engine.evaluate(Surface.FILESYSTEM, path).effective is Decision.DENY
 

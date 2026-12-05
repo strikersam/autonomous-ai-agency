@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from packages.governance.policy import PolicyEngine, Surface
+from packages.governance.policy import PolicyEngine, Surface, _as_list
 
 log = logging.getLogger("governance.authoring")
 
@@ -96,9 +96,10 @@ def _baseline_patterns(document: dict[str, Any]) -> dict[str, set[str]]:
         if not isinstance(section, dict):
             continue
         for effect in _LOCKED_EFFECTS + _GROW_LOCKED_EFFECTS:
-            values = section.get(effect)
-            if isinstance(values, list):
-                out[f"{surface.value}:{effect}"] = {str(v) for v in values}
+            if effect in section:
+                # Same coercion as the engine, so a scalar `deny_except: "**"`
+                # is seen as the exception it compiles to.
+                out[f"{surface.value}:{effect}"] = set(_as_list(section.get(effect)))
     return out
 
 

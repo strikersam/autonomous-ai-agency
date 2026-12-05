@@ -108,6 +108,14 @@ class TestValidatePolicy:
         assert not result.ok
         assert any("adds exception" in e and "'**'" in e for e in result.errors)
 
+    def test_scalar_baseline_deny_exception_is_refused(self) -> None:
+        """Regression: `deny_except: "**"` (scalar) slipped past a list-only check."""
+        doc = yaml.safe_load(_CURRENT)
+        doc["baseline"]["filesystem"]["deny_except"] = "**"
+        result = validate_policy_text(yaml.safe_dump(doc), current_document=yaml.safe_load(_CURRENT))
+        assert not result.ok
+        assert any("adds exception" in e for e in result.errors)
+
     def test_removing_a_baseline_deny_exception_is_allowed(self) -> None:
         current = yaml.safe_load(_CURRENT)
         current["baseline"]["filesystem"]["deny_except"] = [".env.example"]

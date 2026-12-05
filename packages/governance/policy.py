@@ -692,13 +692,9 @@ class PolicyEngine:
         with self._lock:
             baseline_rules = self._baseline.get(surface.value, {})
 
-        hit = self._first_match(action, baseline_rules.get("deny", []), surface)
-        if hit is not None and self._first_match(
-            action, baseline_rules.get("deny_except", []), surface
-        ) is not None:
-            # Committed templates (.env.example) match the credential-file
-            # denies by name but hold no secrets, and agents must edit them.
-            hit = None
+        hit = self._first_match(
+            action, self._uncovered_denies(action, baseline_rules, surface), surface
+        )
         if hit is not None:
             return verdict(
                 Decision.DENY,
@@ -803,6 +799,30 @@ class PolicyEngine:
             except Exception as exc:  # noqa: BLE001 - one bad pattern must not void the rest
                 log.warning("Policy pattern %r failed to evaluate: %s", pattern, exc)
         return None
+
+    @staticmethod
+    def _uncovered_denies(
+        action: str, rules: dict[str, list[str]], surface: Surface
+    ) -> list[str]:
+        """Baseline deny patterns minus those a matching ``deny_except`` entry covers.
+
+        An exception covers a deny only when the deny pattern itself matches
+        the exception (``.env.*`` matches ``.env.example``), so
+        ``.ssh/.env.example`` still hits ``**/.ssh/**``. Committed templates
+        match the credential-file denies by name but hold no secrets, and
+        agents must edit them.
+        """
+        denies = list(rules.get("deny", []))
+        exceptions = [
+            e for e in rules.get("deny_except", [])
+            if PolicyEngine._first_match(action, [e], surface) is not None
+        ]
+        if not exceptions:
+            return denies
+        return [
+            d for d in denies
+            if not any(PolicyEngine._first_match(e, [d], surface) for e in exceptions)
+        ]
 
     @staticmethod
     def _shell_allow_match(command: str, patterns: list[str]) -> str | None:
