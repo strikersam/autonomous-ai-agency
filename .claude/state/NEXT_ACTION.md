@@ -1,3 +1,9 @@
+# NEXT_ACTION — updated 2026-12-05 (branch `claude/adoring-brown-t6xr47`)
+
+**What shipped (not merged):** baseline governance denies now block in observe mode (`GOVERNANCE_BASELINE_ENFORCED`), MCP server refuses non-loopback callers (`MCP_LOOPBACK_ONLY`), loop registry cadence drift check + `autonomous-cycle` fixed to 96/day.
+
+**Before deploying this branch:** delete `MCP_SERVER_BASE_URL` from the Render dashboard env for `local-llm-server` (or set it to `http://127.0.0.1:$PORT/mcp-internal`). Otherwise the agent loop's own MCP calls get 403. After deploy, check that an agent task runs `run_command` successfully.
+
 # NEXT_ACTION — updated 2026-11-30 (daily routine)
 
 **What shipped:** daily automation 2026-11-30 on branch `routine/daily-2026-11-30`:
