@@ -79,3 +79,34 @@ async def test_saved_approval_still_reads_approved(captured, monkeypatch):
     text, keyboard = captured["edits"][0]
     assert "Approved" in text and "wfo_abc123" in text
     assert keyboard is None
+
+
+class _FirstAttemptFailsLate(_Orchestrator):
+    """The first approve_async fails, but only after a second tap has been handled."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
+        self.calls = 0
+
+    async def approve_async(self, run_id: str, approved_by: str = "human"):
+        self.calls += 1
+        if self.calls == 1:
+            await self.release.wait()
+            raise ApprovalNotPersisted("not saved")
+        return SimpleNamespace(run_id=run_id, status="queued")
+
+
+async def test_stale_failure_does_not_overwrite_a_later_successful_tap(captured, monkeypatch):
+    orchestrator = _FirstAttemptFailsLate()
+    monkeypatch.setattr(
+        "services.workflow_orchestrator.get_workflow_orchestrator", lambda: orchestrator
+    )
+    await tb._process_callback("tok", dict(_CALLBACK))  # tap 1: save still pending
+    await tb._process_callback("tok", dict(_CALLBACK))  # tap 2: saved
+    orchestrator.release.set()  # tap 1's save now fails
+    await asyncio.gather(*list(tb._bg_tasks))
+
+    final_text, final_keyboard = captured["edits"][-1]
+    assert "Approved" in final_text
+    assert final_keyboard is None

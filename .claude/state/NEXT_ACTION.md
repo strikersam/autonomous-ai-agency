@@ -4,7 +4,7 @@
 
 ## Open items (need the operator)
 
-1. `GH_PAT` still returns 401 (checked 2026-12-05): Process Quick Note, Autonomous Fix, Autonomous Agent, Bounty Hunter and the Quick-Note sweepers fail on master with `could not read Username` / `HTTP 401`. Rotate the secret.
+1. `GH_PAT` still returns 401 (checked 2026-12-05): Process Quick Note, Autonomous Fix, Autonomous Agent, Bounty Hunter and the Quick-Note sweepers fail on master with `could not read Username` / `HTTP 401`. Rotate the secret. Re-probed at 07:28 UTC with a dry-run dispatch of `quick-note-claim-sweeper.yml` (run 47494221308): `gh: Bad credentials (HTTP 401)`. The Render connector is installed and connected but its tools were not loaded in this session, so the Render-side copy of `GH_PAT` was not checked.
 2. Render backend deploy is manual: dispatch `deploy-backend.yml` to ship merged backend changes.
 3. Items 3, 4, 5, 6, 8, 9 from 2026-12-04 below are still open.
 
