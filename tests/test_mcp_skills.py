@@ -114,3 +114,10 @@ def test_repo_skills_all_served():
     on_disk = {p.parent.name for p in skills.SKILLS_ROOT.glob("*/SKILL.md")}
     assert {u.split("/")[2] for u in catalog.skills} == on_disk
     assert "skill://icm-architect/SKILL.md" in catalog.skills
+
+
+@pytest.mark.parametrize("params", [None, [], "x"])
+def test_non_object_params_get_invalid_params_not_500(client, params):
+    resp = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": params})
+    assert resp.status_code == 200
+    assert resp.json()["error"]["code"] == -32602

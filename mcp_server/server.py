@@ -344,6 +344,9 @@ async def mcp_dispatch(request: Request) -> JSONResponse:
     req_id = body.get("id")
     method = body.get("method", "")
     params = body.get("params", {})
+    if not isinstance(params, dict):
+        # A null/list/string `params` would otherwise raise in `.get()` below -> HTTP 500.
+        params = {}
 
     log.debug("MCP %s id=%s", method, req_id)
 
