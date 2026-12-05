@@ -1445,11 +1445,12 @@ def _end_wfo_attempt(key: tuple[int, int], state: _WfoMessageState) -> None:
 
 
 async def _wait_for_ack(acked: asyncio.Event) -> None:
-    """Wait until the handler's optimistic Telegram update is done, but never for long."""
-    try:
-        await asyncio.wait_for(acked.wait(), timeout=30.0)
-    except asyncio.TimeoutError:
-        pass
+    """Wait until the handler's optimistic Telegram update is done.
+
+    No timeout: the handler sets *acked* in a ``finally``, and giving up early would let the
+    correction land before the optimistic "Approved" edit, which would then hide it.
+    """
+    await acked.wait()
 
 
 async def _resume_approved_run(

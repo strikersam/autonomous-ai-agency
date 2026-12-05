@@ -164,3 +164,36 @@ async def test_slow_earlier_handler_does_not_hide_a_later_failure(captured, monk
     assert "could not be saved" in final_text
     assert final_keyboard is not None
     assert tb._wfo_messages == {}
+
+
+async def test_correction_waits_for_a_slow_handler_however_long(captured, monkeypatch):
+    """Even if a wait in the helper would time out, the correction still lands last."""
+    release = asyncio.Event()
+
+    async def hung_answer(token, callback_id, text="", *, show_alert=False):
+        await release.wait()  # Telegram is very slow to answer the callback
+        captured["answers"].append(text)
+
+    async def instant_timeout(aw, timeout=None):
+        aw.close()  # the slow handler "outlasts" any timeout the helper uses
+        raise asyncio.TimeoutError
+
+    proxy = SimpleNamespace(**{k: getattr(asyncio, k) for k in dir(asyncio) if not k.startswith("__")})
+    proxy.wait_for = instant_timeout
+    monkeypatch.setattr(tb, "asyncio", proxy)
+    monkeypatch.setattr(tb, "_answer_callback", hung_answer)
+    monkeypatch.setattr(
+        "services.workflow_orchestrator.get_workflow_orchestrator",
+        lambda: _Orchestrator(ApprovalNotPersisted("not saved")),
+    )
+    handler = asyncio.ensure_future(tb._process_callback("tok", dict(_CALLBACK)))
+    for _ in range(20):
+        await asyncio.sleep(0)
+    release.set()
+    await handler
+    await asyncio.gather(*list(tb._bg_tasks))
+
+    final_text, final_keyboard = captured["edits"][-1]
+    assert "could not be saved" in final_text
+    assert final_keyboard is not None
+    assert tb._wfo_messages == {}
