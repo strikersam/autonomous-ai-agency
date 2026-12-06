@@ -11,8 +11,9 @@ Kept out of ``workflow_orchestrator.py`` (past the file size limit). Three guard
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import Any
+from typing import Any, Callable
 
 log = logging.getLogger("qwen-proxy")
 
@@ -40,18 +41,45 @@ def is_current(run: Any, token: object) -> bool:
     return getattr(run, "_attempt", None) is token
 
 
+_APPROVAL_LOCKS: dict[str, tuple[asyncio.Lock, int]] = {}  # run id -> (lock, callers holding or waiting)
+
+
+async def approve_and_persist(store: Any, run_id: str, approve: Callable[[], Any]) -> Any:
+    """Run *approve* and save the run it returns, one approval of *run_id* at a time (#2080).
+
+    Without the lock a second approval could set the fields while the first one's save was in
+    flight, and the first one's failure would then undo an approval that was saved.
+    """
+    lock, users = _APPROVAL_LOCKS.get(run_id, (asyncio.Lock(), 0))
+    _APPROVAL_LOCKS[run_id] = (lock, users + 1)
+    try:
+        async with lock:
+            run = approve()
+            await persist_approval(store, run)
+            return run
+    finally:
+        lock, users = _APPROVAL_LOCKS[run_id]
+        if users <= 1:
+            del _APPROVAL_LOCKS[run_id]
+        else:
+            _APPROVAL_LOCKS[run_id] = (lock, users - 1)
+
+
 async def persist_approval(store: Any, run: Any) -> None:
     """Write the approved *run* before a durable job can resume it; raises when it is not saved.
 
     ``OrchestratorCheckpointStore.save`` swallows write errors, so the raising ``save_strict`` is
     used where the store has one. On failure the in-memory approval is undone, so the run stays
-    parked exactly as before the call and the approval can be retried.
+    parked exactly as before the call and the approval can be retried. An approval this run
+    already had saved is put back rather than cleared.
     """
     strict = getattr(store, "save_strict", None)
+    previous = getattr(run, "_saved_approval", (False, None, None))
     try:
         await (strict(run) if callable(strict) else store.save(run))
+        run._saved_approval = tuple(getattr(run, f, None) for f in ("approved", "approved_by", "approved_at"))
     except Exception as exc:
-        run.approved, run.approved_by, run.approved_at = False, None, None
+        run.approved, run.approved_by, run.approved_at = previous
         log.warning("WorkflowOrchestrator: approval of run %s could not be saved; not queued",
                     run.run_id, exc_info=True)
         raise ApprovalNotPersisted(f"approval of run {run.run_id} could not be saved") from exc
