@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import logging
+import time
 from typing import Any, Awaitable, Callable
 
 from services.e2b_config import _SDK_MODULE
@@ -122,21 +123,52 @@ async def _warm_sdk(provider: str) -> None:
         pass
 
 
+# A provider that refused for quota or credit is moved to the back of the chain
+# for this long. Production 2026-12-05: every task re-asked Freestyle (vCPU
+# allowance), Instabox (100 starts/day) and E2B (credit_exhausted) before
+# giving up, adding three refused round-trips to each sandbox open.
+_QUOTA_COOLDOWN_SEC = 900.0
+_QUOTA_SIGNALS = (
+    "429", "rate_limit", "rate limited", "limit_exceeded", "limit reached",
+    "credit", "quota", "allowance", "blocked",
+)
+_cooling_until: dict[str, float] = {}
+
+
+def _is_quota_refusal(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return any(signal in text for signal in _QUOTA_SIGNALS)
+
+
+def _cooling_last(configs: list[E2BConfig]) -> list[E2BConfig]:
+    """*configs* with quota-cooling providers moved last; never drops one."""
+    now = time.monotonic()
+    ready = [c for c in configs if _cooling_until.get(c.provider, 0.0) <= now]
+    return ready + [c for c in configs if c not in ready]
+
+
 async def open_first_available(configs: list[E2BConfig]) -> tuple[Any, E2BConfig]:
     """Open a sandbox with the first provider in *configs* that succeeds.
 
+    Providers that recently refused for quota are tried last rather than
+    skipped, so a provider whose allowance reset early still serves.
     Raises ``RuntimeError`` naming every provider's failure when none opens.
     """
     failures: list[str] = []
-    for config in configs:
+    for config in _cooling_last(configs):
         opener = get_opener(config.provider)
         if opener is None:
             failures.append(f"{config.provider}: no opener registered")
             continue
         try:
             await _warm_sdk(config.provider)
-            return await opener(config), config
+            sandbox = await opener(config)
         except Exception as exc:  # noqa: BLE001 - one provider down must not stop the chain
             log.warning("Sandbox provider %s failed to open; trying the next: %s", config.provider, exc)
             failures.append(f"{config.provider}: {exc}")
+            if _is_quota_refusal(exc):
+                _cooling_until[config.provider] = time.monotonic() + _QUOTA_COOLDOWN_SEC
+            continue
+        _cooling_until.pop(config.provider, None)
+        return sandbox, config
     raise RuntimeError("; ".join(failures) or "no sandbox provider configured")

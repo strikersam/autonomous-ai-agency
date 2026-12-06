@@ -456,11 +456,9 @@ class PortfolioIntelligence:
 
 
 def _env_github_token() -> Optional[str]:
-    return (
-        os.environ.get("GITHUB_TOKEN")
-        or os.environ.get("GH_PAT")
-        or os.environ.get("GITHUB_ACCESS_TOKEN")
-    )
+    from packages.config.github_token import github_token
+
+    return github_token() or None
 
 
 def _norm_title(title: str) -> str:

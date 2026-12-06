@@ -490,6 +490,20 @@ _BRAIN_ROUTING: tuple[ControlSpec, ...] = (
         live=True,
     ),
     _number(
+        "PROVIDER_AUTO_DISABLE_REPROBE_HOURS",
+        "Auto-disabled provider re-probe (hours)",
+        "brain_routing",
+        "6",
+        "A provider switched off automatically for an invalid or expired key "
+        "(HTTP 401/403) is probed once again after this many hours, so a rotated "
+        "key or a transient auth outage does not leave it out of the brain chain "
+        "for good. A provider you switch off by hand is never re-probed. "
+        "0: switched off until you switch it back on by hand.",
+        live=True,
+        minimum=0,
+        maximum=720,
+    ),
+    _number(
         "PROVIDER_FUNDS_QUARANTINE_HOURS",
         "Out-of-credit provider quarantine (hours)",
         "brain_routing",
