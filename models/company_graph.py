@@ -271,6 +271,13 @@ class KnowledgeItem(BaseModel):
         default_factory=lambda: str(ObjectId()),
         description="Unique knowledge item identifier"
     )
+    # Optional so items written before this field existed still validate. Every
+    # store filters knowledge by company_id, so an item without it is invisible
+    # to the Company Graph.
+    company_id: str | None = Field(
+        default=None,
+        description="ID of the company this knowledge belongs to"
+    )
     title: str = Field(..., description="Title of the knowledge item")
     knowledge_type: KnowledgeType = Field(
         ...,

@@ -8,6 +8,21 @@
 2. Render backend deploy is manual: dispatch `deploy-backend.yml` to ship merged backend changes.
 3. Items 3, 4, 5, 6, 8, 9 from 2026-12-04 below are still open.
 4. Pre-existing orchestrator race, found by CodeRabbit on #2080 and confirmed by trace: with two approvals of the same run in flight (two Telegram taps, or two HTTP approves), tap A's failed save makes `persist_approval` (`services/workflow_run_guards.py:53-54`) clear the approval fields that tap B set and saved. B's queued job then parks the run again (`workflow_orchestrator.py:901-902`), while the chat says "Approved". Proposed fix: an approval epoch on the run, so the rollback only undoes its own approval, or approvals serialised per run. Not done in #2080 (orchestrator zone, see bug log row 17).
+# NEXT_ACTION — updated 2026-12-05 (branch `claude/adoring-brown-t6xr47`)
+
+**What shipped (not merged):** baseline governance denies now block in observe mode (`GOVERNANCE_BASELINE_ENFORCED`), MCP server refuses non-loopback callers (`MCP_LOOPBACK_ONLY`), loop registry cadence drift check + `autonomous-cycle` fixed to 96/day.
+
+**Before deploying this branch:** delete `MCP_SERVER_BASE_URL` from the Render dashboard env for `local-llm-server` (or set it to `http://127.0.0.1:$PORT/mcp-internal`). Otherwise the agent loop's own MCP calls get 403. After deploy, check that an agent task runs `run_command` successfully.
+
+# NEXT_ACTION — updated 2026-12-05 (branch `claude/loving-davinci-hhznf1`)
+
+**What shipped:** knowledge base fix. Every task reaching `done` now writes a wiki page (`task-<task_id>`), an `agent_knowledge` activity entry and, for company tasks, a company knowledge item (`tasks/knowledge_capture.py`, hooked in `TaskStore.update`). `KnowledgeItem` gained `company_id`. Knowledge screen: New-doc modal, doc viewer, activity labels/filters and search fixed.
+
+## Open items
+
+1. Knowledge items written before this change (SEO audits) have no `company_id` and stay off the Company Graph; a backfill would need the audit's company, which the item never stored.
+2. Backend deploy is manual: dispatch `deploy-backend.yml` after merge, or agents keep writing nothing in prod.
+3. Sources are still only added by hand; nothing ingests agent artifacts (PRs, files) as sources.
 
 ---
 # NEXT_ACTION — updated 2026-12-04 (/drill, branch `chore/drill-2026-12-04-state`)

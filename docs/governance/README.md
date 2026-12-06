@@ -16,10 +16,14 @@ and implemented natively for this platform's topology.
 
 ## The one thing to know first
 
-**This ships in `observe` mode. Nothing is blocked until you change that.**
+**This ships in `observe` mode. Only baseline denies block until you change that.**
 
 Enabling governance gives you an identity-attributed audit trail and a
-`would_block` count. It changes no agent behaviour. Turning on enforcement is a
+`would_block` count. Group rules and approval gates change no agent behaviour
+in observe. The organization `baseline.*.deny` rules (credential files, cloud
+metadata and private addresses, `rm -rf /`, `curl | sh`) do block, because
+they name actions with no legitimate agent use; the live control
+`GOVERNANCE_BASELINE_ENFORCED=false` turns that off. Turning on enforcement is a
 separate, deliberate decision — see [Turning on enforcement](#turning-on-enforcement).
 
 ---
@@ -372,7 +376,7 @@ dashboard that overstates containment is worse than no dashboard.
 Do not skip step 2. Flipping straight to `enforce` will break agent runs —
 that is what a policy that says no does.
 
-1. **Deploy in observe.** No behaviour change.
+1. **Deploy in observe.** Only baseline denies block.
 2. **Watch for a full workload cycle.** Open **Governance** in the dashboard
    (`/v5/governance`, admin only): it shows the live would-block count, the
    decisions behind it with the rule that fired, pending approvals, and which
@@ -468,7 +472,7 @@ an agent choosing a tool.
 Governance must not make local development annoying, or it gets disabled and
 then protects nothing. Four deliberate choices:
 
-1. `mode: observe` by default — nothing blocks.
+1. `mode: observe` by default — only baseline denies block.
 2. `GOVERNANCE_ENABLED=false` is a complete, instant off switch.
 3. `GOVERNANCE_AUTO_APPROVE=true` clears approval gates locally.
 4. The `local` backend means **no Docker daemon is ever required**.

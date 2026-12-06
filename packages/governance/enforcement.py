@@ -9,11 +9,12 @@ the path of every agent tool call in a platform running 34 autonomous loops.
 Three rules follow from that, and each is enforced structurally rather than by
 convention:
 
-**It cannot change behaviour while in observe mode.** :meth:`GovernanceGate.guard`
-returns ``allowed=True`` unless ``decision.effective`` is a block, and
-``effective`` is hard-wired to ALLOW in observe mode by
-:class:`~packages.governance.policy.PolicyDecision`. Enforcement never reads
-``decision.decision`` to decide whether to proceed.
+**Observe mode blocks only baseline denies.** :meth:`GovernanceGate.guard`
+returns ``allowed=True`` unless ``decision.effective`` is a block, and in
+observe mode ``effective`` is ALLOW for everything except an organization
+``baseline.*.deny`` hit (live control ``GOVERNANCE_BASELINE_ENFORCED``, on by
+default) — see :class:`~packages.governance.policy.PolicyDecision`.
+Enforcement never reads ``decision.decision`` to decide whether to proceed.
 
 **It cannot fail the caller.** Every path is wrapped: a bug in the policy
 engine, the audit log, or the approval store produces a logged warning and an

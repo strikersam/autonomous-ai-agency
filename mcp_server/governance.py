@@ -136,10 +136,12 @@ def identity_from_headers(headers: Any) -> Any:
 def guard(identity: Any, tool: str, arguments: dict[str, Any]) -> tuple[bool, str, Any]:
     """Evaluate *tool* before it runs.
 
-    Returns ``(allowed, message, decision)``. ``allowed`` is False only when
-    the policy is in ``enforce`` mode **and** the verdict blocks — in
-    ``observe`` mode the verdict is recorded and the call proceeds, matching
-    the behaviour of the in-process gate exactly.
+    Returns ``(allowed, message, decision)``. ``allowed`` is False when the
+    policy is in ``enforce`` mode and the verdict blocks, or when an
+    organization baseline deny fires (enforced in every mode while
+    ``GOVERNANCE_BASELINE_ENFORCED`` is on). Otherwise, in ``observe`` mode,
+    the verdict is recorded and the call proceeds — the same as the
+    in-process gate.
 
     Approval-gated actions are treated as **denied** here rather than parked.
     This is a JSON-RPC request with a client timeout on the other end, and

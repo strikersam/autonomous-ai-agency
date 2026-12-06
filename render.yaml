@@ -356,12 +356,13 @@ services:
 
       # ================================================================
       # MCP SERVER — runs as a sub-app mounted at /mcp-internal
-      # MCP_SERVER_BASE_URL points at this service's own external URL.
+      # MCP_SERVER_BASE_URL is deliberately unset: agent/mcp_client.py then
+      # calls http://127.0.0.1:$PORT/mcp-internal, and MCP_LOOPBACK_ONLY
+      # (admin control, on by default) refuses every non-loopback caller,
+      # so the shell surface is not reachable from the internet.
       # Workspaces are ephemeral (/tmp) on free tier — acceptable for
       # session-duration agent tasks.
       # ================================================================
-      - key: MCP_SERVER_BASE_URL
-        value: "https://local-llm-server.onrender.com/mcp-internal"
       - key: MCP_SECRET_TOKEN
         generateValue: true
       - key: MCP_WORKSPACE_BASE

@@ -85,19 +85,28 @@ def test_classify_is_total_even_with_no_arguments():
 
 
 async def test_observe_mode_is_behaviourally_transparent():
-    """Nothing is blocked in observe mode, however aggressive the policy.
+    """Group rules block nothing in observe mode, however aggressive.
 
-    This is the property that makes shipping governance enabled-by-default
-    safe: an operator gets the audit trail and the would-block signal without
-    any change to what agents can do.
+    An operator gets the audit trail and the would-block signal for group
+    rules without any change to what agents can do. (Baseline denies are the
+    one exception — see the next test.)
     """
-    _engine("observe", baseline={"tool": {"deny": ["*"]}})
+    _engine("observe", groups={"default": {"tool": {"allow": ["read_file"]}}})
     gate = GovernanceGate()
     identity = resolve_identity(agent_name="coder")
     result = await gate.guard(identity, "write_file", {"path": "x.py"})
     assert result.allowed is True, "observe mode must never block"
     assert result.decision.decision is Decision.DENY, "but the verdict is still recorded"
     assert result.decision.would_block is True
+
+
+async def test_observe_mode_blocks_a_baseline_deny():
+    _engine("observe", baseline={"tool": {"deny": ["*"]}})
+    gate = GovernanceGate()
+    identity = resolve_identity(agent_name="coder")
+    result = await gate.guard(identity, "write_file", {"path": "x.py"})
+    assert result.allowed is False
+    assert result.decision.rule_id.startswith("baseline.tool.deny")
 
 
 async def test_would_block_is_recorded_in_the_audit_trail_during_observe():
