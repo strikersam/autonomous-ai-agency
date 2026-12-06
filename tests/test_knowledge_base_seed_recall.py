@@ -91,6 +91,11 @@ async def test_recall_appends_docs_and_company_knowledge(db, monkeypatch) -> Non
     assert "Unrelated" not in out
     query = db.wiki_pages.find.call_args.args[0]
     assert query["slug"] == {"$ne": "task-x"} and query["tags"] == {"$ne": "no-recall"}
+    assert query["company_id"] == {"$in": [None, "c1"]}
+
+
+def test_unscoped_task_sees_only_unscoped_pages() -> None:
+    assert kb._page_filter("q", None, None)["company_id"] == {"$in": [None]}
 
 
 async def test_recall_is_a_no_op_when_the_store_fails(db) -> None:
@@ -106,3 +111,4 @@ def test_task_execution_reads_the_knowledge_base() -> None:
 def test_startup_schedules_the_seed() -> None:
     src = (_ROOT / "backend" / "server.py").read_text()
     assert "create_task(seed_knowledge_base())" in src
+    assert "add_done_callback(_BACKGROUND_STARTUP_TASKS.discard)" in src

@@ -123,11 +123,27 @@ def _snippet(text: str) -> str:
     return text if len(text) <= _SNIPPET_CHARS else text[:_SNIPPET_CHARS] + "…"
 
 
-async def _relevant_pages(query: str, exclude_slug: str | None) -> list[dict]:
+def _page_filter(query: str, company_id: str | None, exclude_slug: str | None) -> dict:
+    """Pages a task may see: unscoped pages plus its own company's, never another's.
+
+    Task pages carry the task's company_id; without this a task for one company
+    would be handed another company's past work. ``None`` also matches pages
+    with no company_id field (repo docs, pages written by hand).
+    """
+    scope = [None, company_id] if company_id else [None]
+    return {
+        "$text": {"$search": query},
+        "tags": {"$ne": _NO_RECALL},
+        "slug": {"$ne": exclude_slug},
+        "company_id": {"$in": scope},
+    }
+
+
+async def _relevant_pages(query: str, company_id: str | None, exclude_slug: str | None) -> list[dict]:
     from backend.server import get_db
 
     cursor = get_db().wiki_pages.find(
-        {"$text": {"$search": query}, "tags": {"$ne": _NO_RECALL}, "slug": {"$ne": exclude_slug}},
+        _page_filter(query, company_id, exclude_slug),
         {"score": {"$meta": "textScore"}, "title": 1, "slug": 1, "content": 1},
     ).sort([("score", {"$meta": "textScore"})]).limit(_RECALL_PAGES)
     return [p async for p in cursor]
@@ -149,7 +165,7 @@ async def build_knowledge_block(query: str, company_id: str | None = None,
     """Markdown block of the knowledge most relevant to ``query``; empty when none."""
     lines: list[str] = []
     try:
-        for page in await _relevant_pages(query, exclude_slug):
+        for page in await _relevant_pages(query, company_id, exclude_slug):
             lines.append(f"- [doc] {page.get('title')}: {_snippet(page.get('content', ''))}")
     except Exception as exc:  # noqa: BLE001 - no text index (SQLite) or DB down
         log.debug("Knowledge recall: wiki search unavailable: %s", exc)

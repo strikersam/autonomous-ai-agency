@@ -1726,7 +1726,9 @@ async def _startup_reliability_hooks() -> None:
     # background: it reads the task store and must not hold up startup.
     try:
         from services.knowledge_base import seed_knowledge_base
-        _BACKGROUND_STARTUP_TASKS.add(asyncio.create_task(seed_knowledge_base()))
+        seed_task = asyncio.create_task(seed_knowledge_base())
+        _BACKGROUND_STARTUP_TASKS.add(seed_task)
+        seed_task.add_done_callback(_BACKGROUND_STARTUP_TASKS.discard)
     except Exception:
         log.debug("Startup: knowledge base seeding skipped")
 
