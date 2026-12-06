@@ -1,3 +1,14 @@
+# NEXT_ACTION — updated 2026-12-06 (branch `claude/loving-davinci-hhznf1`)
+
+**What shipped:** #2086 (agent work recorded in the knowledge base, tabs fixed) is merged and deployed (`652918d` live). This branch makes the knowledge base readable by agents (`services/knowledge_base.py` recall next to agent memory), imports repo docs at startup and refreshes them on change, backfills finished tasks, and records the first entries in `.claude/state/learnings.md`.
+
+## Open items
+
+1. After this merges, dispatch `deploy-backend.yml`; then check the Render log for "Knowledge base seeded" and the Docs tab for the `repo-doc` pages.
+2. SEO audit items saved before #2086 still have no `company_id` and stay off the Company Graph.
+3. Sources are still added only by hand; nothing turns agent artifacts (PRs, files) into sources.
+
+---
 # NEXT_ACTION — updated 2026-12-06 (branch `claude/zealous-cori-287hoh`)
 
 **What shipped (branch pushed, no PR yet):** ideas adapted from hyperagent-openai-gateway onto the proxy's `/v1` surface: the OpenAI error envelope on `/v1/*` HTTP and 422 errors (`detail` kept), CP1252/Latin-1 JSON body repair for Windows PowerShell 5, no backend connection detail in `/v1` 503s, and `tests/test_gateway_openai_compat.py` driving `/v1` with the official `openai` SDK (CI now installs `openai`). An independent verifier returned PASS. Full suite in the session container: 11746 passed, 0 failed, 7 errors that all need a local MongoDB.
