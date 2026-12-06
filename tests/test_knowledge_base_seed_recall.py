@@ -41,6 +41,9 @@ def db(monkeypatch):
     fake.wiki_pages.find_one = AsyncMock(return_value=None)
     fake.wiki_pages.insert_one = AsyncMock()
     fake.wiki_pages.update_one = AsyncMock()
+    fake.sources.find_one = AsyncMock(return_value=None)
+    fake.sources.insert_one = AsyncMock()
+    fake.sources.update_one = AsyncMock()
     monkeypatch.setattr(server, "get_db", lambda: fake)
     return fake
 
