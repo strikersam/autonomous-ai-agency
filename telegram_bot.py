@@ -1414,6 +1414,88 @@ async def _process_task_callback(
         await _answer_callback(bot_token, callback_id, "Internal error \u2014 try again.")
 
 
+class _WfoMessageState:
+    """Edit ordering for one approval message: the latest tap, a lock, and the taps in flight."""
+
+    __slots__ = ("latest", "lock", "refs")
+
+    def __init__(self) -> None:
+        self.latest: object | None = None
+        self.lock = asyncio.Lock()
+        self.refs = 0
+
+
+# Keyed by (chat_id, message_id); an entry lives while any tap on that message is in flight.
+_wfo_messages: dict[tuple[int, int], _WfoMessageState] = {}
+
+
+def _begin_wfo_attempt(key: tuple[int, int], attempt: object) -> _WfoMessageState:
+    """Register *attempt* as the latest tap on the message; pair with ``_end_wfo_attempt``."""
+    state = _wfo_messages.setdefault(key, _WfoMessageState())
+    state.latest = attempt
+    state.refs += 1
+    return state
+
+
+def _end_wfo_attempt(key: tuple[int, int], state: _WfoMessageState) -> None:
+    """Release one tap; the message's entry goes once no tap on it is in flight."""
+    state.refs -= 1
+    if state.refs <= 0 and _wfo_messages.get(key) is state:
+        del _wfo_messages[key]
+
+
+async def _wait_for_ack(acked: asyncio.Event) -> None:
+    """Wait until the handler's optimistic Telegram update is done.
+
+    No timeout: the handler sets *acked* in a ``finally``, and giving up early would let the
+    correction land before the optimistic "Approved" edit, which would then hide it.
+    """
+    await acked.wait()
+
+
+async def _resume_approved_run(
+    orchestrator: Any,
+    run_id: str,
+    approved_by: str,
+    acked: asyncio.Event,
+    message: tuple[str, int, int],
+    attempt: object,
+    state: _WfoMessageState,
+) -> None:
+    """Queue an approved run; if the approval was not saved, replace the "Approved" message.
+
+    ``approve_async`` raises ``ApprovalNotPersisted`` when the durable queue cannot save the
+    approval; the run then stays parked at the gate. The correction waits for *acked* so this
+    tap's optimistic "Approved" edit cannot land after it, and is skipped when a later tap on
+    the same message (*attempt* is no longer ``state.latest``) has taken over that message.
+    """
+    from services.workflow_run_guards import ApprovalNotPersisted
+
+    bot_token, chat_id, message_id = message
+    try:
+        try:
+            await orchestrator.approve_async(run_id, approved_by=approved_by)
+            return
+        except ApprovalNotPersisted:
+            log.warning("Telegram approval of workflow run %s was not saved", run_id)
+        await _wait_for_ack(acked)
+        async with state.lock:
+            if state.latest is not attempt:
+                return
+            await _edit_message(
+                bot_token, chat_id, message_id,
+                f"⚠️ Approval of run `{run_id}` could not be saved, so the run is still "
+                f"awaiting approval. Try again shortly.",
+                keyboard=[[
+                    {"text": "✅ Approve", "callback_data": f"wfo:approve:{run_id}"},
+                    {"text": "❌ Reject", "callback_data": f"wfo:reject:{run_id}"},
+                ]],
+            )
+    finally:
+        await _wait_for_ack(acked)  # this tap's handler no longer needs the state
+        _end_wfo_attempt((chat_id, message_id), state)
+
+
 async def _process_wfo_callback(
     bot_token: str,
     callback_id: str,
@@ -1466,17 +1548,25 @@ async def _process_wfo_callback(
         # idempotent on the approval transition (the sync approve() above
         # already validated + transitioned the run), and resumes via the FIFO
         # queue / inline fallback without blocking the bot's update loop.
-        _task = asyncio.create_task(
-            orchestrator.approve_async(run_id, approved_by=f"telegram:{user_id}")
-        )
+        acked, attempt = asyncio.Event(), object()
+        state = _begin_wfo_attempt((chat_id, message_id), attempt)
+        _task = asyncio.create_task(_resume_approved_run(
+            orchestrator, run_id, f"telegram:{user_id}", acked,
+            (bot_token, chat_id, message_id), attempt, state,
+        ))
         _bg_tasks.add(_task)
         _task.add_done_callback(_bg_tasks.discard)
 
-        await _answer_callback(bot_token, callback_id, "Approved — resuming…")
-        await _edit_message(
-            bot_token, chat_id, message_id,
-            f"✅ Approved by telegram:{user_id}. Resuming run `{run_id}`…",
-        )
+        try:
+            await _answer_callback(bot_token, callback_id, "Approved — resuming…")
+            async with state.lock:
+                if state.latest is attempt:  # a newer tap owns the message now
+                    await _edit_message(
+                        bot_token, chat_id, message_id,
+                        f"✅ Approved by telegram:{user_id}. Resuming run `{run_id}`…",
+                    )
+        finally:
+            acked.set()
         return
 
     if action == "wfo_reject":

@@ -1,3 +1,19 @@
+# NEXT_ACTION — updated 2026-12-06 (daily routine, branch `routine/daily-2026-12-05`)
+
+**What happened:** no new fix today. #2080 (Telegram "Approved" correction) had auto-merge on but was stuck on a merge conflict with master; master was merged in cleanly (`34eb85d`). All 9 required checks are green on the head. It is still `blocked` only because branch protection requires conversation resolution and the CodeRabbit "Major" thread (item 4 below) is deliberately open.
+
+**Operator decision needed:** either resolve that thread (accepting the pre-existing race as a follow-up) so #2080 auto-merges, or ask for the approval-epoch fix first.
+
+# NEXT_ACTION — updated 2026-12-05 (daily routine, branch `routine/daily-2026-12-05`)
+
+**What shipped:** open item 7 from 2026-12-04 fixed: the Telegram workflow Approve button (`wfo:approve:<run_id>`) no longer leaves "Approved" on screen when `approve_async` raises `ApprovalNotPersisted`; the message is corrected and the Approve/Reject buttons return (`telegram_bot._resume_approved_run`, `tests/test_telegram_wfo_approval_persist.py`).
+
+## Open items (need the operator)
+
+1. `GH_PAT` is fixed: the operator saved a new PAT in GitHub Actions and Render. It returned 401 up to the 07:28 UTC probe (run 47494221308), and a dry-run dispatch of `quick-note-claim-sweeper.yml` at 08:30 UTC (run 47499492429) authenticated and succeeded. The Quick Note, Autonomous Fix/Agent, Bounty Hunter and auto-merge workflows should recover on their next runs.
+2. Render backend deploy is manual: dispatch `deploy-backend.yml` to ship merged backend changes.
+3. Items 3, 4, 5, 6, 8, 9 from 2026-12-04 below are still open.
+4. Pre-existing orchestrator race, found by CodeRabbit on #2080 and confirmed by trace: with two approvals of the same run in flight (two Telegram taps, or two HTTP approves), tap A's failed save makes `persist_approval` (`services/workflow_run_guards.py:53-54`) clear the approval fields that tap B set and saved. B's queued job then parks the run again (`workflow_orchestrator.py:901-902`), while the chat says "Approved". Proposed fix: an approval epoch on the run, so the rollback only undoes its own approval, or approvals serialised per run. Not done in #2080 (orchestrator zone, see bug log row 17).
 # NEXT_ACTION — updated 2026-12-06 (branch `claude/loving-davinci-hhznf1`)
 
 **What shipped:** #2086 (agent work recorded in the knowledge base, tabs fixed) is merged and deployed (`652918d` live). This branch makes the knowledge base readable by agents (`services/knowledge_base.py` recall next to agent memory), imports repo docs at startup and refreshes them on change, backfills finished tasks, and records the first entries in `.claude/state/learnings.md`.
