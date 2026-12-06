@@ -173,6 +173,10 @@ class Task(BaseModel):
     # Execution tracking
     execution_log: list[ExecutionLogEntry] = Field(default_factory=list)
     pending_agent_run: bool = False
+    # Unix time before which the dispatcher must not pick this task up again: set by
+    # the re-queue backoff so retries spread across an outage instead of burning
+    # every attempt (and a workspace upload each) inside it. None = no deferral.
+    retry_not_before: float | None = None
     last_runtime_id: str | None = None
     last_model_used: str | None = None
     tokens_used: int | None = None
