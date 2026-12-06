@@ -299,6 +299,12 @@ class TaskStore:
             )
         else:
             self._mem[task.task_id] = doc
+        if task.status is TaskStatus.DONE:
+            # Every path to DONE (agent run, verifier, review autopilot, manual
+            # verify) ends in a save here, so this is the one place that sees them all.
+            from tasks.knowledge_capture import record_task_knowledge
+
+            await record_task_knowledge(task)
         return task
 
     async def delete(self, task_id: str, owner_id: str | None = None) -> bool:
