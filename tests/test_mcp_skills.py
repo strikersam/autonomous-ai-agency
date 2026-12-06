@@ -40,7 +40,7 @@ def skills_root(tmp_path: Path) -> Path:
 def client(skills_root: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(skills, "_catalog", skills.build_catalog(skills_root))
     monkeypatch.setattr(server, "_SECRET_TOKEN", TOKEN)
-    with TestClient(server.app, headers={"Authorization": f"Bearer {TOKEN}"}) as c:
+    with TestClient(server.app, client=("127.0.0.1", 50000), headers={"Authorization": f"Bearer {TOKEN}"}) as c:
         yield c
 
 
@@ -105,7 +105,7 @@ def test_resources_list_matches_skill_files(client):
 def test_skills_require_auth(skills_root, monkeypatch):
     monkeypatch.setattr(skills, "_catalog", skills.build_catalog(skills_root))
     monkeypatch.setattr(server, "_SECRET_TOKEN", TOKEN)
-    resp = TestClient(server.app).post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "skills/list"})
+    resp = TestClient(server.app, client=("127.0.0.1", 50000)).post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "skills/list"})
     assert resp.status_code == 401
 
 

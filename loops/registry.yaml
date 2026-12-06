@@ -31,8 +31,8 @@ loops:
     pattern: autonomy-tick
     level: L3
     trigger: schedule
-    cadence: every 2 min
-    runs_per_day: 720
+    cadence: every 10 min, 06:00-21:59 UTC
+    runs_per_day: 96
     cost: high
     source: .github/workflows/autonomous-cycle.yml
     self_heal: true

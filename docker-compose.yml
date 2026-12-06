@@ -219,6 +219,9 @@ services:
       - "127.0.0.1:8008:8008"
     environment:
       - PORT=8008
+      # Callers are other containers on the compose network, not loopback.
+      # The host port is published on 127.0.0.1 only.
+      - MCP_LOOPBACK_ONLY=false
       - MCP_SECRET_TOKEN=${MCP_SECRET_TOKEN:-}
       - MCP_WORKSPACE_BASE=/workspaces
       - GITHUB_TOKEN=${GITHUB_TOKEN:-}

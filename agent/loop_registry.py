@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import re
 import sys
 from pathlib import Path
 from typing import Literal
@@ -168,6 +169,10 @@ class DriftReport(BaseModel):
     stale_sources: list[str] = Field(
         default_factory=list, description="Registry entries whose source file is gone."
     )
+    cadence_mismatches: list[str] = Field(
+        default_factory=list,
+        description="Scheduled loops whose runs_per_day disagrees with their cron.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +290,72 @@ def _scheduled_workflow_files(workflows_dir: Path) -> list[str]:
     return out
 
 
+_CRON_RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))
+
+
+def _cron_field(spec: str, lo: int, hi: int) -> set[int]:
+    """Expand one cron field (``*``, ``*/n``, ``a-b/n``, lists) into its values."""
+    out: set[int] = set()
+    for part in spec.split(","):
+        base, _, step_s = part.partition("/")
+        step = int(step_s) if step_s else 1
+        if base == "*":
+            start, end = lo, hi
+        elif "-" in base:
+            a, b = base.split("-", 1)
+            start, end = int(a), int(b)
+        else:
+            start = int(base)
+            end = hi if step_s else start
+        out.update(range(start, end + 1, step))
+    if hi == 6 and 7 in out:  # cron accepts 7 as Sunday
+        out.add(0)
+    return out
+
+
+def cron_runs_per_day(expr: str) -> float:
+    """Average runs per day of a 5-field cron expression, over a 28-day month of weeks.
+
+    Day-of-month and day-of-week are treated as an intersection when both are
+    restricted, which over-counts nothing the registry uses; months are ignored.
+    """
+    fields = expr.split()
+    if len(fields) != 5:
+        raise ValueError(f"not a 5-field cron expression: {expr!r}")
+    minute, hour, dom, _month, dow = (
+        _cron_field(f, lo, hi) for f, (lo, hi) in zip(fields, _CRON_RANGES)
+    )
+    days = sum(1 for d in range(28) if (d % 7) in dow and (d + 1) in dom)
+    return len(minute) * len(hour) * days / 28
+
+
+def _workflow_runs_per_day(path: Path) -> float | None:
+    """Summed runs/day of every cron in a workflow file, or None if unparseable."""
+    crons = re.findall(r"cron:\s*['\"]([^'\"]+)['\"]", path.read_text(encoding="utf-8", errors="ignore"))
+    if not crons:
+        return None
+    try:
+        return sum(cron_runs_per_day(c) for c in crons)
+    except ValueError:
+        return None
+
+
+def _cadence_mismatches(registry: LoopRegistry, root: Path) -> list[str]:
+    """Registry ``runs_per_day`` off by more than 2x from the workflow's own cron."""
+    out: list[str] = []
+    for loop in registry.loops:
+        src = root / loop.source
+        if loop.trigger != "schedule" or src.suffix != ".yml" or not src.exists():
+            continue
+        actual = _workflow_runs_per_day(src)
+        if actual is None or actual == 0:
+            continue
+        claimed = loop.runs_per_day
+        if claimed <= 0 or not (actual / 2 <= claimed <= actual * 2):
+            out.append(f"{loop.id}: registry says {claimed:g}/day, cron runs {actual:g}/day")
+    return out
+
+
 def audit_drift(
     registry: LoopRegistry,
     workflows_dir: Path | str = DEFAULT_WORKFLOWS_DIR,
@@ -296,6 +367,9 @@ def audit_drift(
       catalogued, so a newly-added autonomous loop can't slip in ungoverned.
     * **stale_sources** — every registry entry's ``source`` file must still
       exist, so deleted loops can't linger as phantom catalogue entries.
+    * **cadence_mismatches** — a scheduled loop's ``runs_per_day`` must be
+      within 2x of what its workflow cron actually fires, so the catalogue
+      cannot overstate (or understate) how often an unattended loop runs.
     """
     wf_dir = Path(workflows_dir)
     root = Path(repo_root) if repo_root else wf_dir.resolve().parent.parent
@@ -311,10 +385,12 @@ def audit_drift(
         if not (root / src).exists():
             stale.append(src)
 
+    cadence = _cadence_mismatches(registry, root)
     return DriftReport(
-        ok=not missing and not stale,
+        ok=not missing and not stale and not cadence,
         missing_from_registry=missing,
         stale_sources=sorted(stale),
+        cadence_mismatches=cadence,
     )
 
 
@@ -344,6 +420,8 @@ def _cmd_audit(args: argparse.Namespace) -> int:
             print(f"  - missing from registry: {m}")
         for s in drift.stale_sources:
             print(f"  - stale source (file gone): {s}")
+        for c in drift.cadence_mismatches:
+            print(f"  - cadence mismatch: {c}")
 
     if args.check and not drift.ok:
         return 1
