@@ -4,7 +4,7 @@
 A ~44s, feature-focused launch tour for Autonomous AI Agency. Show what the product does across the real flow — no vanity metrics.
 
 ## Output
-- Composition: `brag-output/composition/` · Rendered: `brag-output/brag.mp4`
+- Composition: `artifacts/brag/composition/` · Rendered: `artifacts/brag/brag.mp4`
 - Format: landscape 1920x1080 · Duration ~44s (9 scenes; longer than the /brag default by explicit user request)
 
 ## Source Material
@@ -28,7 +28,7 @@ A ~44s, feature-focused launch tour for Autonomous AI Agency. Show what the prod
 - Display font Outfit; mono IBM Plex Mono (compiler-injected @font-face)
 
 ## Storyboard
-See `brag-output/brag-plan.md` (9 scenes). Centerpieces are the working-product moments: stack scan, audit dial, specialist fleet, the plan/execute/verify loop, the approval card, the 24×7 schedule list, and the failover chain.
+See `artifacts/brag/brag-plan.md` (9 scenes). Centerpieces are the working-product moments: stack scan, audit dial, specialist fleet, the plan/execute/verify loop, the approval card, the 24×7 schedule list, and the failover chain.
 
 ## Audio
 - Music: assets/music/happy-beats-business-moves-vol-1-by-ende-dot-app.mp3 @ 0.26, full length; cues preset alongside

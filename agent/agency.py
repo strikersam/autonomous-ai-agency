@@ -53,7 +53,9 @@ _last_gh_fetch_error: str = ""
 # ── GitHub helpers ─────────────────────────────────────────────────────────────
 
 def _gh_token() -> str:
-    return os.environ.get("GH_TOKEN") or os.environ.get("GH_PAT") or os.environ.get("GITHUB_TOKEN", "")
+    from packages.config.github_token import github_token
+
+    return github_token()
 
 
 def _gh_repo() -> str:

@@ -391,6 +391,26 @@ def _clear_discovered_models() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _pin_auto_disable_reprobe_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin PROVIDER_AUTO_DISABLE_REPROBE_HOURS to its default so an ambient value
+    (0 makes auto-disables permanent) cannot change what disable-store tests see."""
+    from packages.config import settings
+
+    monkeypatch.setenv("PROVIDER_AUTO_DISABLE_REPROBE_HOURS", "6")
+    monkeypatch.setattr(settings, "provider_auto_disable_reprobe_hours_raw", "6")
+
+
+@pytest.fixture(autouse=True)
+def _clear_sandbox_quota_cooldowns() -> Iterator[None]:
+    """Forget sandbox providers' quota cooldowns (services/sandbox_providers.py)."""
+    from services import sandbox_providers
+
+    sandbox_providers._cooling_until.clear()
+    yield
+    sandbox_providers._cooling_until.clear()
+
+
+@pytest.fixture(autouse=True)
 def _clear_checkpoint_mirror() -> Iterator[None]:
     """Forget mirrored agent checkpoints (packages/runs/checkpoints.py) between tests."""
     from packages.runs import checkpoints
