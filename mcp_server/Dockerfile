@@ -23,6 +23,9 @@ RUN pip install --no-cache-dir \
 # Copy the mcp_server package
 COPY mcp_server/ ./mcp_server/
 
+# Skills served over the MCP Skills extension (mcp_server/skills.py).
+COPY harness/skills/ ./harness/skills/
+
 # Governance layer (threat-model T11). This server exposes clone/write/
 # run_command/git_push over HTTP, so it must evaluate policy and write audit
 # rows exactly like the in-process agent path. Only the three packages the
