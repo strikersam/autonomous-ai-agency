@@ -1001,10 +1001,12 @@ class WorkflowOrchestrator:
         when a concurrency slot opens.  This prevents the approve endpoint from
         blocking (and timing out) on long-running executions.
         """
-        run = self.approve(run_id, approved_by=approved_by)
         from packages.config import runs_settings
         if runs_settings.orchestrator_queue_durable():  # a durable job may resume it after a restart
-            await guards.persist_approval(self._get_checkpoint_store(), run)
+            run = await guards.approve_and_persist(self._get_checkpoint_store(), run_id,
+                                                   lambda: self.approve(run_id, approved_by=approved_by))
+        else:
+            run = self.approve(run_id, approved_by=approved_by)
         try:
             from services.orchestrator_queue import get_orchestrator_queue
             from services.orchestrator_supervisor import execute_workflow_job, workflow_execute_job
