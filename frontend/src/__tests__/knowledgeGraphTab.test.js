@@ -23,7 +23,9 @@ const src = fs.readFileSync(
 describe('Knowledge screen — Company Graph tab', () => {
   test('adds a "graph" tab alongside the existing activity/docs/sources tabs', () => {
     expect(src).toMatch(/\['activity','docs','sources','graph'\]/);
-    expect(src).toMatch(/tab === 'graph' && <CompanyGraphPanel\/>/);
+    // The Graph tab now opens on the knowledge map, with the company graph one toggle away.
+    expect(src).toContain("{tab === 'graph' && (");
+    expect(src).toContain("graphView === 'map' ? <KnowledgeMapPanel onOpenDoc={setOpenDoc}/> : <CompanyGraphPanel/>");
   });
 
   test('loads companies and the graph through the per-user-scoped API, not a global endpoint', () => {

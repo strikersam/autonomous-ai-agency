@@ -3,6 +3,7 @@ import React from 'react';
 import * as api from '../../api';
 import { useSafeData } from '../hooks/useSafeData';
 import { COMPANY_ID_KEY } from './CompanyScreen';
+import KnowledgeMapPanel, { GRAPH_SIZE, layoutRings } from './KnowledgeMap';
 
 // knowledge.jsx — Knowledge Base
 // Records everything: docs, sources, agent activity, quick notes, GitHub context
@@ -22,7 +23,7 @@ const tagColors = { pr:'var(--accent)', scan:'var(--warning)', merge:'var(--succ
 const actorColors = { 'Dev Agent':'var(--accent)', 'Security Agent':'var(--warning)', 'CEO Agent':'var(--violet)', 'Release Agent':'var(--accent)', 'Sam Striker':'var(--success)', 'Alex Chen':'var(--success)' };
 
 function SourceTypeIcon({ type }) {
-  const icons = { github:'⎇', url:'🔗', file:'📄', text:'📝' };
+  const icons = { github:'⎇', url:'🔗', file:'📄', text:'📝', repo:'📘' };
   return <span style={{ fontSize:14 }}>{icons[type] || '◎'}</span>;
 }
 
@@ -101,7 +102,7 @@ function DocViewer({ slug, title, onClose }) {
   );
 }
 
-function SourceRow({ source, onRemove, busy }) {
+function SourceRow({ source, onRemove, busy, onOpen }) {
   const st = source.status || 'pending';
   const statusColor = (st === 'processed' || st === 'synced') ? 'var(--success)' : st === 'failed' ? 'var(--danger)' : 'var(--warning)';
   const label = source.title || source.url || 'Untitled source';
@@ -109,7 +110,8 @@ function SourceRow({ source, onRemove, busy }) {
   return (
     <div style={{ display:'flex', alignItems:'center', gap:10, padding:'11px 14px', borderRadius:12, background:'color-mix(in oklab, var(--ink) 3%, transparent)', border:'1px solid color-mix(in oklab, var(--ink) 8%, transparent)' }}>
       <SourceTypeIcon type={source.type}/>
-      <div style={{ flex:1, minWidth:0 }}>
+      <div style={{ flex:1, minWidth:0, cursor: source.wiki_slug && onOpen ? 'pointer' : 'default' }}
+        onClick={() => source.wiki_slug && onOpen && onOpen({ slug: source.wiki_slug, title: label })}>
         <div style={{ fontSize:13, fontWeight:600, color:'var(--text-primary)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{label}</div>
         <div style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color:'var(--text-muted)', marginTop:1, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{sub ? `${sub} · ` : ''}{relTime(source.created_at)}</div>
       </div>
@@ -208,11 +210,6 @@ const GRAPH_NODE_COLORS = {
   connector: '#66e0d0',
 };
 
-// The SVG canvas is GRAPH_SIZE square; nodes must stay inside it or they are clipped.
-const GRAPH_SIZE = 600;
-const GRAPH_MAX_RADIUS = GRAPH_SIZE / 2 - 24;   // leave room for the node circle + label
-const GRAPH_NODE_SPACING = 18;                    // min arc length between neighbours on a ring
-
 const GRAPH_CATEGORY_ORDER = ['website', 'repo', 'system', 'specialist', 'workflow', 'knowledge', 'connector'];
 
 // Pure function: CompanyGraph JSON -> { nodes, edges } for the SVG layout below.
@@ -240,16 +237,7 @@ function buildGraphElements(graph) {
   // least wide enough for its nodes not to overlap, then the whole set is
   // scaled down if it would not fit the canvas (7 categories used to put the
   // outer rings at radius 480 on a 300-radius canvas, clipping most nodes).
-  const usedCategories = GRAPH_CATEGORY_ORDER.filter(t => (byType[t] || []).length > 0);
-  const rawRadius = {};
-  let prev = 40;
-  usedCategories.forEach(t => {
-    const needed = (byType[t].length * GRAPH_NODE_SPACING) / (2 * Math.PI);
-    rawRadius[t] = Math.max(prev + 45, needed);
-    prev = rawRadius[t];
-  });
-  const scale = Math.min(1, GRAPH_MAX_RADIUS / Math.max(prev, 1));
-  const ringRadius = Object.fromEntries(usedCategories.map(t => [t, rawRadius[t] * scale]));
+  const { used: usedCategories, radius: ringRadius } = layoutRings(byType, GRAPH_CATEGORY_ORDER);
 
   usedCategories.forEach(type => {
     const items = byType[type];
@@ -523,6 +511,7 @@ function KnowledgeScreen() {
   const [removingId, setRemovingId] = React.useState(null);
   const [actionErr, setActionErr]   = React.useState(null);
   const [openDoc, setOpenDoc]       = React.useState(null);
+  const [graphView, setGraphView]   = React.useState('map');
 
   const [data, states, refetch] = useSafeData(null, {
     pages:    '/api/wiki/pages',
@@ -681,13 +670,25 @@ function KnowledgeScreen() {
             <div style={{ padding:'18px 0', fontSize:14, color:'var(--text-muted)' }}>No sources yet. Add a URL, text, or file above to index it.</div>
           ) : (
             <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
-              {filteredSources.map(s => <SourceRow key={s._id || s.id} source={s} onRemove={handleRemove} busy={removingId===(s._id||s.id)}/>)}
+              {filteredSources.map(s => <SourceRow key={s._id || s.id} source={s} onRemove={handleRemove} busy={removingId===(s._id||s.id)} onOpen={setOpenDoc}/>)}
             </div>
           )}
         </div>
       )}
 
-      {tab === 'graph' && <CompanyGraphPanel/>}
+      {tab === 'graph' && (
+        <div>
+          <div style={{ display:'flex', gap:6, marginBottom:14 }}>
+            {[['map', 'Knowledge map'], ['company', 'Company graph']].map(([id, label]) => (
+              <button key={id} onClick={() => setGraphView(id)}
+                style={{ padding:'6px 12px', borderRadius:999, fontSize:13, cursor:'pointer', border:'1px solid color-mix(in oklab, var(--ink) 10%, transparent)', background: graphView === id ? 'color-mix(in oklab, var(--accent) 14%, transparent)' : 'transparent', color: graphView === id ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {graphView === 'map' ? <KnowledgeMapPanel onOpenDoc={setOpenDoc}/> : <CompanyGraphPanel/>}
+        </div>
+      )}
 
       {showNewDoc && (
         <div style={{ position:'fixed', inset:0, zIndex:200, background:'color-mix(in oklab, var(--shade) 70%, transparent)', display:'flex', alignItems:'center', justifyContent:'center', padding:16 }}>

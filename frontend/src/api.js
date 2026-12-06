@@ -223,6 +223,7 @@ export const lintWiki = () => API.post('/api/wiki/lint');
 export const ingestSource = (formData) => API.post('/api/sources/ingest', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
 export const listSources = () => API.get('/api/sources');
 export const getSource = (id) => API.get(`/api/sources/${id}`);
+export const getKnowledgeGraph = () => API.get('/api/knowledge/graph');
 export const deleteSource = (id) => API.delete(`/api/sources/${id}`);
 
 // Activity & Stats
