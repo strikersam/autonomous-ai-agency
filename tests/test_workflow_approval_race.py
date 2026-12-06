@@ -93,3 +93,16 @@ async def test_a_lone_failed_save_still_leaves_the_run_unapproved():
     with pytest.raises(ApprovalNotPersisted):
         await orch.approve_async("R1", approved_by="A")
     assert (run.approved, run.approved_by, run.approved_at) == (False, None, None)
+
+
+async def test_the_saved_approval_is_the_one_written_not_one_set_during_the_save():
+    store = _Store(fail={2})
+    orch, run = _orch(store)
+    a = asyncio.create_task(orch.approve_async("R1", approved_by="A"))
+    await asyncio.sleep(0.05)  # A is inside its save
+    orch.approve("R1", approved_by="telegram:9")  # an unlocked caller, as telegram_bot does
+    store.release.set()
+    await a
+    with pytest.raises(ApprovalNotPersisted):
+        await orch.approve_async("R1", approved_by="B")
+    assert (run.approved, run.approved_by) == (True, "A")  # what the store holds

@@ -76,8 +76,10 @@ async def persist_approval(store: Any, run: Any) -> None:
     strict = getattr(store, "save_strict", None)
     previous = getattr(run, "_saved_approval", (False, None, None))
     try:
+        # captured before the await: an unlocked approve() may change the fields during the save
+        written = tuple(getattr(run, f, None) for f in ("approved", "approved_by", "approved_at"))
         await (strict(run) if callable(strict) else store.save(run))
-        run._saved_approval = tuple(getattr(run, f, None) for f in ("approved", "approved_by", "approved_at"))
+        run._saved_approval = written
     except Exception as exc:
         run.approved, run.approved_by, run.approved_at = previous
         log.warning("WorkflowOrchestrator: approval of run %s could not be saved; not queued",
