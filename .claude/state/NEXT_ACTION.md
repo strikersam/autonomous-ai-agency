@@ -1,3 +1,9 @@
+# NEXT_ACTION — updated 2026-12-06 (daily routine, branch `routine/daily-2026-12-05`)
+
+**What happened:** no new fix today. #2080 (Telegram "Approved" correction) had auto-merge on but was stuck on a merge conflict with master; master was merged in cleanly (`34eb85d`). All 9 required checks are green on the head. It is still `blocked` only because branch protection requires conversation resolution and the CodeRabbit "Major" thread (item 4 below) is deliberately open.
+
+**Operator decision needed:** either resolve that thread (accepting the pre-existing race as a follow-up) so #2080 auto-merges, or ask for the approval-epoch fix first.
+
 # NEXT_ACTION — updated 2026-12-05 (daily routine, branch `routine/daily-2026-12-05`)
 
 **What shipped:** open item 7 from 2026-12-04 fixed: the Telegram workflow Approve button (`wfo:approve:<run_id>`) no longer leaves "Approved" on screen when `approve_async` raises `ApprovalNotPersisted`; the message is corrected and the Approve/Reject buttons return (`telegram_bot._resume_approved_run`, `tests/test_telegram_wfo_approval_persist.py`).
