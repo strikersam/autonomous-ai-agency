@@ -1683,6 +1683,10 @@ def _start_in_web_bot_tasks() -> list:
 
 
 
+# Strong references so the event loop does not garbage-collect running tasks.
+_BACKGROUND_STARTUP_TASKS: set[asyncio.Task] = set()
+
+
 async def _startup_reliability_hooks() -> None:
     """#522 + #505: Reliability startup — schedule hydration, orchestrator restore, queue + supervisor start."""
     # Rehydrate persisted schedules so company cadences survive redeploys.
@@ -1717,6 +1721,14 @@ async def _startup_reliability_hooks() -> None:
         log.info("Startup: orchestrator supervisor started")
     except Exception:
         log.debug("Startup: orchestrator supervisor start skipped")
+
+    # Refresh repo docs in the knowledge base and backfill finished tasks. In the
+    # background: it reads the task store and must not hold up startup.
+    try:
+        from services.knowledge_base import seed_knowledge_base
+        _BACKGROUND_STARTUP_TASKS.add(asyncio.create_task(seed_knowledge_base()))
+    except Exception:
+        log.debug("Startup: knowledge base seeding skipped")
 
     # Register the ECC harness adapter.
     try:

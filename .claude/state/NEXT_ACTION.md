@@ -1,3 +1,14 @@
+# NEXT_ACTION — updated 2026-12-06 (branch `claude/loving-davinci-hhznf1`)
+
+**What shipped:** #2086 (agent work recorded in the knowledge base, tabs fixed) is merged and deployed (`652918d` live). This branch makes the knowledge base readable by agents (`services/knowledge_base.py` recall next to agent memory), imports repo docs at startup and refreshes them on change, backfills finished tasks, and records the first entries in `.claude/state/learnings.md`.
+
+## Open items
+
+1. After this merges, dispatch `deploy-backend.yml`; then check the Render log for "Knowledge base seeded" and the Docs tab for the `repo-doc` pages.
+2. SEO audit items saved before #2086 still have no `company_id` and stay off the Company Graph.
+3. Sources are still added only by hand; nothing turns agent artifacts (PRs, files) into sources.
+
+---
 # NEXT_ACTION — updated 2026-12-05 (branch `claude/adoring-brown-t6xr47`)
 
 **What shipped (not merged):** baseline governance denies now block in observe mode (`GOVERNANCE_BASELINE_ENFORCED`), MCP server refuses non-loopback callers (`MCP_LOOPBACK_ONLY`), loop registry cadence drift check + `autonomous-cycle` fixed to 96/day.
