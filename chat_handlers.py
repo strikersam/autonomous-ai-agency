@@ -46,7 +46,8 @@ async def _post_with_fallback(
     try:
         resp = await post_with_retries(url, body, headers, retries)
     except httpx.ConnectError as exc:
-        raise HTTPException(status_code=503, detail=f"LLM backend unreachable: {exc}") from exc
+        log.warning("LLM backend unreachable: %s", exc)
+        raise HTTPException(status_code=503, detail="LLM backend unreachable") from exc
 
     if resp.status_code < 500 or not fallback_models:
         return resp
@@ -67,7 +68,8 @@ async def _post_with_fallback(
         try:
             resp = await post_with_retries(url, retry_body, headers, retries)
         except httpx.ConnectError as exc:
-            raise HTTPException(status_code=503, detail=f"LLM backend unreachable: {exc}") from exc
+            log.warning("LLM backend unreachable: %s", exc)
+            raise HTTPException(status_code=503, detail="LLM backend unreachable") from exc
         if resp.status_code < 500:
             return resp
 

@@ -815,8 +815,13 @@ if ADMIN_AUTH.enabled:
 register_admin_gui(app, KEY_STORE, ADMIN_AUTH, SERVICE_MANAGER)
 
 
+from packages.gateway import openai_errors
+from packages.gateway.body_encoding import BodyEncodingRepairMiddleware
 from packages.gateway.hygiene import GatewayHygieneMiddleware
 
+openai_errors.install(app)
+# Added before hygiene so hygiene stays outermost and its body limit runs first.
+app.add_middleware(BodyEncodingRepairMiddleware)
 app.add_middleware(GatewayHygieneMiddleware)
 
 
