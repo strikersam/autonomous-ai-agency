@@ -19,6 +19,7 @@ from agent.loop_registry import (
     LoopSpec,
     ReadinessReport,
     audit_drift,
+    cron_runs_per_day,
     load_registry,
     load_registry_sync,
     loop_readiness,
@@ -124,6 +125,35 @@ def test_drift_flags_missing_scheduled_workflow(tmp_path):
     drift = audit_drift(reg, workflows_dir=tmp_path, repo_root=REPO_ROOT)
     assert ".github/workflows/new-loop.yml" in drift.missing_from_registry
     assert drift.ok is False
+
+
+@pytest.mark.parametrize("expr,expected", [
+    ("*/10 6-21 * * *", 96),
+    ("*/2 * * * *", 720),
+    ("0 * * * *", 24),
+    ("0 8 * * 1-5", 5 / 7),
+    ("0 6 1 * *", 1 / 28),
+])
+def test_cron_runs_per_day(expr, expected):
+    assert cron_runs_per_day(expr) == pytest.approx(expected)
+
+
+def test_drift_flags_registry_cadence_that_disagrees_with_cron(tmp_path):
+    """Regression: autonomous-cycle claimed 720/day after its cron moved to 96/day."""
+    root = tmp_path
+    wf_dir = root / ".github" / "workflows"
+    wf_dir.mkdir(parents=True)
+    (wf_dir / "tick.yml").write_text(
+        "on:\n  schedule:\n    - cron: \"*/10 6-21 * * *\"\n", encoding="utf-8"
+    )
+    src = ".github/workflows/tick.yml"
+    stale = LoopRegistry(loops=[_spec(id="tick", trigger="schedule", source=src, runs_per_day=720)])
+    drift = audit_drift(stale, workflows_dir=wf_dir, repo_root=root)
+    assert drift.ok is False
+    assert drift.cadence_mismatches and "tick" in drift.cadence_mismatches[0]
+
+    fresh = LoopRegistry(loops=[_spec(id="tick", trigger="schedule", source=src, runs_per_day=96)])
+    assert audit_drift(fresh, workflows_dir=wf_dir, repo_root=root).ok is True
 
 
 # ── Committed registry must be real and in sync ─────────────────────────────

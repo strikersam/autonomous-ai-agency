@@ -1421,6 +1421,32 @@ _GOVERNANCE: tuple[ControlSpec, ...] = (
         live=True,
     ),
     _toggle(
+        "GOVERNANCE_BASELINE_ENFORCED",
+        "Enforce baseline deny rules",
+        "governance",
+        "true",
+        "The organization baseline in config/agent_policy.yaml denies actions no "
+        "agent should take: reading credential files, cloud metadata and private "
+        "network addresses, rm -rf /, curl piped to a shell. On: those block even "
+        "while the policy is in observe mode. Off: observe mode records them and "
+        "blocks nothing.",
+        live=True,
+        risk=RISK_HIGH,
+    ),
+    _toggle(
+        "MCP_LOOPBACK_ONLY",
+        "MCP server: local callers only",
+        "governance",
+        "true",
+        "The in-process MCP server at /mcp-internal can run shell commands. On: "
+        "it answers only requests from this machine (127.0.0.1 / ::1), so the "
+        "bearer token is no longer the only thing between the internet and a "
+        "shell. MCP_SERVER_BASE_URL must point at the loopback address. Off: any "
+        "caller holding MCP_SECRET_TOKEN is served.",
+        live=True,
+        risk=RISK_HIGH,
+    ),
+    _toggle(
         "TASK_VERIFICATION_REQUIRED",
         "Independent verification before done",
         "governance",
