@@ -57,6 +57,9 @@ COPY agent/ agent/
 COPY router/ router/
 COPY agents/ agents/
 COPY mcp_server/ mcp_server/
+# Skills served by the MCP server's Skills extension (mcp_server/skills.py).
+# .claude/skills only symlinks into this folder, so it must ship too.
+COPY harness/skills/ harness/skills/
 COPY schedules/ schedules/
 COPY docker/ docker/
 COPY runtimes/ runtimes/
