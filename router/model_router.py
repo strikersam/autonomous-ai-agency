@@ -151,11 +151,21 @@ def _build_builtin_model_map() -> dict[str, str]:
     return {
         # Claude 5 standard family (Opus 5, Sonnet 5) — GA August / July 2026
         "claude-opus-5": _largest,
+        "claude-opus-5-5": _largest,
+        "claude-opus-5-5-20260922": _largest,
         "claude-sonnet-5": _largest,
         "claude-sonnet-5-20260501": _largest,
+        "claude-sonnet-5-5": _coder,
+        "claude-sonnet-5-5-20260929": _coder,
+        "claude-haiku-5-5": _fast,
+        "claude-haiku-5-5-20261007": _fast,
         # Claude 5 Mythos-class (Fable 5 / Mythos 5)
         "claude-fable-5": _largest,
+        "claude-fable-5-1": _largest,
+        "claude-fable-5-2": _largest,
         "claude-mythos-5": _largest,
+        "claude-mythos-5-1": _largest,
+        "claude-mythos-5-2": _largest,
         # Claude 4.8 family — Opus 4.8 is Claude Code's default as of v2.1.154
         "claude-opus-4-8": _largest,
         # Claude 4.7 family

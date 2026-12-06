@@ -32,6 +32,7 @@ _▶ **[Watch the full 64 s feature tour](https://autonomous-ai-agency-tour.onre
 
 | Date | Change |
 |------|--------|
+| 2026-12-06 | **Claude 5.5 family in router** — `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5` and their dated aliases, plus `claude-fable-5-1`, `claude-fable-5-2`, `claude-mythos-5-1`, `claude-mythos-5-2`, now have explicit router aliases so requests route to the correct local tier instead of falling through to heuristics. |
 | 2026-11-30 | **Claude Haiku 5.5 routing + Sonnet 4.5 retirement** — `claude-haiku-5-5` added to the anthropic and aerolink routing candidates ($0.10/$0.50/MTok, 1M context). `claude-sonnet-4-5` retired today; `emergent-anthropic` now defaults to `claude-sonnet-5-5`. |
 | 2026-11-16 | **Claude Fable 5.2 & Mythos 5.2** — both models added to the routing catalogue. Fable 5.2 is now the preferred Fable variant at $8/$40/MTok (~20 % cheaper than Fable 5.1). Request as `claude-fable-5-2` via any provider that holds an Anthropic key. |
 | 2026-11-15 | **Durable runs** — task executions survive process restarts; a recovered run will not repeat a git push or PR creation. |

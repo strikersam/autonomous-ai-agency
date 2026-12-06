@@ -836,6 +836,70 @@ def test_opus_5_alias_routes():
     assert decision.selection_source == "model_map"
 
 
+# ── Claude 5.5 family (Opus 5.5, Sonnet 5.5, Haiku 5.5) ─────────────────────
+
+def test_opus_5_5_alias_routes():
+    decision = _router().route(requested_model="claude-opus-5-5")
+    assert decision.resolved_model == "deepseek-r1:671b"
+    assert decision.selection_source == "model_map"
+
+
+def test_opus_5_5_dated_alias_routes():
+    decision = _router().route(requested_model="claude-opus-5-5-20260922")
+    assert decision.resolved_model == "deepseek-r1:671b"
+    assert decision.selection_source == "model_map"
+
+
+def test_sonnet_5_5_alias_routes():
+    decision = _router().route(requested_model="claude-sonnet-5-5")
+    assert decision.resolved_model == "qwen3-coder:30b"
+    assert decision.selection_source == "model_map"
+
+
+def test_sonnet_5_5_dated_alias_routes():
+    decision = _router().route(requested_model="claude-sonnet-5-5-20260929")
+    assert decision.resolved_model == "qwen3-coder:30b"
+    assert decision.selection_source == "model_map"
+
+
+def test_haiku_5_5_alias_routes():
+    decision = _router().route(requested_model="claude-haiku-5-5")
+    assert decision.resolved_model == "qwen3-coder:7b"
+    assert decision.selection_source == "model_map"
+
+
+def test_haiku_5_5_dated_alias_routes():
+    decision = _router().route(requested_model="claude-haiku-5-5-20261007")
+    assert decision.resolved_model == "qwen3-coder:7b"
+    assert decision.selection_source == "model_map"
+
+
+# ── Claude Fable / Mythos 5.1 and 5.2 ────────────────────────────────────────
+
+def test_fable_5_1_alias_routes():
+    decision = _router().route(requested_model="claude-fable-5-1")
+    assert decision.resolved_model == "deepseek-r1:671b"
+    assert decision.selection_source == "model_map"
+
+
+def test_fable_5_2_alias_routes():
+    decision = _router().route(requested_model="claude-fable-5-2")
+    assert decision.resolved_model == "deepseek-r1:671b"
+    assert decision.selection_source == "model_map"
+
+
+def test_mythos_5_1_alias_routes():
+    decision = _router().route(requested_model="claude-mythos-5-1")
+    assert decision.resolved_model == "deepseek-r1:671b"
+    assert decision.selection_source == "model_map"
+
+
+def test_mythos_5_2_alias_routes():
+    decision = _router().route(requested_model="claude-mythos-5-2")
+    assert decision.resolved_model == "deepseek-r1:671b"
+    assert decision.selection_source == "model_map"
+
+
 # ── Claude Haiku 4.5 ──────────────────────────────────────────────────────────
 
 def test_haiku_4_5_in_registry():
