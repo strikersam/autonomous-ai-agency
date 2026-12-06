@@ -48,7 +48,7 @@ class TestPersistence:
         bf.auto_disable_provider("zhipu", "something else later")
 
         reason = bf.disabled_providers(force=True)["zhipu"]
-        assert reason == "auto: 401 invalid or expired API key"
+        assert reason.startswith("auto: 401 invalid or expired API key [quarantine-until=")
 
     def test_a_kv_failure_never_takes_the_brain_offline(self, monkeypatch) -> None:
         """Storage problems must degrade, not raise."""
@@ -78,7 +78,7 @@ class TestSelection:
         monkeypatch.setattr(mgr, "_build_registry", lambda: None)
         mgr._providers = {"a": _P("a"), "b": _P("b")}
 
-        bf.set_provider_enabled("a", False, "auto: 401")
+        bf.set_provider_enabled("a", False, "auto: 401 [permanent]")
         chosen = mgr.next_provider(exclude=set(), requested_model="m")
 
         assert chosen is not None and chosen.id == "b", (

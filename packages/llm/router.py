@@ -456,8 +456,29 @@ class LLMRouter:
             # has somewhere to go rather than failing outright.
             ordered = ordered + [c for c in pool if c not in fitting]
 
-        return self._limit(ordered, routing.max_providers_per_request,
+        return self._limit(self._ready_first(ordered), routing.max_providers_per_request,
                            routing.max_models_per_provider)
+
+    def _ready_first(self, ordered: list[Candidate]) -> list[Candidate]:
+        """``ordered`` with providers that cannot be called right now moved last.
+
+        ``_limit`` keeps only the first N providers. Production 2026-12-05: the
+        breadth went to groq, google and nvidia while their breakers were open
+        or every key was cooling, so the request ended "after 0 attempt(s)"
+        and providers that would have answered were never in the chain.
+        Order within each group is kept; a cooling provider still follows.
+        """
+        now = time.monotonic()
+        ready: list[Candidate] = []
+        waiting: list[Candidate] = []
+        for candidate in ordered:
+            provider_id = candidate.provider.id
+            health = self._health.get(provider_id)
+            blocked = (
+                health.state is BreakerState.OPEN and now < health.open_until
+            ) or self._keys.all_cooling(provider_id, resolve_keys(candidate.provider.key_env))
+            (waiting if blocked else ready).append(candidate)
+        return ready + waiting
 
     def _models_for(
         self,

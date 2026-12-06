@@ -60,8 +60,13 @@ class CircuitState:
         if self.consecutive_failures >= CB_FAILURE_THRESHOLD:
             if self.open_since is None:
                 self.open_since = time.monotonic()
-                log.warning("Circuit OPEN for runtime %s after %d failures",
-                            self.runtime_id, self.consecutive_failures)
+                # Re-opens after each recovery window are expected for a runtime
+                # that stays down (production 2026-12-05 logged one every 30 s for
+                # a quarantined E2B); warn on the first open only.
+                level = (logging.WARNING if self.consecutive_failures == CB_FAILURE_THRESHOLD
+                         else logging.DEBUG)
+                log.log(level, "Circuit OPEN for runtime %s after %d failures",
+                        self.runtime_id, self.consecutive_failures)
 
 
 class RuntimeHealthService:

@@ -132,7 +132,7 @@ def quarantine_provider(provider_id: str, reason: str) -> None:
     try:
         from services import brain_failover
         if ttl <= 0:
-            brain_failover.auto_disable_provider(provider_id, reason)
+            brain_failover.auto_disable_provider(provider_id, reason, reprobe_sec=0)
         else:
             brain_failover.quarantine_provider(provider_id, reason, ttl)
         log.warning(
