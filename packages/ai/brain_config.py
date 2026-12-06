@@ -434,7 +434,6 @@ PROVIDER_CANDIDATES: dict[str, list[str]] = {
     "dashscope": ["qwen-plus", "qwen-max", "qwen-turbo", "qwen-coder-plus"],
     "moonshot": ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
     "openrouter": [
-        "cohere/north-mini-code:free",
         "meta-llama/llama-3.3-70b-instruct",
         "anthropic/claude-3.5-sonnet",
     ],
@@ -1704,21 +1703,19 @@ async def refresh_brain_config_cache() -> BrainConfig:
 # North can never break a deployment that doesn't host it.
 
 NORTH_MINI_CODE_OLLAMA_ID: str = "north-mini-code-1.0"
-NORTH_MINI_CODE_OPENROUTER_ID: str = "cohere/north-mini-code:free"
 
 # Providers that can actually serve North Mini Code today → their model id.
+# OpenRouter dropped it on 2026-12-05 (404 "no provider serves this model").
 _NORTH_MINI_CODE_PROVIDER_IDS: dict[str, str] = {
     "ollama": NORTH_MINI_CODE_OLLAMA_ID,
-    "openrouter": NORTH_MINI_CODE_OPENROUTER_ID,
 }
 
 
 def north_mini_code_model_for(provider: str | None) -> str | None:
     """Return the North Mini Code model id served by *provider*, else ``None``.
 
-    ``ollama`` → ``north-mini-code-1.0``; ``openrouter`` →
-    ``cohere/north-mini-code:free``. Any other provider (nvidia, cerebras,
-    groq, …) returns ``None`` because it cannot serve North.
+    ``ollama`` → ``north-mini-code-1.0``. Any other provider (openrouter,
+    nvidia, cerebras, groq, …) returns ``None`` because it cannot serve North.
     """
     if not provider:
         return None

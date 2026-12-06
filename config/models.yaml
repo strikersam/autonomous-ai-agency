@@ -352,16 +352,15 @@ providers:
     key_env: OPENROUTER_API_KEY
     base_url_env: OPENROUTER_BASE_URL
     default_base_url: https://openrouter.ai/api/v1
-    # Executor role defaults to Cohere's North Mini Code on OpenRouter's free
-    # tier (cohere/north-mini-code:free) so the cloud coding path uses the same
-    # agentic coding model as the local Ollama path.
+    # The executor used Cohere's cohere/north-mini-code:free until 2026-12-05,
+    # when OpenRouter returned 404 (model no longer served); see
+    # config/llm/models.yaml. It now matches the other roles.
     role_presets:
       planner:   meta-llama/llama-3.3-70b-instruct
-      executor:  cohere/north-mini-code:free
+      executor:  meta-llama/llama-3.3-70b-instruct
       verifier:  meta-llama/llama-3.3-70b-instruct
       judge:     meta-llama/llama-3.3-70b-instruct
     candidates:
-      - cohere/north-mini-code:free
       - meta-llama/llama-3.3-70b-instruct
       - anthropic/claude-3.5-sonnet
 

@@ -14,6 +14,25 @@
 2. Render backend deploy is manual: dispatch `deploy-backend.yml` to ship merged backend changes.
 3. Items 3, 4, 5, 6, 8, 9 from 2026-12-04 below are still open.
 4. Pre-existing orchestrator race, found by CodeRabbit on #2080 and confirmed by trace: with two approvals of the same run in flight (two Telegram taps, or two HTTP approves), tap A's failed save makes `persist_approval` (`services/workflow_run_guards.py:53-54`) clear the approval fields that tap B set and saved. B's queued job then parks the run again (`workflow_orchestrator.py:901-902`), while the chat says "Approved". Proposed fix: an approval epoch on the run, so the rollback only undoes its own approval, or approvals serialised per run. Not done in #2080 (orchestrator zone, see bug log row 17).
+# NEXT_ACTION — updated 2026-12-06 (branch `claude/loving-davinci-hhznf1`)
+
+**What shipped:** #2086 (agent work recorded in the knowledge base, tabs fixed) is merged and deployed (`652918d` live). This branch makes the knowledge base readable by agents (`services/knowledge_base.py` recall next to agent memory), imports repo docs at startup and refreshes them on change, backfills finished tasks, and records the first entries in `.claude/state/learnings.md`.
+
+## Open items
+
+1. After this merges, dispatch `deploy-backend.yml`; then check the Render log for "Knowledge base seeded" and the Docs tab for the `repo-doc` pages.
+2. SEO audit items saved before #2086 still have no `company_id` and stay off the Company Graph.
+3. Sources are still added only by hand; nothing turns agent artifacts (PRs, files) into sources.
+
+---
+# NEXT_ACTION — updated 2026-12-06 (branch `claude/zealous-cori-287hoh`)
+
+**What shipped (branch pushed, no PR yet):** ideas adapted from hyperagent-openai-gateway onto the proxy's `/v1` surface: the OpenAI error envelope on `/v1/*` HTTP and 422 errors (`detail` kept), CP1252/Latin-1 JSON body repair for Windows PowerShell 5, no backend connection detail in `/v1` 503s, and `tests/test_gateway_openai_compat.py` driving `/v1` with the official `openai` SDK (CI now installs `openai`). An independent verifier returned PASS. Full suite in the session container: 11746 passed, 0 failed, 7 errors that all need a local MongoDB.
+
+## Open items
+
+1. Open a PR from `claude/zealous-cori-287hoh` when the operator asks.
+2. Not done: a native `/v1/responses` endpoint (stateless `previous_response_id` rebuild through ProviderManager). It is still a raw passthrough to Ollama, and it needs a store plus a new endpoint.
 # NEXT_ACTION — updated 2026-12-05 (branch `claude/adoring-brown-t6xr47`)
 
 **What shipped (not merged):** baseline governance denies now block in observe mode (`GOVERNANCE_BASELINE_ENFORCED`), MCP server refuses non-loopback callers (`MCP_LOOPBACK_ONLY`), loop registry cadence drift check + `autonomous-cycle` fixed to 96/day.

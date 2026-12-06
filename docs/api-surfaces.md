@@ -12,6 +12,8 @@ If you want the human-friendly product story, start with [../README.md](../READM
 - `GET /v1/models` (entries carry an additive `context_window` when the router registry knows the model)
 - `POST /v1/messages` (Anthropic-compatible messages)
 - passthrough support for additional `/v1/*` routes
+- errors on `/v1/*` use the OpenAI envelope `{"error": {"message", "type", "param", "code"}}` and keep `detail` alongside it
+- JSON bodies that are not valid UTF-8 (Windows PowerShell 5 sends CP1252) are re-decoded and forwarded as UTF-8
 
 ### Ollama-compatible
 - `/api/*` passthrough for Ollama-native routes such as chat and generate

@@ -625,24 +625,6 @@ _DEFAULT_REGISTRY: dict[str, ModelCapability] = {
         cost_tier=2,
         tags=["cohere", "north", "moe", "agentic", "swe-bench-top", "apache2"],
     ),
-    # OpenRouter free-tier alias for the same model (cloud coding path).
-    "cohere/north-mini-code:free": ModelCapability(
-        name="cohere/north-mini-code:free",
-        strengths=[
-            "code_generation",
-            "code_debugging",
-            "code_review",
-            "tool_use",
-            "long_context",
-            "complex_tasks",
-            "data_analysis",
-            "conversation",
-        ],
-        context_window=262144,
-        type="coder",
-        cost_tier=2,
-        tags=["cohere", "north", "moe", "agentic", "swe-bench-top", "apache2", "openrouter", "alias"],
-    ),
 }
 
 
