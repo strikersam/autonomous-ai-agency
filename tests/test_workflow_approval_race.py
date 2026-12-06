@@ -40,11 +40,12 @@ class _Store:
     async def save_strict(self, run) -> None:
         self.calls += 1
         n = self.calls
+        doc = (run.approved, run.approved_by)  # built before the write suspends, as the real store does
         if n == 1:
             await self.release.wait()
         if n in self.fail:
             raise RuntimeError("mongo down")
-        self.saved.append((run.approved, run.approved_by))
+        self.saved.append(doc)
 
 
 def _orch(store: _Store):
@@ -105,4 +106,5 @@ async def test_the_saved_approval_is_the_one_written_not_one_set_during_the_save
     await a
     with pytest.raises(ApprovalNotPersisted):
         await orch.approve_async("R1", approved_by="B")
-    assert (run.approved, run.approved_by) == (True, "A")  # what the store holds
+    assert store.saved == [(True, "A")]
+    assert (run.approved, run.approved_by) == (True, "A")  # rollback agrees with what was saved
