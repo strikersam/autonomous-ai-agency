@@ -16,7 +16,11 @@ import services.knowledge_base as kb
 
 _URL = os.environ.get("MONGO_URL", "").strip()
 
-pytestmark = pytest.mark.skipif(not _URL, reason="MONGO_URL is not set; runs in CI (mongo:7 service)")
+# requires_db: SKIP_DB_TESTS=1 (set by the pre-push hook when no MongoDB answers) skips it
+# locally. Other test modules setdefault MONGO_URL at import, so the skipif alone does not
+# fire on a machine with no MongoDB; CI never sets SKIP_DB_TESTS, so the test still runs there.
+pytestmark = [pytest.mark.requires_db,
+              pytest.mark.skipif(not _URL, reason="MONGO_URL is not set; runs in CI (mongo:7 service)")]
 
 
 @pytest.fixture
