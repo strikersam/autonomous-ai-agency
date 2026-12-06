@@ -30,9 +30,9 @@ function Tag({ label, color }) {
   return <span style={{ fontSize:13, padding:'2px 7px', borderRadius:999, color: color || 'var(--text-muted)', background:`color-mix(in oklab, ${color || 'var(--text-muted)'} 7%, transparent)`, border:`1px solid color-mix(in oklab, ${color || 'var(--text-muted)'} 13%, transparent)` }}>{label}</span>;
 }
 
-function DocCard({ doc }) {
+function DocCard({ doc, onOpen }) {
   return (
-    <button style={{
+    <button onClick={() => onOpen && onOpen(doc)} style={{
       padding:'12px 14px', borderRadius:14, textAlign:'left', cursor:'pointer',
       background:'color-mix(in oklab, var(--ink) 3%, transparent)', border:'1px solid color-mix(in oklab, var(--ink) 9%, transparent)',
       transition:'all 0.15s ease', width:'100%',
@@ -70,6 +70,33 @@ function ActivityRow({ item }) {
         <div style={{ fontSize:13, color:'var(--text-tertiary)', lineHeight:1.5 }}>{item.action}</div>
       </div>
       <span style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color:'var(--text-muted)', flexShrink:0, marginTop:2 }}>{item.ts}</span>
+    </div>
+  );
+}
+
+// Read-only view of one wiki page. Cards used to be buttons with no handler,
+// so a doc could be listed but never read.
+function DocViewer({ slug, title, onClose }) {
+  const [page, setPage] = React.useState(null);
+  const [error, setError] = React.useState(null);
+  React.useEffect(() => {
+    let cancelled = false;
+    api.getWikiPage(slug)
+      .then(({ data }) => { if (!cancelled) setPage(data); })
+      .catch(e => { if (!cancelled) setError(api.fmtErr(e?.response?.data?.detail) || e?.message || 'Could not load doc.'); });
+    return () => { cancelled = true; };
+  }, [slug]);
+  return (
+    <div role="dialog" aria-label={title} onClick={onClose} style={{ position:'fixed', inset:0, zIndex:200, background:'color-mix(in oklab, var(--shade) 70%, transparent)', display:'flex', alignItems:'center', justifyContent:'center', padding:16 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background:'color-mix(in oklab, var(--bg-surface) 98%, transparent)', border:'1px solid color-mix(in oklab, var(--ink) 12%, transparent)', borderRadius:14, padding:'24px', width:'100%', maxWidth:760, maxHeight:'85vh', overflow:'auto' }}>
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:12, marginBottom:12 }}>
+          <div style={{ fontSize:16, fontWeight:700, color:'var(--text-primary)' }}>{title}</div>
+          <button onClick={onClose} aria-label="Close" style={{ background:'none', border:'none', fontSize:18, cursor:'pointer', color:'var(--text-muted)' }}>✕</button>
+        </div>
+        {error ? <div style={{ fontSize:14, color:'var(--danger)' }}>{error}</div>
+          : !page ? <div style={{ fontSize:14, color:'var(--text-muted)' }}>Loading…</div>
+          : <pre style={{ whiteSpace:'pre-wrap', wordBreak:'break-word', fontFamily:'var(--font-main)', fontSize:14, lineHeight:1.6, color:'var(--text-secondary)', margin:0 }}>{page.content || 'This doc is empty.'}</pre>}
+      </div>
     </div>
   );
 }
@@ -468,11 +495,15 @@ function CompanyGraphPanel() {
 }
 
 // Map a raw activity log entry into the ActivityRow shape (no fabricated fields).
+// log_activity() stores `category`, not event_type/type, so reading only the
+// latter labelled every row "System" and typed every row as an agent, which
+// left the Human and Note filters permanently empty.
 function mapActivity(log, index) {
-  const et = (log.event_type || log.type || '').toString();
+  const et = (log.event_type || log.type || log.category || '').toString();
+  const type = et === 'quick_note' ? 'note' : (log.user_id ? 'human' : 'agent');
   return {
     id: log._id || log.id || `${et}-${log.created_at || log.timestamp || index}`,
-    type: 'agent',
+    type,
     actor: et ? et.replace(/_/g, ' ') : 'System',
     tag: (et.split('_')[0] || 'note'),
     action: log.message || log.detail || et || 'Activity',
@@ -491,6 +522,7 @@ function KnowledgeScreen() {
   const [actFilter, setActFilter] = React.useState('all');
   const [removingId, setRemovingId] = React.useState(null);
   const [actionErr, setActionErr]   = React.useState(null);
+  const [openDoc, setOpenDoc]       = React.useState(null);
 
   const [data, states, refetch] = useSafeData(null, {
     pages:    '/api/wiki/pages',
@@ -512,6 +544,7 @@ function KnowledgeScreen() {
 
   const docs = pages.map(p => ({
     id: p._id || p.slug,
+    slug: p.slug,
     title: p.title || p.slug || 'Untitled',
     updated: relTime(p.updated_at || p.created_at),
     tags: Array.isArray(p.tags) ? p.tags : [],
@@ -535,7 +568,11 @@ function KnowledgeScreen() {
     } finally { setRemovingId(null); }
   };
 
-  const filteredActivity = activity.filter(a => actFilter === 'all' || a.type === actFilter);
+  const q = search.trim().toLowerCase();
+  const matches = (...fields) => !q || fields.some(f => String(f || '').toLowerCase().includes(q));
+  const filteredActivity = activity.filter(a => (actFilter === 'all' || a.type === actFilter) && matches(a.action, a.actor));
+  const filteredDocs = docs.filter(d => matches(d.title, d.tags.join(' ')));
+  const filteredSources = sources.filter(s => matches(s.title, s.url, s.summary));
 
   const handleCreateDoc = async (e) => {
     e && e.preventDefault();
@@ -618,11 +655,11 @@ function KnowledgeScreen() {
             <div style={{ padding:'18px 0', fontSize:14, color:'var(--text-muted)' }}>Loading docs…</div>
           ) : states.pages?.error ? (
             <div style={{ padding:'18px 0', fontSize:14, color:'var(--danger)' }}>Couldn't load docs: {states.pages.error}</div>
-          ) : docs.filter(d => !search || d.title.toLowerCase().includes(search.toLowerCase())).length === 0 ? (
+          ) : filteredDocs.length === 0 ? (
             <div style={{ padding:'18px 0', fontSize:14, color:'var(--text-muted)' }}>No docs yet.</div>
           ) : (
             <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(260px,1fr))', gap:10 }}>
-              {docs.filter(d => !search || d.title.toLowerCase().includes(search.toLowerCase())).map(doc => <DocCard key={doc.id} doc={doc}/>)}
+              {filteredDocs.map(doc => <DocCard key={doc.id} doc={doc} onOpen={setOpenDoc}/>)}
             </div>
           )}
         </div>
@@ -634,6 +671,23 @@ function KnowledgeScreen() {
             <button onClick={() => setShowAdd(true)} style={{ padding:'8px 16px', borderRadius:10, fontSize:13, fontWeight:700, cursor:'pointer', background:'color-mix(in oklab, var(--accent) 12%, transparent)', border:'1px solid color-mix(in oklab, var(--accent) 25%, transparent)', color:'var(--accent)' }}>+ Add source</button>
           </div>
           {showAdd && <AddSourceForm onIngest={handleIngest} onClose={() => setShowAdd(false)}/>}
+
+          {actionErr && <div style={{ marginBottom:10, padding:'8px 12px', borderRadius:10, background:'color-mix(in oklab, var(--danger) 10%, transparent)', border:'1px solid color-mix(in oklab, var(--danger) 25%, transparent)', color:'var(--danger)', fontSize:13 }}>{actionErr}</div>}
+          {states.sources?.loading && sources.length === 0 ? (
+            <div style={{ padding:'18px 0', fontSize:14, color:'var(--text-muted)' }}>Loading sources…</div>
+          ) : states.sources?.error ? (
+            <div style={{ padding:'18px 0', fontSize:14, color:'var(--danger)' }}>Couldn't load sources: {states.sources.error}</div>
+          ) : filteredSources.length === 0 ? (
+            <div style={{ padding:'18px 0', fontSize:14, color:'var(--text-muted)' }}>No sources yet. Add a URL, text, or file above to index it.</div>
+          ) : (
+            <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+              {filteredSources.map(s => <SourceRow key={s._id || s.id} source={s} onRemove={handleRemove} busy={removingId===(s._id||s.id)}/>)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'graph' && <CompanyGraphPanel/>}
 
       {showNewDoc && (
         <div style={{ position:'fixed', inset:0, zIndex:200, background:'color-mix(in oklab, var(--shade) 70%, transparent)', display:'flex', alignItems:'center', justifyContent:'center', padding:16 }}>
@@ -656,22 +710,8 @@ function KnowledgeScreen() {
           </form>
         </div>
       )}
-          {actionErr && <div style={{ marginBottom:10, padding:'8px 12px', borderRadius:10, background:'color-mix(in oklab, var(--danger) 10%, transparent)', border:'1px solid color-mix(in oklab, var(--danger) 25%, transparent)', color:'var(--danger)', fontSize:13 }}>{actionErr}</div>}
-          {states.sources?.loading && sources.length === 0 ? (
-            <div style={{ padding:'18px 0', fontSize:14, color:'var(--text-muted)' }}>Loading sources…</div>
-          ) : states.sources?.error ? (
-            <div style={{ padding:'18px 0', fontSize:14, color:'var(--danger)' }}>Couldn't load sources: {states.sources.error}</div>
-          ) : sources.length === 0 ? (
-            <div style={{ padding:'18px 0', fontSize:14, color:'var(--text-muted)' }}>No sources yet. Add a URL, text, or file above to index it.</div>
-          ) : (
-            <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
-              {sources.map(s => <SourceRow key={s._id || s.id} source={s} onRemove={handleRemove} busy={removingId===(s._id||s.id)}/>)}
-            </div>
-          )}
-        </div>
-      )}
 
-      {tab === 'graph' && <CompanyGraphPanel/>}
+      {openDoc && <DocViewer slug={openDoc.slug} title={openDoc.title} onClose={() => setOpenDoc(null)}/>}
     </div>
   );
 }

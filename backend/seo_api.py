@@ -165,6 +165,7 @@ async def _run_audit_in_background(
         from services.company_graph_store import get_company_graph_store
 
         await get_company_graph_store().create_knowledge_item(KnowledgeItem(
+            company_id=company_id,
             title=f"SEO audit {report.audit_id} - {report.website_url} "
                   f"(health {report.health_score}/100)",
             knowledge_type="learning",
