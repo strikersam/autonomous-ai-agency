@@ -327,7 +327,6 @@ class TestNoDanglingCandidates:
         "Llama-3.3-70B-Instruct-Turbo-Free",
         "Mixtral-8x7B-Instruct-v0.1-Free",
         # OpenRouter free models
-        "cohere/north-mini-code:free",
         "meta-llama/llama-3.3-70b-instruct",
         "anthropic/claude-3.5-sonnet",
         # Aerolink / Anthropic historic alias
