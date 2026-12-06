@@ -56,6 +56,11 @@ async def _upsert_doc(db, path: str, title: str, tags: tuple[str, ...]) -> str:
     content = await asyncio.to_thread(file.read_text, encoding="utf-8", errors="replace")
     digest = hashlib.sha256(content.encode()).hexdigest()
     slug = _slug_for(path)
+    from services.knowledge_sources import sync_repo_source
+
+    # The Sources tab shows each repo doc too; kept separate from the page so a
+    # deploy that predates the source rows still back-fills them.
+    await sync_repo_source(db, path, title, content, digest, slug)
     existing = await db.wiki_pages.find_one({"slug": slug}, {"content_hash": 1})
     if existing and existing.get("content_hash") == digest:
         return "unchanged"
@@ -63,13 +68,13 @@ async def _upsert_doc(db, path: str, title: str, tags: tuple[str, ...]) -> str:
     fields = {
         "title": title, "content": content, "content_hash": digest,
         "word_count": len(content.split()), "tags": ["repo-doc", *tags],
-        "source_path": path, "updated_at": now,
+        "source_path": path, "source_count": 1, "updated_at": now,
     }
     if existing:
         await db.wiki_pages.update_one({"slug": slug}, {"$set": fields})
         return "updated"
     await db.wiki_pages.insert_one({
-        **fields, "slug": slug, "source_count": 0, "created_at": now, "created_by": "system:repo-sync",
+        **fields, "slug": slug, "created_at": now, "created_by": "system:repo-sync",
     })
     return "created"
 
@@ -105,11 +110,16 @@ async def backfill_finished_tasks(limit: int = _BACKFILL_LIMIT) -> int:
 
 
 async def seed_knowledge_base() -> None:
-    """Startup job: refresh repo docs, then backfill finished tasks."""
+    """Startup job: refresh repo docs, index ingested sources, backfill finished tasks."""
     try:
+        from backend.server import get_db
+        from services.knowledge_sources import index_ingested_sources
+
         counts = await seed_repo_docs()
+        indexed = await index_ingested_sources(get_db())
         backfilled = await backfill_finished_tasks()
-        log.info("Knowledge base seeded: repo docs %s, %d finished task(s) backfilled", counts, backfilled)
+        log.info("Knowledge base seeded: repo docs %s, %d source(s) indexed, %d finished task(s) backfilled",
+                 counts, indexed, backfilled)
     except Exception as exc:  # noqa: BLE001 - startup must not fail on this
         log.warning("Knowledge base seeding skipped: %s", exc)
 
