@@ -1,3 +1,12 @@
+# NEXT_ACTION — updated 2026-12-06 (daily automation, branch `claude/intelligent-gates-vl7jiq`)
+
+**What shipped:** daily automation 2026-12-06. Added 10 missing router aliases for Claude 5.5 and versioned Fable/Mythos 5.x models to `router/model_router.py`. 10 new tests (111 total pass). CHANGELOG + README updated.
+
+**Branch pushed:** `claude/intelligent-gates-vl7jiq` — ready for PR. The GitHub API could not create a PR because the repo was renamed (`local-llm-server` → `autonomous-ai-agency`); open the PR at https://github.com/strikersam/autonomous-ai-agency/compare/master...claude/intelligent-gates-vl7jiq or start a session scoped to the new repo name.
+
+**Open item from CLAUDE.md drill note:** `packages/ai/cost_tracker.py` is at ~796/800 lines; split the price tables before the next catalogue addition.
+
+---
 # NEXT_ACTION — updated 2026-12-05 (branch `claude/adoring-brown-t6xr47`)
 
 **What shipped (not merged):** baseline governance denies now block in observe mode (`GOVERNANCE_BASELINE_ENFORCED`), MCP server refuses non-loopback callers (`MCP_LOOPBACK_ONLY`), loop registry cadence drift check + `autonomous-cycle` fixed to 96/day.
