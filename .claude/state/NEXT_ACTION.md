@@ -9,6 +9,14 @@
 3. Sources are still added only by hand; nothing turns agent artifacts (PRs, files) into sources.
 
 ---
+# NEXT_ACTION — updated 2026-12-06 (branch `claude/zealous-cori-287hoh`)
+
+**What shipped (branch pushed, no PR yet):** ideas adapted from hyperagent-openai-gateway onto the proxy's `/v1` surface: the OpenAI error envelope on `/v1/*` HTTP and 422 errors (`detail` kept), CP1252/Latin-1 JSON body repair for Windows PowerShell 5, no backend connection detail in `/v1` 503s, and `tests/test_gateway_openai_compat.py` driving `/v1` with the official `openai` SDK (CI now installs `openai`). An independent verifier returned PASS. Full suite in the session container: 11746 passed, 0 failed, 7 errors that all need a local MongoDB.
+
+## Open items
+
+1. Open a PR from `claude/zealous-cori-287hoh` when the operator asks.
+2. Not done: a native `/v1/responses` endpoint (stateless `previous_response_id` rebuild through ProviderManager). It is still a raw passthrough to Ollama, and it needs a store plus a new endpoint.
 # NEXT_ACTION — updated 2026-12-05 (branch `claude/adoring-brown-t6xr47`)
 
 **What shipped (not merged):** baseline governance denies now block in observe mode (`GOVERNANCE_BASELINE_ENFORCED`), MCP server refuses non-loopback callers (`MCP_LOOPBACK_ONLY`), loop registry cadence drift check + `autonomous-cycle` fixed to 96/day.

@@ -104,9 +104,11 @@ def make_client(
     upstream = Upstream(responder or (lambda _r: json_response()))
     real_client = _REAL_ASYNC_CLIENT
 
-    def mocked_client(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        kwargs["transport"] = httpx.MockTransport(upstream)
-        return real_client(*args, **kwargs)
+    # A subclass, not a factory function: SDKs (openai) isinstance-check httpx.AsyncClient.
+    class mocked_client(real_client):  # type: ignore[valid-type,misc]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs["transport"] = httpx.MockTransport(upstream)
+            super().__init__(*args, **kwargs)
 
     observations: list[dict[str, Any]] = []
     monkeypatch.setattr(httpx, "AsyncClient", mocked_client)
