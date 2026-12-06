@@ -1,3 +1,14 @@
+# NEXT_ACTION — updated 2026-12-05 (branch `claude/loving-davinci-hhznf1`)
+
+**What shipped:** knowledge base fix. Every task reaching `done` now writes a wiki page (`task-<task_id>`), an `agent_knowledge` activity entry and, for company tasks, a company knowledge item (`tasks/knowledge_capture.py`, hooked in `TaskStore.update`). `KnowledgeItem` gained `company_id`. Knowledge screen: New-doc modal, doc viewer, activity labels/filters and search fixed.
+
+## Open items
+
+1. Knowledge items written before this change (SEO audits) have no `company_id` and stay off the Company Graph; a backfill would need the audit's company, which the item never stored.
+2. Backend deploy is manual: dispatch `deploy-backend.yml` after merge, or agents keep writing nothing in prod.
+3. Sources are still only added by hand; nothing ingests agent artifacts (PRs, files) as sources.
+
+---
 # NEXT_ACTION — updated 2026-12-04 (/drill, branch `chore/drill-2026-12-04-state`)
 
 **What shipped:** the drill cleared the board. Every open PR and issue was merged or closed with a reason; the last merge was #2044 (`fd12678b`). `scripts/drill_inventory.py` reports 0 open items and no red workflows on master.
