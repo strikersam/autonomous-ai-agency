@@ -6282,6 +6282,18 @@ async def list_wiki_pages(q: str = None, user: dict = Depends(get_current_user))
     return {"pages": pages}
 
 
+@app.get("/api/knowledge/graph")
+async def knowledge_graph(user: dict = Depends(get_current_user)):
+    """Knowledge map: wiki pages linked to the agents and topics they share."""
+    from services.knowledge_graph import load_knowledge_graph
+
+    try:
+        return await load_knowledge_graph(get_db())
+    except Exception:
+        log.exception("Knowledge graph failed")
+        raise HTTPException(status_code=500, detail="Could not load the knowledge map.")
+
+
 @app.get("/api/wiki/pages/{slug}")
 async def get_wiki_page(slug: str, user: dict = Depends(get_current_user)):
     page = await get_db().wiki_pages.find_one({"slug": slug})
@@ -6387,6 +6399,16 @@ async def lint_wiki(user: dict = Depends(get_current_user)):
 # ─── Source Ingestion ───────────────────────────────────────────────────────────
 
 
+async def _index_ingested_source(source_id: str, source: dict) -> None:
+    """Turn a processed source into a wiki page so agents can recall it."""
+    from services.knowledge_sources import index_source
+
+    try:
+        await index_source(get_db(), {**source, **_doc_id_filter(source_id)}, source_id)
+    except Exception as exc:  # noqa: BLE001 - the source itself is already saved
+        log.warning("Source %s not indexed into the wiki: %s", source_id, exc)
+
+
 @app.post("/api/sources/ingest")
 async def ingest_source(
     user: dict = Depends(get_current_user),
@@ -6455,6 +6477,7 @@ async def ingest_source(
             _doc_id_filter(source_id),
             {"$set": {"status": "processed", "summary": summary}},
         )
+        await _index_ingested_source(source_id, {**doc, "status": "processed", "summary": summary})
         await log_activity(
             "ingest",
             f"Ingested: {source_name}",
@@ -6494,7 +6517,14 @@ async def get_source(source_id: str, user: dict = Depends(get_current_user)):
 
 @app.delete("/api/sources/{source_id}")
 async def delete_source(source_id: str, user: dict = Depends(get_current_user)):
+    from services.knowledge_sources import source_slug
+
     await get_db().sources.delete_one(_doc_id_filter(source_id))
+    # A removed source must stop feeding task recall through its wiki page.
+    try:
+        await get_db().wiki_pages.delete_one({"slug": source_slug(source_id)})
+    except Exception as exc:  # noqa: BLE001 - the source itself is already gone
+        log.warning("Wiki page for source %s not deleted: %s", source_id, exc)
     return {"ok": True}
 
 

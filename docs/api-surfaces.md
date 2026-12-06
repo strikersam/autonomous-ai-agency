@@ -67,7 +67,8 @@ The `backend/` app powers the separate React control plane and includes routes f
 - auth and social login
 - chat sessions
 - wiki pages and linting
-- source ingestion
+- source ingestion: a source that summarises successfully also becomes a wiki page (`source-<id>`, tag `source`) that task recall reads, and deleting the source deletes that page; repo docs seeded at startup are listed as `repo` sources linked to their page (`wiki_slug`)
+- knowledge map: `GET /api/knowledge/graph` (authenticated; `401` otherwise) returns `{nodes, edges, counts}` for the 150 most recently updated wiki pages: one node per page (`doc`, `task` or `source`, with its `slug`), an `agent` hub per agent that wrote pages, a `tag` hub per topic shared by two or more pages, and a `root`. Implemented in `services/knowledge_graph.py`
 - providers and models
 - API key management
 - observability summaries and metrics
