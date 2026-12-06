@@ -14,7 +14,9 @@ import json
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.exception_handlers import http_exception_handler
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -59,7 +61,16 @@ async def openai_http_exception_handler(request: Request, exc: StarletteHTTPExce
     )
 
 
+async def openai_validation_exception_handler(request: Request, exc: RequestValidationError) -> Response:
+    """Render ``/v1/*`` 422 validation errors in the OpenAI envelope; defer elsewhere."""
+    if not request.url.path.startswith(OPENAI_PREFIX):
+        return await request_validation_exception_handler(request, exc)
+    detail = jsonable_encoder(exc.errors())
+    return JSONResponse(status_code=422, content=error_body(422, detail))
+
+
 def install(app: FastAPI) -> None:
-    """Register the handler on *app* for both FastAPI and Starlette HTTP errors."""
+    """Register the handlers on *app* for HTTP and request-validation errors."""
     app.add_exception_handler(StarletteHTTPException, openai_http_exception_handler)
     app.add_exception_handler(HTTPException, openai_http_exception_handler)
+    app.add_exception_handler(RequestValidationError, openai_validation_exception_handler)

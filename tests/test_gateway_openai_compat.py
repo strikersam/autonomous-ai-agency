@@ -132,3 +132,26 @@ def test_valid_utf8_body_is_untouched():
 
 def test_undecodable_non_json_body_is_left_alone():
     assert repair_json_body(b"\xff\xfe not json") is None
+
+
+def test_v1_validation_error_gets_envelope():
+    """A 422 from request validation on /v1 also carries the envelope."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    openai_errors.install(app)
+
+    @app.get("/v1/probe")
+    async def probe(n: int) -> dict[str, int]:
+        return {"n": n}
+
+    @app.get("/api/probe")
+    async def api_probe(n: int) -> dict[str, int]:
+        return {"n": n}
+
+    client = TestClient(app)
+    body = client.get("/v1/probe", params={"n": "x"}).json()
+    assert body["error"]["type"] == "invalid_request_error"
+    assert body["detail"][0]["loc"] == ["query", "n"]
+    assert "error" not in client.get("/api/probe", params={"n": "x"}).json()

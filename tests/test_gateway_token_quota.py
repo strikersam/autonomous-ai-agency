@@ -111,7 +111,10 @@ def test_handler_refuses_over_quota_with_429_and_retry_after(clock, gateway_env)
     blocked = client.post("/v1/chat/completions", json=chat_body())
 
     assert blocked.status_code == 429
-    assert blocked.json() == {"detail": "Token quota exceeded"}
+    # /v1 errors carry the OpenAI envelope beside the unchanged `detail`.
+    assert blocked.json()["detail"] == "Token quota exceeded"
+    assert blocked.json()["error"]["message"] == "Token quota exceeded"
+    assert blocked.json()["error"]["type"] == "rate_limit_error"
     assert int(blocked.headers["Retry-After"]) >= 1
     assert blocked.headers["X-RateLimit-Remaining-Tokens"] == "0"
     assert len(upstream.requests) == 1, "a refused request must not reach the upstream"
