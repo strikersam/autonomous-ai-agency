@@ -142,7 +142,7 @@ def mcp_client(tmp_path, monkeypatch):
     original = ws_mod.WORKSPACE_BASE
     ws_mod.WORKSPACE_BASE = tmp_path
     monkeypatch.setattr(server, "_SECRET_TOKEN", "test-mcp-token")
-    with TestClient(server.app, headers={"Authorization": "Bearer test-mcp-token"}) as client:
+    with TestClient(server.app, client=("127.0.0.1", 50000), headers={"Authorization": "Bearer test-mcp-token"}) as client:
         yield client
     ws_mod.WORKSPACE_BASE = original
 
@@ -151,7 +151,7 @@ def test_mcp_refuses_every_call_when_token_unset(monkeypatch):
     """Regression: with MCP_SECRET_TOKEN unset the endpoint must fail closed, not open."""
     import mcp_server.server as server
     monkeypatch.setattr(server, "_SECRET_TOKEN", None)
-    client = TestClient(server.app)
+    client = TestClient(server.app, client=("127.0.0.1", 50000))
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     assert client.post("/mcp", json=body).status_code == 401
     assert client.post("/mcp", json=body, headers={"Authorization": "Bearer "}).status_code == 401
@@ -160,9 +160,52 @@ def test_mcp_refuses_every_call_when_token_unset(monkeypatch):
 def test_mcp_rejects_wrong_bearer(monkeypatch):
     import mcp_server.server as server
     monkeypatch.setattr(server, "_SECRET_TOKEN", "right-token")
-    client = TestClient(server.app)
+    client = TestClient(server.app, client=("127.0.0.1", 50000))
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     assert client.post("/mcp", json=body, headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+
+def test_mcp_refuses_non_loopback_caller_even_with_valid_token(monkeypatch):
+    """A leaked token alone must not reach the shell surface from outside."""
+    import mcp_server.server as server
+    monkeypatch.setattr(server, "_SECRET_TOKEN", "right-token")
+    client = TestClient(server.app, client=("203.0.113.7", 50000))
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    resp = client.post("/mcp", json=body, headers={"Authorization": "Bearer right-token"})
+    assert resp.status_code == 403
+
+
+def test_mcp_spoofed_forwarded_for_does_not_pass_loopback_guard(monkeypatch):
+    import mcp_server.server as server
+    monkeypatch.setattr(server, "_SECRET_TOKEN", "right-token")
+    client = TestClient(server.app, client=("203.0.113.7", 50000))
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    headers = {"Authorization": "Bearer right-token", "X-Forwarded-For": "127.0.0.1"}
+    assert client.post("/mcp", json=body, headers=headers).status_code == 403
+
+
+def test_mcp_loopback_caller_with_token_is_served(monkeypatch):
+    import mcp_server.server as server
+    monkeypatch.setattr(server, "_SECRET_TOKEN", "right-token")
+    client = TestClient(server.app, client=("127.0.0.1", 50000))
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    resp = client.post("/mcp", json=body, headers={"Authorization": "Bearer right-token"})
+    assert resp.status_code == 200
+    assert any(t["name"] == "run_command" for t in resp.json()["result"]["tools"])
+
+
+def test_mcp_loopback_control_off_serves_remote_caller(monkeypatch):
+    """MCP_LOOPBACK_ONLY=false (compose deployments): the token is the gate again."""
+    import mcp_server.server as server
+    from packages.config import settings
+    monkeypatch.setattr(server, "_SECRET_TOKEN", "right-token")
+    monkeypatch.setattr(settings, "mcp_loopback_only_raw", "false")
+    client = TestClient(server.app, client=("172.18.0.5", 50000))
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    ok = client.post("/mcp", json=body, headers={"Authorization": "Bearer right-token"})
+    assert ok.status_code == 200
+    bad = client.post("/mcp", json=body, headers={"Authorization": "Bearer wrong"})
+    assert bad.status_code == 401
 
 
 class TestMCPServer:

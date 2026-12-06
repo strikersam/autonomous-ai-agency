@@ -342,7 +342,11 @@ scanning, dependency CVE audits and SBOM generation. Details:
 [platform-guide.md](docs/platform-guide.md#architecture) ·
 [threat model](docs/governance/threat-model.md).
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). If you copy files or patterns out of this repo,
+keep the copyright and permission notice from `LICENSE` with them, as the MIT
+licence requires. This is a one-maintainer codebase with large modules
+(`backend/server.py` alone is over 11k lines): copy the patterns you need
+rather than taking it on as a dependency.
 
 ## Need assistance?
 

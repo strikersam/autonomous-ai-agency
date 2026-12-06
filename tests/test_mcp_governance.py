@@ -47,7 +47,7 @@ def client(monkeypatch):
 
     monkeypatch.setattr(server, "_handle_tool", fake_handle_tool)
     monkeypatch.setattr(server, "_SECRET_TOKEN", "test-mcp-token")
-    test_client = TestClient(server.app, headers={"Authorization": "Bearer test-mcp-token"})
+    test_client = TestClient(server.app, client=("127.0.0.1", 50000), headers={"Authorization": "Bearer test-mcp-token"})
     test_client.tool_calls = calls  # type: ignore[attr-defined]
     return test_client
 
@@ -97,12 +97,20 @@ def test_enforce_mode_blocks_and_the_tool_never_runs(client):
     assert client.tool_calls == [], "the blocked tool must never have executed"
 
 
-def test_observe_mode_lets_the_call_through(client):
-    """Same Golden Rule guarantee as the in-process gate."""
-    _engine("observe", baseline={"filesystem": {"deny": [".env"]}})
-    response = _call(client, "read_file", {"path": ".env"})
+def test_observe_mode_lets_a_group_denied_call_through(client):
+    """Group rules stay advisory in observe, as at the in-process gate."""
+    _engine("observe", groups={"default": {"filesystem": {"read": ["src/**"]}}})
+    response = _call(client, "read_file", {"path": "docs/readme.md"})
     assert response.json()["result"]["isError"] is False
     assert len(client.tool_calls) == 1
+
+
+def test_observe_mode_still_blocks_a_baseline_deny(client):
+    _engine("observe", baseline={"filesystem": {"deny": [".env"]}})
+    result = _call(client, "read_file", {"path": ".env"}).json()["result"]
+    assert result["isError"] is True
+    assert "baseline.filesystem.deny" in result["content"][0]["text"]
+    assert client.tool_calls == []
 
 
 def test_approval_gated_actions_are_refused_rather_than_parked(client):

@@ -80,18 +80,57 @@ def test_identity_dict_carries_no_secret_fields():
 # ── Observe mode: the Golden Rule guarantee ──────────────────────────────────
 
 
-def test_observe_mode_never_blocks_even_on_a_baseline_deny(shipped_engine):
-    """The shipped default must be behaviour-neutral.
-
-    A deny is still *recorded* on `.decision` so the audit trail and the
-    would-block metric work — but `.effective`, the only thing enforcement
-    reads, stays ALLOW.
-    """
+def test_observe_mode_still_blocks_a_baseline_deny(shipped_engine):
+    """Baseline denies name actions with no legitimate use; observe does not exempt them."""
     assert shipped_engine.mode is Mode.OBSERVE
+    decision = shipped_engine.evaluate(Surface.FILESYSTEM, ".env")
+    assert decision.decision is Decision.DENY
+    assert decision.is_baseline_deny is True
+    assert decision.effective is Decision.DENY
+    assert decision.would_block is True
+
+
+@pytest.mark.parametrize("path", [".env.example", "docs/.env.example", ".env.template"])
+def test_committed_env_templates_are_not_baseline_denied(shipped_engine, path):
+    """Regression: `.env.*` blocked .env.example, which rule 37 makes agents edit."""
+    assert shipped_engine.evaluate(Surface.FILESYSTEM, path).effective is Decision.ALLOW
+
+
+@pytest.mark.parametrize("path", [
+    ".env", ".env.production", "app/.env.local",
+    # The exception covers only the deny it was written for, not the surface.
+    "x/.ssh/.env.example", "home/u/.ssh/.env.sample",
+    "secrets/.env.example.bak", ".env.example/../.env",
+])
+def test_real_env_files_stay_baseline_denied(shipped_engine, path):
+    assert shipped_engine.evaluate(Surface.FILESYSTEM, path).effective is Decision.DENY
+
+
+def test_baseline_enforcement_control_off_restores_pure_observe(shipped_engine, monkeypatch):
+    """GOVERNANCE_BASELINE_ENFORCED=false: observe records the deny and blocks nothing."""
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "governance_baseline_enforced_raw", "false")
     decision = shipped_engine.evaluate(Surface.FILESYSTEM, ".env")
     assert decision.decision is Decision.DENY
     assert decision.effective is Decision.ALLOW
     assert decision.would_block is True
+
+
+def test_observe_mode_does_not_block_group_rules_or_approvals():
+    """Only baseline *denies* skip observe; group denies and approvals stay advisory."""
+    engine = PolicyEngine({
+        "mode": "observe",
+        "baseline": {"tool": {"require_approval": ["deploy_*"]}},
+        "groups": {"default": {"tool": {"allow": ["read_file"]}}},
+    })
+    gated = engine.evaluate(Surface.TOOL, "deploy_backend")
+    assert gated.decision is Decision.REQUIRE_APPROVAL
+    assert gated.effective is Decision.ALLOW
+    group_denied = engine.evaluate(Surface.TOOL, "write_file")
+    assert group_denied.decision is Decision.DENY
+    assert group_denied.is_baseline_deny is False
+    assert group_denied.effective is Decision.ALLOW
 
 
 def test_enforce_mode_makes_the_decision_effective(enforcing_engine):

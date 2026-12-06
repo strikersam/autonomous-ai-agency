@@ -135,9 +135,9 @@ def test_allowed_dispatch_returns_none_so_execution_proceeds():
     assert _governance_check(_spec(), adapter, decision) is None
 
 
-def test_observe_mode_never_blocks_a_dispatch():
-    """Same Golden Rule guarantee as every other governance seam."""
-    _engine("observe", baseline={"runtime": {"deny": ["*"]}})
+def test_observe_mode_never_blocks_a_dispatch_on_a_group_rule():
+    """Group rules stay advisory in observe, as at every other governance seam."""
+    _engine("observe", groups={"default": {"runtime": {"allow": ["other_runtime"]}}})
     adapter = StubAdapter()
     decision = _decision(adapter)
     assert _governance_check(_spec(), adapter, decision) is None
@@ -175,7 +175,7 @@ async def test_enforce_mode_stops_the_adapter_from_executing():
 
 
 async def test_observe_mode_lets_the_adapter_run():
-    _engine("observe", baseline={"runtime": {"deny": ["stub_runtime"]}})
+    _engine("observe", groups={"default": {"runtime": {"allow": ["other_runtime"]}}})
     adapter = StubAdapter()
     engine = _routing_engine(adapter)
 
