@@ -33,6 +33,7 @@ from packages.runs import task_binding as _runs
 from packages.runs.models import RunState
 from tasks.run_lease import claim_task_run, claim_task_run_token, release_task_run  # noqa: F401 (claim_task_run: patched by tests)
 from services.agent_memory import record_task_outcome, resolve_memory_key, with_agent_memory
+from services.knowledge_base import with_knowledge_base
 
 log = logging.getLogger("qwen-proxy")
 
@@ -1033,6 +1034,12 @@ class TaskExecutionCoordinator:
                                                   agent_owner=agent.owner_id if agent else None)
             spec.instruction = await with_agent_memory(
                 spec.instruction, memory_key, f"{task.title}\n{task.description or ''}",
+            )
+            # The knowledge base (docs, past tasks, company knowledge) rides along
+            # too; before this it was recorded but never read by any agent.
+            spec.instruction = await with_knowledge_base(
+                spec.instruction, f"{task.title}\n{task.description or ''}",
+                company_id=task.company_id, exclude_slug=f"task-{task.task_id}",
             )
 
             # ── Workflow phase: CLASSIFY then EXECUTE ──
