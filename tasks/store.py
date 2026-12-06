@@ -455,6 +455,8 @@ class TaskStore:
             ]
             docs.sort(key=lambda d: _ts_to_float(d.get("updated_at", d.get("created_at", 0))))
             docs = docs[:window]
+        now = time.time()
+        docs = [d for d in docs if not (d.get("retry_not_before") or 0) > now]
         docs.sort(key=lambda d: (
             -_priority_rank(d.get("priority")),
             _ts_to_float(d.get("updated_at", d.get("created_at", 0))),

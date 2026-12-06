@@ -421,6 +421,7 @@ class TaskWorkflowService:
                 message=f"Task reset for retry by {actor}",
                 pending_agent_run=True,
             )
+        clear_retry_deferral(task)
         if reset_auto_retry:
             task.auto_retry_count = 0  # human retry resets the auto-retry counter
             task.add_log(
@@ -472,6 +473,7 @@ class TaskWorkflowService:
                     message=f"Follow-up requested by {actor}",
                     pending_agent_run=True,
                 )
+        clear_retry_deferral(task)
         task.add_log(
             "Runtime-unavailable counter reset by follow-up",
             event_type="runtime_retry_reset",
@@ -607,6 +609,21 @@ class TaskWorkflowService:
 # out a transient blip, and the self_heal pass will unblock it after the
 # brain failovers anyway.
 _DISPATCH_RETRY_LIMIT = 5  # max re-queues before a task is blocked
+# Re-queues wait this long (doubling per attempt) so the five attempts span the
+# outage that caused them. Immediate re-queues burned all five, and five
+# workspace uploads, inside one LLM brownout.
+_RETRY_BACKOFF_BASE_S = 120.0
+_RETRY_BACKOFF_MAX_S = 1800.0
+
+
+def clear_retry_deferral(task: Task) -> None:
+    """A human retry or follow-up runs now, not after a stale backoff."""
+    task.retry_not_before = None
+
+
+def retry_backoff_s(attempt: int) -> float:
+    """Seconds to wait before re-queue number *attempt* (0-based) runs."""
+    return min(_RETRY_BACKOFF_BASE_S * (2 ** max(attempt, 0)), _RETRY_BACKOFF_MAX_S)
 _BRAIN_DEFER_LIMIT = 12     # max brain-unavailable deferrals before blocking — a
                             # missing brain is an operator-fixable config issue, so
                             # we keep the task queued a little longer than a runtime
@@ -1245,6 +1262,7 @@ class TaskExecutionCoordinator:
             )
             # Restore pending state so the dispatcher picks it up again.
             task.pending_agent_run = True
+            task.retry_not_before = time.time() + retry_backoff_s(unavailable_events)
             if task.status == TaskStatus.IN_PROGRESS:
                 task.status = TaskStatus.TODO
             task.add_log(
