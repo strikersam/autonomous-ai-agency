@@ -1,3 +1,13 @@
+# NEXT_ACTION — updated 2026-12-06 (branch `claude/zealous-cori-287hoh`)
+
+**What shipped (branch pushed, no PR yet):** ideas adapted from hyperagent-openai-gateway onto the proxy's `/v1` surface: the OpenAI error envelope on `/v1/*` HTTP and 422 errors (`detail` kept), CP1252/Latin-1 JSON body repair for Windows PowerShell 5, no backend connection detail in `/v1` 503s, and `tests/test_gateway_openai_compat.py` driving `/v1` with the official `openai` SDK (CI now installs `openai`). An independent verifier returned PASS. Full suite in the session container: 11746 passed, 0 failed, 7 errors that all need a local MongoDB.
+
+## Open items
+
+1. Open a PR from `claude/zealous-cori-287hoh` when the operator asks.
+2. Not done: a native `/v1/responses` endpoint (stateless `previous_response_id` rebuild through ProviderManager). It is still a raw passthrough to Ollama, and it needs a store plus a new endpoint.
+
+---
 # NEXT_ACTION — updated 2026-12-04 (/drill, branch `chore/drill-2026-12-04-state`)
 
 **What shipped:** the drill cleared the board. Every open PR and issue was merged or closed with a reason; the last merge was #2044 (`fd12678b`). `scripts/drill_inventory.py` reports 0 open items and no red workflows on master.
