@@ -134,7 +134,7 @@ behaviour change. Decompose along the seam the CEO work already exposes: delegat
 planning, supervised execution, ledger writes. `services/ceo_micromanager.py` was split
 at that seam — the judging half became `services/ceo_quality.py`.
 
-**`packages/config/settings.py`** (863) was already past the limit on master (850) when
+**`packages/config/settings.py`** (878) was already past the limit on master (850) when
 2026-11-27's `IMPROVEMENT_TEST_SCAN_ENABLED` control added one attribute and one property.
 It is one `Settings` object of independent env-backed fields and properties; split it by
 control group (as `control_catalogue.py` groups them) in a standalone refactor.
@@ -146,6 +146,8 @@ doing as a rider on a behaviour change. `tasks/store.py` divides along its query
 (`list_*`, `get_due_soon`) versus its write path; `agent/skill_registry.py` along remote
 fetching (`_fetch_*`) versus the pure text-analysis helpers (`_extract_*`, `_analyse_text`),
 which need no registry state.
+
+**`packages/llm/router.py`** (1,268) and **`services/brain_failover.py`** (1,588) were already past the limit on master (1,246 and 1,539) when 2026-12-05's failover fixes added `_ready_first` and the timed auto-disable. The router divides along candidate building (`_candidates`, `_models_for`, `_limit`, `_ready_first`) versus dispatch; `brain_failover.py` along its kill-switch store versus the legacy `FailoverManager`. Both are standalone refactors, not riders on a production fix.
 
 `backend/server.py` and `proxy.py` are also over the limit and are being migrated per
 `REWRITE_PLAN.md`. Neither is licence to add more.

@@ -186,8 +186,9 @@ def _repo() -> str:
 
 
 def _gh_token() -> str | None:
-    return (os.environ.get("GH_PAT") or os.environ.get("GH_TOKEN")
-            or os.environ.get("GITHUB_TOKEN"))
+    from packages.config.github_token import github_token
+
+    return github_token() or None
 
 
 def _telegram_chat_id() -> str | None:

@@ -141,10 +141,11 @@ class TestDisabledReasonIsReadableNextToTheSwitch:
 
         row = next(p for p in _get(app_client)["providers"] if p["id"] == "groq")
         assert row["disabled_code"] == "401"
-        assert row["disabled_summary"] == "Invalid or expired API key"
-        assert "Update the key" in row["disabled_action"]
+        # Timed since 2026-12-05: re-probed after PROVIDER_AUTO_DISABLE_REPROBE_HOURS.
+        assert row["disabled_summary"].startswith("Invalid or expired API key — out of the loop until")
+        assert "Rotate the key" in row["disabled_action"]
         assert row["auto_disabled"] is True
-        assert row["disabled_reason"] == "auto: 401 invalid or expired API key", (
+        assert row["disabled_reason"].startswith("auto: 401 invalid or expired API key ["), (
             "the raw reason must survive alongside the rendered one"
         )
 
@@ -153,7 +154,7 @@ class TestDisabledReasonIsReadableNextToTheSwitch:
 
         row = next(p for p in _get(app_client)["providers"] if p["id"] == "cerebras")
         assert row["disabled_code"] == "402"
-        assert row["disabled_summary"] == "No credit left on the account"
+        assert row["disabled_summary"].startswith("No credit left on the account")
 
     def test_manual_switch_off_is_not_reported_as_automatic(self, app_client) -> None:
         app_client.put("/api/brain/providers/groq/enabled", json={"enabled": False})
