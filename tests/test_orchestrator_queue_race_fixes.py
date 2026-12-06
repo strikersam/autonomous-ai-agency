@@ -107,6 +107,7 @@ async def test_late_success_of_a_failed_run_is_discarded(tmp_path, monkeypatch):
     db = SQLiteStore(str(tmp_path / "shared.sqlite"))
     q = _queue(db)
     started = asyncio.Event()
+    finished_late = asyncio.Event()
     effects: list[str] = []
 
     async def stubborn(run_id: str) -> str:
@@ -116,6 +117,7 @@ async def test_late_success_of_a_failed_run_is_discarded(tmp_path, monkeypatch):
         except asyncio.CancelledError:
             await asyncio.sleep(0.6)  # swallows the cancel, finishes late
             effects.append("late")
+            finished_late.set()
             return "late"
 
     run = SimpleNamespace(run_id="S1", status="running", retry_count=0, error=None, _request=SimpleNamespace())
@@ -130,12 +132,14 @@ async def test_late_success_of_a_failed_run_is_discarded(tmp_path, monkeypatch):
     assert run.status == "failed"
     store = q._store
     assert (await store.get("S1")).state is RunState.FAILED
-    # cancel_active frees the slot at once, so wait for the discard event itself, not a
-    # fixed sleep: the late result is recorded only after the job returns.
+    # cancel_active frees the slot at once, so wait for the job to finish late, then poll for
+    # the discard event: the late result is recorded only after the job returns. Waiting on
+    # the job first means a slow runner cannot use up the poll window before the late write.
+    await asyncio.wait_for(finished_late.wait(), 30)
     kinds: list[str] = []
-    for _ in range(250):
+    for _ in range(500):
         kinds = [e.kind for e in await store.list_events("S1")]
-        if effects and "late_completion_discarded" in kinds:
+        if "late_completion_discarded" in kinds:
             break
         await asyncio.sleep(0.02)
     rec = await store.get("S1")
