@@ -458,10 +458,10 @@ async def purge_old_tasks(
     target_statuses = {s.strip().lower() for s in statuses.split(",")} & _PURGEABLE_STATUSES
     if _is_admin(user):
         owner_id = None
-        all_tasks = await store.list_all(limit=10_000)
+        all_tasks = await store.list_all(limit=_BULK_RETRY_LIMIT)
     else:
         owner_id = _user_id(user)
-        all_tasks = await store.list_for_user(owner_id, limit=10_000)
+        all_tasks = await store.list_for_user(owner_id, limit=_BULK_RETRY_LIMIT)
     deleted = 0
     for task in all_tasks:
         ts = task.updated_at or task.created_at or 0
@@ -682,13 +682,16 @@ async def retry_task(task_id: str, request: Request, user: Any = Depends(_curren
     return {"task": task.as_dict()}
 
 
+_BULK_RETRY_LIMIT = 10_000
+
+
 async def _bulk_retry(request: Request, user: Any, status: TaskStatus) -> dict[str, Any]:
     """Re-queue every task in *status* the caller may see; one bad task never aborts the batch."""
     store = _get_store(request)
     if _is_admin(user):
-        found = await store.list_all(status=status, limit=10_000, include_log=True)
+        found = await store.list_all(status=status, limit=_BULK_RETRY_LIMIT, include_log=True)
     else:
-        found = await store.list_for_user(_user_id(user), status=status, limit=10_000)
+        found = await store.list_for_user(_user_id(user), status=status, limit=_BULK_RETRY_LIMIT)
     workflow = _get_workflow(request)
     actor = _user_id(user) or "user"
     retried = 0
@@ -701,7 +704,10 @@ async def _bulk_retry(request: Request, user: Any, status: TaskStatus) -> dict[s
             continue
     if retried:
         _invalidate_task_caches(user_id=_user_id(user))
-    return {"retried": retried, "scanned": len(found)}
+    result: dict[str, Any] = {"retried": retried, "scanned": len(found)}
+    if len(found) >= _BULK_RETRY_LIMIT:
+        result["truncated"] = True  # more may remain; calling again continues
+    return result
 
 
 @task_router.post("/retry-blocked", summary="Re-queue every BLOCKED task at once")

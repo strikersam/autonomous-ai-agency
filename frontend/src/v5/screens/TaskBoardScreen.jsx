@@ -462,11 +462,16 @@ function TaskBoardScreen() {
   };
 
   const [retryingFailed, setRetryingFailed] = React.useState(false);
-  const failedCount = rawTasks.filter(t => t.status === 'failed').length;
+  // /counts is uncapped; the loaded page is not, so an old failure can sit past it.
+  const failedCount = data.counts?.counts?.failed ?? rawTasks.filter(t => t.status === 'failed').length;
   const handleRetryFailed = async () => {
     setActionError(''); setRetryingFailed(true);
     try {
-      await api.retryFailedTasks();
+      const res = await api.retryFailedTasks();
+      const { retried, scanned, truncated } = res?.data || {};
+      if (truncated || (typeof retried === 'number' && typeof scanned === 'number' && retried < scanned)) {
+        setActionError(`Retried ${retried ?? 0} of ${scanned ?? 0} failed tasks${truncated ? ' (more remain, click again)' : ''}.`);
+      }
     } catch (e) {
       setActionError(api.fmtErr?.(e?.response?.data?.detail) || e?.message || 'Could not retry failed tasks.');
     }

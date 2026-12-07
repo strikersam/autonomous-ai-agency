@@ -212,3 +212,17 @@ async def test_retry_failed_does_not_touch_other_users_tasks(task_store, monkeyp
 
     assert resp.json()["retried"] == 0
     assert (await task_store.get(other.task_id)).status is TaskStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_retry_failed_flags_truncation_at_the_batch_limit(task_store, monkeypatch):
+    monkeypatch.setattr(tasks_api, "_queue_task_execution", lambda *a, **k: None)
+    monkeypatch.setattr(tasks_api, "_BULK_RETRY_LIMIT", 2)
+    for i in range(3):
+        await task_store.create(Task(owner_id="o@x.com", title=f"f{i}", status=TaskStatus.FAILED))
+
+    first = _client("user", "o@x.com").post("/api/tasks/retry-failed").json()
+    assert first["retried"] == 2 and first["truncated"] is True
+
+    second = _client("user", "o@x.com").post("/api/tasks/retry-failed").json()
+    assert second == {"retried": 1, "scanned": 1}
