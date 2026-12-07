@@ -33,8 +33,6 @@ from agent.write_gate import (
 )
 from agent.token_budget import BudgetExceededError, TokenBudget
 from agent.truncation_guard import TruncatedResponseError, is_truncated, require_complete
-
-_TRUNCATION_RETRY_CAP = 16384  # ceiling for the one retry after a max_tokens cut-off
 from packages.governance.audit import scrub
 from packages.ai.user_token_quota import (
     anthropic_usage_total,
@@ -63,6 +61,8 @@ try:
 except ImportError:
     checkpoint_agent_state = None  # type: ignore[assignment]
     log.debug("agent/checkpoint.py not available — checkpointing disabled")
+
+_TRUNCATION_RETRY_CAP = 16384  # ceiling for the one retry after a max_tokens cut-off
 
 log = logging.getLogger("qwen-agent")
 
