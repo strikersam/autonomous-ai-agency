@@ -22,6 +22,7 @@ vi.mock('../api', () => {
     API,
     approveTaskCheckpoint: vi.fn(),
     updateTask: vi.fn(),
+    retryFailedTasks: vi.fn(),
     fetchSprints: vi.fn(),
     fmtErr: (d) => (typeof d === 'string' ? d : JSON.stringify(d)),
   };
@@ -108,4 +109,24 @@ test('approving a reviewed task with no checkpoints releases it to done', async 
     expect(api.updateTask).toHaveBeenCalledWith('task_xyz', { status: 'done' })
   );
   expect(api.approveTaskCheckpoint).not.toHaveBeenCalled();
+});
+
+test('the board offers a bulk retry for failed tasks and calls the endpoint once', async () => {
+  api.retryFailedTasks.mockResolvedValue({ data: { retried: 2, scanned: 2 } });
+  mockBoard([
+    { task_id: 'f1', title: 'one', status: 'failed', priority: 'medium' },
+    { task_id: 'f2', title: 'two', status: 'failed', priority: 'medium' },
+  ]);
+
+  render(<TaskBoardScreen />);
+  fireEvent.click(await screen.findByText(/Retry all failed \(2\)/));
+
+  await waitFor(() => expect(api.retryFailedTasks).toHaveBeenCalledTimes(1));
+});
+
+test('no bulk retry button when nothing has failed', async () => {
+  mockBoard([{ task_id: 'd1', title: 'ok', status: 'done', priority: 'medium' }]);
+  render(<TaskBoardScreen />);
+  await screen.findByText('ok');
+  expect(screen.queryByText(/Retry all failed/)).toBeNull();
 });

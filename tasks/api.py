@@ -682,6 +682,28 @@ async def retry_task(task_id: str, request: Request, user: Any = Depends(_curren
     return {"task": task.as_dict()}
 
 
+async def _bulk_retry(request: Request, user: Any, status: TaskStatus) -> dict[str, Any]:
+    """Re-queue every task in *status* the caller may see; one bad task never aborts the batch."""
+    store = _get_store(request)
+    if _is_admin(user):
+        found = await store.list_all(status=status, limit=10_000, include_log=True)
+    else:
+        found = await store.list_for_user(_user_id(user), status=status, limit=10_000)
+    workflow = _get_workflow(request)
+    actor = _user_id(user) or "user"
+    retried = 0
+    for task in found:
+        try:
+            workflow.retry(task, actor=actor)
+            await store.update(task)
+            retried += 1
+        except Exception:  # nosec B110 — one bad task must not abort the batch
+            continue
+    if retried:
+        _invalidate_task_caches(user_id=_user_id(user))
+    return {"retried": retried, "scanned": len(found)}
+
+
 @task_router.post("/retry-blocked", summary="Re-queue every BLOCKED task at once")
 async def retry_blocked_tasks(request: Request, user: Any = Depends(_current_user)) -> dict[str, Any]:
     """Bulk-retry: move every BLOCKED task back into the queue in one call.
@@ -691,26 +713,19 @@ async def retry_blocked_tasks(request: Request, user: Any = Depends(_current_use
     blocked column one card at a time is tedious — this re-arms them all. Scoped
     to the caller's own tasks; an admin also re-queues the shared autonomous
     (``system``) queue. Never touches ``wont_do`` (a human decision) or terminal
-    ``failed`` tasks — only ``blocked``.
+    ``failed`` tasks — those have ``/retry-failed``.
     """
-    store = _get_store(request)
-    if _is_admin(user):
-        blocked = await store.list_all(status=TaskStatus.BLOCKED, limit=10_000, include_log=True)
-    else:
-        blocked = await store.list_for_user(_user_id(user), status=TaskStatus.BLOCKED, limit=10_000)
-    workflow = _get_workflow(request)
-    actor = _user_id(user) or "user"
-    retried = 0
-    for task in blocked:
-        try:
-            workflow.retry(task, actor=actor)
-            await store.update(task)
-            retried += 1
-        except Exception:  # nosec B110 — one bad task must not abort the batch
-            continue
-    if retried:
-        _invalidate_task_caches(user_id=_user_id(user))
-    return {"retried": retried, "scanned": len(blocked)}
+    return await _bulk_retry(request, user, TaskStatus.BLOCKED)
+
+
+@task_router.post("/retry-failed", summary="Re-queue every FAILED task at once")
+async def retry_failed_tasks(request: Request, user: Any = Depends(_current_user)) -> dict[str, Any]:
+    """Bulk-retry: move every FAILED task back to TODO (same scope rules as ``/retry-blocked``).
+
+    A human retry resets each task's retry budget. The dispatcher still runs
+    them one slot at a time, so this does not start them all at once.
+    """
+    return await _bulk_retry(request, user, TaskStatus.FAILED)
 
 
 @task_router.post("/{task_id}/follow-up")
