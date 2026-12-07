@@ -32,7 +32,9 @@ from agent.write_gate import (
     queue_proposal,
 )
 from agent.token_budget import BudgetExceededError, TokenBudget
-from agent.truncation_guard import TruncatedResponseError, require_complete
+from agent.truncation_guard import TruncatedResponseError, is_truncated, require_complete
+
+_TRUNCATION_RETRY_CAP = 16384  # ceiling for the one retry after a max_tokens cut-off
 from packages.governance.audit import scrub
 from packages.ai.user_token_quota import (
     anthropic_usage_total,
@@ -2775,6 +2777,16 @@ class AgentRunner:
             fo = await failover_chat_completion(
                 payload, timeout_sec=float(_agent_timeout_sec), role=role
             )
+            # A reply cut off at the output cap used to fail the whole step. The
+            # default budget (4096) is small for a write_file call, so retry once
+            # with double the budget before letting the guard below raise.
+            cur_max = int(payload.get("max_tokens") or _agent_max_tokens)
+            if is_truncated(getattr(fo, "finish_reason", None)) and cur_max < _TRUNCATION_RETRY_CAP:
+                log.warning("Reply truncated at max_tokens=%d; retrying once with a larger budget", cur_max)
+                payload = {**payload, "max_tokens": min(cur_max * 2, _TRUNCATION_RETRY_CAP)}
+                fo = await failover_chat_completion(
+                    payload, timeout_sec=float(_agent_timeout_sec), role=role
+                )
         except BrainFailoverExhausted as exc:
             raise RuntimeError(str(exc)) from exc
 
