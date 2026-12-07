@@ -1,4 +1,4 @@
-fastapi>=0.165.0
+fastapi>=0.165.1
 uvicorn[standard]>=0.55.0
 motor>=3.7.1
 pymongo>=4.20.2
@@ -58,7 +58,7 @@ langfuse>=5.2.0,<6
 # Anthropic SDK — agent/loop.py imports it for the native Messages API path.
 # Without it the import raises, the loop silently falls through to the
 # OpenAI-compatible failover, and paid Claude calls degrade.
-anthropic>=2.14.0
+anthropic>=2.17.0
 
 # E2B Firecracker micro-VM sandbox — services/e2b_config.is_e2b_sdk_importable().
 # Without it the Providers screen reports "e2b OFFLINE / SDK not installed"
