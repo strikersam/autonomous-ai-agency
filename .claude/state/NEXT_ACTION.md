@@ -1,3 +1,13 @@
+# NEXT_ACTION — updated 2026-12-07 (daily routine, branch `routine/daily-2026-12-07`)
+
+**What shipped:** `packages/ai/cost_tracker.py` split to stay under the 800-line rule (rule 28). The three static data structures (`_DEFAULT_COST_TABLE`, `_CACHE_READ_FRACTIONS`, `_LONG_CONTEXT_TIERS`) are now in `packages/ai/price_tables.py`; `cost_tracker.py` re-exports them for backward compatibility. `cost_tracker.py` is now 303 lines; `price_tables.py` is 512 lines. `tests/test_cost_attribution.py` updated to scan both files. 12 regression tests in `tests/test_daily_automation_2026_12_07.py`.
+
+## Open items
+
+1. Dispatch `deploy-backend.yml` to ship the merged backend changes.
+2. Items 1–4 from the 2026-12-06 routine entry below are still open.
+
+---
 # NEXT_ACTION — updated 2026-12-06 (daily routine, branch `routine/daily-2026-12-05`)
 
 **What happened:** no new fix today. #2080 (Telegram "Approved" correction) had auto-merge on but was stuck on a merge conflict with master; master was merged in cleanly (`34eb85d`). All 9 required checks are green on the head. It is still `blocked` only because branch protection requires conversation resolution and the CodeRabbit "Major" thread (item 4 below) is deliberately open.
