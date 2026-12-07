@@ -1,3 +1,13 @@
+# NEXT_ACTION — updated 2026-12-07 (daily routine, branch `routine/daily-2026-12-07-compaction-event`)
+
+**What shipped:** PR #2114 — backlog #2094 item 3: a failed context compaction in `AgentRunner._compact_history` now appends a `compaction_failed` session event (history length + exception class only). Regression test `tests/test_compaction_failed_event.py`. Verifier: PASS+NOTES.
+
+## Open items
+
+1. Another session pushed `routine/daily-2026-12-07` today (`1692f58`, cost_tracker price tables refactor) with no PR open; left untouched. Decide whether to open a PR for it or delete it.
+2. Backlog #2094 items 1 (Anthropic 5m/1h cache-write pricing) and 2 (folder-level REVIEW.md in the PR gate) are still open.
+3. The full pytest suite takes ~37 min, so the pre-push hook exceeds a 30-min tool timeout; run pushes with a longer timeout.
+
 # NEXT_ACTION — updated 2026-12-06 (daily routine, branch `routine/daily-2026-12-05`)
 
 **What happened:** no new fix today. #2080 (Telegram "Approved" correction) had auto-merge on but was stuck on a merge conflict with master; master was merged in cleanly (`34eb85d`). All 9 required checks are green on the head. It is still `blocked` only because branch protection requires conversation resolution and the CodeRabbit "Major" thread (item 4 below) is deliberately open.
