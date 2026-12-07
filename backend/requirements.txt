@@ -63,7 +63,7 @@ anthropic>=2.17.0
 # E2B Firecracker micro-VM sandbox — services/e2b_config.is_e2b_sdk_importable().
 # Without it the Providers screen reports "e2b OFFLINE / SDK not installed"
 # no matter how E2B_API_KEY is configured.
-e2b-code-interpreter>=2.11.12,<3.0.0
+e2b-code-interpreter>=2.11.14,<3.0.0
 # Fallback sandbox providers (services/sandbox_providers.py); optional at runtime.
 daytona>=0.231.1,<1.0.0  # 2.x moved every call under .v0/.v2: services/daytona_sandbox.py targets 0.x
 instabox-sdk>=0.5.7,<1.0.0
