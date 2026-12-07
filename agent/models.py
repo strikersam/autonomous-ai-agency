@@ -18,6 +18,7 @@ EventType = Literal[
     "step_start",
     "step_complete",
     "compaction",
+    "compaction_failed",
     "error",
     # CRISPY workflow engine events
     "workflow_created",

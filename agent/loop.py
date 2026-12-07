@@ -2357,6 +2357,11 @@ class AgentRunner:
             return self.ctx.compact_history(history, compaction_summary=summary_text)
         except Exception as exc:
             log.warning("context compaction failed (continuing uncompacted): %s", exc)
+            # Error class only: the message can echo prompt text (rule 27).
+            self._log_event(
+                session_id, "compaction_failed",
+                {"original_length": len(history), "error_type": type(exc).__name__},
+            )
             return history
 
     async def _chat_text(
