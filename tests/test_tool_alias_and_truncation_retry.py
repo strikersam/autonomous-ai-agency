@@ -52,7 +52,7 @@ def test_truncated_reply_is_retried_once_with_double_budget(tmp_path, monkeypatc
     budgets = _patch_failover(monkeypatch, ["MAX_TOKENS", "stop"])
     out = asyncio.run(_runner(tmp_path)._chat_text("m", [{"role": "user", "content": "hi"}]))
     assert out == "x"
-    assert budgets == [2048, 4096]
+    assert budgets == [2048, 8192]
 
 
 def test_still_truncated_after_retry_raises(tmp_path, monkeypatch) -> None:
@@ -61,3 +61,13 @@ def test_still_truncated_after_retry_raises(tmp_path, monkeypatch) -> None:
     with pytest.raises(TruncatedResponseError):
         asyncio.run(_runner(tmp_path)._chat_text("m", [{"role": "user", "content": "hi"}]))
     assert len(budgets) == 2  # exactly one retry, never a loop
+
+
+def test_truncated_first_call_is_charged_to_the_session_budget(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "2048")
+    _patch_failover(monkeypatch, ["MAX_TOKENS", "stop"])
+    runner = _runner(tmp_path)
+    charged: list[tuple[int, int]] = []
+    runner._record_tokens = lambda sid, pt, ct, model=None: charged.append((pt, ct))  # type: ignore[method-assign]
+    asyncio.run(runner._chat_text("m", [{"role": "user", "content": "hi"}]))
+    assert len(charged) == 2  # the cut-off call and the retry

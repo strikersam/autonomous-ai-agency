@@ -63,6 +63,7 @@ except ImportError:
     log.debug("agent/checkpoint.py not available — checkpointing disabled")
 
 _TRUNCATION_RETRY_CAP = 16384  # ceiling for the one retry after a max_tokens cut-off
+_TRUNCATION_RETRY_MIN = 8192  # floor, so the retry always exceeds the router's own default
 
 log = logging.getLogger("qwen-agent")
 
@@ -2782,8 +2783,18 @@ class AgentRunner:
             # with double the budget before letting the guard below raise.
             cur_max = int(payload.get("max_tokens") or _agent_max_tokens)
             if is_truncated(getattr(fo, "finish_reason", None)) and cur_max < _TRUNCATION_RETRY_CAP:
+                # Charge the cut-off call before sending another: its tokens were spent.
+                self._record_tokens(
+                    self._current_session_id, fo.prompt_tokens, fo.completion_tokens,
+                    model=getattr(fo, "model", None) or model,
+                )
                 log.warning("Reply truncated at max_tokens=%d; retrying once with a larger budget", cur_max)
-                payload = {**payload, "max_tokens": min(cur_max * 2, _TRUNCATION_RETRY_CAP)}
+                # Floor of 8192: the router applies its own 4096 default, so doubling
+                # a small configured budget could retry with less than was used.
+                payload = {
+                    **payload,
+                    "max_tokens": min(max(cur_max * 2, _TRUNCATION_RETRY_MIN), _TRUNCATION_RETRY_CAP),
+                }
                 fo = await failover_chat_completion(
                     payload, timeout_sec=float(_agent_timeout_sec), role=role
                 )
