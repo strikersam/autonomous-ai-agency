@@ -1,6 +1,7 @@
 """models.py — Pydantic models for agent I/O contracts."""
 from __future__ import annotations
 
+import re
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
@@ -152,6 +153,24 @@ class ToolCall(BaseModel):
 
     tool: str
     args: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("tool", mode="before")
+    @classmethod
+    def _strip_namespace_prefix(cls, value: Any) -> Any:
+        """Map ``mcp.container.run_command`` style names onto the real tool.
+
+        Models trained on MCP naming prepend a server namespace. When the last
+        ``.``/``/``/``:`` segment is a tool we can dispatch, use it; otherwise
+        leave the value for the validator below to reject with the valid list.
+        """
+        if not isinstance(value, str):
+            return value
+        name = value.strip()
+        known = _known_tool_names()
+        if name in known:
+            return name
+        tail = re.split(r"[./:]", name)[-1].strip()
+        return tail if tail in known else name
 
     @field_validator("tool")
     @classmethod
