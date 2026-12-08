@@ -451,14 +451,54 @@ def render_pr_body(
     return "\n".join(out)
 
 
-def review_policy(root: str | Path, max_chars: int = 4000) -> str:
-    """The target repository's REVIEW.md, if it has one, for the judge to review against."""
-    path = Path(root) / "REVIEW.md"
+def review_policy(
+    root: str | Path, max_chars: int = 4000, changed_files: list[str] | None = None
+) -> str:
+    """The target repository's REVIEW.md files, for the judge to review against.
+
+    With ``changed_files``, a REVIEW.md in any folder above a changed file is read
+    too, so a per-package policy is not ignored. Each file then gets a heading
+    naming its path, root first and nearest last. With none of those present the
+    output is the root file alone, unchanged. ``max_chars`` caps the total.
+    """
+    base = Path(root)
     try:
-        text = path.read_text(encoding="utf-8")
+        found = [("REVIEW.md", (base / "REVIEW.md").read_text(encoding="utf-8"))]
     except OSError:
+        found = []
+    found += [(rel, text) for rel in _review_folders(changed_files or [])
+              if (text := _read_inside(base, rel)) is not None]
+    if not found:
         return ""
+    if [rel for rel, _ in found] == ["REVIEW.md"]:
+        text = found[0][1]
+    else:
+        text = "\n\n".join(f"### {rel}\n{body}" for rel, body in found)
     return text if len(text) <= max_chars else text[:max_chars] + "\n… (truncated)"
+
+
+def _review_folders(changed_files: list[str]) -> list[str]:
+    """REVIEW.md paths in the folders above each changed file, shallowest first."""
+    folders: list[tuple[str, ...]] = []
+    for name in changed_files:
+        parts = tuple(p for p in str(name).replace("\\", "/").split("/") if p not in ("", "."))
+        if not parts or str(name).startswith(("/", "~")) or ".." in parts:
+            continue
+        for depth in range(1, len(parts)):
+            if parts[:depth] not in folders:
+                folders.append(parts[:depth])
+    folders.sort(key=lambda f: (len(f), f))
+    return ["/".join(f) + "/REVIEW.md" for f in folders]
+
+
+def _read_inside(root: Path, rel: str) -> str | None:
+    """Text of ``root/rel`` if it is a file that resolves inside ``root`` (no symlink escape)."""
+    try:
+        path = (root / rel).resolve()
+        path.relative_to(root.resolve())
+        return path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
 
 
 PLAN_DIR = "docs/plans/agent"
