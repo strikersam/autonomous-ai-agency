@@ -1,3 +1,15 @@
+# NEXT_ACTION — updated 2026-12-08 (daily automation, branch `claude/intelligent-gates-lpjhbv`)
+
+**What shipped (PR pending CI):**
+1. `refactor(ai)`: `price_tables.py` extraction from `cost_tracker.py` (cherry-picked from `routine/daily-2026-12-07`).
+2. `fix(ai)`: Anthropic cache-write pricing at 1.25× — `cache_write_tokens` added to `cost_for_tokens`, `record_usage`, `usage_counts` (now 5-tuple); router updated. 7 regression tests in `tests/test_cache_write_pricing.py`. Closes backlog #2094 item 1.
+
+## Open items
+
+1. Backlog #2094 item 2 (folder-level REVIEW.md in the PR gate) is still open.
+2. `routine/daily-2026-12-07` branch still has no PR; the price_tables extraction was cherry-picked onto this branch instead — that branch can be deleted once this PR merges.
+3. The full pytest suite takes ~37 min, so the pre-push hook exceeds a 30-min tool timeout; run pushes with a longer timeout.
+
 # NEXT_ACTION — updated 2026-12-07 (daily routine, branch `routine/daily-2026-12-07-compaction-event`)
 
 **What shipped:** PR #2114 — backlog #2094 item 3: a failed context compaction in `AgentRunner._compact_history` now appends a `compaction_failed` session event (history length + exception class only). Regression test `tests/test_compaction_failed_event.py`. Verifier: PASS+NOTES.
