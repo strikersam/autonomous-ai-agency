@@ -1,3 +1,13 @@
+# NEXT_ACTION — updated 2026-12-08 (daily routine, branch `routine/daily-2026-12-08`)
+
+**What shipped:** backlog #2094 item 2: `agent/pr_gate.py::review_policy` also reads `REVIEW.md` in the folders above each changed file, and `_judge_brief` passes the applied changed files. Tests: 5 new in `tests/test_agent_pr_gate.py`. Verifier: PASS+NOTES.
+
+## Open items
+
+1. Backlog #2094 item 1 (Anthropic 5m/1h cache-write pricing) is still open. It needs a new parameter threaded through `cost_for_tokens`, `record_usage` and the router cost hook.
+2. `tests/test_auth_me_regression.py::TestBackendAuthMe::test_valid_token_returns_user_profile` errors locally with no MongoDB on localhost:27017. It errors on clean master too, so it comes from the environment and is not a regression.
+3. The 2026-12-07 open item 1 (`routine/daily-2026-12-07` branch with no PR) is unchanged.
+
 # NEXT_ACTION — updated 2026-12-07 (daily routine, branch `routine/daily-2026-12-07-compaction-event`)
 
 **What shipped:** PR #2114 — backlog #2094 item 3: a failed context compaction in `AgentRunner._compact_history` now appends a `compaction_failed` session event (history length + exception class only). Regression test `tests/test_compaction_failed_event.py`. Verifier: PASS+NOTES.

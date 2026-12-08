@@ -3346,7 +3346,8 @@ class AgentRunner:
         else:
             diff = await self._judge_diff(step_results, commits)
             lines.append(f"Diff:\n```diff\n{diff}\n```" if diff else "Diff: (unavailable)")
-        policy = await asyncio.to_thread(review_policy, self.tools.root)
+        changed = [f for s in step_results if s.get("status") == "applied" for f in (s.get("changed_files") or [])]
+        policy = await asyncio.to_thread(review_policy, self.tools.root, 4000, changed)
         if policy:
             lines.append(f"Review policy (REVIEW.md in this repository):\n{policy}")
         return "\n".join(lines)
