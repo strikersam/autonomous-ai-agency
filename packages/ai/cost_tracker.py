@@ -96,14 +96,20 @@ def _cache_read_fraction(model: str) -> float:
 
 
 def cost_for_tokens(
-    model: str, prompt_tokens: int, completion_tokens: int, cached_tokens: int = 0
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    cached_tokens: int = 0,
+    cache_write_tokens: int = 0,
 ) -> float:
     """Return the USD cost for (prompt_tokens, completion_tokens) on *model*.
 
-    ``cached_tokens`` are a subset of ``prompt_tokens`` that the provider served
-    from its prompt cache.  Supported providers bill cache reads at a fraction of
-    the standard input rate (see ``_CACHE_READ_FRACTIONS``); unsupported providers
-    treat cached tokens as ordinary input tokens (fraction = 1.0).
+    ``cached_tokens`` are a subset of ``prompt_tokens`` served from cache;
+    supported providers bill them at a fraction of the input rate (see
+    ``_CACHE_READ_FRACTIONS``).  ``cache_write_tokens`` are a subset of
+    ``prompt_tokens`` that the provider charged to write into the cache;
+    Anthropic bills these at 1.25× the input rate (5-min TTL), so any
+    non-zero value here adds a 0.25× surcharge on those tokens.
 
     Returns 0.0 for unknown / free-tier models.
     """
@@ -122,13 +128,15 @@ def cost_for_tokens(
     if tier is not None and prompt_tokens > tier[0]:
         input_per_m = _ENV_INPUT_OVERRIDES.get(model, tier[1])
         output_per_m = _ENV_OUTPUT_OVERRIDES.get(model, tier[2])
-    # Price cached and non-cached input tokens separately.
+    # Clamp and partition prompt tokens: reads < writes ≤ prompt total.
     cached = max(0, min(cached_tokens, prompt_tokens))
-    non_cached = prompt_tokens - cached
+    writes = max(0, min(cache_write_tokens, prompt_tokens - cached))
+    plain = prompt_tokens - cached - writes
     frac = _cache_read_fraction(model)
     return (
-        non_cached * input_per_m
+        plain * input_per_m
         + cached * input_per_m * frac
+        + writes * input_per_m * 1.25
         + completion_tokens * output_per_m
     ) / 1_000_000.0
 
@@ -199,6 +207,7 @@ def record_usage(
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     cached_tokens: int = 0,
+    cache_write_tokens: int = 0,
     tag: str = "untagged",
     label: str | None = None,
 ) -> None:
@@ -208,7 +217,8 @@ def record_usage(
     ``classify_task()``) used to break down spend by kind of work, not just
     by model — callers that don't have a category default to "untagged".
     ``cached_tokens`` is the subset of ``prompt_tokens`` served from cache;
-    see ``cost_for_tokens`` for how providers discount them.
+    ``cache_write_tokens`` is the subset written to cache (Anthropic 1.25×);
+    see ``cost_for_tokens`` for how providers price them.
     ``label`` is an optional project / billing-group label; ``None`` falls back
     to the ``COST_ATTRIBUTION_LABEL`` control, read at call time.
     """
@@ -216,7 +226,9 @@ def record_usage(
     try:
         from packages.config.cost_settings import resolve_cost_label
 
-        cost = cost_for_tokens(model, prompt_tokens, completion_tokens, cached_tokens)
+        cost = cost_for_tokens(
+            model, prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens
+        )
         _accumulate(_stats, _tag_stats, model, provider_id,
                     prompt_tokens, completion_tokens, tag, cost)
         _total_calls += 1

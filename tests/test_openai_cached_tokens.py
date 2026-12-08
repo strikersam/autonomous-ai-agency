@@ -88,13 +88,13 @@ def test_usage_counts_matches_the_old_hook_for_well_formed_usage():
         "prompt_tokens": 1000, "completion_tokens": 200, "total_tokens": 1200,
         "prompt_tokens_details": {"cached_tokens": 600},
     }
-    assert usage_counts(openai) == (1000, 200, 600, 1200)
-    assert usage_counts({"prompt_tokens": 30, "completion_tokens": 12}) == (30, 12, 0, 42)
+    assert usage_counts(openai) == (1000, 200, 600, 1200, 0)
+    assert usage_counts({"prompt_tokens": 30, "completion_tokens": 12}) == (30, 12, 0, 42, 0)
     anthropic = {
         "prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70,
         "cache_read_input_tokens": 400, "cache_creation_input_tokens": 10,
     }
-    assert usage_counts(anthropic, anthropic=True) == (460, 20, 400, 70)
+    assert usage_counts(anthropic, anthropic=True) == (460, 20, 400, 70, 10)
 
 
 def test_a_junk_total_still_charges_the_agent_for_prompt_plus_completion():

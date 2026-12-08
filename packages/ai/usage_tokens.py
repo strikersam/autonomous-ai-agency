@@ -50,8 +50,9 @@ def anthropic_prompt_tokens(usage: dict) -> int:
     Gemini-shaped usage) treats cached tokens as a subset of the prompt count,
     so an Anthropic count passed through unchanged clamps cache reads to the
     uncached remainder and prices a cache-heavy call as nearly free. Cache
-    writes are counted at the plain input rate (Anthropic bills them at 1.25x
-    or 2x), which understates them slightly but no longer drops them.
+    writes are included here so the token-budget and TPM windows see the true
+    token volume; pricing at 1.25x is handled separately by ``cost_for_tokens``
+    when the caller passes ``cache_write_tokens``.
     """
     return (
         _usage_int(usage.get("input_tokens", usage.get("prompt_tokens")))
@@ -60,17 +61,27 @@ def anthropic_prompt_tokens(usage: dict) -> int:
     )
 
 
-def usage_counts(usage: dict, *, anthropic: bool = False) -> tuple[int, int, int, int]:
-    """``(prompt, completion, cached, total)`` from a provider usage block.
+def anthropic_cache_write_tokens(usage: dict) -> int:
+    """Cache-creation tokens from an Anthropic ``usage`` block (0 for other providers)."""
+    return _usage_int(usage.get("cache_creation_input_tokens"))
+
+
+def usage_counts(
+    usage: dict, *, anthropic: bool = False
+) -> tuple[int, int, int, int, int]:
+    """``(prompt, completion, cached, total, cache_write)`` from a provider usage block.
 
     Every count goes through ``_usage_int``, so no malformed value can raise in
     the router's cost hook and make it skip cost, user-token and agent-spend
     recording. ``total`` falls back to prompt + completion when the provider
-    sends none.
+    sends none. ``cache_write`` is non-zero only for Anthropic providers that
+    report ``cache_creation_input_tokens``.
     """
     prompt = _usage_int(usage.get("prompt_tokens"))
     completion = _usage_int(usage.get("completion_tokens"))
     total = _usage_int(usage.get("total_tokens")) or (prompt + completion)
+    cache_write = 0
     if anthropic:
         prompt = anthropic_prompt_tokens(usage)
-    return prompt, completion, cached_prompt_tokens(usage), total
+        cache_write = anthropic_cache_write_tokens(usage)
+    return prompt, completion, cached_prompt_tokens(usage), total, cache_write

@@ -1425,8 +1425,10 @@ class ProviderRouter:
                             # Feed the same usage figure to the traffic
                             # director so its TPM window reflects real tokens.
                             from packages.ai.cost_tracker import usage_counts
-                            _prompt, _completion, _cached, _tokens_for_director = usage_counts(
-                                _usage, anthropic=provider.type == "anthropic"
+                            _prompt, _completion, _cached, _tokens_for_director, _writes = (
+                                usage_counts(
+                                    _usage, anthropic=provider.type == "anthropic"
+                                )
                             )
                             _tag = "untagged"
                             try:
@@ -1440,6 +1442,7 @@ class ProviderRouter:
                                 prompt_tokens=_prompt,
                                 completion_tokens=_completion,
                                 cached_tokens=_cached,
+                                cache_write_tokens=_writes,
                                 tag=_tag,
                             )
                             from packages.ai.cost_tracker import cost_for_tokens as _cost_for
@@ -1451,6 +1454,7 @@ class ProviderRouter:
                                     _prompt,
                                     _completion,
                                     _cached,
+                                    _writes,
                                 ),
                             )
                         except Exception:
