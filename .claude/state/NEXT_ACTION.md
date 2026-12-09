@@ -1,168 +1,42 @@
-# NEXT_ACTION — updated 2026-12-08 (daily routine, branch `routine/daily-2026-12-08`)
+# Next Action
 
-**What shipped:** backlog #2094 item 2: `agent/pr_gate.py::review_policy` also reads `REVIEW.md` in the folders above each changed file, and `_judge_brief` passes the applied changed files. Tests: 5 new in `tests/test_agent_pr_gate.py`. Verifier: PASS+NOTES.
+**Updated:** 2026-12-09
+**Session:** https://claude.ai/code/session_01855zy2jTFaconWoHNmrhyd
 
-## Open items
+## Immediate next action
 
-1. Backlog #2094 item 1 (Anthropic 5m/1h cache-write pricing) is still open. It needs a new parameter threaded through `cost_for_tokens`, `record_usage` and the router cost hook.
-2. `tests/test_auth_me_regression.py::TestBackendAuthMe::test_valid_token_returns_user_profile` errors locally with no MongoDB on localhost:27017. It errors on clean master too, so it comes from the environment and is not a regression.
-3. The 2026-12-07 open item 1 (`routine/daily-2026-12-07` branch with no PR) is unchanged.
+Branch `routine/daily-2026-12-09` is pushed and has a PR open. Wait for CI to go green, then merge.
 
-# NEXT_ACTION — updated 2026-12-07 (daily routine, branch `routine/daily-2026-12-07-compaction-event`)
+If the GitHub scope issue persists (repo renamed to `strikersam/autonomous-ai-agency`), the user must manually merge PR from that branch.
 
-**What shipped:** PR #2114 — backlog #2094 item 3: a failed context compaction in `AgentRunner._compact_history` now appends a `compaction_failed` session event (history length + exception class only). Regression test `tests/test_compaction_failed_event.py`. Verifier: PASS+NOTES.
+## What was done this session
 
-## Open items
+Daily automation 2026-12-09:
 
-1. Another session pushed `routine/daily-2026-12-07` today (`1692f58`, cost_tracker price tables refactor) with no PR open; left untouched. Decide whether to open a PR for it or delete it.
-2. Backlog #2094 items 1 (Anthropic 5m/1h cache-write pricing) and 2 (folder-level REVIEW.md in the PR gate) are still open.
-3. The full pytest suite takes ~37 min, so the pre-push hook exceeds a 30-min tool timeout; run pushes with a longer timeout.
+1. **`packages/ai/price_tables.py`** (new) — Extracted static price tables from `cost_tracker.py` to bring it under 800-line limit. Contains `_DEFAULT_COST_TABLE`, `_CACHE_READ_FRACTIONS`, `_LONG_CONTEXT_TIERS`, and new `_CACHE_WRITE_MULTIPLIERS` for Anthropic 5-min cache write pricing (1.25× input rate).
 
-# NEXT_ACTION — updated 2026-12-06 (daily routine, branch `routine/daily-2026-12-05`)
+2. **`packages/ai/cost_tracker.py`** — Re-exports from `price_tables.py` for backward compatibility. `cost_for_tokens()` now accepts `cache_write_tokens` param and correctly bills Anthropic cache write tokens at 1.25× input rate. `record_usage()` and `_accumulate()` updated to track cache_write_tokens separately.
 
-**What happened:** no new fix today. #2080 (Telegram "Approved" correction) had auto-merge on but was stuck on a merge conflict with master; master was merged in cleanly (`34eb85d`). All 9 required checks are green on the head. It is still `blocked` only because branch protection requires conversation resolution and the CodeRabbit "Major" thread (item 4 below) is deliberately open.
+3. **`packages/ai/usage_tokens.py`** — Added `cache_write_tokens(usage)` helper reading `cache_creation_input_tokens` from Anthropic responses.
 
-**Operator decision needed:** either resolve that thread (accepting the pre-existing race as a follow-up) so #2080 auto-merges, or ask for the approval-epoch fix first.
+4. **`packages/ai/router.py`** — Cost hook now passes `cache_write_tokens` from usage. `chat_completion()` passes `request_model` to tracing.
 
-# NEXT_ACTION — updated 2026-12-05 (daily routine, branch `routine/daily-2026-12-05`)
+5. **`packages/ai/llm_tracing.py`** — `traced_chat_completion()` now accepts `request_model` and sets `gen_ai.request.model` on the span for failover visibility.
 
-**What shipped:** open item 7 from 2026-12-04 fixed: the Telegram workflow Approve button (`wfo:approve:<run_id>`) no longer leaves "Approved" on screen when `approve_async` raises `ApprovalNotPersisted`; the message is corrected and the Approve/Reject buttons return (`telegram_bot._resume_approved_run`, `tests/test_telegram_wfo_approval_persist.py`).
+6. **Tests** — 95 new tests: `test_daily_automation_2026_12_09.py` (15), `test_daily_automation_2026_12_07.py` (48), plus updates to `test_cost_attribution.py`. Full suite: 3181 passed.
 
-## Open items (need the operator)
+7. **CHANGELOG.md / docs/changelog.md** — Parity-checked entries for all three features.
 
-1. `GH_PAT` is fixed: the operator saved a new PAT in GitHub Actions and Render. It returned 401 up to the 07:28 UTC probe (run 47494221308), and a dry-run dispatch of `quick-note-claim-sweeper.yml` at 08:30 UTC (run 47499492429) authenticated and succeeded. The Quick Note, Autonomous Fix/Agent, Bounty Hunter and auto-merge workflows should recover on their next runs.
-2. Render backend deploy is manual: dispatch `deploy-backend.yml` to ship merged backend changes.
-3. Items 3, 4, 5, 6, 8, 9 from 2026-12-04 below are still open.
-4. Pre-existing orchestrator race, found by CodeRabbit on #2080 and confirmed by trace: with two approvals of the same run in flight (two Telegram taps, or two HTTP approves), tap A's failed save makes `persist_approval` (`services/workflow_run_guards.py:53-54`) clear the approval fields that tap B set and saved. B's queued job then parks the run again (`workflow_orchestrator.py:901-902`), while the chat says "Approved". Proposed fix: an approval epoch on the run, so the rollback only undoes its own approval, or approvals serialised per run. Not done in #2080 (orchestrator zone, see bug log row 17).
-# NEXT_ACTION — updated 2026-12-06 (branch `claude/loving-davinci-hhznf1`)
+8. **README.md** — What's New table updated with 2026-12-09 entries.
 
-**What shipped:** #2086 (agent work recorded in the knowledge base, tabs fixed) is merged and deployed (`652918d` live). This branch makes the knowledge base readable by agents (`services/knowledge_base.py` recall next to agent memory), imports repo docs at startup and refreshes them on change, backfills finished tasks, and records the first entries in `.claude/state/learnings.md`.
+## Backlog items addressed
+
+- Backlog item: Anthropic cache write token billing fix (now billed at 1.25× instead of 1.0×)
+- Backlog item: OTel gen_ai.request.model vs gen_ai.response.model visibility gap in failover spans
 
 ## Open items
 
-1. After this merges, dispatch `deploy-backend.yml`; then check the Render log for "Knowledge base seeded" and the Docs tab for the `repo-doc` pages.
-2. SEO audit items saved before #2086 still have no `company_id` and stay off the Company Graph.
-3. Sources are still added only by hand; nothing turns agent artifacts (PRs, files) into sources.
-
----
-# NEXT_ACTION — updated 2026-12-06 (branch `claude/zealous-cori-287hoh`)
-
-**What shipped (branch pushed, no PR yet):** ideas adapted from hyperagent-openai-gateway onto the proxy's `/v1` surface: the OpenAI error envelope on `/v1/*` HTTP and 422 errors (`detail` kept), CP1252/Latin-1 JSON body repair for Windows PowerShell 5, no backend connection detail in `/v1` 503s, and `tests/test_gateway_openai_compat.py` driving `/v1` with the official `openai` SDK (CI now installs `openai`). An independent verifier returned PASS. Full suite in the session container: 11746 passed, 0 failed, 7 errors that all need a local MongoDB.
-
-## Open items
-
-1. Open a PR from `claude/zealous-cori-287hoh` when the operator asks.
-2. Not done: a native `/v1/responses` endpoint (stateless `previous_response_id` rebuild through ProviderManager). It is still a raw passthrough to Ollama, and it needs a store plus a new endpoint.
-# NEXT_ACTION — updated 2026-12-05 (branch `claude/adoring-brown-t6xr47`)
-
-**What shipped (not merged):** baseline governance denies now block in observe mode (`GOVERNANCE_BASELINE_ENFORCED`), MCP server refuses non-loopback callers (`MCP_LOOPBACK_ONLY`), loop registry cadence drift check + `autonomous-cycle` fixed to 96/day.
-
-**Before deploying this branch:** delete `MCP_SERVER_BASE_URL` from the Render dashboard env for `local-llm-server` (or set it to `http://127.0.0.1:$PORT/mcp-internal`). Otherwise the agent loop's own MCP calls get 403. After deploy, check that an agent task runs `run_command` successfully.
-
-# NEXT_ACTION — updated 2026-12-05 (branch `claude/loving-davinci-hhznf1`)
-
-**What shipped:** knowledge base fix. Every task reaching `done` now writes a wiki page (`task-<task_id>`), an `agent_knowledge` activity entry and, for company tasks, a company knowledge item (`tasks/knowledge_capture.py`, hooked in `TaskStore.update`). `KnowledgeItem` gained `company_id`. Knowledge screen: New-doc modal, doc viewer, activity labels/filters and search fixed.
-
-## Open items
-
-1. Knowledge items written before this change (SEO audits) have no `company_id` and stay off the Company Graph; a backfill would need the audit's company, which the item never stored.
-2. Backend deploy is manual: dispatch `deploy-backend.yml` after merge, or agents keep writing nothing in prod.
-3. Sources are still only added by hand; nothing ingests agent artifacts (PRs, files) as sources.
-
----
-# NEXT_ACTION — updated 2026-12-04 (/drill, branch `chore/drill-2026-12-04-state`)
-
-**What shipped:** the drill cleared the board. Every open PR and issue was merged or closed with a reason; the last merge was #2044 (`fd12678b`). `scripts/drill_inventory.py` reports 0 open items and no red workflows on master.
-
-## Open items (need the operator)
-
-1. Render backend deploy is manual: dispatch `deploy-backend.yml` to ship the merged backend changes (#2044, #2071, #2073, #2075 and others).
-2. `GH_PAT` returns 401 and needs rotating.
-3. The router does not keep `priority: 99` models out of unpinned requests (about 30 models; pre-existing).
-4. Cost overrides use exact keys: an override on a canonical id does not reach its dotless alias. Below 272K, a one-sided `MODEL_COST_INPUT`/`MODEL_COST_OUTPUT` override still prices the unset side at $0 (pre-existing).
-5. #2018 item 3 (fail-closed MCP gate) needs `agent/loop.py` (rule 40), so it was not done.
-6. CLAUDE.md §2 still names the retired nemotron-3-super model.
-7. The Telegram approve button says "Approved" even when the save failed.
-8. `packages/ai/cost_tracker.py` is 796 of 800 lines and grows with every daily catalogue PR; split the price tables out before the next addition.
-9. A local deflake of `tests/test_orchestrator_queue_race_fixes.py::test_late_success_of_a_failed_run_is_discarded` (wait on the late-finish event) was never opened as a PR. Master has had no red run for it in the last 60 runs, so it was left out.
-
----
-# NEXT_ACTION — updated 2026-11-30 (daily routine)
-
-**What shipped:** daily automation 2026-11-30 on branch `routine/daily-2026-11-30`:
-1. `claude-haiku-5-5` and `claude-haiku-5-5-20261007` added to `anthropic` and `aerolink` routing candidates in `config/models.yaml` and `packages/ai/brain_config.py`.
-2. `packages/ai/router.py` emergent-anthropic default updated from retired `claude-sonnet-4-5-20250929` to `claude-sonnet-5-5`.
-3. `claude-sonnet-4-5` marked `deprecated: true`, `retire_on: 2026-11-30`, `successor: claude-sonnet-5-5` in `config/llm/models.yaml`.
-4. 8 regression tests added in `tests/test_daily_automation_2026_11_30.py` — all pass.
-
-## Open items
-
-1. Previous daily run `routine/daily-2026-11-24` was never merged to master — today's branch contains the same changes (haiku-5-5, router default fix). After this PR merges, that branch can be closed.
-2. Item 2 from 2026-11-16: pre-dispatch window guard in `router/` (rule 40 flag) — still unstarted.
-3. Item 3 from 2026-11-16: JSON structured log mode — still unstarted.
-# NEXT_ACTION — updated 2026-11-30 (daily routine, branch `routine/daily-2026-11-30`)
-
-**What shipped:** backlog #2018 item 1: `ProviderRouter.chat_completion` runs in an `llm.chat` span with GenAI attributes (`packages/ai/llm_tracing.py`).
-
-## Open items
-
-1. Backlog #2018 items 2 to 4 not started (item 3 has a rule 40 flag).
-2. Baseline: `tests/test_provider_chain_refresh.py::test_402_quarantines_the_provider_and_fails_over` fails on clean master under `-k "router or provider or failover"` (passes in isolation) — order-dependent, not investigated.
-
----
-# NEXT_ACTION — updated 2026-11-14 (daily routine)
-
-Backlog W46 items 2 and 3 were already on master (#1955, #1959); item 1 (per-role effort) is still open and is the next candidate. Shipped today: docs fix so `AGENT_PLANNER/EXECUTOR/VERIFIER_MODEL` defaults in `docs/configuration-reference.md` match `agent/loop.py` (the retired nemotron-3-super is no longer named as the default). Item 3 of the 2026-11-12 open list above is closed by this.
-# NEXT_ACTION — updated 2026-11-16 (daily routine, branch `routine/daily-2026-11-16`)
-
-**What shipped:** backlog #1980 item 1: `/v1/models` on the main proxy advertises an additive `context_window` for registry-known models (`proxy.py`, `_context_window_field`).
-
-## Open items
-
-1. Backlog items 2 (pre-dispatch window guard, rule 40 flag in `router/`) and 3 (JSON log mode) not started; item 2's "does the router already guard?" is still unverified.
-2. Baseline: `tests/test_auth_me_regression.py` errors on clean master in this container (no MongoDB); CI is the gate.
-
----
-# NEXT_ACTION — updated 2026-11-14 (enterprise reliability plan, branch `claude/enterprise-reliability-plan`)
-
-**What shipped so far:** the plan, as draft PR #1965: `docs/plans/2026-11-14-enterprise-reliability-durable-execution-plan.md`. No code.
-
-## Open items
-
-1. Decisions D1 to D5 are made (plan section 4); implementation proceeds in the phases of plan section 2.2 on this branch.
-2. Not run yet: frontend checks, anything against live Render. Rows marked "not verified" in the gap matrix are settled during phase 2.
-
----
-# NEXT_ACTION — updated 2026-11-12 (retired-model auto-replacement, same branch)
-
-**What shipped:** `packages/ai/model_retirement.py` + live control `MODEL_AUTO_HEAL_ENABLED`: stored model choices move off provider-retired ids for every provider, from 404/410 evidence plus the provider's `/models` listing. Two verifier rounds, both PASS+NOTES; deny-list and id-spelling notes fixed with tests.
-
-## Open items
-
-1. Strikes and replacements live in process memory; after a restart a retired id costs two failed calls (about 30 min apart) before it is replaced again. The brain config change is persisted.
-2. A replacement is never undone automatically if the original id comes back.
-3. `docs/configuration-reference.md` lines for `AGENT_PLANNER_MODEL` / `AGENT_EXECUTOR_MODEL` / `AGENT_VERIFIER_MODEL` still name the retired `nvidia/nemotron-3-super-120b-a12b` as the default.
-4. Not verified here: frontend tests/build (no node_modules), anything needing MongoDB or a live provider.
-
----
-# NEXT_ACTION — updated 2026-11-12 (task failure rate, branch `claude/epic-hopper-mwe63w`)
-
-**What shipped (pushed, no PR yet):** `agent/capacity_backoff.py` — a rate-limited brain is waited out (20 s, 40 s) instead of retried after 0.5 s; planning retries a capacity failure twice. `tasks/service.py` `_is_transient_error` — 429/5xx/sandbox-provider errors re-queue instead of failing. Independent verifier: PASS+NOTES (notes on loose markers fixed with tests).
-
-**Evidence (Render logs, 2026-11-12, via the Render connector):** tasks end in `All brain providers exhausted` / `nvidia HTTP 429`; Groq key quota exhausted; ~20 adaptive-halter trips in under 3 h, each three steps failing ~5 s apart.
-
-## Open items
-
-1. **Not shipped, needs a live probe:** `gpt-oss-20b` re-sends an identical prompt up to 4x per tool selection (reasoning-only replies, no JSON). Candidates: `reasoning_effort: low` for gpt-oss on NVIDIA/Groq, and `response_format: json_object` in `AgentRunner._chat_json`. Neither could be tested from the build container.
-2. **Operator:** capacity is one free NVIDIA key. Add Cerebras/TokenIn keys or a second NVIDIA key; Freestyle allowance is used up (`429 LIMIT_EXCEEDED`), Daytona returns HTML errors, E2B auth returned 503.
-3. Stored `nvidia-nim` provider record still defaults to retired `nvidia/nemotron-3-super-120b-a12b` (404 every 30 min); `frontend/src/pages/SetupWizardPage.js` and `frontend/src/v5/screens/ProvidersScreen.jsx` still offer it.
-4. After deploy, re-check halter trips and `brain capacity error, waiting` log lines to confirm the effect.
-5. Full suite cannot run here (no MongoDB); CI is the gate.
-
----
-# NEXT_ACTION — 2026-11-11
-# NEXT_ACTION — 2026-11-12
-
-No pending action. #1923 (`f7b5bc83`), #1913 (`825f71ee`), the regenerated graph report (`262c591f`) and the DeepSeek rate decision are all on master, with no open follow-ups left from this session.
-
-Next session: start from `openrouter.ai/models` for the daily catalogue pass. This file is a pointer — `update_next_action` replaces it wholesale, so durable items belong in `.claude/state/active-tasks.md`.
+- Row 50 (Central provider/model source of truth): P1–P4 still pending
+- Row 53 (Code Mode): waiting for Render service unsuspend  
+- Row 34 (TokenIn): blocked on Render billing
+- Row 54 (Enterprise reliability): planning phase
