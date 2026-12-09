@@ -76,7 +76,9 @@ def _brain_config_source() -> str:
 
 
 def _cost_tracker_source() -> str:
-    return (_ROOT / "packages" / "ai" / "cost_tracker.py").read_text()
+    ct = (_ROOT / "packages" / "ai" / "cost_tracker.py").read_text()
+    pt = (_ROOT / "packages" / "ai" / "price_tables.py").read_text()
+    return ct + pt
 
 
 # ── 1. deepseek-flash: candidates and config/models.yaml ────────────────────
