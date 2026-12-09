@@ -16,7 +16,7 @@ psutil>=7.2.2
 # Fires scheduled and agency jobs (packages/scheduler/scheduler.py). Without it
 # every CEO directive was scheduled and never ran.
 apscheduler>=3.11.3,<4
-cryptography>=50.0.2
+cryptography>=51.0.1
 pyngrok>=9.1.5
 motor>=3.7.1
 pymongo>=4.20.2
