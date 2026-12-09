@@ -21,6 +21,16 @@ def _usage_int(value) -> int:
         return 0
 
 
+def cache_write_tokens(usage: dict) -> int:
+    """Tokens written *into* the provider's cache on this call.
+
+    Anthropic reports these as ``cache_creation_input_tokens``.  Other
+    providers do not have a separate write-side field, so this returns 0 for
+    them (implicit/free caching or no write billing).
+    """
+    return _usage_int(usage.get("cache_creation_input_tokens"))
+
+
 def cached_prompt_tokens(usage: dict) -> int:
     """Prompt tokens served from cache, whichever usage shape the provider sent.
 

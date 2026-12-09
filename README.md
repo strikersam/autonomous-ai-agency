@@ -32,6 +32,8 @@ _▶ **[Watch the full 64 s feature tour](https://autonomous-ai-agency-tour.onre
 
 | Date | Change |
 |------|--------|
+| 2026-12-09 | **Accurate Anthropic cache-write costs** — cache writes (`cache_creation_input_tokens`) are now billed at 1.25× the input rate instead of 1×, matching Anthropic's pricing. Per-model stats now include `cache_write_tokens` and `cached_tokens`. |
+| 2026-12-09 | **Full tracing visibility after failover** — LLM spans now record both `gen_ai.request.model` (what you asked for) and `gen_ai.response.model` (what served it), so you can tell at a glance which fallback tier handled a call. |
 | 2026-12-08 | **Per-folder review policies** — the agent's PR judge now also reads `REVIEW.md` files in the folders above each changed file, not just the repository root, so per-package review rules apply. |
 | 2026-12-05 | **Honest Telegram approvals** — if a workflow approval tapped in Telegram cannot be saved, the message now says so and brings the Approve/Reject buttons back instead of claiming "Approved". |
 | 2026-11-30 | **Claude Haiku 5.5 routing + Sonnet 4.5 retirement** — `claude-haiku-5-5` added to the anthropic and aerolink routing candidates ($0.10/$0.50/MTok, 1M context). `claude-sonnet-4-5` retired today; `emergent-anthropic` now defaults to `claude-sonnet-5-5`. |

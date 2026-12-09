@@ -48,8 +48,16 @@ def result_attributes(result: Any) -> dict[str, Any]:
     return attrs
 
 
-async def traced_chat_completion(call: Callable[[], Awaitable[Any]]) -> Any:
-    """Run *call* inside an ``llm.chat`` span and tag the span from its result."""
+async def traced_chat_completion(
+    call: Callable[[], Awaitable[Any]],
+    request_model: str | None = None,
+) -> Any:
+    """Run *call* inside an ``llm.chat`` span and tag the span from its result.
+
+    *request_model* is the model the caller asked for before failover.  When
+    provided it is recorded as ``gen_ai.request.model`` alongside
+    ``gen_ai.response.model`` (which names the provider that actually answered).
+    """
     try:
         from services.otel_tracing import get_tracer
 
@@ -57,6 +65,11 @@ async def traced_chat_completion(call: Callable[[], Awaitable[Any]]) -> Any:
     except Exception:
         log.debug("llm tracing: could not open the span", exc_info=True)
         return await call()
+    if request_model:
+        try:
+            span.set_attribute("gen_ai.request.model", request_model)
+        except Exception:
+            pass
     try:
         result = await call()
     except BaseException:

@@ -1420,6 +1420,7 @@ class ProviderRouter:
                         # G1 — per-model cost attribution (fire-and-forget, non-blocking)
                         try:
                             from packages.ai.cost_tracker import record_usage as _record_cost
+                            from packages.ai.usage_tokens import cache_write_tokens as _cache_write_tokens
                             _body = response.json()
                             _usage = _body.get("usage") or {}
                             # Feed the same usage figure to the traffic
@@ -1428,6 +1429,7 @@ class ProviderRouter:
                             _prompt, _completion, _cached, _tokens_for_director = usage_counts(
                                 _usage, anthropic=provider.type == "anthropic"
                             )
+                            _writes = _cache_write_tokens(_usage)
                             _tag = "untagged"
                             try:
                                 from router.classifier import classify_task
@@ -1440,6 +1442,7 @@ class ProviderRouter:
                                 prompt_tokens=_prompt,
                                 completion_tokens=_completion,
                                 cached_tokens=_cached,
+                                cache_write_tokens=_writes,
                                 tag=_tag,
                             )
                             from packages.ai.cost_tracker import cost_for_tokens as _cost_for
@@ -1451,6 +1454,7 @@ class ProviderRouter:
                                     _prompt,
                                     _completion,
                                     _cached,
+                                    _writes,
                                 ),
                             )
                         except Exception:
@@ -1603,7 +1607,8 @@ class ProviderRouter:
                 max_retries=max_retries,
                 allow_commercial_fallback=allow_commercial_fallback,
                 provider_timeout_sec=provider_timeout_sec,
-            )
+            ),
+            request_model=payload.get("model"),
         )
 
     async def _chat_completion(
