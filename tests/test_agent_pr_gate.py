@@ -338,3 +338,60 @@ async def test_runner_commits_without_any_git_identity(tmp_path, monkeypatch):
     committer = subprocess.run(["git", "log", "-1", "--format=%cn <%ce>"], cwd=root,  # nosec B603 B607
                                check=True, capture_output=True, text=True).stdout.strip()
     assert committer == "Agency Bot <agency-bot@local-llm-server>"
+
+
+def test_review_policy_without_changed_files_is_the_root_file_unchanged(tmp_path):
+    from agent.pr_gate import review_policy
+
+    (tmp_path / "REVIEW.md").write_text("root rules\n")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "REVIEW.md").write_text("pkg rules\n")
+    assert review_policy(tmp_path) == "root rules\n"
+    assert review_policy(tmp_path, changed_files=["top.py"]) == "root rules\n"
+
+
+def test_review_policy_reads_folder_review_files_above_changed_files(tmp_path):
+    from agent.pr_gate import review_policy
+
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (tmp_path / "REVIEW.md").write_text("root rules")
+    (tmp_path / "a" / "REVIEW.md").write_text("a rules")
+    (tmp_path / "a" / "b" / "REVIEW.md").write_text("b rules")
+    policy = review_policy(tmp_path, changed_files=["a/b/x.py", "a/y.py"])
+    assert policy == "### REVIEW.md\nroot rules\n\n### a/REVIEW.md\na rules\n\n### a/b/REVIEW.md\nb rules"
+    # No root file: only the folder policies, still headed by path.
+    (tmp_path / "REVIEW.md").unlink()
+    assert review_policy(tmp_path, changed_files=["a/b/x.py"]).startswith("### a/REVIEW.md\na rules")
+
+
+def test_review_policy_truncates_the_total_across_files(tmp_path):
+    from agent.pr_gate import review_policy
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "REVIEW.md").write_text("r" * 30)
+    (tmp_path / "a" / "REVIEW.md").write_text("a" * 30)
+    policy = review_policy(tmp_path, max_chars=40, changed_files=["a/x.py"])
+    assert policy.endswith("\n… (truncated)")
+    assert len(policy) == 40 + len("\n… (truncated)")
+
+
+def test_review_policy_ignores_paths_that_escape_the_root(tmp_path):
+    from agent.pr_gate import review_policy
+
+    root, outside = tmp_path / "repo", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "REVIEW.md").write_text("SECRET")
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    changed = ["../outside/x.py", str(outside / "x.py"), "link/x.py", "~/x.py"]
+    assert review_policy(root, changed_files=changed) == ""
+
+
+async def test_judge_brief_includes_the_folder_review_policy_of_changed_files(tmp_path):
+    from agent.loop import AgentRunner
+
+    root, _ = _based_repo(tmp_path, {"REVIEW.md": "root\n", "pkg/REVIEW.md": "pkg rule\n"}, {"pkg/a.txt": "1\n"})
+    runner = AgentRunner(ollama_base="http://localhost:1", workspace_root=str(root))
+    plan = AgentPlan(goal="tweak", steps=[AgentStep(id=1, description="d", files=["pkg/a.txt"], type="edit")])
+    brief = await runner._judge_brief(plan, [{"status": "applied", "changed_files": ["pkg/a.txt"]}], ["c"])
+    assert "### pkg/REVIEW.md\npkg rule" in brief

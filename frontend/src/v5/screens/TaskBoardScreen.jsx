@@ -461,6 +461,24 @@ function TaskBoardScreen() {
     fetchAll();
   };
 
+  const [retryingFailed, setRetryingFailed] = React.useState(false);
+  // /counts is uncapped; the loaded page is not, so an old failure can sit past it.
+  const failedCount = data.counts?.counts?.failed ?? rawTasks.filter(t => t.status === 'failed').length;
+  const handleRetryFailed = async () => {
+    setActionError(''); setRetryingFailed(true);
+    try {
+      const res = await api.retryFailedTasks();
+      const { retried, scanned, truncated } = res?.data || {};
+      if (truncated || (typeof retried === 'number' && typeof scanned === 'number' && retried < scanned)) {
+        setActionError(`Retried ${retried ?? 0} of ${scanned ?? 0} failed tasks${truncated ? ' (more remain, click again)' : ''}.`);
+      }
+    } catch (e) {
+      setActionError(api.fmtErr?.(e?.response?.data?.detail) || e?.message || 'Could not retry failed tasks.');
+    }
+    setRetryingFailed(false);
+    fetchAll();
+  };
+
   const handleCreateSprint = async () => {
     if (!newSprintName.trim()) return;
     setCreatingSprint(true);
@@ -541,6 +559,14 @@ function TaskBoardScreen() {
                 background: 'color-mix(in oklab, var(--warning) 12%, transparent)', border: '1px solid color-mix(in oklab, var(--warning) 30%, transparent)',
                 color: 'var(--warning)', transition: 'all 0.15s ease',
               }}>{retryingBlocked ? 'Retrying…' : `↻ Retry all blocked (${blockedCount})`}</button>
+            )}
+            {failedCount > 0 && (
+              <button onClick={handleRetryFailed} disabled={retryingFailed} style={{
+                padding: '5px 14px', borderRadius: 999, fontSize:13, fontWeight: 700,
+                cursor: retryingFailed ? 'default' : 'pointer', opacity: retryingFailed ? 0.6 : 1,
+                background: 'color-mix(in oklab, var(--danger) 12%, transparent)', border: '1px solid color-mix(in oklab, var(--danger) 30%, transparent)',
+                color: 'var(--danger)', transition: 'all 0.15s ease',
+              }}>{retryingFailed ? 'Retrying…' : `↻ Retry all failed (${failedCount})`}</button>
             )}
             <button onClick={() => { setShowNewTask(true); setCreateError(''); }} style={{
               padding: '5px 14px', borderRadius: 999, fontSize:13, fontWeight: 700, cursor: 'pointer',

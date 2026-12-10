@@ -176,3 +176,53 @@ async def test_threaded_reply_does_not_reengage(task_store, monkeypatch):
     assert resp.json()["queued"] is False
     assert queued == []                       # a reply is discussion, no re-run
     assert (await task_store.get(done.task_id)).status is TaskStatus.DONE
+
+
+@pytest.mark.asyncio
+async def test_retry_failed_requeues_only_failed(task_store, monkeypatch):
+    monkeypatch.setattr(tasks_api, "_queue_task_execution", lambda *a, **k: None)
+    failed = []
+    for i in range(2):
+        t = Task(owner_id="o@x.com", title=f"failed {i}", status=TaskStatus.FAILED)
+        await task_store.create(t)
+        failed.append(t.task_id)
+    blocked = Task(owner_id="o@x.com", title="blocked", status=TaskStatus.BLOCKED)
+    done = Task(owner_id="o@x.com", title="done", status=TaskStatus.DONE)
+    await task_store.create(blocked)
+    await task_store.create(done)
+
+    resp = _client("user", "o@x.com").post("/api/tasks/retry-failed")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"retried": 2, "scanned": 2}
+    for tid in failed:
+        t = await task_store.get(tid)
+        assert t.status is TaskStatus.TODO and t.pending_agent_run is True
+    assert (await task_store.get(blocked.task_id)).status is TaskStatus.BLOCKED
+    assert (await task_store.get(done.task_id)).status is TaskStatus.DONE
+
+
+@pytest.mark.asyncio
+async def test_retry_failed_does_not_touch_other_users_tasks(task_store, monkeypatch):
+    monkeypatch.setattr(tasks_api, "_queue_task_execution", lambda *a, **k: None)
+    other = Task(owner_id="someone@else.com", title="theirs", status=TaskStatus.FAILED)
+    await task_store.create(other)
+
+    resp = _client("user", "o@x.com").post("/api/tasks/retry-failed")
+
+    assert resp.json()["retried"] == 0
+    assert (await task_store.get(other.task_id)).status is TaskStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_retry_failed_flags_truncation_at_the_batch_limit(task_store, monkeypatch):
+    monkeypatch.setattr(tasks_api, "_queue_task_execution", lambda *a, **k: None)
+    monkeypatch.setattr(tasks_api, "_BULK_RETRY_LIMIT", 2)
+    for i in range(3):
+        await task_store.create(Task(owner_id="o@x.com", title=f"f{i}", status=TaskStatus.FAILED))
+
+    first = _client("user", "o@x.com").post("/api/tasks/retry-failed").json()
+    assert first["retried"] == 2 and first["truncated"] is True
+
+    second = _client("user", "o@x.com").post("/api/tasks/retry-failed").json()
+    assert second == {"retried": 1, "scanned": 1}
