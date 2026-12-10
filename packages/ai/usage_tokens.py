@@ -51,13 +51,33 @@ def anthropic_prompt_tokens(usage: dict) -> int:
     so an Anthropic count passed through unchanged clamps cache reads to the
     uncached remainder and prices a cache-heavy call as nearly free. Cache
     writes are counted at the plain input rate (Anthropic bills them at 1.25x
-    or 2x), which understates them slightly but no longer drops them.
+    or 2x); ``cache_write_surcharge_tokens`` prices the difference.
     """
     return (
         _usage_int(usage.get("input_tokens", usage.get("prompt_tokens")))
         + _usage_int(usage.get("cache_read_input_tokens"))
         + _usage_int(usage.get("cache_creation_input_tokens"))
     )
+
+
+# Anthropic bills cache writes at these multiples of the input rate.
+_WRITE_TTL_MULTIPLIERS = (("ephemeral_5m_input_tokens", 1.25), ("ephemeral_1h_input_tokens", 2.0))
+
+
+def cache_write_surcharge_tokens(usage: dict) -> float:
+    """Input-rate token equivalents Anthropic bills for cache writes beyond the plain rate.
+
+    ``anthropic_prompt_tokens`` already counts every write once at the input rate, so
+    a 5-minute write adds 0.25 and a 1-hour write 1.0. The TTL split comes from
+    ``usage["cache_creation"]``; writes it does not account for (or a missing or
+    malformed split) are priced as 5-minute writes, the API default. Never raises.
+    """
+    total = _usage_int(usage.get("cache_creation_input_tokens"))
+    split = usage.get("cache_creation")
+    split = split if isinstance(split, dict) else {}
+    counts = [_usage_int(split.get(key)) for key, _ in _WRITE_TTL_MULTIPLIERS]
+    counts[0] += max(0, total - sum(counts))
+    return sum(n * (mult - 1.0) for n, (_, mult) in zip(counts, _WRITE_TTL_MULTIPLIERS))
 
 
 def usage_counts(usage: dict, *, anthropic: bool = False) -> tuple[int, int, int, int]:

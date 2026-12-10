@@ -78,3 +78,69 @@ def test_provider_cost_discounts_cache_reads() -> None:
     rate = spec.input_cost_per_1m / 1_000_000
     expected = 50 * rate + 1_000_000 * rate * 0.05
     assert provider.cost("claude-opus-5-5", usage) == pytest.approx(expected)
+
+
+# ── Cache writes: Anthropic bills 1.25x the input rate (5-minute TTL), 2x (1-hour) ──
+_M = 1_000_000
+_OPUS_IN = 4.0  # Opus 5.5: $4 per MTok input
+
+
+def _write_usage(total: int, split=None) -> dict:
+    usage = {"input_tokens": 0, "output_tokens": 0,
+             "cache_read_input_tokens": 0, "cache_creation_input_tokens": total}
+    if split is not None:
+        usage["cache_creation"] = split
+    return usage
+
+
+def _cost(usage: dict) -> float:
+    from packages.ai.cost_tracker import cache_write_surcharge_tokens
+    return cost_for_tokens("claude-opus-5-5", anthropic_prompt_tokens(usage), 0, 0,
+                           cache_write_extra=cache_write_surcharge_tokens(usage))
+
+
+@pytest.mark.parametrize("split, expected", [
+    ({"ephemeral_5m_input_tokens": _M, "ephemeral_1h_input_tokens": 0}, 1.25 * _OPUS_IN),
+    ({"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": _M}, 2.0 * _OPUS_IN),
+    ({"ephemeral_5m_input_tokens": _M // 2, "ephemeral_1h_input_tokens": _M // 2},
+     0.5 * 1.25 * _OPUS_IN + 0.5 * 2.0 * _OPUS_IN),
+    (None, 1.25 * _OPUS_IN),  # no split: the whole write count is priced as 5-minute
+])
+def test_cache_writes_cost_their_ttl_rate(split, expected) -> None:
+    assert _cost(_write_usage(_M, split)) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("split", ["garbage", {"ephemeral_1h_input_tokens": "inf"}, [1, 2]])
+def test_a_malformed_split_never_raises_and_falls_back_to_5m(split) -> None:
+    assert _cost(_write_usage(_M, split)) == pytest.approx(1.25 * _OPUS_IN)
+
+
+def test_write_pricing_leaves_token_counts_unchanged() -> None:
+    usage = _write_usage(_M, {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": _M})
+    assert anthropic_prompt_tokens(usage) == _M  # only cost moves, not counted tokens
+
+
+def test_openai_shaped_usage_has_no_write_surcharge() -> None:
+    from packages.ai.cost_tracker import cache_write_surcharge_tokens
+    usage = {"prompt_tokens": 100, "completion_tokens": 5,
+             "prompt_tokens_details": {"cached_tokens": 40}}
+    assert cache_write_surcharge_tokens(usage) == 0.0
+
+
+def test_router_translation_keeps_the_ttl_split() -> None:
+    split = {"ephemeral_5m_input_tokens": 3, "ephemeral_1h_input_tokens": 7}
+    body = {"id": "msg_2", "content": [{"type": "text", "text": "ok"}],
+            "stop_reason": "end_turn", "usage": _write_usage(10, split)}
+    resp = httpx.Response(200, content=json.dumps(body).encode(),
+                          headers={"content-type": "application/json"})
+    usage = ProviderRouter._anthropic_to_openai_response(resp, "claude-opus-5-5").json()["usage"]
+    assert usage["cache_creation"] == split
+
+
+def test_recorded_spend_includes_the_write_surcharge(monkeypatch) -> None:
+    from packages.ai import cost_tracker as ct
+    monkeypatch.setattr(ct, "_total_cost_usd", 0.0)
+    before = ct._total_cost_usd
+    ct.record_usage("claude-opus-5-5", provider_id="anthropic", prompt_tokens=_M,
+                    cache_write_extra=_M * 1.0)  # 1M one-hour writes: 1.0x on top of input
+    assert ct._total_cost_usd - before == pytest.approx(2.0 * _OPUS_IN)

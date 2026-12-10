@@ -1425,9 +1425,12 @@ class ProviderRouter:
                             # Feed the same usage figure to the traffic
                             # director so its TPM window reflects real tokens.
                             from packages.ai.cost_tracker import usage_counts
+                            _is_anthropic = provider.type == "anthropic"
                             _prompt, _completion, _cached, _tokens_for_director = usage_counts(
-                                _usage, anthropic=provider.type == "anthropic"
+                                _usage, anthropic=_is_anthropic
                             )
+                            from packages.ai.cost_tracker import cache_write_surcharge_tokens
+                            _write_extra = cache_write_surcharge_tokens(_usage) if _is_anthropic else 0.0
                             _tag = "untagged"
                             try:
                                 from router.classifier import classify_task
@@ -1441,6 +1444,7 @@ class ProviderRouter:
                                 completion_tokens=_completion,
                                 cached_tokens=_cached,
                                 tag=_tag,
+                                cache_write_extra=_write_extra,
                             )
                             from packages.ai.cost_tracker import cost_for_tokens as _cost_for
                             record_user_tokens(_tokens_for_director)
@@ -1451,6 +1455,7 @@ class ProviderRouter:
                                     _prompt,
                                     _completion,
                                     _cached,
+                                    _write_extra,
                                 ),
                             )
                         except Exception:
@@ -2168,6 +2173,8 @@ class ProviderRouter:
                 ),
             },
         }
+        if isinstance(usage.get("cache_creation"), dict):  # 5m/1h write split, billed per TTL
+            body["usage"]["cache_creation"] = usage["cache_creation"]
         # Forward rate-limit quota headers so the RateLimitTracker can read
         # them from the translated response (the raw response is not returned).
         rl_headers: dict[str, str] = {
