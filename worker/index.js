@@ -20,7 +20,9 @@
  * of following the 307 redirect to GitHub. Fix: set `Cache-Control: no-store` on
  * every proxied API response so the CDN never caches it.
  */
-const BACKEND_ORIGIN = "https://local-llm-server.onrender.com";
+// Backend moved from Render (512 MB cap, repeated restarts) to Altare, Dec 2026.
+// Revert to "https://local-llm-server.onrender.com" to roll back.
+const BACKEND_ORIGIN = "https://autonomous-ai-agency.go.altare.global";
 
 // Backend path prefixes to reverse-proxy to Render. Everything else is the SPA.
 // Keep this in sync with assets.run_worker_first in wrangler.jsonc.

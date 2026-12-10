@@ -1,0 +1,6 @@
+# DOMAIN unset → plain HTTP on :80. Set DOMAIN=agency.example.com in .env
+# (DNS A record → server IP) and Caddy fetches a Let's Encrypt cert itself.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy backend:8001
+}

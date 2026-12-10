@@ -3,6 +3,8 @@
      move the gate to root. -->
 
 ## [Unreleased]
+### Changed
+- **Dashboard API now served from Altare instead of Render** (2026-12-10). The Cloudflare Worker (`worker/index.js`) proxied `/api/*` and its keep-alive cron to `local-llm-server.onrender.com`, whose 512 MB free instance ran at up to 92% memory and restarted repeatedly. `BACKEND_ORIGIN` now points at `autonomous-ai-agency.go.altare.global` (Mongo-backed, `/api/health` ok). Roll back by restoring the Render URL. Also adds `deploy/hoody/` (self-host kit) and `docs/deploy/hoody.md`.
 ### Fixed
 - **Anthropic cache writes are costed at their real rate** (2026-12-10). Anthropic bills prompt-cache writes at 1.25x the input rate for the 5-minute TTL and 2x for the 1-hour TTL, but cost accounting priced them at the plain input rate, understating spend on cache-heavy calls (the docstring in `packages/ai/usage_tokens.py` recorded the gap). New `cache_write_surcharge_tokens()` reads the TTL split from `usage.cache_creation` (`ephemeral_5m_input_tokens`, `ephemeral_1h_input_tokens`); writes without a split, or with a malformed one, are priced as 5-minute writes, and it never raises. `cost_for_tokens` and `record_usage` take a `cache_write_extra` argument, and the router cost hook passes it for Anthropic responses only, so recorded spend and agent spend both include it. Token counts are unchanged; only cost moves. The Anthropic-to-OpenAI translation now forwards `usage.cache_creation` when Anthropic sends it, and leaves the usage block unchanged otherwise. From the W50 routine backlog (#2094, item 1). Files: `packages/ai/usage_tokens.py`, `packages/ai/cost_tracker.py`, `packages/ai/router.py`, `tests/test_anthropic_cache_cost_accounting.py`.
 ### Added
