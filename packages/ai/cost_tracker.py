@@ -26,6 +26,7 @@ from typing import Any
 from packages.ai.usage_tokens import (  # noqa: F401
     _usage_int,
     anthropic_prompt_tokens,
+    cache_write_surcharge_tokens,
     cached_prompt_tokens,
     usage_counts,
 )
@@ -588,7 +589,8 @@ _LONG_CONTEXT_TIERS: dict[str, tuple[int, float, float]] = {
 
 
 def cost_for_tokens(
-    model: str, prompt_tokens: int, completion_tokens: int, cached_tokens: int = 0
+    model: str, prompt_tokens: int, completion_tokens: int, cached_tokens: int = 0,
+    cache_write_extra: float = 0.0,
 ) -> float:
     """Return the USD cost for (prompt_tokens, completion_tokens) on *model*.
 
@@ -596,6 +598,7 @@ def cost_for_tokens(
     from its prompt cache.  Supported providers bill cache reads at a fraction of
     the standard input rate (see ``_CACHE_READ_FRACTIONS``); unsupported providers
     treat cached tokens as ordinary input tokens (fraction = 1.0).
+    ``cache_write_extra`` adds input-rate token equivalents (``cache_write_surcharge_tokens``).
 
     Returns 0.0 for unknown / free-tier models.
     """
@@ -621,6 +624,7 @@ def cost_for_tokens(
     return (
         non_cached * input_per_m
         + cached * input_per_m * frac
+        + cache_write_extra * input_per_m
         + completion_tokens * output_per_m
     ) / 1_000_000.0
 
@@ -693,6 +697,7 @@ def record_usage(
     cached_tokens: int = 0,
     tag: str = "untagged",
     label: str | None = None,
+    cache_write_extra: float = 0.0,
 ) -> None:
     """Record token usage for *model* (fire-and-forget, never raises).
 
@@ -708,7 +713,7 @@ def record_usage(
     try:
         from packages.config.cost_settings import resolve_cost_label
 
-        cost = cost_for_tokens(model, prompt_tokens, completion_tokens, cached_tokens)
+        cost = cost_for_tokens(model, prompt_tokens, completion_tokens, cached_tokens, cache_write_extra)
         _accumulate(_stats, _tag_stats, model, provider_id,
                     prompt_tokens, completion_tokens, tag, cost)
         _total_calls += 1
