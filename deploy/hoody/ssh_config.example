@@ -1,0 +1,6 @@
+# Append to ~/.ssh/config ON YOUR OWN MACHINE, then: ssh hoody
+Host hoody
+    HostName <SERVER_IP>
+    User agency
+    IdentityFile ~/.ssh/hoody-autonomous-ai-agency-0rlh
+    IdentitiesOnly yes
