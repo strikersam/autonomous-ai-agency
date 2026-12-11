@@ -3,6 +3,9 @@
      move the gate to root. -->
 
 ## [Unreleased]
+### Added
+- **No Reset Research Evaluation**: Added research evaluation of the 'No Reset' paper on persistent agents (`docs/research/no_reset_evaluation.md`), analyzing state accumulation, drift, and relevance to persistent agent architectures.
+
 ### Changed
 - **Dashboard API now served from Altare instead of Render** (2026-12-10). The Cloudflare Worker (`worker/index.js`) proxied `/api/*` and its keep-alive cron to `local-llm-server.onrender.com`, whose 512 MB free instance ran at up to 92% memory and restarted repeatedly. `BACKEND_ORIGIN` now points at `autonomous-ai-agency.go.altare.global` (Mongo-backed, `/api/health` ok). Roll back by restoring the Render URL. Also adds `deploy/hoody/` (self-host kit) and `docs/deploy/hoody.md`.
 ### Fixed
