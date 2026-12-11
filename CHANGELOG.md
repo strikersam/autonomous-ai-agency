@@ -3,6 +3,8 @@
      move the gate to root. -->
 
 ## [Unreleased]
+### Added
+- **Claude 5.5 family and Fable 5.2 added to the router layer** (2026-12-11). `router/registry.py` and `router/model_router.py` knew the Claude 5 base family (Opus 5, Sonnet 5) but were missing the entire 5.5 tier released September–October 2026, and also `claude-fable-5-2` (November 2026). Added registry entries and `_MODEL_MAP` entries for `claude-sonnet-5-5`, `claude-sonnet-5-5-20260929`, `claude-opus-5-5`, `claude-opus-5-5-20260922`, `claude-haiku-5-5`, `claude-haiku-5-5-20261007` (all 1M-token context), and `claude-fable-5-2` (gated under `ROUTER_ALLOW_FABLE5`, same export-control gate as `claude-fable-5`). Also corrected `claude-opus-5` context window from 200,000 to 1,048,576 to match `config/llm/models.yaml`. All models were already in `brain_config.py`, `cost_tracker.py` and `config/llm/models.yaml`; this closes the routing gap. Tests: 20 new in `tests/test_model_router.py` (rule 23). Files: `router/registry.py`, `router/model_router.py`, `tests/test_model_router.py`.
 ### Changed
 - **Dashboard API now served from Altare instead of Render** (2026-12-10). The Cloudflare Worker (`worker/index.js`) proxied `/api/*` and its keep-alive cron to `local-llm-server.onrender.com`, whose 512 MB free instance ran at up to 92% memory and restarted repeatedly. `BACKEND_ORIGIN` now points at `autonomous-ai-agency.go.altare.global` (Mongo-backed, `/api/health` ok). Roll back by restoring the Render URL. Also adds `deploy/hoody/` (self-host kit) and `docs/deploy/hoody.md`.
 ### Fixed

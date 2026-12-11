@@ -482,7 +482,7 @@ _DEFAULT_REGISTRY: dict[str, ModelCapability] = {
             "conversation",
             "data_analysis",
         ],
-        context_window=200000,
+        context_window=1048576,
         type="reasoning",
         cost_tier=3,
         tags=["anthropic", "claude", "claude5", "flagship"],
@@ -528,6 +528,109 @@ _DEFAULT_REGISTRY: dict[str, ModelCapability] = {
         cost_tier=2,
         tags=["anthropic", "claude", "claude5", "long_context", "adaptive_thinking", "pinned"],
     ),
+    # ── Anthropic API — Claude 5.5 family (September–October 2026) ───────────
+    # Sonnet 5.5: best balance of intelligence/speed; $2/$10 per MTok; 1M context.
+    # Released 2026-09-29; replaces Sonnet 5 for most use cases.
+    "claude-sonnet-5-5": ModelCapability(
+        name="claude-sonnet-5-5",
+        strengths=[
+            "reasoning",
+            "code_generation",
+            "code_debugging",
+            "code_review",
+            "tool_use",
+            "long_context",
+            "conversation",
+            "analysis",
+            "data_analysis",
+            "complex_tasks",
+        ],
+        context_window=1048576,
+        type="reasoning",
+        cost_tier=2,
+        tags=["anthropic", "claude", "claude5", "long_context", "adaptive_thinking"],
+    ),
+    "claude-sonnet-5-5-20260929": ModelCapability(
+        name="claude-sonnet-5-5-20260929",
+        strengths=[
+            "reasoning",
+            "code_generation",
+            "code_debugging",
+            "code_review",
+            "tool_use",
+            "long_context",
+            "conversation",
+            "analysis",
+            "data_analysis",
+            "complex_tasks",
+        ],
+        context_window=1048576,
+        type="reasoning",
+        cost_tier=2,
+        tags=["anthropic", "claude", "claude5", "long_context", "adaptive_thinking", "pinned"],
+    ),
+    # Opus 5.5: 40 % faster and 20 % cheaper than Opus 5; $4/$20 per MTok; 1M context.
+    # Released 2026-09-22.
+    "claude-opus-5-5": ModelCapability(
+        name="claude-opus-5-5",
+        strengths=[
+            "reasoning",
+            "analysis",
+            "planning",
+            "math",
+            "complex_tasks",
+            "code_generation",
+            "code_debugging",
+            "code_review",
+            "tool_use",
+            "long_context",
+            "conversation",
+            "data_analysis",
+        ],
+        context_window=1048576,
+        type="reasoning",
+        cost_tier=3,
+        tags=["anthropic", "claude", "claude5", "flagship", "long_context"],
+    ),
+    "claude-opus-5-5-20260922": ModelCapability(
+        name="claude-opus-5-5-20260922",
+        strengths=[
+            "reasoning",
+            "analysis",
+            "planning",
+            "math",
+            "complex_tasks",
+            "code_generation",
+            "code_debugging",
+            "code_review",
+            "tool_use",
+            "long_context",
+            "conversation",
+            "data_analysis",
+        ],
+        context_window=1048576,
+        type="reasoning",
+        cost_tier=3,
+        tags=["anthropic", "claude", "claude5", "flagship", "long_context", "pinned"],
+    ),
+    # Haiku 5.5: fastest and cheapest Claude 5-gen model; $0.10/$0.50 per MTok; 1M context.
+    # Released 2026-10-07.
+    "claude-haiku-5-5": ModelCapability(
+        name="claude-haiku-5-5",
+        strengths=["fast_response", "conversation", "code_generation", "tool_use"],
+        context_window=1048576,
+        type="coder",
+        cost_tier=1,
+        tags=["anthropic", "claude", "claude5", "fast", "long_context"],
+    ),
+    "claude-haiku-5-5-20261007": ModelCapability(
+        name="claude-haiku-5-5-20261007",
+        strengths=["fast_response", "conversation", "code_generation", "tool_use"],
+        context_window=1048576,
+        type="coder",
+        cost_tier=1,
+        tags=["anthropic", "claude", "claude5", "fast", "long_context", "pinned"],
+    ),
     # ── Anthropic API — Claude Haiku 4.5 (fast/compact) ───────────────────────
     # Referenced in packages/ai/brain_config.py presets and the cost tracker,
     # and already routed via _build_builtin_model_map, but had no capability
@@ -551,6 +654,30 @@ _DEFAULT_REGISTRY: dict[str, ModelCapability] = {
         tags=["anthropic", "claude", "claude4", "fast", "pinned"],
     ),
     # ── Anthropic API — Claude 5 family (Mythos-class tier, above Opus) ──────
+    # Fable 5.2: successor to Fable 5.1; $8/$40 per MTok; 1M context.
+    # Released 2026-11-16. Same export-control gate as Fable 5 — requires
+    # ROUTER_ALLOW_FABLE5=1; see get_registry() for the runtime pop.
+    "claude-fable-5-2": ModelCapability(
+        name="claude-fable-5-2",
+        strengths=[
+            "reasoning",
+            "analysis",
+            "planning",
+            "math",
+            "complex_tasks",
+            "code_generation",
+            "code_debugging",
+            "code_review",
+            "tool_use",
+            "long_context",
+            "conversation",
+            "data_analysis",
+        ],
+        context_window=1048576,
+        type="reasoning",
+        cost_tier=3,
+        tags=["anthropic", "claude", "claude5", "flagship", "mythos-class", "suspended"],
+    ),
     # Fable 5: most intelligent generally available model; standard safeguards.
     # NOTE: suspended under US export-control directive as of 2026-06-12.
     # Gated behind ROUTER_ALLOW_FABLE5=1 so it stays out of default routing.
@@ -648,6 +775,7 @@ def get_registry() -> dict[str, ModelCapability]:
     # keep out of routing unless the operator explicitly opts in.
     if os.environ.get("ROUTER_ALLOW_FABLE5", "0").strip().lower() not in ("1", "true", "yes", "on"):
         registry.pop("claude-fable-5", None)
+        registry.pop("claude-fable-5-2", None)
 
     raw = os.environ.get("ROUTER_EXTRA_MODELS", "").strip()
     if raw:

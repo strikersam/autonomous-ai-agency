@@ -872,3 +872,100 @@ def test_haiku_4_5_alias_routes():
 def test_haiku_4_5_dated_alias_routes():
     decision = _router().route(requested_model="claude-haiku-4-5-20251001")
     assert decision.selection_source == "model_map"
+
+
+# ── Claude 5.5 family routing tests ──────────────────────────────────────────
+
+def test_sonnet_5_5_in_model_map():
+    from router.model_router import _BUILTIN_MODEL_MAP
+    assert "claude-sonnet-5-5" in _BUILTIN_MODEL_MAP
+    assert "claude-sonnet-5-5-20260929" in _BUILTIN_MODEL_MAP
+
+
+def test_opus_5_5_in_model_map():
+    from router.model_router import _BUILTIN_MODEL_MAP
+    assert "claude-opus-5-5" in _BUILTIN_MODEL_MAP
+    assert "claude-opus-5-5-20260922" in _BUILTIN_MODEL_MAP
+
+
+def test_haiku_5_5_in_model_map():
+    from router.model_router import _BUILTIN_MODEL_MAP
+    assert "claude-haiku-5-5" in _BUILTIN_MODEL_MAP
+    assert "claude-haiku-5-5-20261007" in _BUILTIN_MODEL_MAP
+
+
+def test_fable_5_2_in_model_map():
+    from router.model_router import _BUILTIN_MODEL_MAP
+    assert "claude-fable-5-2" in _BUILTIN_MODEL_MAP
+
+
+def test_sonnet_5_5_routes_via_model_map():
+    decision = _router().route(requested_model="claude-sonnet-5-5")
+    assert decision.selection_source == "model_map"
+
+
+def test_sonnet_5_5_dated_routes():
+    decision = _router().route(requested_model="claude-sonnet-5-5-20260929")
+    assert decision.selection_source == "model_map"
+
+
+def test_opus_5_5_routes_via_model_map():
+    decision = _router().route(requested_model="claude-opus-5-5")
+    assert decision.selection_source == "model_map"
+
+
+def test_haiku_5_5_routes_via_model_map():
+    decision = _router().route(requested_model="claude-haiku-5-5")
+    assert decision.selection_source == "model_map"
+
+
+def test_haiku_5_5_dated_routes():
+    decision = _router().route(requested_model="claude-haiku-5-5-20261007")
+    assert decision.selection_source == "model_map"
+
+
+def test_sonnet_5_5_in_registry():
+    reg = get_registry()
+    cap = reg["claude-sonnet-5-5"]
+    assert cap.type == "reasoning"
+    assert cap.cost_tier == 2
+    assert cap.context_window == 1048576
+    assert "claude5" in cap.tags
+
+
+def test_opus_5_5_in_registry():
+    reg = get_registry()
+    cap = reg["claude-opus-5-5"]
+    assert cap.type == "reasoning"
+    assert cap.cost_tier == 3
+    assert cap.context_window == 1048576
+    assert "flagship" in cap.tags
+
+
+def test_haiku_5_5_in_registry():
+    reg = get_registry()
+    cap = reg["claude-haiku-5-5"]
+    assert cap.type == "coder"
+    assert cap.cost_tier == 1
+    assert cap.context_window == 1048576
+    assert "fast" in cap.tags
+
+
+def test_fable_5_2_gated_by_default(monkeypatch):
+    monkeypatch.delenv("ROUTER_ALLOW_FABLE5", raising=False)
+    reg = get_registry()
+    assert "claude-fable-5-2" not in reg
+
+
+def test_fable_5_2_enabled_when_flag_set(monkeypatch):
+    monkeypatch.setenv("ROUTER_ALLOW_FABLE5", "1")
+    reg = get_registry()
+    cap = reg["claude-fable-5-2"]
+    assert cap.type == "reasoning"
+    assert cap.cost_tier == 3
+    assert cap.context_window == 1048576
+
+
+def test_opus_5_context_window_is_1m():
+    reg = get_registry()
+    assert reg["claude-opus-5"].context_window == 1048576
