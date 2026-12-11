@@ -1,7 +1,7 @@
 # Graph Report - autonomous-ai-agency  (2026-12-11)
 
 ## Corpus Check
-- 1343 files · ~1,500,206 words
+- 1343 files · ~1,500,484 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 55 file(s) not represented in the graph (top: (none) 21, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `24e465c8`
+- Built from commit: `768d4eca`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1240,16 +1240,16 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `B. Wiring — where things must go` --references--> `BrainConfig`  [INFERRED]
-  CLAUDE.md → packages/ai/brain_config.py
-- `B. Wiring — where things must go` --references--> `BrainConfig`  [INFERRED]
-  .claude/rules-archive/KEPT-RULES.md → packages/ai/brain_config.py
-- `3c. Admin API — `backend/server.py`` --references--> `BrainConfig`  [INFERRED]
-  docs/plans/db-brain-switcher.md → packages/ai/brain_config.py
-- `Step 2.4: Consolidate brain config` --references--> `BrainConfig`  [INFERRED]
-  REWRITE_PLAN.md → packages/ai/brain_config.py
-- `Open items` --references--> `cost_for_tokens()`  [INFERRED]
-  .claude/state/NEXT_ACTION.md → packages/ai/cost_tracker.py
+- `Prime Agent runtime — opt-in external executor` --references--> `RuntimeManager`  [INFERRED]
+  docs/configuration-reference.md → runtimes/manager.py
+- `Tests` --references--> `NotificationDispatcher`  [INFERRED]
+  docs/autonomy/IMPLEMENTATION_PLAN.md → telegram_service.py
+- `Decision` --references--> `ModelRouter`  [INFERRED]
+  docs/adr/010-model-routing.md → router/model_router.py
+- `(2) & (3): Company creation flow / non-admin gate placement` --references--> `Company`  [INFERRED]
+  docs/architecture/onboarding-flow-fixes-plan-2026-06-13.md → models/company_graph.py
+- ``models/company_graph.py`` --references--> `Company`  [INFERRED]
+  docs/plans/onboarding-gate-admin-setting.md → models/company_graph.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -3786,7 +3786,7 @@ Nodes (12): context_window, display_name, input_cost_per_1m, max_output_tokens, 
 
 ### Community 677 - "gpt-oss-120b"
 Cohesion: 0.17
-Nodes (12): context_window, display_name, max_output_tokens, max_requests_per_minute, priority, provider, speed_tier, supports_function_calling (+4 more)
+Nodes (12): context_window, display_name, max_output_tokens, max_requests_per_minute, priority, providers, speed_tier, supports_function_calling (+4 more)
 
 ### Community 678 - "openrouter/free"
 Cohesion: 0.17
@@ -5601,16 +5601,16 @@ Nodes (3): browserslist, development, production
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `company_api.py`, `seo_api.py`, `probe_catalogues.py`, `prompts.py`, `cost_tracker.py`, `company_intel.py`, `telegram_bot.py`, `PortfolioManager`, `Glyph`, `tasks/service.py`, `_process_callback`, `portfolio_intelligence.py`, `get_webhook_info`, `KnowledgeScreen.jsx`, `NotificationDispatcher`, `_env_int`, `._dispatch_tool`, `services/self_heal.py`, `MCPClient`?**
-  _High betweenness centrality (0.023) - this node is a cross-community bridge._
+  _High betweenness centrality (0.026) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.011167401622513212 - nodes in this community are weakly interconnected._
-- **Why does `profiles` connect `review` to `development`, `security`, `documentation`, `python`, `browser`, `node`, `docker`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `listCompanies()` connect `Glyph` to `ai/router.py`, `KnowledgeScreen.jsx`, `SkillsScreen.jsx`, `api.js`, `WorkspaceTools`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.014242724049798004 - nodes in this community are weakly interconnected._
-- **Why does `CompanyGraphPanel()` connect `KnowledgeScreen.jsx` to `ai/router.py`, `Glyph`, `WorkspaceTools`?**
-  _High betweenness centrality (0.018) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `TaskSpec`, `backend/server.py`, `proxy.py`, `write_gate.py`, `WorkspaceTools`, `Security Analysis — local-llm-server`, `Competitor Analysis — Autonomous AI Agency`, `call_llm`, `workflow_orchestrator.py`, `loop.py`, `TokenBudget`, `run_code`, `failover_client.py`, `prompts.py`, `ContextPruner`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `require_complete`, `GitHubTools`, `AgentJobRequest`, `Section-by-Section Acceptance Criteria`, `EvidenceReport`, `CEODispatcher`, `RepowiseIntelligence`, `empirical_verify.py`, `race`, `RepoConnection`, `policy.py`, `RuntimeHealth`, `ceo_dispatcher.py`, `workflow_orchestrator.py`, `pr_gate.py`, `ContextManager`, `AgentSessionStore`, `ReactScratchpad`, `UserMemoryStore`, `recent_lessons_block`, `Agency Core — Progress & Resume Log`, `._dispatch_tool`, `MCPUnavailableError`, `harness_spec.py`, `._save_snippet`, `1. Capability-by-capability`, `ContextPruner`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`?**
+  _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `company_api.py` be split into smaller, more focused modules?**
   _Cohesion score 0.023758612497030172 - nodes in this community are weakly interconnected._

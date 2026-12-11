@@ -153,7 +153,7 @@ models:
   # that may drop it. Raise both when a probe with --tools comes back green.
 
   gpt-oss-120b:
-    provider: cerebras
+    providers: [cerebras, altare]   # altare added 2026-12-11; cerebras stays primary
     display_name: GPT-OSS 120B (Cerebras)
     context_window: 32768           # floor — not measured, see note above
     max_output_tokens: 8192         # floor — not measured
@@ -1513,7 +1513,7 @@ models:
   #          cloudprice.net/models/zhipu-glm-5-3, 2026-10-19.
   # ---------------------------------------------------------------------------
   glm-5.3:
-    provider: zhipu
+    providers: [zhipu, altare]      # altare added 2026-12-11; zhipu stays primary
     display_name: GLM-5.3 (ZhipuAI)
     context_window: 1000000
     max_output_tokens: 128000
@@ -2040,3 +2040,76 @@ models:
       - gpt6.2-sol
       - gpt-6.2-sol
 
+
+  # ── Altare AI Platform (paid, inference.altare.global) ────────────────────
+  # Added 2026-12-11. Ids, context windows, output caps, prices and the tools
+  # flag are from Altare's live GET /v1/models; none has answered a completion
+  # probe from this repo yet, so all are explicit-only (priority 99). Bare
+  # gpt-oss-120b and glm-5.3 are already declared for Cerebras and Zhipu.
+  qwen3.8-27b:
+    provider: altare
+    display_name: Qwen 3.8 27B (Altare)
+    context_window: 262144
+    max_output_tokens: 65536
+    supports_tools: true            # per Altare's /v1/models, not probed here
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    input_cost_per_1m: 0.45
+    output_cost_per_1m: 3.20
+    priority: 99                    # explicit-only until probed on this account
+
+  gemma-4-26b:
+    provider: altare
+    display_name: Gemma 4 26B (Altare)
+    context_window: 256000
+    max_output_tokens: 32768
+    supports_tools: true            # per Altare's /v1/models, not probed here
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    input_cost_per_1m: 0.10
+    output_cost_per_1m: 0.30
+    priority: 99                    # explicit-only until probed on this account
+
+  glm-4.7-flash:
+    provider: altare
+    display_name: GLM-4.7 Flash (Altare)
+    context_window: 131072
+    max_output_tokens: 32768
+    supports_tools: true            # per Altare's /v1/models, not probed here
+    supports_function_calling: true
+    supports_json: true
+    supports_streaming: true
+    input_cost_per_1m: 0.0605
+    output_cost_per_1m: 0.40
+    priority: 99                    # explicit-only until probed on this account
+
+  gpt-oss-20b:
+    provider: altare
+    display_name: GPT-OSS 20B (Altare)
+    context_window: 128000
+    max_output_tokens: 32768
+    supports_tools: true            # per Altare's /v1/models, not probed here
+    supports_function_calling: true
+    supports_json: true
+    supports_streaming: true
+    input_cost_per_1m: 0.20
+    output_cost_per_1m: 0.30
+    priority: 99                    # explicit-only until probed on this account
+
+  deepseek-v4.1-flash:
+    provider: altare
+    display_name: DeepSeek V4.1 Flash (Altare, gated)
+    context_window: 1048576
+    max_output_tokens: 131072
+    supports_tools: true            # per Altare's /v1/models, not probed here
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    input_cost_per_1m: 0.30
+    output_cost_per_1m: 1.20
+    priority: 99                    # explicit-only until probed on this account
