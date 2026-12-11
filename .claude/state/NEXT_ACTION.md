@@ -1,3 +1,15 @@
+# NEXT_ACTION — updated 2026-12-11 (daily routine, branch `claude/intelligent-gates-9q22de`)
+
+**What shipped:** Added the Claude 5.5 family (Sonnet 5.5, Opus 5.5, Haiku 5.5) and Fable 5.2 to `router/registry.py` and `router/model_router.py`. All 7 models were already in `brain_config.py`, `cost_tracker.py`, and `config/llm/models.yaml` but were absent from the router layer, causing them to fall through to passthrough routing without capability profiles. Also fixed `claude-opus-5` context_window from 200K to 1M. 20 new tests added per rule 23. 922 tests pass; 1 known pre-existing MongoDB error. Branch `claude/intelligent-gates-9q22de` pushed.
+
+## Open items
+
+1. **PR needs to be created manually**: The GitHub API scope is configured for `strikersam/local-llm-server` but the repo was renamed to `strikersam/autonomous-ai-agency`. The branch `claude/intelligent-gates-9q22de` is pushed with commit `455ab27b`; open the PR on GitHub.
+2. Task 50 (unified model catalogue) — P1-P4 still pending.
+3. Task 53 (Code Mode) — phase 6 on `claude/agent-safety-fixes`.
+4. Task 54 (enterprise reliability) — phases 0-7 in progress.
+5. The 2026-12-07 open item 1 (`routine/daily-2026-12-07` branch with no PR) is unchanged.
+
 # NEXT_ACTION — updated 2026-12-08 (daily routine, branch `routine/daily-2026-12-08`)
 
 **What shipped:** backlog #2094 item 2: `agent/pr_gate.py::review_policy` also reads `REVIEW.md` in the folders above each changed file, and `_judge_brief` passes the applied changed files. Tests: 5 new in `tests/test_agent_pr_gate.py`. Verifier: PASS+NOTES.
