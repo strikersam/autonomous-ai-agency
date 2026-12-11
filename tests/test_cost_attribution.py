@@ -328,6 +328,13 @@ class TestNoFuzzyCollisionWithPaidModels:
         ("openai/gpt-oss-120b", "gpt-oss-120b"),
         # TokenIn (free re-serve) vs Moonshot's own API (paid) — same Kimi K3.
         ("myt/kimi-k3-free", "kimi-k3"),
+        # Groq (free tier) vs Altare (paid) — same open-weight GPT-OSS 20B.
+        ("openai/gpt-oss-20b", "gpt-oss-20b"),
+        # NVIDIA NIM (free) vs Altare (paid) — same DeepSeek V4.1 Flash.
+        ("deepseek-ai/deepseek-v4.1-flash", "deepseek-v4.1-flash"),
+        # Zhipu "glm-4" (free trial) is a substring of Altare's paid
+        # "glm-4.7-flash"; both have exact entries, so neither falls back.
+        ("glm-4", "glm-4.7-flash"),
     }
 
     def test_no_undocumented_fuzzy_collision(self):

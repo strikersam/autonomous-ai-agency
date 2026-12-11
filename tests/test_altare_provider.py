@@ -1,0 +1,130 @@
+"""tests/test_altare_provider.py — Altare AI Platform wiring.
+
+Regression coverage for adding inference.altare.global as a paid brain
+provider (2026-12-11). Checks every sync point a new provider touches:
+
+  1. ``config/models.yaml`` + the ``BrainProvider`` Literal + the hardcoded
+     fallback dicts in ``packages/ai/brain_config.py`` agree.
+  2. ``services/brain_failover.py`` registry entry.
+  3. ``packages/ai/router.py`` classifies it commercial (paid-gated).
+  4. The failover client builds the real endpoint URL.
+  5. Cost table prices the ids Altare alone serves, without re-pricing the
+     bare ids other providers already own.
+"""
+from __future__ import annotations
+
+import pathlib
+
+import yaml
+
+from packages.ai.brain_config import (
+    PROVIDER_CANDIDATES,
+    PROVIDER_DEFAULT_BASE_URL,
+    PROVIDER_KEY_ENV,
+    PROVIDER_PRESETS,
+    RECOMMENDED_PROVIDER_PRIORITY,
+    all_provider_ids,
+    get_provider_tier,
+)
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+# Chat models from GET https://inference.altare.global/v1/models (2026-12-11),
+# ungated first, the two gated flagships last.
+EXPECTED_MODELS = [
+    "qwen3.8-27b",
+    "gpt-oss-120b",
+    "gemma-4-26b",
+    "glm-4.7-flash",
+    "gpt-oss-20b",
+    "deepseek-v4.1-flash",
+    "glm-5.3",
+]
+GATED = {"glm-5.3", "deepseek-v4.1-flash"}
+
+
+def test_altare_in_literal_and_catalog():
+    assert "altare" in all_provider_ids()
+    assert PROVIDER_KEY_ENV["altare"] == "ALTARE_API_KEY"
+    assert PROVIDER_DEFAULT_BASE_URL["altare"] == "https://inference.altare.global/v1"
+    assert get_provider_tier("altare") == "paid"
+
+
+def test_altare_candidates_and_presets():
+    assert PROVIDER_CANDIDATES["altare"] == EXPECTED_MODELS
+    presets = PROVIDER_PRESETS["altare"]
+    for role in ("planner", "executor", "verifier", "judge"):
+        assert presets[role] in EXPECTED_MODELS
+        # A Starter plan can refuse gated models with 403 model_not_allowed.
+        assert presets[role] not in GATED
+
+
+def test_altare_is_opt_in_not_auto_selected():
+    # Paid provider: never picked by key-presence auto-config.
+    assert "altare" not in RECOMMENDED_PROVIDER_PRIORITY
+
+
+def test_yaml_mirrors_brain_config():
+    cfg = yaml.safe_load((REPO_ROOT / "config" / "models.yaml").read_text())
+    entry = cfg["providers"]["altare"]
+    assert entry["tier"] == "paid"
+    assert entry["key_env"] == "ALTARE_API_KEY"
+    assert entry["base_url_env"] == "ALTARE_BASE_URL"
+    assert entry["default_base_url"] == PROVIDER_DEFAULT_BASE_URL["altare"]
+    assert entry["candidates"] == EXPECTED_MODELS
+    assert entry["role_presets"] == PROVIDER_PRESETS["altare"]
+    assert "altare" not in cfg["recommended_priority"]
+
+
+def test_brain_failover_registry_entry():
+    import services.brain_failover as bf
+
+    reg = {p["id"]: p for p in bf._PROVIDER_REGISTRY}
+    entry = reg["altare"]
+    assert entry["tier"] == "paid"
+    assert entry["key_env"] == "ALTARE_API_KEY"
+    assert entry["base_url_env"] == "ALTARE_BASE_URL"
+    assert entry["default_base_url"] == "https://inference.altare.global/v1"
+    assert entry["models"] == EXPECTED_MODELS
+    assert entry["default_model"] == EXPECTED_MODELS[0]
+
+
+def test_router_classifies_altare_commercial():
+    from packages.ai.router import provider_access_tier
+
+    by_id = {"provider_id": "altare", "type": "openai-compatible",
+             "base_url": "https://inference.altare.global/v1"}
+    by_host = {"provider_id": "some-altare-record", "type": "openai-compatible",
+               "base_url": "https://inference.altare.global/v1"}
+    assert provider_access_tier(by_id) == "commercial"
+    assert provider_access_tier(by_host) == "commercial"
+
+
+def test_failover_client_builds_real_endpoint():
+    from packages.ai.failover_client import _build_request
+
+    class _P:
+        id = "altare"
+        base_url = "https://inference.altare.global/v1"
+        api_key = "alt_inf_dummy"
+
+    url, headers, is_anthropic = _build_request(_P())
+    assert is_anthropic is False
+    assert url == "https://inference.altare.global/v1/chat/completions"
+    assert headers["Authorization"] == "Bearer alt_inf_dummy"
+
+
+def test_cost_table_prices_altare_only_ids():
+    from packages.ai.cost_tracker import cost_for_tokens
+
+    million = 1_000_000
+    assert round(cost_for_tokens("qwen3.8-27b", million, million), 4) == 3.65
+    assert round(cost_for_tokens("gemma-4-26b", million, million), 4) == 0.40
+    assert round(cost_for_tokens("glm-4.7-flash", million, million), 4) == 0.4605
+    assert round(cost_for_tokens("gpt-oss-20b", million, million), 4) == 0.50
+    assert round(cost_for_tokens("deepseek-v4.1-flash", million, million), 4) == 1.50
+    # Other providers' ids keep their existing prices.
+    assert cost_for_tokens("deepseek-ai/deepseek-v4.1-flash", million, million) == 0.0
+    assert cost_for_tokens("openai/gpt-oss-20b", million, million) == 0.0
+    assert round(cost_for_tokens("qwen/qwen3.8-27b", million, million), 4) == 4.80
+    assert round(cost_for_tokens("openai.gpt-oss-20b-1:0", million, million), 4) == 0.37

@@ -936,6 +936,27 @@ _PROVIDER_REGISTRY: list[dict[str, Any]] = [
         "cooldown": 30.0,
     },
     {
+        "id": "altare",
+        "name": "Altare AI Platform",
+        "tier": "paid",
+        "key_env": "ALTARE_API_KEY",
+        "base_url_env": "ALTARE_BASE_URL",
+        "default_base_url": "https://inference.altare.global/v1",
+        "default_model": "qwen3.8-27b",
+        "models": [
+            "qwen3.8-27b",
+            "gpt-oss-120b",
+            "gemma-4-26b",
+            "glm-4.7-flash",
+            "gpt-oss-20b",
+            "deepseek-v4.1-flash",
+            "glm-5.3",
+        ],
+        # Altare answers 429 with code model_busy / rate_limit_exceeded
+        # (60 req/min on Starter); a minute clears the window.
+        "cooldown": 60.0,
+    },
+    {
         "id": "openrouter",
         "name": "OpenRouter",
         "tier": "paid",

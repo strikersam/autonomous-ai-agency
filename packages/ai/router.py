@@ -533,6 +533,8 @@ _COMMERCIAL_PROVIDER_IDS = {
     "dashscope",
     "minimax",
     "moonshot",
+    # Altare AI Platform — paid since free inference ended 2026-11-13.
+    "altare",
 }
 _FREE_CLOUD_PROVIDER_IDS = {
     "huggingface-serverless",
@@ -585,6 +587,7 @@ _KNOWN_COMMERCIAL_HOSTS = (
     "minimax.chat",
     "googleapis.com",
     "moonshot.cn",
+    "altare.global",
 )
 _KNOWN_FREE_HOSTS = (
     "huggingface.co",

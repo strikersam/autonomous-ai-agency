@@ -183,7 +183,7 @@ SAFE_DEFAULT_MODEL: str = "nvidia/nemotron-3-ultra-550b-a55b"
 # Provider ids the Brain card recognises. The Literal keeps the Pydantic model
 # strict so a typo in the UI ("cerebrass") fails validation instead of
 # silently storing an unusable provider.
-BrainProvider = Literal["nvidia", "tokenin", "omniroute", "cerebras", "groq", "ollama", "mistral", "siliconflow", "deepseek", "zhipu", "zai", "together", "dashscope", "moonshot", "openrouter", "anthropic", "aerolink", "google"]
+BrainProvider = Literal["nvidia", "tokenin", "omniroute", "cerebras", "groq", "ollama", "mistral", "siliconflow", "deepseek", "zhipu", "zai", "together", "dashscope", "moonshot", "openrouter", "anthropic", "aerolink", "altare", "google"]
 
 # Per-provider sensible presets surfaced by the UI's "presets" dropdown.
 # Operators can still type any model id — these are just convenience defaults.
@@ -265,6 +265,16 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
         "verifier":  "claude-sonnet-5-5",
         "judge":     "claude-opus-5-5",
     },
+    "altare": {
+        # Added 2026-12-11: Altare AI Platform (inference.altare.global). Ids
+        # read from its live GET /v1/models. Presets avoid the two "gated"
+        # flagships (glm-5.3, deepseek-v4.1-flash), which a Starter Token Plan
+        # may refuse with 403 model_not_allowed.
+        "planner":   "qwen3.8-27b",
+        "executor":  "qwen3.8-27b",
+        "verifier":  "gpt-oss-120b",
+        "judge":     "gpt-oss-120b",
+    },
     "anthropic": {
         # Updated 2026-09-29: Sonnet 5.5 replaces Sonnet 5 as executor/verifier (released 2026-09-29; same $2/$10 price and capability tier).
         "planner":   "claude-opus-5-5",
@@ -300,6 +310,7 @@ PROVIDER_KEY_ENV: dict[str, str | None] = {
     "openrouter": "OPENROUTER_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "aerolink": "AEROLINK_API_KEY",
+    "altare": "ALTARE_API_KEY",
     "google": "GOOGLE_API_KEY",
     # local — no key (colibri serves GLM-5.2 744B MoE on `coli serve`, OpenAI-compat).
     # uses port 8081; COLIBRI_URL / COLIBRI_MODEL / COLIBRI_ENABLED env are read by
@@ -326,6 +337,7 @@ PROVIDER_BASE_URL_ENV: dict[str, str | None] = {
     "openrouter": "OPENROUTER_BASE_URL",
     "anthropic": "ANTHROPIC_BASE_URL",
     "aerolink": "AEROLINK_BASE_URL",
+    "altare": "ALTARE_BASE_URL",
     "google": "GOOGLE_BASE_URL",
     "colibri": "COLIBRI_URL",
 }
@@ -349,6 +361,7 @@ PROVIDER_DEFAULT_BASE_URL: dict[str, str] = {
     "openrouter": "https://openrouter.ai/api/v1",
     "anthropic": "https://api.anthropic.com",
     "aerolink": "https://capi.aerolink.lat/v1",
+    "altare": "https://inference.altare.global/v1",
     "google": "https://generativelanguage.googleapis.com/v1beta/openai",
     # Local — port 8081 serves `coli serve` for the JustVugg/colibri GLM-5.2 runtime.
     # Override via the COLIBRI_URL env var when the operator tunnels the port.
@@ -477,6 +490,17 @@ PROVIDER_CANDIDATES: dict[str, list[str]] = {
         "claude-haiku-5-5-20261007",
         "claude-haiku-4-5-20251001",
     ],
+    # Altare AI Platform — ungated models first, gated flagships last so a plan
+    # that refuses them (403 model_not_allowed) only costs the tail of the chain.
+    "altare": [
+        "qwen3.8-27b",
+        "gpt-oss-120b",
+        "gemma-4-26b",
+        "glm-4.7-flash",
+        "gpt-oss-20b",
+        "deepseek-v4.1-flash",
+        "glm-5.3",
+    ],
     "ollama": ["north-mini-code-1.0", "deepseek-r1:32b", "qwen3-coder:30b", "qwen3-coder:7b", "llama3.3:70b"],
     # Colibri serves a single loaded model — the watchdog's failover chain stays
     # on the same id. If coli ever exposes an int8 or fp8 fallback model, append
@@ -505,6 +529,7 @@ PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "openrouter": "OpenRouter (paid aggregator)",
     "anthropic": "Anthropic (Claude, paid)",
     "aerolink":  "Aerolink (Claude gateway)",
+    "altare":    "Altare AI Platform (paid)",
     "colibri":   "Local Colibri / GLM-5.2 (no key, private, ~370 GB on disk)",
 }
 
@@ -529,6 +554,7 @@ PROVIDER_TIERS: dict[str, str] = {
     "openrouter": "paid",
     "anthropic": "paid",
     "aerolink":  "paid",
+    "altare":    "paid",
     "ollama":    "local",
     "colibri":   "local",
 }
