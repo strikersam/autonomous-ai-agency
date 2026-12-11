@@ -153,7 +153,8 @@ models:
   # that may drop it. Raise both when a probe with --tools comes back green.
 
   gpt-oss-120b:
-    providers: [cerebras, altare]   # altare added 2026-12-11; cerebras stays primary
+    provider: cerebras
+    providers: [cerebras, altare]   # altare added 2026-12-11; the list wins, cerebras stays primary
     display_name: GPT-OSS 120B (Cerebras)
     context_window: 32768           # floor — not measured, see note above
     max_output_tokens: 8192         # floor — not measured
@@ -1513,7 +1514,8 @@ models:
   #          cloudprice.net/models/zhipu-glm-5-3, 2026-10-19.
   # ---------------------------------------------------------------------------
   glm-5.3:
-    providers: [zhipu, altare]      # altare added 2026-12-11; zhipu stays primary
+    provider: zhipu
+    providers: [zhipu, altare]      # altare added 2026-12-11; the list wins, zhipu stays primary
     display_name: GLM-5.3 (ZhipuAI)
     context_window: 1000000
     max_output_tokens: 128000

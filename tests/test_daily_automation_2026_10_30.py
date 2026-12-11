@@ -406,17 +406,19 @@ class TestMercury3Yaml:
 # ---------------------------------------------------------------------------
 
 class TestCatalogueSize:
-    def test_catalogue_has_96_models(self, llm_models):
+    def test_catalogue_has_101_models(self, llm_models):
         """config/llm/models.yaml declares 96 model entries: the 91 counted on 2026-11-14,
         plus claude-fable-5-2 and claude-mythos-5-2 (added 2026-11-16), giving 93 on master,
         plus the four OpenRouter-prefixed GPT-6.2 / Gemini 4 explicit-only keys added
         2026-11-28 (openai/gpt-6.2-astra, openai/gpt-6.2-sol, google/gemini-4-neon,
         google/gemini-4-hydrogen), which is 4 more entries. Their bare ids are aliases,
         not separate entries. That made 97; cohere/north-mini-code:free was removed
-        2026-12-05 (OpenRouter 404, no longer served), giving 96."""
+        2026-12-05 (OpenRouter 404, no longer served), giving 96. Five Altare ids
+        (qwen3.8-27b, gemma-4-26b, glm-4.7-flash, gpt-oss-20b, deepseek-v4.1-flash)
+        were added 2026-12-11, giving 101."""
         models = llm_models.get("models", {})
-        assert len(models) == 96, (
-            f"Expected 96 model IDs in models.yaml, got {len(models)}. "
+        assert len(models) == 101, (
+            f"Expected 101 model IDs in models.yaml, got {len(models)}. "
             "If you added or removed other models, update this count."
         )
 

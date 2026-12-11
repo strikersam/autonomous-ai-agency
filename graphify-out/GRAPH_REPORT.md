@@ -1,7 +1,7 @@
 # Graph Report - autonomous-ai-agency  (2026-12-11)
 
 ## Corpus Check
-- 1343 files · ~1,500,484 words
+- 1343 files · ~1,500,494 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 55 file(s) not represented in the graph (top: (none) 21, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `768d4eca`
+- Built from commit: `14eb56ef`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -2498,7 +2498,7 @@ Nodes (14): build_admin_local_brain_router(), get_admin_local_brain_state(), pos
 
 ### Community 323 - "models"
 Cohesion: 0.08
-Nodes (25): context_window, display_name, max_output_tokens, provider, supports_function_calling, supports_tools, models, codestral-latest (+17 more)
+Nodes (24): context_window, display_name, max_output_tokens, provider, supports_tools, models, codestral-latest, nvidia/nemotron-3-ultra-550b-a55b (+16 more)
 
 ### Community 324 - "rbac.py"
 Cohesion: 0.06
@@ -3785,8 +3785,8 @@ Cohesion: 0.17
 Nodes (12): context_window, display_name, input_cost_per_1m, max_output_tokens, output_cost_per_1m, priority, provider, speed_tier (+4 more)
 
 ### Community 677 - "gpt-oss-120b"
-Cohesion: 0.17
-Nodes (12): context_window, display_name, max_output_tokens, max_requests_per_minute, priority, providers, speed_tier, supports_function_calling (+4 more)
+Cohesion: 0.15
+Nodes (13): context_window, display_name, max_output_tokens, max_requests_per_minute, priority, provider, providers, speed_tier (+5 more)
 
 ### Community 678 - "openrouter/free"
 Cohesion: 0.17
