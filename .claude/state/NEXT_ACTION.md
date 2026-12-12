@@ -1,6 +1,6 @@
 # NEXT_ACTION — updated 2026-12-12 (daily routine, branch `routine/daily-2026-12-12`)
 
-**What happened:** no code shipped. The routine-backlog label had no open issues, and the three shortlist items from #2094 had already merged (#2114 compaction_failed event, #2118 folder-level REVIEW.md, #2120 Anthropic 5m/1h cache-write pricing), so the older open items below are stale. Checked for a genuine bug: the 16-hex signatures are fine at 64 bits, and `agent/lessons.py` normalises before its 120-char cut on purpose. Nothing reproducible found. Refreshed `graphify-out/GRAPH_REPORT.md` to `24e465c8` (graphify 0.x via `pip install graphifyy`; the old report named a commit not in this clone).
+**What happened:** no code shipped. The routine-backlog label had no open issues, and the three shortlist items from #2094 had already merged (#2114 compaction_failed event, #2118 folder-level REVIEW.md, #2120 Anthropic 5m/1h cache-write pricing), so the older open items below are stale. Checked for a genuine bug: the 16-hex signatures are fine at 64 bits, and `agent/lessons.py` normalises before its 120-char cut on purpose. Nothing reproducible found. Refreshed `graphify-out/GRAPH_REPORT.md` to `24e465c8` (installed with `pip install graphifyy`; the old report named a commit not in this clone).
 
 ## Open items
 
