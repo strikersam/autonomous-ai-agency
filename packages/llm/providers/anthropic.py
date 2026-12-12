@@ -56,9 +56,13 @@ _MIN_THINKING_BUDGET_TOKENS = 1024
 # new Claude model can never be guarded in one path and forgotten in the other.
 ADAPTIVE_THINKING_MODELS: frozenset[str] = frozenset({
     "claude-opus-5",
+    "claude-opus-5-5",
+    "claude-opus-5-5-20260922",
     "claude-opus-4-8",
     "claude-opus-4-7",
     "claude-sonnet-5",
+    "claude-sonnet-5-5",
+    "claude-sonnet-5-5-20260929",
     "claude-fable-5",
     "claude-fable-5-1",
     "claude-fable-5-2",
@@ -66,6 +70,10 @@ ADAPTIVE_THINKING_MODELS: frozenset[str] = frozenset({
     "claude-mythos-5-1",
     "claude-mythos-5-2",
     "claude-mythos-preview",
+    # Added 2026-12-12: Haiku 5.5 is the first Haiku in the adaptive-thinking
+    # family. Like Opus/Sonnet 5.5, it rejects temperature/top_p/top_k.
+    "claude-haiku-5-5",
+    "claude-haiku-5-5-20261007",
 })
 
 # Sending temperature / top_p / top_k to these returns HTTP 400.
