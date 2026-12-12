@@ -1,3 +1,15 @@
+# NEXT_ACTION — updated 2026-12-12 (daily routine, branch `routine/daily-2026-12-12`)
+
+**What happened:** no code shipped. The routine-backlog label had no open issues, and the three shortlist items from #2094 had already merged (#2114 compaction_failed event, #2118 folder-level REVIEW.md, #2120 Anthropic 5m/1h cache-write pricing), so the older open items below are stale. Checked for a genuine bug: the 16-hex signatures are fine at 64 bits, and `agent/lessons.py` normalises before its 120-char cut on purpose. Nothing reproducible found. Refreshed `graphify-out/GRAPH_REPORT.md` to `24e465c8` (graphify 0.x via `pip install graphifyy`; the old report named a commit not in this clone).
+
+## Open items
+
+1. The lesson signature (`agent/lessons.py::_signature`) is still a 120-char cut of normalised text. Two different issues that match in their first 120 normalised chars merge into one lesson. This is a design choice, not a confirmed bug. Needs an operator decision.
+2. The approval-epoch race (2026-12-05 item 4, bug log row 17a) is still open. It is in the orchestrator zone and needs a design decision.
+3. Open PR #2123 (`agent/task-task_5919ad0bbfd607a4`, research summary) is not from this routine. Left untouched.
+4. Pre-existing environment failure: `tests/test_auth_me_regression.py::...::test_valid_token_returns_user_profile` needs MongoDB on localhost:27017. It is not a regression.
+5. Old `routine/daily-2026-12-07` and `routine/daily-2026-12-09` remote branches have no PR. Decide whether to delete them.
+
 # NEXT_ACTION — updated 2026-12-08 (daily routine, branch `routine/daily-2026-12-08`)
 
 **What shipped:** backlog #2094 item 2: `agent/pr_gate.py::review_policy` also reads `REVIEW.md` in the folders above each changed file, and `_judge_brief` passes the applied changed files. Tests: 5 new in `tests/test_agent_pr_gate.py`. Verifier: PASS+NOTES.
