@@ -254,80 +254,41 @@ class TestLangfuseSessionId:
         sig = inspect.signature(_emit_sdk)
         assert "session_id" in sig.parameters
 
-    def test_http_body_includes_session_id_in_trace(self):
-        """When session_id provided, trace body must include sessionId field."""
-        from langfuse_obs import _emit_langfuse_http_sync
-        import unittest.mock as mock
+    @staticmethod
+    def _emit_to_memory(monkeypatch, session_id: str):
+        """Emit one observation through the real SDK into an in-memory exporter.
 
-        captured_trace_body = {}
+        Langfuse Cloud removed the HTTP /traces endpoint on 2026-11-16; the
+        session now travels as OpenTelemetry span attributes.
+        """
+        import uuid
 
-        def fake_post(url, json=None, auth=None):
-            nonlocal captured_trace_body
-            if "traces" in url:
-                captured_trace_body = json or {}
-            resp = mock.MagicMock()
-            resp.status_code = 200
-            return resp
+        import langfuse_obs
+        from langfuse import Langfuse
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-        with mock.patch("langfuse_obs._env_val", side_effect=lambda k: "testkey" if "KEY" in k else "https://cloud.langfuse.com"):
-            with mock.patch("httpx.Client") as mock_client_cls:
-                mock_client = mock.MagicMock()
-                mock_client.__enter__ = lambda s: s
-                mock_client.__exit__ = mock.MagicMock(return_value=False)
-                mock_client.post = fake_post
-                mock_client_cls.return_value = mock_client
+        mem = InMemorySpanExporter()
+        client = Langfuse(public_key=f"pk-lf-{uuid.uuid4().hex}", secret_key="sk-lf-test",
+                          host="http://127.0.0.1:9", span_exporter=mem)
+        monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-lf-test")
+        monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-test")
+        monkeypatch.setattr(langfuse_obs, "_CLIENT", None)
+        monkeypatch.setattr(langfuse_obs, "get_langfuse_client", lambda: client)
+        langfuse_obs._emit_langfuse_http_sync(
+            email="user@test.com", department="eng", key_id=None, model="gemma4:27b",
+            messages=[], output_text="hi", prompt_tokens=1, completion_tokens=1,
+            meta={}, task_name="test", session_id=session_id,
+        )
+        client.flush()
+        (span,) = mem.get_finished_spans()
+        return span.attributes
 
-                _emit_langfuse_http_sync(
-                    email="user@test.com",
-                    department="eng",
-                    key_id=None,
-                    model="gemma4:27b",
-                    messages=[],
-                    output_text="hi",
-                    prompt_tokens=1,
-                    completion_tokens=1,
-                    meta={},
-                    task_name="test",
-                    session_id="my-session-xyz",
-                )
+    def test_http_body_includes_session_id_in_trace(self, monkeypatch):
+        """When session_id is provided, the trace carries it as its session."""
+        attrs = self._emit_to_memory(monkeypatch, "my-session-xyz")
+        assert attrs["session.id"] == "my-session-xyz"
 
-        assert captured_trace_body.get("sessionId") == "my-session-xyz"
-
-    def test_http_trace_includes_session_tag(self):
-        """When session_id provided, trace tags must include session:<id>."""
-        from langfuse_obs import _emit_langfuse_http_sync
-        import unittest.mock as mock
-
-        captured_tags = []
-
-        def fake_post(url, json=None, auth=None):
-            nonlocal captured_tags
-            if "traces" in url and json:
-                captured_tags = json.get("tags", [])
-            resp = mock.MagicMock()
-            resp.status_code = 200
-            return resp
-
-        with mock.patch("langfuse_obs._env_val", side_effect=lambda k: "testkey" if "KEY" in k else "https://cloud.langfuse.com"):
-            with mock.patch("httpx.Client") as mock_client_cls:
-                mock_client = mock.MagicMock()
-                mock_client.__enter__ = lambda s: s
-                mock_client.__exit__ = mock.MagicMock(return_value=False)
-                mock_client.post = fake_post
-                mock_client_cls.return_value = mock_client
-
-                _emit_langfuse_http_sync(
-                    email="user@test.com",
-                    department="eng",
-                    key_id=None,
-                    model="gemma4:27b",
-                    messages=[],
-                    output_text="hi",
-                    prompt_tokens=1,
-                    completion_tokens=1,
-                    meta={},
-                    task_name="test",
-                    session_id="sess-abc",
-                )
-
-        assert any("sess-abc" in t for t in captured_tags), f"session tag missing from {captured_tags}"
+    def test_http_trace_includes_session_tag(self, monkeypatch):
+        """When session_id is provided, trace tags include session:<id>."""
+        tags = self._emit_to_memory(monkeypatch, "sess-abc")["langfuse.trace.tags"]
+        assert any("sess-abc" in t for t in tags), f"session tag missing from {tags}"
