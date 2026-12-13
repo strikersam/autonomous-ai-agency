@@ -72,7 +72,13 @@ def _llm_catalog() -> dict[str, dict]:
 
 
 def _cost_tracker_source() -> str:
-    return (_ROOT / "packages" / "ai" / "cost_tracker.py").read_text()
+    # Price tables were extracted to price_tables.py (rule 28); scan both.
+    base = _ROOT / "packages" / "ai"
+    return "\n".join(
+        (base / name).read_text()
+        for name in ("price_tables.py", "cost_tracker.py")
+        if (base / name).exists()
+    )
 
 
 def _brain_config_source() -> str:

@@ -108,15 +108,23 @@ def rate_limit_headers(consumer: str) -> dict[str, str]:
     per_minute, per_day = config.tokens_per_minute(), config.tokens_per_day()
     if not per_minute and not per_day:
         return {}
+    now = _now()
     with _lock:
-        entry = _rolled(consumer, _now())
+        entry = _rolled(consumer, now)
         candidates = []
         if per_minute:
-            candidates.append((max(0, per_minute - entry.minute_used), per_minute))
+            candidates.append((
+                max(0, per_minute - entry.minute_used), per_minute,
+                max(0, int((entry.minute_window + 1) * _MINUTE - now)),
+            ))
         if per_day:
-            candidates.append((max(0, per_day - entry.day_used), per_day))
-    remaining, limit = min(candidates)
+            candidates.append((
+                max(0, per_day - entry.day_used), per_day,
+                max(0, int((entry.day_window + 1) * _DAY - now)),
+            ))
+    remaining, limit, reset_secs = min(candidates)
     return {
         "X-RateLimit-Limit-Tokens": str(limit),
         "X-RateLimit-Remaining-Tokens": str(remaining),
+        "X-RateLimit-Reset-Tokens": str(reset_secs),
     }

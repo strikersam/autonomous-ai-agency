@@ -548,11 +548,17 @@ async def check_rate_limit(api_key: str) -> None:
 
         if len(_rate_buckets[api_key]) >= RATE_LIMIT_RPM:
 
+            oldest = min(_rate_buckets[api_key])
+
+            retry_after = max(1, int(window - (now - oldest)) + 1)
+
             raise HTTPException(
 
                 status_code=429,
 
-                detail=f"Rate limit exceeded: {RATE_LIMIT_RPM} req/min. Slow down."
+                detail=f"Rate limit exceeded: {RATE_LIMIT_RPM} req/min. Slow down.",
+
+                headers={"Retry-After": str(retry_after)},
 
             )
 

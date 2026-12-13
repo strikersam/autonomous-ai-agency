@@ -277,9 +277,14 @@ class TestTheCostTableHasNoDuplicateKeys:
         import ast
         from pathlib import Path
 
-        source = (
-            Path(__file__).resolve().parents[1] / "packages/ai/cost_tracker.py"
-        ).read_text(encoding="utf-8")
+        # Price data was extracted to price_tables.py (rule 28 — 800 line limit);
+        # scan both files so the guard can't be vacuously passed after a future split.
+        base = Path(__file__).resolve().parents[1] / "packages/ai"
+        source = "\n".join(
+            (base / name).read_text(encoding="utf-8")
+            for name in ("price_tables.py", "cost_tracker.py")
+            if (base / name).exists()
+        )
 
         tables: dict[str, list[str]] = {}
         for node in ast.walk(ast.parse(source)):

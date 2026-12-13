@@ -64,11 +64,13 @@ def test_rate_limit_headers_report_the_tightest_window(clock, gateway_env):
     assert token_quota.rate_limit_headers("c1") == {
         "X-RateLimit-Limit-Tokens": "100",
         "X-RateLimit-Remaining-Tokens": "10",
+        "X-RateLimit-Reset-Tokens": "60",  # T0 is on a minute boundary → 60 s to next reset
     }
     clock["now"] = T0 + 120  # minute rolled, day did not: the day is now the tighter one
     assert token_quota.rate_limit_headers("c1") == {
         "X-RateLimit-Limit-Tokens": "150",
         "X-RateLimit-Remaining-Tokens": "60",
+        "X-RateLimit-Reset-Tokens": "6240",  # (19676*86400) - (T0+120) = 6240
     }
 
 
