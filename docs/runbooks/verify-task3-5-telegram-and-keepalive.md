@@ -126,6 +126,7 @@ print full values to chat or logs):
 | `TELEGRAM_BOT_TOKEN` | looks like `<digits>:<base64>` from @BotFather | `****` |
 | `TELEGRAM_CHAT_ID` | your **numeric** Telegram user ID from @userinfobot | `****` |
 | `BOT_KEEPALIVE` | `"true"` (ensures the bot self-pings so the free instance stays awake) | — |
+| `SELF_BOOTSTRAP_URL` | `https://autonomous-ai-agency.go.altare.global` — the URL the self-ping hits. Without it (or `RENDER_EXTERNAL_URL`) `BOT_KEEPALIVE` pings nothing. `RENDER_EXTERNAL_URL` takes precedence, so it must be unset or also point at Altare, never the retired Render host | — |
 
 If `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` is missing, generate them:
 

@@ -97,6 +97,12 @@ def classify_error(
     lowered = (body or "").lower()
     prefix = f"{provider_id} HTTP {status}" if status else provider_id
 
+    if status == 403 and "model_not_allowed" in lowered:
+        # Altare: the key is valid but its plan excludes this model. Scope it to
+        # the model, ahead of the funds check (its "upgrade your plan" message
+        # would quarantine the provider) and of the 403 bad-key verdict.
+        return TransientError(f"{prefix}: model not allowed on this plan",
+                              status=status, scope="model")
     if is_funds_refusal(status, body or ""):
         return _funds_error(prefix, status, body or "")
     return (
@@ -131,12 +137,6 @@ def _classify_rate_or_request(
         # trip only once every key is cooling.
         return TransientError(f"{prefix}: rate limited (per-minute budget)",
                               status=status, scope="key")
-
-    if status == 403 and "model_not_allowed" in lowered:
-        # Altare: the key is valid but its plan excludes this model. Scope it to
-        # the model; as a bare 403 it would auto-disable the whole provider.
-        return TransientError(f"{prefix}: model not allowed on this plan",
-                              status=status, scope="model")
 
     if status in {404, 400, 422} and any(hint in lowered for hint in _MODEL_SCOPED_HINTS):
         # A bad model name is permanent for this model but not for the

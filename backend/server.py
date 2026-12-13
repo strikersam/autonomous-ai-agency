@@ -7750,15 +7750,16 @@ def _langfuse_diag_probe() -> dict:
                    error=f"Failed to emit test trace: {type(exc).__name__}")
         return out
     after = langfuse_obs.emit_stats()
-    # The counters are global, so a background batch can move them too. Claim
-    # success only if something exported and nothing failed during the probe:
-    # a concurrent failure reads as a failed probe, never the other way round.
-    exported = after["exported"] > before["exported"] and after["failed"] == before["failed"]
-    out["test_trace_emitted"] = exported
+    # The counters are global, so a background batch can move them too: only a
+    # clean delta proves the probe's own span. Both moving is "unconfirmed".
+    ok = after["exported"] > before["exported"]
+    failed = after["failed"] > before["failed"]
+    out["test_trace_emitted"] = None if ok and failed else ok
     out["export_stats"] = langfuse_obs.public_stats()  # public endpoint: no raw error text
     out["message"] = (
-        "Test trace exported — look for 'diag-test-trace' in Langfuse"
-        if exported else "Export FAILED — Langfuse did not accept the span; the server log has the error"
+        "Unconfirmed — other batches exported and failed during the probe; run it again"
+        if ok and failed else "Test trace exported — look for 'diag-test-trace' in Langfuse"
+        if ok else "Export FAILED — Langfuse did not accept the span; the server log has the error"
     )
     return out
 

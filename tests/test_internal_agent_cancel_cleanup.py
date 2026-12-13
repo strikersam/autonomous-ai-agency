@@ -160,6 +160,9 @@ async def test_cancel_during_close_still_finishes_the_kill(monkeypatch):
         await in_kill.wait()
         task.cancel()
         await asyncio.sleep(0)
+        task.cancel()  # cancellation may be requested twice (runtimes/tracking.py)
+        await asyncio.sleep(0.05)
+        assert not task.done()  # still waiting on the kill, not abandoning it
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await task

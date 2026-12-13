@@ -147,7 +147,12 @@ def test_gateway_scopes_model_not_allowed_403_to_the_model():
     from packages.llm.types import TransientError
     from packages.llm.providers.base import classify_error
 
-    err = classify_error(403, '{"error":{"code":"model_not_allowed"}}', provider_id="altare")
-    assert isinstance(err, TransientError) and err.scope == "model"
+    for body in ('{"error":{"code":"model_not_allowed"}}',
+                 # Real Altare wording: "upgrade your plan" also matches the funds
+                 # check, which would quarantine the whole provider for 24 h.
+                 '{"error":{"code":"model_not_allowed",'
+                 '"message":"Upgrade your plan to access this model"}}'):
+        err = classify_error(403, body, provider_id="altare")
+        assert isinstance(err, TransientError) and err.scope == "model", body
     # A plain 403 (bad key) still blames the provider.
     assert not (isinstance(classify_error(403, "forbidden", provider_id="altare"), TransientError))

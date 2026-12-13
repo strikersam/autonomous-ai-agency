@@ -799,10 +799,11 @@ class InternalAgentAdapter(RuntimeAdapter):
         try:
             await asyncio.shield(closing)
         except asyncio.CancelledError:
-            try:  # shielded again: a second cancel must not cancel the kill itself
-                await asyncio.shield(closing)
-            except (Exception, asyncio.CancelledError):
-                pass
+            while not closing.done():  # repeated cancels must not abandon the kill
+                try:
+                    await asyncio.shield(closing)
+                except (Exception, asyncio.CancelledError):
+                    pass
             raise
         except Exception:  # pragma: no cover - best-effort
             pass

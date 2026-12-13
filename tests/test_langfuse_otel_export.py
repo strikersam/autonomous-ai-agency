@@ -195,7 +195,7 @@ def test_public_doctor_includes_langfuse_check(monkeypatch) -> None:
     assert lf["status"] == "pass"
 
 
-def test_diag_probe_hides_error_text_and_ignores_unrelated_success(monkeypatch) -> None:
+def test_diag_probe_hides_error_text_and_reports_mixed_batches_as_unconfirmed(monkeypatch) -> None:
     # The diag endpoint is public; and a background batch that succeeds while
     # the diagnostic span fails must not read as "exported".
     _, mem = _sdk_client(monkeypatch)
@@ -207,7 +207,7 @@ def test_diag_probe_hides_error_text_and_ignores_unrelated_success(monkeypatch) 
         lo._record_failure("ConnectionError: secret-ish host detail")  # ours fails
     monkeypatch.setattr(lo, "_emit_langfuse_http_sync", _emit)
     out = server._langfuse_diag_probe()
-    assert out["test_trace_emitted"] is False
+    assert out["test_trace_emitted"] is None and out["message"].startswith("Unconfirmed")
     assert "last_error" not in out["export_stats"]
     assert "secret-ish" not in str(out)
 

@@ -172,6 +172,9 @@ async def test_unfixable_failures_auto_disable(one_provider, response, why) -> N
         # Plan-gated model (Altare Starter refuses glm-5.3): the key is valid
         # and the provider's other models still serve.
         (httpx.Response(403, json={"error": {"code": "model_not_allowed"}}), "model-scoped"),
+        (httpx.Response(403, json={"error": {"code": "model_not_allowed",
+                                             "message": "Upgrade your plan to access this model"}}),
+         "model-scoped, not a funds refusal"),
     ],
 )
 async def test_transient_failures_do_not_auto_disable(
@@ -199,9 +202,16 @@ async def test_plan_refusal_cools_the_model_without_a_retirement_strike(
 
     strikes: list[tuple[str, str]] = []
     monkeypatch.setattr(md, "_DEAD", {})
+    import packages.ai.failover_client as fc
+
+    quarantined: list[str] = []
     monkeypatch.setattr(mr, "record_strike", lambda p, m, **_: strikes.append((p, m)))
-    one_provider([httpx.Response(403, json={"error": {"code": "model_not_allowed"}})])
+    monkeypatch.setattr(fc, "_quarantine", lambda pid, reason: quarantined.append(pid))
+    # Altare's real wording: "upgrade your plan" also reads as a funds refusal.
+    one_provider([httpx.Response(403, json={"error": {
+        "code": "model_not_allowed", "message": "Upgrade your plan to access this model"}})])
     await _run()
 
     assert "m1" in md.dead_models("p1")
     assert strikes == []
+    assert quarantined == []  # one plan-gated model must not bench the provider
