@@ -28,10 +28,11 @@ a code redeploy**, so this runbook is the manual sync step.
 
 | Option | When to use | Effort |
 |--------|-------------|--------|
-| **A. Blueprint sync** | You have write access to the Render Blueprint for this repo | 1 click + wait for redeploy |
-| **B. Manual per-service editor** | The Blueprint won't sync (e.g. YAML drift, locked infra) | ~5 minutes per service |
+| **[Apply on Altare (current)](#apply-on-altare-current)** | Always: the backend runs on Altare | ~5 minutes + restart |
+| A. Blueprint sync (Render, retired) | Historical only; does not change the Altare backend | — |
+| B. Manual per-service editor (Render, retired) | Historical only; does not change the Altare backend | — |
 
-After either path, the verification curls at the bottom of this doc must show
+After the Altare procedure, the verification curls at the bottom of this doc must show
 `status:"autonomous"`, `brain.model:"nvidia/llama-3.3-nemotron-super-49b-v1"`,
 `missing_secrets:[]`, and all four loops `true`.
 
