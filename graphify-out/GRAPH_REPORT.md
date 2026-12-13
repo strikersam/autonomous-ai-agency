@@ -1,7 +1,7 @@
 # Graph Report - autonomous-ai-agency  (2026-12-13)
 
 ## Corpus Check
-- 1343 files · ~1,502,921 words
+- 1343 files · ~1,502,932 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 55 file(s) not represented in the graph (top: (none) 21, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `c5396988`
+- Built from commit: `b2aaf31d`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1233,20 +1233,20 @@
 6. `TaskStatus` - 79 edges
 7. `TaskWorkflowService` - 75 edges
 8. `TaskSpec` - 74 edges
-9. `AuthContext` - 73 edges
-10. `RunRecord` - 73 edges
+9. `RunRecord` - 73 edges
+10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Auth flows` --references--> `_user_or_service_token()`  [INFERRED]
-  docs/reference/repo-reference.md → backend/server.py
-- `Background — why one process owns the poll` --references--> `WorkflowOrchestrator`  [INFERRED]
-  docs/runbooks/verify-task3-5-telegram-and-keepalive.md → services/workflow_orchestrator.py
-- `Unlimited by default` --references--> `_is_freebuff_unlimited()`  [INFERRED]
-  docs/agents.md → proxy.py
-- `HTTP API` --references--> `FreeBuffRunRequest`  [INFERRED]
-  docs/agents.md → proxy.py
 - `3e. Phase 4 — reliability spine ✅  (size: M)` --references--> `NotificationDispatcher`  [INFERRED]
   docs/plans/autonomy-uplift-roadmap.md → telegram_service.py
+- `Decision` --references--> `ModelRouter`  [INFERRED]
+  docs/adr/010-model-routing.md → router/model_router.py
+- `A0. Fix live scanner crashes on real-world sites (`services/scanner.py`) — do first` --references--> `DetectedSystem`  [INFERRED]
+  docs/architecture/onboarding-flow-fixes-plan-2026-06-13.md → models/company_graph.py
+- `Phase 6 — Green the tests + housekeeping` --references--> `DetectedSystem`  [INFERRED]
+  docs/context/free-brain-provider-policy.md → models/company_graph.py
+- `Phase 6 — Green tests + housekeeping ⏳` --references--> `DetectedSystem`  [INFERRED]
+  docs/context/pr-634-implementation-tracker.md → models/company_graph.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5581,17 +5581,17 @@ Nodes (3): browserslist, development, production
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `get_webhook_info` to `portfolio_intelligence.py`, `ai/router.py`, `KnowledgeScreen.jsx`, `Task`, `probe_catalogues.py`, `AgentRunner`, `capability_registry.py`, `NotificationDispatcher`, `Glyph`, `tasks/service.py`, `Active Task Tracker`, `_process_callback`, `PortfolioManager`, `_env_int`, `cost_tracker.py`, `company_api.py`, `telegram_bot.py`, `MCPClient`?**
-  _High betweenness centrality (0.023) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `backend/server.py`, `proxy.py`, `capability_registry.py`, `write_gate.py`, `WorkspaceTools`, `Competitor Analysis — Autonomous AI Agency`, `WorkflowOrchestrator`, `ReactScratchpad`, `TokenBudget`, `enforcement.py`, `failover_client.py`, `run_code`, `Evidence-driven verification`, `LocalWorkspace`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `GitHubTools`, `AgentJobRequest`, `Section-by-Section Acceptance Criteria`, `CEODispatcher`, `empirical_verify.py`, `Universality: case-coverage matrix`, `AgentSessionStore`, `RepoConnection`, `ceo_dispatcher.py`, `UserMemoryStore`, `internal_agent.py`, `coordinator.py`, `MCPUnavailableError`, `pr_gate.py`, `verify_change.py`, `loop.py`, `Configuration Reference`, `Session Log`, `unsafe_target_reason`, `1. Capability-by-capability`, `ContextPruner`?**
+  _High betweenness centrality (0.029) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.00826955074875208 - nodes in this community are weakly interconnected._
-- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `backend/server.py`, `proxy.py`, `capability_registry.py`, `write_gate.py`, `WorkspaceTools`, `Competitor Analysis — Autonomous AI Agency`, `WorkflowOrchestrator`, `ReactScratchpad`, `TokenBudget`, `enforcement.py`, `failover_client.py`, `run_code`, `Evidence-driven verification`, `LocalWorkspace`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `GitHubTools`, `AgentJobRequest`, `Section-by-Section Acceptance Criteria`, `CEODispatcher`, `empirical_verify.py`, `Universality: case-coverage matrix`, `AgentSessionStore`, `RepoConnection`, `ceo_dispatcher.py`, `UserMemoryStore`, `internal_agent.py`, `coordinator.py`, `MCPUnavailableError`, `pr_gate.py`, `verify_change.py`, `loop.py`, `Configuration Reference`, `Session Log`, `unsafe_target_reason`, `1. Capability-by-capability`, `ContextPruner`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `get_webhook_info` to `portfolio_intelligence.py`, `ai/router.py`, `KnowledgeScreen.jsx`, `Task`, `probe_catalogues.py`, `AgentRunner`, `capability_registry.py`, `NotificationDispatcher`, `Glyph`, `tasks/service.py`, `Active Task Tracker`, `_process_callback`, `PortfolioManager`, `_env_int`, `cost_tracker.py`, `company_api.py`, `telegram_bot.py`, `MCPClient`?**
+  _High betweenness centrality (0.019) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.033540575916230365 - nodes in this community are weakly interconnected._
 - **Why does `listCompanies()` connect `Glyph` to `api.js`, `KnowledgeScreen.jsx`, `get_webhook_info`, `WorkspaceTools`?**
-  _High betweenness centrality (0.013) - this node is a cross-community bridge._
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.02837145356830396 - nodes in this community are weakly interconnected._
