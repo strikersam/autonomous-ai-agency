@@ -33,7 +33,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from router.classifier import classify_task
-from router.health import is_model_available
+from router.health import get_available_models, is_model_available
 from router.registry import best_model_for, best_vision_model, get_registry, has_image_content
 
 log = logging.getLogger("qwen-proxy")
@@ -418,6 +418,18 @@ class ModelRouter:
                 fallback_chain=self._fallback_chain(requested_model, category),
             )
 
+        # ── 4b. Installed in Ollama but absent from the registry ──────────────
+        if requested_model and _installed_in_ollama(requested_model):
+            return RoutingDecision(
+                resolved_model=requested_model,
+                requested_model=requested_model,
+                mode="auto",
+                routing_reason=f"Installed in Ollama (not in registry): {requested_model}",
+                task_category=category,
+                selection_source="installed",
+                fallback_chain=self._fallback_chain(requested_model, category),
+            )
+
         # ── 5. Heuristic: pick best model for the classified task ─────────────
         best = best_model_for(category, registry)
         if best:
@@ -482,8 +494,15 @@ class ModelRouter:
                 log.info("ModelRouter: using fallback model %r", fb)
                 return fb
 
-        # Nothing in the fallback chain is available either — return original
-        # so Ollama returns a clear 404/error rather than silently wrong output.
+        substitute = _installed_substitute(category)
+        if substitute:
+            log.warning(
+                "ModelRouter: nothing in the fallback chain is installed — using installed %r",
+                substitute,
+            )
+            return substitute
+        # Nothing installed is known either — return original so Ollama returns
+        # a clear 404/error rather than silently wrong output.
         log.warning("ModelRouter: no available fallback found — using %r anyway", model)
         return model
 
@@ -517,6 +536,42 @@ class ModelRouter:
         # requests like Claude Opus to unrelated models. Only short local
         # aliases should be rewritten to an installed equivalent.
         return requested_model in _LOCAL_SHORT_ALIASES
+
+
+_NON_CHAT_MARKERS = ("embed", "bge-", "rerank")
+
+
+def _installed_set() -> set[str]:
+    """The real installed Ollama model names; empty on any error or when checks are off.
+
+    Deliberately not ``is_model_available()``, which answers True when health
+    checks are disabled (rule 22) and so cannot tell installed from unknown.
+    """
+    try:
+        return set(get_available_models())
+    except Exception:  # noqa: BLE001 - route() never raises (rule 21)
+        log.debug("ModelRouter: installed-model lookup failed", exc_info=True)
+        return set()
+
+
+def _installed_in_ollama(model: str) -> bool:
+    return model in _installed_set()
+
+
+def _installed_substitute(category: str) -> str | None:
+    """Best installed chat model for *category*: registry-known first, then any."""
+    installed = sorted(
+        m for m in _installed_set()
+        if not any(marker in m.lower() for marker in _NON_CHAT_MARKERS)
+    )
+    if not installed:
+        return None
+    registry = get_registry()
+    known = [registry[m] for m in installed if m in registry]
+    for pool in ([c for c in known if category in c.strengths], known):
+        if pool:
+            return max(pool, key=lambda c: c.cost_tier).name
+    return installed[0]
 
 
 def _apply_deny_list(decision: RoutingDecision) -> RoutingDecision:

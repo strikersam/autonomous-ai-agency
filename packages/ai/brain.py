@@ -88,6 +88,32 @@ def get_brain_preference() -> str:
     return "nvidia"
 
 
+_LOCAL_BRAIN_PREFERENCES = frozenset({"ollama", "local-brain", "colibri"})
+
+
+def local_brain_choice_is_deliberate(primary_provider: str, ollama_base_url: str = "") -> bool:
+    """True when a persisted local brain config was chosen on purpose.
+
+    The startup safe-default migration resets any brain config whose provider
+    is not a keyed cloud provider. That is right on Render (no Ollama there)
+    and wrong on an operator's own machine, where it rewrote an Ollama brain
+    to NVIDIA on every boot. A local choice is deliberate when the operator's
+    ``BRAIN_PREFERENCE`` is local, or when the config is Ollama and an Ollama
+    base URL was explicitly set (saved on the Brain card, or in env).
+    """
+    if get_brain_preference() in _LOCAL_BRAIN_PREFERENCES:
+        return True
+    if primary_provider != "ollama":
+        return False
+    explicit = (
+        ollama_base_url
+        or os.environ.get("OLLAMA_BASE")
+        or os.environ.get("OLLAMA_BASE_URL")
+        or ""
+    )
+    return bool(explicit.strip())
+
+
 def is_anthropic_model(model: str | None) -> bool:
     """True when *model* names a paid Anthropic/Bedrock-Claude model.
 

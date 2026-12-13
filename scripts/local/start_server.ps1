@@ -72,39 +72,61 @@ if (-not $ngrokExe) {
 # subprocess pair and auto-restarts on crash. Ollama stays available — to
 # use it instead, set BRAIN_PREFERENCE=ollama and run `run_ollama.bat`
 # manually (or service_manager.ServiceManager.start("ollama")).
-Write-Host ""
-Write-Host "[1/3] Starting colibri brain watchdog..." -ForegroundColor Cyan
+$colibriMonitor = $null
+if ($env:COLIBRI_ENABLED -match '^(1|true|yes|on)$') {
+    Write-Host ""
+    Write-Host "[1/3] Starting colibri brain watchdog..." -ForegroundColor Cyan
 
-# Kill any prior monitor so we don't double-launch.
-Get-Process -Name "python" -ErrorAction SilentlyContinue | Where-Object {
-    $_.CommandLine -match 'monitor_colibri\.py supervise'
-} | ForEach-Object {
-    try { Stop-Process -Id $_.Id -Force -ErrorAction Stop; Write-Host "[colibri] Killed prior monitor PID $($_.Id)" } catch {}
-}
-Start-Sleep -Seconds 1
+    # Kill any prior monitor so we don't double-launch.
+    Get-Process -Name "python" -ErrorAction SilentlyContinue | Where-Object {
+        $_.CommandLine -match 'monitor_colibri\.py supervise'
+    } | ForEach-Object {
+        try { Stop-Process -Id $_.Id -Force -ErrorAction Stop; Write-Host "[colibri] Killed prior monitor PID $($_.Id)" } catch {}
+    }
+    Start-Sleep -Seconds 1
 
-$colibriMonitor = Start-Process -FilePath $pythonExe `
-    -ArgumentList @('scripts/monitor_colibri.py', 'supervise') `
-    -WorkingDirectory $ROOT `
-    -RedirectStandardOutput "$LOG_DIR\colibri-monitor.log" `
-    -RedirectStandardError  "$LOG_DIR\colibri-monitor-err.log" `
-    -WindowStyle Hidden -PassThru
+    $colibriMonitor = Start-Process -FilePath $pythonExe `
+        -ArgumentList @('scripts/monitor_colibri.py', 'supervise') `
+        -WorkingDirectory $ROOT `
+        -RedirectStandardOutput "$LOG_DIR\colibri-monitor.log" `
+        -RedirectStandardError  "$LOG_DIR\colibri-monitor-err.log" `
+        -WindowStyle Hidden -PassThru
 
-Write-Host "[OK] Colibri monitor (PID $($colibriMonitor.Id)) - supervises openai_server.py + glm.exe; resets on crash." -ForegroundColor Green
+    Write-Host "[OK] Colibri monitor (PID $($colibriMonitor.Id)) - supervises openai_server.py + glm.exe; resets on crash." -ForegroundColor Green
 
-# Best-effort readiness probe. The monitor keeps retrying on its own; we don't
-# exit 1 here so a slow model load never aborts the rest of the boot sequence.
-for ($i = 1; $i -le 6; $i++) {
-    Start-Sleep -Seconds 5
-    try {
-        $resp = Invoke-WebRequest -Uri "http://localhost:8081/v1/models" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
-        if ($resp.StatusCode -eq 200) {
-            Write-Host "     - /v1/models OK" -ForegroundColor Gray
-            break
+    # Best-effort readiness probe. The monitor keeps retrying on its own; we don't
+    # exit 1 here so a slow model load never aborts the rest of the boot sequence.
+    for ($i = 1; $i -le 6; $i++) {
+        Start-Sleep -Seconds 5
+        try {
+            $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8081/v1/models" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
+            if ($resp.StatusCode -eq 200) {
+                Write-Host "     - /v1/models OK" -ForegroundColor Gray
+                break
+            }
+        } catch {}
+        if ($i -eq 6) {
+            Write-Host "     - /v1/models not yet responding; monitor will keep retrying (see logs\colibri-monitor-err.log)" -ForegroundColor Yellow
         }
-    } catch {}
-    if ($i -eq 6) {
-        Write-Host "     - /v1/models not yet responding; monitor will keep retrying (see logs\colibri-monitor-err.log)" -ForegroundColor Yellow
+    }
+} else {
+    # Colibri off: the brain is local Ollama. Ollama's own Startup shortcut
+    # launches it at login; wait for it (start it if it never comes up) so the
+    # proxy does not report an empty model list to the cloud.
+    Write-Host ""
+    Write-Host "[1/3] Colibri disabled (COLIBRI_ENABLED) - waiting for Ollama..." -ForegroundColor Cyan
+    # 127.0.0.1, not localhost: Windows PowerShell tries ::1 first and Ollama only listens on IPv4.
+    $ollamaUrl = if ($env:OLLAMA_BASE) { $env:OLLAMA_BASE -replace "//localhost", "//127.0.0.1" } else { "http://127.0.0.1:11434" }
+    $ollamaUp = $false
+    for ($i = 1; $i -le 90; $i++) {
+        try { Invoke-RestMethod "$ollamaUrl/api/tags" -TimeoutSec 2 | Out-Null; $ollamaUp = $true; break } catch {}
+        if ($i -eq 20) { Start-Process -FilePath $ollamaExe -ArgumentList "serve" -WindowStyle Hidden }
+        Start-Sleep -Seconds 2
+    }
+    if ($ollamaUp) {
+        Write-Host "[OK] Ollama serving at $ollamaUrl" -ForegroundColor Green
+    } else {
+        Write-Host "[WARN] Ollama not reachable at $ollamaUrl - the proxy starts anyway; the cloud falls back until it is." -ForegroundColor Yellow
     }
 }
 
@@ -123,14 +145,15 @@ $proxyProc = Start-Process -FilePath "$SCRIPT_DIR\run_proxy.bat" `
     -RedirectStandardError  "$LOG_DIR\proxy-err.log" `
     -WindowStyle Hidden -PassThru
 
-for ($i = 1; $i -le 15; $i++) {
+# Cold start at login imports the whole app; give it a minute.
+for ($i = 1; $i -le 60; $i++) {
     Start-Sleep -Seconds 1
     try {
         $listener = Get-NetTCPConnection -LocalPort $env:PROXY_PORT -State Listen -ErrorAction Stop | Select-Object -First 1
         if ($listener) {
             Write-Host "[OK] Auth Proxy running on port $($env:PROXY_PORT) (PID $($proxyProc.Id))" -ForegroundColor Green
             try {
-                $resp = Invoke-WebRequest -Uri "http://localhost:$($env:PROXY_PORT)/health" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
+                $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$($env:PROXY_PORT)/health" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
                 if ($resp.StatusCode -eq 200) {
                     Write-Host "     - Health endpoint responded" -ForegroundColor Gray
                 }
@@ -140,11 +163,11 @@ for ($i = 1; $i -le 15; $i++) {
             break
         }
     } catch {}
-    if ($i -eq 15) {
+    if ($i -eq 60) {
         Write-Host "[FAIL] Proxy did not start. Check $LOG_DIR\proxy-err.log" -ForegroundColor Red
         exit 1
     }
-    Write-Host "  Waiting for proxy... ($i/15)"
+    if ($i % 10 -eq 0) { Write-Host "  Waiting for proxy... ($i/60)" }
 }
 
 # -- Step 3: Start ngrok Tunnel ------------------------------------------------
@@ -171,7 +194,7 @@ if (-not $ngrokExe) {
     for ($i = 1; $i -le 15; $i++) {
         Start-Sleep -Seconds 1
         try {
-            $apiResp = Invoke-RestMethod -Uri "http://localhost:4040/api/tunnels" -TimeoutSec 2 -ErrorAction Stop
+            $apiResp = Invoke-RestMethod -Uri "http://127.0.0.1:4040/api/tunnels" -TimeoutSec 2 -ErrorAction Stop
             $https = $apiResp.tunnels | Where-Object { $_.public_url -like "https://*" } | Select-Object -First 1
             if ($https) {
                 $tunnelUrl = $https.public_url
@@ -207,7 +230,7 @@ if (-not $ngrokExe) {
 
 # -- Save PIDs ------------------------------------------------------------------
 @{
-    colibri_monitor = $colibriMonitor.Id
+    colibri_monitor = if ($colibriMonitor) { $colibriMonitor.Id } else { $null }
     proxy           = $proxyProc.Id
     tunnel          = if ($ngrokProc) { $ngrokProc.Id } else { $null }
 } | ConvertTo-Json | Set-Content "$ROOT\server.pids"

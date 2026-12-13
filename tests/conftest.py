@@ -391,6 +391,17 @@ def _clear_discovered_models() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _no_live_ollama_model_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the router's installed-model lookup off a real local Ollama.
+
+    ``packages/ai/ollama_models`` asks ``/api/tags`` which models are installed
+    and rewrites Ollama candidates to match; on a machine running Ollama that
+    would make router tests depend on what the developer has pulled."""
+    import packages.ai.ollama_models as om
+    monkeypatch.setattr(om, "lookup_enabled", False)
+    om.clear_cache()
+
+@pytest.fixture(autouse=True)
 def _pin_auto_disable_reprobe_window(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin PROVIDER_AUTO_DISABLE_REPROBE_HOURS to its default so an ambient value
     (0 makes auto-disables permanent) cannot change what disable-store tests see."""
