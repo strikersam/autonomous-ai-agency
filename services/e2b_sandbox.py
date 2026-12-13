@@ -139,6 +139,7 @@ class E2BSandboxSession:
         self._config = self._configs[0]
         self._sandbox: Any = None  # e2b_code_interpreter.AsyncSandbox
         self._closed = False
+        self._leak_watch: Any = None  # see services.sandbox_leak_trace
         self._last_keepalive = 0.0
         self._preview_hosts: dict[int, str] = {}
         # Track whether the working dir has been seeded (clone or seed_from_worktree).
@@ -167,6 +168,8 @@ class E2BSandboxSession:
         except Exception as exc:
             raise MCPUnavailableError(f"sandbox create failed: {exc}") from exc
         log.info("Sandbox opened on provider %s", self._config.provider)
+        from services.sandbox_leak_trace import track_open
+        self._leak_watch = track_open(self, self._config.provider, str(getattr(self._sandbox, "sandbox_id", "")))
         # Ensure the working directory exists.
         try:
             await self._sandbox.commands.run(f"mkdir -p {SANDBOX_WORKDIR}", timeout=10)
@@ -179,6 +182,8 @@ class E2BSandboxSession:
         if self._closed:
             return
         self._closed = True
+        from services.sandbox_leak_trace import mark_closed
+        mark_closed(self._leak_watch)
         sb = self._sandbox
         self._sandbox = None
         if sb is None:

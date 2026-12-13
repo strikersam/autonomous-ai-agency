@@ -705,6 +705,9 @@ class ProviderInfo:
     total_calls: int = 0
     total_failures: int = 0
     last_error: str = ""
+    # The operator's default self-hosted provider (services.operator_brain_provider):
+    # tried before every other tier.
+    preferred: bool = False
 
     @property
     def is_healthy(self) -> bool:
@@ -1176,17 +1179,27 @@ class BrainFailoverManager:
                     env_model = (os.environ.get(model_env) or "").strip()
                     if env_model:
                         default_model = env_model
+                name, models, preferred = spec["name"], list(spec["models"]), False
+                if pid == "ollama":
+                    from services.operator_brain_provider import operator_local_brain
+
+                    operator = operator_local_brain()
+                    if operator:
+                        base_url, api_key, name = operator["base_url"], operator["api_key"], operator["name"]
+                        default_model = operator["default_model"] or default_model
+                        models, preferred = [], True
 
                 old = old_providers.get(pid)
                 if old:
                     info = ProviderInfo(
                         id=pid,
-                        name=spec["name"],
+                        name=name,
                         tier=spec["tier"],
                         base_url=base_url,
                         api_key=api_key,
                         default_model=default_model,
-                        models=spec["models"] + ([default_model] if default_model not in spec["models"] else []),
+                        models=models + ([default_model] if default_model not in models else []),
+                        preferred=preferred,
                         cooldown_seconds=spec["cooldown"],
                         key_env=spec.get("key_env", ""),
                         health=old.health,
@@ -1202,12 +1215,13 @@ class BrainFailoverManager:
                 else:
                     info = ProviderInfo(
                         id=pid,
-                        name=spec["name"],
+                        name=name,
                         tier=spec["tier"],
                         base_url=base_url,
                         api_key=api_key,
                         default_model=default_model,
-                        models=spec["models"] + ([default_model] if default_model not in spec["models"] else []),
+                        models=models + ([default_model] if default_model not in models else []),
+                        preferred=preferred,
                         cooldown_seconds=spec["cooldown"],
                         key_env=spec.get("key_env", ""),
                     )
@@ -1238,6 +1252,7 @@ class BrainFailoverManager:
         """Return the next healthy provider, excluding any in the exclude set.
 
         Ordering:
+          0. The operator's default self-hosted provider, when one is set
           1. Free providers (by avg latency, best first)
           2. Local providers (ollama)
           3. Paid providers (by avg latency)
@@ -1271,7 +1286,7 @@ class BrainFailoverManager:
 
         # Sort by tier (free first, then local, then paid) then by avg latency
         tier_order = {"free": 0, "local": 1, "paid": 2}
-        healthy.sort(key=lambda p: (tier_order.get(p.tier, 3), p.avg_latency_ms))
+        healthy.sort(key=lambda p: (not getattr(p, "preferred", False), tier_order.get(p.tier, 3), p.avg_latency_ms))
 
         return healthy[0] if healthy else None
 

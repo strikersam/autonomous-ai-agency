@@ -1,0 +1,123 @@
+"""The operator's default self-hosted provider joins the task brain's failover chain.
+
+Regression (2026-12-13): the home PC registered in the dashboard as the default
+provider was absent from ``services.brain_failover``'s env-built chain, so tasks
+failed with "All brain providers exhausted" while the PC was idle. An offline
+ngrok tunnel also read as a missing model there and could switch the PC off.
+"""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from services import brain_failover, operator_brain_provider as obp
+
+_TUNNEL = "https://home-pc.ngrok-free.dev/v1"
+_HOME = {
+    "provider_id": "ollama-local", "name": "Home PC", "type": "ollama",
+    "base_url": _TUNNEL, "api_key": "k-home", "default_model": "qwen3.6:35b-a3b",
+    "is_default": True,
+}
+
+
+def test_select_picks_the_default_tunnel_record():
+    chosen = obp._select([_HOME])
+    assert chosen == {
+        "provider_id": "ollama-local", "name": "Home PC", "base_url": _TUNNEL,
+        "api_key": "k-home", "default_model": "qwen3.6:35b-a3b",
+    }
+
+
+@pytest.mark.parametrize("record", [
+    {**_HOME, "is_default": False},
+    {**_HOME, "enabled": False},
+    {**_HOME, "type": "anthropic"},
+    {**_HOME, "base_url": ""},
+    {"provider_id": "nvidia-nim", "type": "openai-compatible", "is_default": True,
+     "base_url": "https://integrate.api.nvidia.com", "api_key": "nv"},
+])
+def test_select_ignores_cloud_and_non_default_records(record):
+    assert obp._select([record]) is None
+
+
+@pytest.fixture()
+def fresh_chain(monkeypatch):
+    brain_failover.reset_failover_manager()
+    monkeypatch.setenv("NVIDIA_API_KEY", "nv-test")
+    monkeypatch.setattr(brain_failover, "disabled_providers", lambda force=False: {})
+    yield brain_failover.get_failover_manager()
+    brain_failover.reset_failover_manager()
+
+
+def test_operator_brain_is_tried_before_free_cloud_providers(monkeypatch, fresh_chain):
+    monkeypatch.setattr(obp, "operator_local_brain", lambda: obp._select([_HOME]))
+    first = fresh_chain.next_provider()
+    assert first.id == "ollama"
+    assert (first.base_url, first.api_key, first.default_model) == (
+        _TUNNEL, "k-home", "qwen3.6:35b-a3b")
+    assert first.preferred and first.models == ["qwen3.6:35b-a3b"]
+
+
+def test_without_operator_brain_free_providers_still_lead(monkeypatch, fresh_chain):
+    monkeypatch.setattr(obp, "operator_local_brain", lambda: None)
+    first = fresh_chain.next_provider()
+    assert first.tier == "free"
+    ollama = fresh_chain.get_provider("ollama")
+    assert ollama is not None and not ollama.preferred
+
+
+def test_offline_tunnel_fails_over_without_benching_the_model(monkeypatch):
+    from packages.ai import failover_client as fc
+    import packages.ai.router  # noqa: F401 - import before httpx is patched
+    from packages.security.bedrock_guard import install_bedrock_http_guard
+
+    install_bedrock_http_guard()  # wraps the real AsyncClient, not the stub below
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, *a, **k):
+            return httpx.Response(404, headers={"Ngrok-Error-Code": "ERR_NGROK_3200"},
+                                  text="endpoint offline")
+
+    dead: list[tuple] = []
+    disabled: list[str] = []
+    failures: list[str] = []
+    monkeypatch.setattr(fc.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(fc, "_auto_disable", lambda pid, why: disabled.append(pid))
+    monkeypatch.setattr(fc, "_provider_keys", lambda p: [])
+    monkeypatch.setattr("packages.ai.model_discovery.mark_dead",
+                        lambda *a, **k: dead.append(a))
+    fm = SimpleNamespace(record_failure=lambda pid, kind, *a: failures.append(kind),
+                         resolve_model=lambda provider, model: model or "m")
+    provider = SimpleNamespace(id="ollama", kind="openai", type="openai-compatible",
+                               api_key="k-home", base_url=_TUNNEL, models=["qwen3.6:35b-a3b"])
+    result, error = asyncio.run(fc._try_provider(
+        provider, {"model": "qwen3.6:35b-a3b", "messages": []}, fm, [], 5.0,
+        fc._Budget(3, 60.0)))
+    assert result is None and "offline" in error
+    assert failures == ["network_error"] and dead == [] and disabled == []
+
+
+def test_operator_brain_read_is_not_done_on_the_event_loop(monkeypatch):
+    obp.reset_cache()
+    reads: list[str] = []
+    monkeypatch.setattr(obp, "_read_records", lambda: reads.append("read") or [_HOME])
+    monkeypatch.setattr(obp, "_refresh_in_background", lambda: reads.append("background"))
+
+    async def _on_loop():
+        return obp.operator_local_brain()
+
+    assert asyncio.run(_on_loop()) is None
+    assert reads == ["background"]
+    obp.reset_cache()
