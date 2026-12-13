@@ -1,7 +1,7 @@
 # Graph Report - autonomous-ai-agency  (2026-12-13)
 
 ## Corpus Check
-- 1343 files · ~1,502,456 words
+- 1343 files · ~1,502,490 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 55 file(s) not represented in the graph (top: (none) 21, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `ffd38d7b`
+- Built from commit: `b54e928e`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1233,20 +1233,20 @@
 6. `TaskStatus` - 79 edges
 7. `TaskWorkflowService` - 75 edges
 8. `TaskSpec` - 74 edges
-9. `AuthContext` - 73 edges
-10. `RunRecord` - 73 edges
+9. `RunRecord` - 73 edges
+10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Auth flows` --references--> `_user_or_service_token()`  [INFERRED]
-  docs/reference/repo-reference.md → backend/server.py
-- `Sandbox isolation in production` --references--> `max_depth()`  [INFERRED]
-  docs/configuration-reference.md → packages/config/runs_settings.py
 - `Prime Agent runtime — opt-in external executor` --references--> `RuntimeManager`  [INFERRED]
   docs/configuration-reference.md → runtimes/manager.py
-- `TL;DR` --references--> `ApprovalGate`  [INFERRED]
-  docs/runbooks/verify-task3-5-telegram-and-keepalive.md → workflow/models.py
-- `Background — why one process owns the poll` --references--> `WorkflowOrchestrator`  [INFERRED]
-  docs/runbooks/verify-task3-5-telegram-and-keepalive.md → services/workflow_orchestrator.py
+- `2.1 Architecture in one picture` --references--> `TaskExecutionCoordinator`  [INFERRED]
+  docs/plans/2026-11-14-enterprise-reliability-durable-execution-plan.md → tasks/service.py
+- `Tests` --references--> `NotificationDispatcher`  [INFERRED]
+  docs/autonomy/IMPLEMENTATION_PLAN.md → telegram_service.py
+- `3e. Phase 4 — reliability spine ✅  (size: M)` --references--> `NotificationDispatcher`  [INFERRED]
+  docs/plans/autonomy-uplift-roadmap.md → telegram_service.py
+- `Not yet supported` --references--> `EvidenceReport`  [INFERRED]
+  docs/verification.md → agent/verification_evidence.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5597,17 +5597,17 @@ Nodes (3): routing_strategy(), active_strategy(), reset()
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `VerificationContract`, `TaskSpec`, `backend/server.py`, `proxy.py`, `write_gate.py`, `WorkspaceTools`, `Request`, `HarnessEnrichment`, `Competitor Analysis — Autonomous AI Agency`, `WorkflowOrchestrator`, `Security Analysis — local-llm-server`, `ReactScratchpad`, `TokenBudget`, `failover_client.py`, `run_code`, `workflow_orchestrator.py`, `prompts.py`, `LocalWorkspace`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `GitHubTools`, `AgentJobRequest`, `CEODispatcher`, `empirical_verify.py`, `Universality: case-coverage matrix`, `AgentSessionStore`, `RepoConnection`, `policy.py`, `ceo_dispatcher.py`, `.execute`, `coordinator.py`, `e2b.py`, `pr_gate.py`, `loop.py`, `ContextManager`, `Agency Core — Progress & Resume Log`, `._dispatch_tool`, `MCPUnavailableError`, `1. Capability-by-capability`, `ContextPruner`?**
-  _High betweenness centrality (0.022) - this node is a cross-community bridge._
+- **Why does `services` connect `services` to `goose`, `hermes`, `mcp-server`, `cloudflared`, `mongo`, `ollama`, `opencode`, `jcode`, `task-harness`, `ollama`, `dashboard-backend`, `ngrok`?**
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.010602678571428572 - nodes in this community are weakly interconnected._
-- **Why does `Settings` connect `Settings` to `typing`, `ui_evidence.py`, `AgentRunner`, `REWRITE_PLAN.md — Phased Migration Strategy`, `Technical Debt Register — local-llm-server`, `independent_verifier.py`, `empirical_verify.py`?**
+- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `seo_api.py`, `probe_catalogues.py`, `write_gate.py`, `prompts.py`, `review_autopilot.py`, `Settings`, `telegram_bot.py`, `Glyph`, `tasks/service.py`, `PortfolioManager`, `company_api.py`, `get_webhook_info`, `KnowledgeScreen.jsx`, `TaskExecutionCoordinator`, `_process_callback`, `MongoLessonStore`, `._dispatch_tool`, `services/self_heal.py`, `MCPClient`?**
   _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.01428552302151531 - nodes in this community are weakly interconnected._
-- **Why does `WorkspaceTools` connect `WorkspaceTools` to `typing`, `AgentRunner`, `Conflicts and Stale Facts`, `Request`, `4. Troubleshooting`, `Agent: Implementer (Executor)`, `Docker AI Governance Audit — Final Report`, `webui/router.py`, `.get_answer`, `runtimes/api.py`, `.search_codebase`, `.get_decision_flownodes`, `AgentSessionStore`, `bounty/sandbox.py`, `Threat Model — Autonomous Agent Execution`, `RepowiseIntelligence`, `_register_builtin_tools`, `loop.py`, `._dispatch_tool`, `ContextPruner`, `MCPClient`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `listCompanies()` connect `Glyph` to `api.js`, `ai/router.py`, `KnowledgeScreen.jsx`, `WorkspaceTools`?**
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **Should `KnowledgeItem` be split into smaller, more focused modules?**
   _Cohesion score 0.04878048780487805 - nodes in this community are weakly interconnected._
