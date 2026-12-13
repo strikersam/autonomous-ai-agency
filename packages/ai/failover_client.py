@@ -72,6 +72,17 @@ def _router_enabled() -> bool:
         return False
 
 
+async def _operator_brain_answering() -> bool:
+    """Whether the operator's self-hosted brain answered its (cached) probe."""
+    try:
+        from services.operator_brain_live import live_operator_brain
+
+        return await live_operator_brain() is not None
+    except Exception as exc:  # noqa: BLE001 - a failed check keeps the router path
+        log.debug("operator brain check failed: %s", type(exc).__name__)
+        return False
+
+
 async def _try_router(
     payload: dict[str, Any], timeout_sec: float
 ) -> "FailoverResult | None":
@@ -84,6 +95,11 @@ async def _try_router(
     so the dispatcher stays inside the repo's 50-line cap.
     """
     if not _router_enabled():
+        return None
+    if await _operator_brain_answering():
+        # LLMRouter only knows an Ollama set by OLLAMA_BASE, never the operator's
+        # home PC record, so routing there skipped a PC that was on (2026-12-13).
+        # The legacy chain puts that PC first and the cloud after it.
         return None
     try:
         from packages.llm.compat import failover_chat_completion_via_router
