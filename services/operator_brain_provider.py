@@ -29,7 +29,10 @@ _SERVABLE_TYPES = frozenset({"ollama", "openai-compatible"})
 # Tunnels that put a machine on a public hostname. An unknown public host is NOT
 # treated as self-hosted: the router's tier helper files every unrecognised host
 # under "windows_server", which would promote a cloud gateway to the front.
-_TUNNEL_HOST_TOKENS = ("ngrok", "trycloudflare", "ts.net", "loca.lt", "localhost.run")
+_TUNNEL_HOST_SUFFIXES = (
+    ".ngrok-free.dev", ".ngrok-free.app", ".ngrok.app", ".ngrok.dev", ".ngrok.io",
+    ".trycloudflare.com", ".ts.net", ".loca.lt", ".localhost.run",
+)
 _LOCAL_HOSTNAMES = frozenset({"localhost", "ollama", "host.docker.internal"})
 
 
@@ -40,7 +43,7 @@ def _is_self_hosted(provider_type: str, base_url: str) -> bool:
     host = (urlparse(base_url).hostname or "").lower()
     if host in _LOCAL_HOSTNAMES or host.endswith(".local"):
         return True
-    if any(token in host for token in _TUNNEL_HOST_TOKENS):
+    if host.endswith(_TUNNEL_HOST_SUFFIXES):
         return True
     try:
         ip = ipaddress.ip_address(host)
@@ -90,8 +93,13 @@ def _read_records() -> list[dict[str, Any]] | None:
 def _refresh() -> dict[str, str] | None:
     global _cache
     records = _read_records()
-    chosen = _select(records) if records else None
     previous = _cache[0]
+    if records is None:
+        # Mongo unreachable: keep the last known record rather than dropping
+        # the PC from the chain over a database blip.
+        _cache = (previous, time.time())
+        return previous
+    chosen = _select(records)
     _cache = (chosen, time.time())
     if chosen != previous:
         from services.brain_failover import get_failover_manager

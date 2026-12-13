@@ -43,6 +43,9 @@ def test_select_picks_the_default_tunnel_record():
      "base_url": "https://capi.aerolink.lat/", "api_key": "a"},
     {"provider_id": "openrouter", "type": "openai-compatible", "is_default": True,
      "base_url": "https://openrouter.ai/api/v1", "api_key": "o"},
+    # A tunnel brand inside someone else's hostname is not a tunnel.
+    {"provider_id": "fake", "type": "openai-compatible", "is_default": True,
+     "base_url": "https://ngrok.evil-gateway.com/v1", "api_key": "f"},
 ])
 def test_select_ignores_cloud_and_non_default_records(record):
     assert obp._select([record]) is None
@@ -134,4 +137,15 @@ def test_operator_brain_read_is_not_done_on_the_event_loop(monkeypatch):
 
     assert asyncio.run(_on_loop()) is None
     assert reads == ["background"]
+    obp.reset_cache()
+
+
+def test_a_mongo_outage_keeps_the_last_known_operator_brain(monkeypatch):
+    obp.reset_cache()
+    monkeypatch.setattr(obp, "_read_records", lambda: [_HOME])
+    assert obp._refresh()["base_url"] == _TUNNEL
+    monkeypatch.setattr(obp, "_read_records", lambda: None)
+    assert obp._refresh()["base_url"] == _TUNNEL
+    monkeypatch.setattr(obp, "_read_records", lambda: [])
+    assert obp._refresh() is None
     obp.reset_cache()

@@ -105,3 +105,10 @@ def test_sandbox_session_close_disarms_the_leak_report(monkeypatch):
     session._leak_watch = track_open(session, "daytona", "sb-9")
     asyncio.run(session.close())
     assert not session._leak_watch.alive
+
+
+def test_sessions_open_at_interpreter_exit_are_not_reported():
+    from services.sandbox_leak_trace import track_open
+
+    session = _Session()
+    assert track_open(session, "daytona", "sb-1").atexit is False

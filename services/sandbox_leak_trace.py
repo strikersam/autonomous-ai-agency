@@ -36,7 +36,10 @@ def track_open(session: Any, provider: str, sandbox_id: str) -> Any:
     Returns the finalizer. It runs once, only if *session* is collected while armed.
     """
     opened_at = "".join(traceback.format_stack(limit=_STACK_FRAMES)[:-1])
-    return weakref.finalize(session, _report_leak, provider, sandbox_id, opened_at)
+    finalizer = weakref.finalize(session, _report_leak, provider, sandbox_id, opened_at)
+    # Sessions still open when the process exits are shutdown, not leaks.
+    finalizer.atexit = False
+    return finalizer
 
 
 def mark_closed(finalizer: Any) -> None:
