@@ -61,6 +61,25 @@ _MAX_PHASE_RETRIES = int(os.environ.get("ORCHESTRATOR_MAX_PHASE_RETRIES", "2"))
 _BACKOFF_BASE_SEC = float(os.environ.get("ORCHESTRATOR_BACKOFF_BASE_SEC", "1.0"))
 
 
+async def _probe_operator_brain() -> None:
+    """Refresh the cached liveness of the operator's self-hosted brain (never raises)."""
+    try:
+        from services.operator_brain_live import live_operator_brain
+        await live_operator_brain()
+    except Exception:
+        log.debug("operator brain probe failed", exc_info=True)
+
+
+def _phase_timeout() -> float | None:
+    """The per-phase timeout, or ``None`` while the operator's self-hosted brain serves.
+
+    A home-PC model takes 50-110 s per call, so a 120 s phase cap cut off multi-call
+    phases; its calls stay bounded by the brain request timeout and the task timeout.
+    """
+    from services.operator_brain_live import local_brain_serving
+    return None if local_brain_serving() else _PHASE_TIMEOUT_SEC
+
+
 def _resolve_push_token(github_token: str | None, user_id: str | None) -> str | None:
     """GitHub token used to push branches / open PRs during EXECUTION (#506).
 
@@ -252,6 +271,19 @@ async def resolve_provider_for(
             # Model not found in provider records — try brain_policy as fallback
     except Exception:
         pass
+
+    # ── The operator's self-hosted brain (default provider record), while it answers ──
+    # Without this, any surface not named in the BrainConfig roles (e.g. the internal
+    # agent's coding loop) ran on NVIDIA whenever NVIDIA_API_KEY was set, and the home
+    # PC the operator chose sat idle. When the PC is off this returns None.
+    try:
+        from services.operator_brain_live import live_operator_endpoint
+        local = await live_operator_endpoint()
+        if local is not None:
+            log.debug("resolve_provider_for(%s): using the operator's self-hosted brain", surface)
+            return local
+    except Exception:
+        log.debug("resolve_provider_for(%s): operator brain check failed", surface, exc_info=True)
 
     # ── Brain-policy fallback: free NVIDIA NIM when no DB config ──
     try:
@@ -755,10 +787,7 @@ class WorkflowOrchestrator:
                         run.last_heartbeat = time.time()
                 heartbeat_task = asyncio.create_task(_heartbeat())
                 try:
-                    await asyncio.wait_for(
-                        handler(run, req),
-                        timeout=_PHASE_TIMEOUT_SEC,
-                    )
+                    await asyncio.wait_for(handler(run, req), timeout=_phase_timeout())
                 finally:
                     heartbeat_task.cancel()
                     try:
@@ -853,6 +882,7 @@ class WorkflowOrchestrator:
             run.status = "failed"
             run.error = f"UserTokenQuotaExceeded: {refusal}"
             return run
+        await _probe_operator_brain()  # so _phase_timeout() knows whether the home PC serves
         # Keep an agent the caller already bound (e.g. the dispatcher's task agent).
         agent = str(req.metadata.get("agent") or current_agent() or "orchestrator")
         with user_scope(req.user_id), agent_scope(agent):

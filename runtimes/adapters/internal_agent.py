@@ -378,6 +378,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         # back to the legacy _best_cloud_primary_base chain when the policy
         # module is unavailable.
         provider_headers: dict[str, str] = {}
+        ia_model: str | None = None
         primary_base = _best_cloud_primary_base(self._ollama_base)
         try:
             from services.workflow_orchestrator import resolve_provider_for
@@ -497,6 +498,8 @@ class InternalAgentAdapter(RuntimeAdapter):
                 except Exception as exc:  # noqa: BLE001 — never block execution on the resolver
                     self._log.debug("resolve_coding_model_preference failed (%s)", exc, exc_info=True)
                     model = None
+            if not model and ia_model:
+                model = ia_model  # the resolved endpoint's own model, not NVIDIA's
             if not model and nvidia_chain:
                 model = nvidia_chain[0].default_model
 
@@ -640,7 +643,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             )
             output_text = failure_summary
 
-        provider_label = "nvidia-nim" if nvidia_chain else "ollama"
+        provider_label = "nvidia-nim" if nvidia_chain and "nvidia" in primary_base.lower() else "ollama"
         return TaskResult(
             runtime_id=self.RUNTIME_ID,
             task_id=spec.task_id,
