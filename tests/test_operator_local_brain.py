@@ -38,9 +38,23 @@ def test_select_picks_the_default_tunnel_record():
     {**_HOME, "base_url": ""},
     {"provider_id": "nvidia-nim", "type": "openai-compatible", "is_default": True,
      "base_url": "https://integrate.api.nvidia.com", "api_key": "nv"},
+    # Unrecognised public gateways are cloud providers, not the operator's PC.
+    {"provider_id": "Aerolink", "type": "openai-compatible", "is_default": True,
+     "base_url": "https://capi.aerolink.lat/", "api_key": "a"},
+    {"provider_id": "openrouter", "type": "openai-compatible", "is_default": True,
+     "base_url": "https://openrouter.ai/api/v1", "api_key": "o"},
 ])
 def test_select_ignores_cloud_and_non_default_records(record):
     assert obp._select([record]) is None
+
+
+@pytest.mark.parametrize("base_url", [
+    "https://abc.ngrok-free.dev/v1", "http://192.168.1.20:8000/v1",
+    "http://127.0.0.1:8000/v1", "https://pc.tail1234.ts.net/v1",
+])
+def test_select_accepts_openai_compatible_records_on_this_machine_lan_or_tunnel(base_url):
+    record = {**_HOME, "type": "openai-compatible", "base_url": base_url}
+    assert obp._select([record])["base_url"] == base_url.rstrip("/")
 
 
 @pytest.fixture()

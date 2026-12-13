@@ -15,16 +15,38 @@ runs on the event loop: the first Mongo read can take seconds.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import threading
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 log = logging.getLogger("qwen-proxy")
 
 _CACHE_TTL_SEC = 30.0
-_SELF_HOSTED_TIERS = frozenset({"local", "windows_server"})
 _SERVABLE_TYPES = frozenset({"ollama", "openai-compatible"})
+# Tunnels that put a machine on a public hostname. An unknown public host is NOT
+# treated as self-hosted: the router's tier helper files every unrecognised host
+# under "windows_server", which would promote a cloud gateway to the front.
+_TUNNEL_HOST_TOKENS = ("ngrok", "trycloudflare", "ts.net", "loca.lt", "localhost.run")
+_LOCAL_HOSTNAMES = frozenset({"localhost", "ollama", "host.docker.internal"})
+
+
+def _is_self_hosted(provider_type: str, base_url: str) -> bool:
+    """True for an Ollama record, or a URL on this machine, the LAN or a tunnel."""
+    if provider_type == "ollama":
+        return True
+    host = (urlparse(base_url).hostname or "").lower()
+    if host in _LOCAL_HOSTNAMES or host.endswith(".local"):
+        return True
+    if any(token in host for token in _TUNNEL_HOST_TOKENS):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback
 
 _cache: tuple[dict[str, str] | None, float] = (None, 0.0)
 _refreshing = threading.Event()
@@ -32,15 +54,14 @@ _refreshing = threading.Event()
 
 def _select(records: list[dict[str, Any]]) -> dict[str, str] | None:
     """The default, self-hosted, servable record from *records*, as connection details."""
-    from packages.ai.router import provider_access_tier
-
     for rec in records:
         if not rec.get("is_default") or rec.get("enabled") is False:
             continue
-        if str(rec.get("type") or "").strip().lower() not in _SERVABLE_TYPES:
-            continue
+        provider_type = str(rec.get("type") or "").strip().lower()
         base_url = str(rec.get("base_url") or "").strip().rstrip("/")
-        if not base_url or provider_access_tier(rec) not in _SELF_HOSTED_TIERS:
+        if provider_type not in _SERVABLE_TYPES or not base_url:
+            continue
+        if not _is_self_hosted(provider_type, base_url):
             continue
         return {
             "provider_id": str(rec.get("provider_id") or ""),
