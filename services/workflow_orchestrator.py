@@ -873,6 +873,7 @@ class WorkflowOrchestrator:
             run.status = "failed"
             run.error = "KillSwitchEngaged: AGENCY_KILL_SWITCH is on"
             log.warning("WorkflowOrchestrator: refused run — kill switch engaged")
+            await self._checkpoint(run)  # a refused run must not be revived at the next restart
             return run
         # Per-user daily token cap (AGENT_USER_TOKENS_PER_DAY): refuse before any phase runs.
         refusal = await user_quota_refusal_async(req.user_id)
@@ -881,6 +882,7 @@ class WorkflowOrchestrator:
             self._runs[run.run_id] = run
             run.status = "failed"
             run.error = f"UserTokenQuotaExceeded: {refusal}"
+            await self._checkpoint(run)  # a refused run must not be revived at the next restart
             return run
         await _probe_operator_brain()  # so _phase_timeout() knows whether the home PC serves
         # Keep an agent the caller already bound (e.g. the dispatcher's task agent).
