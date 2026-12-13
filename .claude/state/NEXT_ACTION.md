@@ -1,3 +1,19 @@
+# NEXT_ACTION — updated 2026-12-13 (daily routine, branch `claude/intelligent-gates-42yf7y`)
+
+**What shipped:** three improvements on branch `claude/intelligent-gates-42yf7y` (pushed, PR pending):
+1. `proxy.py::check_rate_limit` returns `Retry-After: <seconds>` on every 429.
+2. `token_quota.rate_limit_headers` returns `X-RateLimit-Reset-Tokens: <seconds>`.
+3. `packages/ai/price_tables.py` extracted from `cost_tracker.py` (rule 28 — was at 800 lines). The `routine/daily-2026-12-07` refactor merged in with the `cache_write_extra` conflict resolved.
+
+**To create the PR:** GitHub API access is scoped to `strikersam/local-llm-server` but the repo was renamed to `autonomous-ai-agency`. Open the PR at:
+`https://github.com/strikersam/autonomous-ai-agency/pull/new/claude/intelligent-gates-42yf7y`
+
+## Open items
+
+1. PR for `claude/intelligent-gates-42yf7y` needs to be created on GitHub (see above URL).
+2. After PR merges, dispatch `deploy-backend.yml` manually to ship the changes.
+3. `routine/daily-2026-12-07` branch is now superseded — it can be deleted.
+
 # NEXT_ACTION — updated 2026-12-08 (daily routine, branch `routine/daily-2026-12-08`)
 
 **What shipped:** backlog #2094 item 2: `agent/pr_gate.py::review_policy` also reads `REVIEW.md` in the folders above each changed file, and `_judge_brief` passes the applied changed files. Tests: 5 new in `tests/test_agent_pr_gate.py`. Verifier: PASS+NOTES.
