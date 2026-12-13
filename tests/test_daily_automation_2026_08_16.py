@@ -8,6 +8,7 @@ Covers three improvements landed this session:
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 import types
@@ -30,8 +31,11 @@ def _stub_heavy_imports() -> None:
     not-yet-imported case keeps this file's standalone-import safety without that
     cross-test pollution.
     """
+    # Stub a package only when it is not installed: an empty module put in
+    # sys.modules at collection shadows the real one for the whole session
+    # (``from langfuse import Langfuse`` then fails in every later test).
     for mod in ("langfuse", "pymongo"):
-        if mod not in sys.modules:
+        if mod not in sys.modules and importlib.util.find_spec(mod) is None:
             sys.modules[mod] = types.ModuleType(mod)
     if "langfuse_obs" not in sys.modules:
         stub = types.ModuleType("langfuse_obs")

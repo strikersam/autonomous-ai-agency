@@ -34,10 +34,23 @@ service needed.
   `docker/start_web_with_openclaw.sh` when the container starts. The OpenClaw
   CLI is installed in `Dockerfile.backend` (with a graceful fallback if it's
   not yet published to npm).
-- **iOS app**: pairs against `https://local-llm-server.onrender.com/openclaw`,
+- **iOS app**: pairs against `https://autonomous-ai-agency.go.altare.global/openclaw`,
   then sends commands that the Gateway routes to the agency backend.
 
-## Setup (Render free tier)
+## Setup on Altare (current)
+
+The backend moved to Altare in 2026-12; the Render steps below are kept for reference.
+On Altare, set the same variables as in step 1 in the Altare environment (server →
+Environment), plus:
+
+| Variable | Value |
+|----------|-------|
+| `RENDER_EXTERNAL_URL` | `https://autonomous-ai-agency.go.altare.global` — the status and QR endpoints build the pairing URL from it; unset, they hand the phone `http://localhost:8001/openclaw` |
+
+Restart the server, then run steps 3 and 4 against the Altare URL. `cli_installed` reports
+whether the OpenClaw CLI is in the running image.
+
+## Setup (Render free tier, retired)
 
 ### 1. Set env vars on the existing `local-llm-server` service
 
@@ -63,7 +76,7 @@ the pairing token). Sign in to the dashboard and use your access token:
 ```bash
 TOKEN=...  # dashboard access token for an admin account
 curl -s -H "Authorization: Bearer $TOKEN" \
-  https://local-llm-server.onrender.com/api/openclaw/status | python3 -m json.tool
+  https://autonomous-ai-agency.go.altare.global/api/openclaw/status | python3 -m json.tool
 ```
 
 You should see:
@@ -72,7 +85,7 @@ You should see:
   "enabled": true,
   "cli_installed": true/false,
   "gateway_alive": true/false,
-  "gateway_url": "https://local-llm-server.onrender.com/openclaw",
+  "gateway_url": "https://autonomous-ai-agency.go.altare.global/openclaw",
   "qr_payload": "openclaw://pair?gateway=...&token=..."
 }
 ```
@@ -81,7 +94,7 @@ You should see:
 
 ```bash
 curl -s -H "Authorization: Bearer $TOKEN" \
-  https://local-llm-server.onrender.com/api/openclaw/qr | python3 -m json.tool
+  https://autonomous-ai-agency.go.altare.global/api/openclaw/qr | python3 -m json.tool
 ```
 
 This returns a `payload` string (`openclaw://pair?gateway=...&token=...`).

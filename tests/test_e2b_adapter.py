@@ -178,12 +178,20 @@ class _FakeAsyncSandboxClass:
     last_created: list[dict[str, Any]] = []
     next_sandbox: _FakeSandbox | None = None
     raise_on_create: Exception | None = None
+    # When set, every create() returns a new sandbox, recorded here, so a test
+    # can tell the adapter's own session from the one attached to the runner.
+    fresh: bool = False
+    created: list[_FakeSandbox] = []
 
     @classmethod
     async def create(cls, **kwargs: Any) -> _FakeSandbox:
         cls.last_created.append(kwargs)
         if cls.raise_on_create is not None:
             raise cls.raise_on_create
+        if cls.fresh:
+            sandbox = _FakeSandbox()
+            cls.created.append(sandbox)
+            return sandbox
         if cls.next_sandbox is None:
             cls.next_sandbox = _FakeSandbox()
         return cls.next_sandbox
@@ -194,6 +202,8 @@ def patched_async_sandbox(monkeypatch):
     _FakeAsyncSandboxClass.last_created = []
     _FakeAsyncSandboxClass.next_sandbox = None
     _FakeAsyncSandboxClass.raise_on_create = None
+    _FakeAsyncSandboxClass.fresh = False
+    _FakeAsyncSandboxClass.created = []
     import e2b_code_interpreter as _sdk
     monkeypatch.setattr(_sdk, "AsyncSandbox", _FakeAsyncSandboxClass)
     return _FakeAsyncSandboxClass
@@ -356,3 +366,99 @@ async def test_execute_sandbox_open_failure_raises(monkeypatch, patched_async_sa
     with pytest.raises(RuntimeExecutionError) as exc_info:
         await adapter.execute(spec)
     assert "sandbox open failed" in str(exc_info.value).lower() or "quota" in str(exc_info.value).lower()
+
+
+# ── Sandbox lifecycle: closed on every exit (2026-12-13) ─────────────────────
+# Production showed "Unclosed client session" errors after tasks: execute()
+# never closed the sandbox, so the provider SDK's HTTP client leaked.
+
+
+def _assert_all_closed(sandbox_cls) -> None:
+    # Two sessions: the adapter's own and the one maybe_attach_e2b attaches.
+    assert len(sandbox_cls.created) == 2
+    assert all(sb.killed for sb in sandbox_cls.created)
+
+
+def _spec(task_id: str) -> TaskSpec:
+    return TaskSpec(task_id=task_id, instruction="Add a function",
+                    task_type="code_generation", context={})
+
+
+@pytest.mark.asyncio
+async def test_execute_closes_sandbox_on_success(monkeypatch, patched_async_sandbox, patched_agent_runner):
+    monkeypatch.setenv("E2B_API_KEY", "e2b_test_key_abc123")
+    monkeypatch.setenv("E2B_ENABLED", "true")
+    patched_async_sandbox.fresh = True
+    result = await E2BAdapter().execute(_spec("task-close-ok"))
+    assert result.success is True
+    _assert_all_closed(patched_async_sandbox)
+
+
+@pytest.mark.asyncio
+async def test_execute_closes_sandbox_when_runner_fails(monkeypatch, patched_async_sandbox, patched_agent_runner):
+    monkeypatch.setenv("E2B_API_KEY", "e2b_test_key_abc123")
+    monkeypatch.setenv("E2B_ENABLED", "true")
+    patched_async_sandbox.fresh = True
+    _, runner_cls = patched_agent_runner
+
+    async def _boom(self, **kwargs):
+        raise RuntimeError("llm exploded")
+
+    monkeypatch.setattr(runner_cls, "run", _boom)
+    with pytest.raises(RuntimeExecutionError):
+        await E2BAdapter().execute(_spec("task-close-fail"))
+    _assert_all_closed(patched_async_sandbox)
+
+
+@pytest.mark.asyncio
+async def test_execute_closes_sandbox_when_cancelled(monkeypatch, patched_async_sandbox, patched_agent_runner):
+    """The coordinator's execution timeout cancels execute(); cleanup must still run."""
+    import asyncio
+
+    monkeypatch.setenv("E2B_API_KEY", "e2b_test_key_abc123")
+    monkeypatch.setenv("E2B_ENABLED", "true")
+    patched_async_sandbox.fresh = True
+    _, runner_cls = patched_agent_runner
+    started = asyncio.Event()
+
+    async def _hang(self, **kwargs):
+        started.set()
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(runner_cls, "run", _hang)
+    task = asyncio.create_task(E2BAdapter().execute(_spec("task-close-cancel")))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    _assert_all_closed(patched_async_sandbox)
+
+
+@pytest.mark.asyncio
+async def test_execute_closes_sandbox_when_cancelled_during_clone(
+    monkeypatch, patched_async_sandbox, patched_agent_runner,
+):
+    """Cancellation can land before the run starts, e.g. while cloning the repo."""
+    import asyncio
+
+    from services.e2b_sandbox import E2BSandboxSession
+
+    monkeypatch.setenv("E2B_API_KEY", "e2b_test_key_abc123")
+    monkeypatch.setenv("E2B_ENABLED", "true")
+    patched_async_sandbox.fresh = True
+    started = asyncio.Event()
+
+    async def _hang(self, name, arguments):
+        started.set()
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(E2BSandboxSession, "call_tool", _hang)
+    spec = TaskSpec(task_id="task-clone-cancel", instruction="x", task_type="code_generation",
+                    context={"repo_url": "https://github.com/example/repo"})
+    task = asyncio.create_task(E2BAdapter().execute(spec))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(patched_async_sandbox.created) == 1
+    assert patched_async_sandbox.created[0].killed is True

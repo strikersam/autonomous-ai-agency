@@ -50,6 +50,11 @@ from runtimes.quarantine import quarantine, quarantined
 log = logging.getLogger("runtime.e2b")
 
 
+async def _close_all(sessions: list[E2BSandboxSession]) -> None:
+    """Close sessions concurrently; close() is idempotent and never raises."""
+    await asyncio.gather(*(s.close() for s in sessions))
+
+
 class E2BAdapter(RuntimeAdapter):
     """Runtime adapter that executes tasks inside an E2B sandbox.
 
@@ -191,6 +196,29 @@ class E2BAdapter(RuntimeAdapter):
                 spec.task_id,
             ) from exc
 
+        attached: list[E2BSandboxSession] = []
+        # Close every sandbox on every exit: success, failure, a failed clone or
+        # attach, or the coordinator's timeout cancelling us. maybe_attach_e2b
+        # opens a second session for the runner; it was never closed, so each
+        # run leaked its SDK client (aiohttp for Daytona) until the idle reaper.
+        try:
+            return await self._execute_in_session(spec, session, config, started, attached)
+        finally:
+            await asyncio.shield(_close_all([*attached, session]))
+
+    async def _execute_in_session(
+        self,
+        spec: TaskSpec,
+        session: E2BSandboxSession,
+        config: Any,
+        started: float,
+        attached_out: list[E2BSandboxSession],
+    ) -> TaskResult:
+        """Clone, run the agent, verify in-sandbox, and build the result.
+
+        The caller owns closing ``session`` and every session appended to
+        ``attached_out``.
+        """
         # Clone the real repo when one is provided (the company-repo wiring
         # in TaskExecutionCoordinator populates spec.context["repo_url"]).
         repo_url = (spec.context.get("repo_url") or spec.repo_url) if spec.context else None
@@ -245,6 +273,8 @@ class E2BAdapter(RuntimeAdapter):
         # If attach fails (rare — open() succeeded above), fall through to the
         # host-side runner (the existing circuit-breaker pattern).
         attached = await maybe_attach_e2b(runner, spec)
+        if attached is not None:
+            attached_out.append(attached)
         if attached is None:
             # E2B unavailable mid-flight — close the session and bail so the
             # caller (TaskExecutionCoordinator) can retry on internal_agent.

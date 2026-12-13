@@ -57,6 +57,7 @@ const PROVIDER_LABEL_FALLBACK = {
   openrouter: 'OpenRouter',
   anthropic: 'Anthropic',
   aerolink:  'Aerolink',
+  altare:    'Altare',
   google:    'Google Gemini',
 };
 

@@ -21,7 +21,7 @@ It is a product, not a framework, and not a SaaS. Every change is production-gra
 |---|---|
 | Repository | `https://github.com/strikersam/autonomous-ai-agency` |
 | Frontend | Cloudflare Worker — `https://autonomous-ai-agency.strikersam.workers.dev` |
-| Backend | Render — `https://local-llm-server.onrender.com` (FastAPI, port 8001) |
+| Backend | Altare — `https://autonomous-ai-agency.go.altare.global` (FastAPI; moved off Render 2026-12) |
 | Database | MongoDB in production, SQLite in dev/CI |
 
 The repository was previously named `local-llm-server`; older documents, PR links, and

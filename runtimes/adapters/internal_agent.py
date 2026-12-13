@@ -166,6 +166,22 @@ def _remaining_budget_s(context: dict[str, Any]) -> float | None:
     return float(budget) if budget else None
 
 
+async def _finish_through_cancels(coro: Any) -> None:
+    """Await *coro* to completion even if this task is cancelled again meanwhile.
+
+    A bare ``asyncio.shield`` returns at the second cancel, so ``execute`` would
+    report the run cancelled while sandbox close and worktree removal still ran.
+    The caller re-raises its own ``CancelledError`` afterwards.
+    """
+    task = asyncio.ensure_future(coro)
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except (Exception, asyncio.CancelledError):  # noqa: BLE001 - result read below
+            pass
+    task.result()
+
+
 class InternalAgentAdapter(RuntimeAdapter):
     """Built-in agent loop — Nvidia NIM primary, Ollama fallback.
 
@@ -452,51 +468,16 @@ class InternalAgentAdapter(RuntimeAdapter):
         # 1. repo_url present (company-repo or self-repo flow) → clone the real
         #    repo into the sandbox via the clone_repo MCP tool.
         # 2. No repo_url → seed from the host worktree (tar git-tracked files).
-        if _e2b_session is not None:
-            repo_url = spec.context.get("repo_url")
-            if repo_url:
-                # Clone the real repo into the sandbox so the agent works
-                # against the actual codebase, not an empty directory.
-                try:
-                    base_branch = spec.context.get("base_branch", "main")
-                    github_token = spec.context.get("github_token", "")
-                    clone_url = repo_url
-                    if github_token and "github.com" in repo_url:
-                        clone_url = repo_url.replace(
-                            "https://", f"https://{github_token}@"
-                        )
-                    await _e2b_session.call_tool("clone_repo", {
-                        "workspace_id": "default",
-                        "repo_url": clone_url,
-                        "branch": base_branch,
-                    })
-                    self._log.info(
-                        "E2B: cloned %s (branch=%s) into sandbox for task %s",
-                        repo_url, base_branch, spec.task_id,
-                    )
-                except Exception as exc:
-                    self._log.warning(
-                        "E2B clone_repo failed (falling back to seed_from_worktree): %s",
-                        exc,
-                    )
-                    # Fall back to seeding from the host worktree
-                    try:
-                        await _e2b_session.seed_from_worktree(worktree_path)
-                    except Exception:
-                        pass
-            else:
-                # No repo_url — seed from the host worktree (self-repo tasks
-                # that didn't get repo_url injected, or pure analysis tasks).
-                try:
-                    seeded = await _e2b_session.seed_from_worktree(worktree_path)
-                    if not seeded:
-                        self._log.warning(
-                            "Sandbox seed failed for task %s: the agent will see an "
-                            "empty workspace (list_files/search_code return nothing)",
-                            spec.task_id,
-                        )
-                except Exception as exc:  # pragma: no cover - best-effort
-                    self._log.debug("E2B seed failed (best-effort): %s", exc)
+        # Cancellation (the coordinator's timeout) can land here too, before the
+        # run starts; the sandbox and worktree are released either way.
+        try:
+            await self._seed_sandbox(_e2b_session, spec, worktree_path)
+        except asyncio.CancelledError:
+            await _finish_through_cancels(self._cleanup_failed_run(
+                _sync_harness, worktree_path, base_workspace, _harness_seeded,
+                _worktree_tmp, _e2b_session,
+            ))
+            raise
 
         try:
             # Resolve model: prefer spec → North Mini Code default (when the
@@ -543,16 +524,21 @@ class InternalAgentAdapter(RuntimeAdapter):
                 time_budget_s=_remaining_budget_s(spec.context),
                 delegation_context=delegation_task_meta(spec.context),
             )
+        except asyncio.CancelledError:
+            # The coordinator's execution timeout cancels this coroutine. Without
+            # this branch the sandbox was never closed: its SDK client (aiohttp for
+            # Daytona) leaked and surfaced later as "Unclosed client session".
+            # Shielded so the cleanup itself is not cut short by the cancellation.
+            await _finish_through_cancels(self._cleanup_failed_run(
+                _sync_harness, worktree_path, base_workspace, _harness_seeded,
+                _worktree_tmp, _e2b_session,
+            ))
+            raise
         except Exception as exc:
-            if _sync_harness:
-                await asyncio.to_thread(persist_spec, worktree_path, base_workspace, _harness_seeded)
-            await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, _worktree_tmp)
-            # Close the E2B sandbox if it was opened (best-effort).
-            if _e2b_session is not None:
-                try:
-                    await _e2b_session.close()
-                except Exception:  # pragma: no cover - best-effort
-                    pass
+            await self._cleanup_failed_run(
+                _sync_harness, worktree_path, base_workspace, _harness_seeded,
+                _worktree_tmp, _e2b_session,
+            )
             raise RuntimeExecutionError(self.RUNTIME_ID, str(exc), spec.task_id) from exc
 
         # Close the E2B sandbox now that the agent run is complete (best-effort).
@@ -562,18 +548,13 @@ class InternalAgentAdapter(RuntimeAdapter):
         # escape to host" model made real.
         if _e2b_session is not None:
             try:
-                extracted = await _e2b_session.extract_changes_to_worktree(worktree_path)
-                if extracted:
-                    self._log.info(
-                        "E2B: extracted %d changed files from sandbox to %s",
-                        len(extracted), worktree_path,
-                    )
-            except Exception as exc:  # pragma: no cover - best-effort
-                self._log.debug("E2B extract failed (best-effort): %s", exc)
-            try:
-                await _e2b_session.close()
-            except Exception:  # pragma: no cover - best-effort
-                pass
+                await self._extract_and_close(_e2b_session, worktree_path)
+            except asyncio.CancelledError:
+                await _finish_through_cancels(self._cleanup_failed_run(
+                    _sync_harness, worktree_path, base_workspace, _harness_seeded,
+                    _worktree_tmp, _e2b_session,
+                ))
+                raise
 
         # Collect every file that was actually written to disk across all steps.
         changed_files: list[str] = []
@@ -767,6 +748,113 @@ class InternalAgentAdapter(RuntimeAdapter):
         _log.debug("Workspace copied to %s for task %s", tmp.name, task_id)
         git_baseline(tmp.name)
         return tmp.name, tmp
+
+    async def _seed_sandbox(self, session: Any, spec: TaskSpec, worktree_path: str) -> None:
+        """Give the sandbox the files the agent will edit: clone the repo, or tar the worktree."""
+        if session is None:
+            return
+        repo_url = spec.context.get("repo_url")
+        if repo_url:
+            # Clone the real repo into the sandbox so the agent works
+            # against the actual codebase, not an empty directory.
+            try:
+                base_branch = spec.context.get("base_branch", "main")
+                github_token = spec.context.get("github_token", "")
+                clone_url = repo_url
+                if github_token and "github.com" in repo_url:
+                    clone_url = repo_url.replace(
+                        "https://", f"https://{github_token}@"
+                    )
+                await session.call_tool("clone_repo", {
+                    "workspace_id": "default",
+                    "repo_url": clone_url,
+                    "branch": base_branch,
+                })
+                self._log.info(
+                    "E2B: cloned %s (branch=%s) into sandbox for task %s",
+                    repo_url, base_branch, spec.task_id,
+                )
+            except Exception as exc:
+                self._log.warning(
+                    "E2B clone_repo failed (falling back to seed_from_worktree): %s",
+                    exc,
+                )
+                # Fall back to seeding from the host worktree
+                try:
+                    await session.seed_from_worktree(worktree_path)
+                except Exception:
+                    pass
+        else:
+            # No repo_url — seed from the host worktree (self-repo tasks
+            # that didn't get repo_url injected, or pure analysis tasks).
+            try:
+                seeded = await session.seed_from_worktree(worktree_path)
+                if not seeded:
+                    self._log.warning(
+                        "Sandbox seed failed for task %s: the agent will see an "
+                        "empty workspace (list_files/search_code return nothing)",
+                        spec.task_id,
+                    )
+            except Exception as exc:  # pragma: no cover - best-effort
+                self._log.debug("E2B seed failed (best-effort): %s", exc)
+
+    async def _extract_and_close(self, session: Any, worktree_path: str) -> None:
+        """Copy the sandbox's edits back to the host worktree, then close the sandbox (best-effort)."""
+        try:
+            extracted = await session.extract_changes_to_worktree(worktree_path)
+            if extracted:
+                self._log.info(
+                    "E2B: extracted %d changed files from sandbox to %s",
+                    len(extracted), worktree_path,
+                )
+        except Exception as exc:  # pragma: no cover - best-effort
+            self._log.debug("E2B extract failed (best-effort): %s", exc)
+        # One close task, shielded: E2B's close() marks itself closed before it
+        # awaits kill(), so a retry after a cancel would no-op. Finish this one.
+        closing = asyncio.ensure_future(session.close())
+        try:
+            await asyncio.shield(closing)
+        except asyncio.CancelledError:
+            while not closing.done():  # repeated cancels must not abandon the kill
+                try:
+                    await asyncio.shield(closing)
+                except (Exception, asyncio.CancelledError):
+                    pass
+            raise
+        except Exception:  # pragma: no cover - best-effort
+            pass
+
+    async def _cleanup_failed_run(
+        self,
+        sync_harness: bool,
+        worktree_path: str,
+        base_workspace: str,
+        harness_seeded: Any,
+        worktree_tmp: Any,
+        e2b_session: Any,
+    ) -> None:
+        """Persist harness state, drop the worktree and close the sandbox after a failed run.
+
+        Each step runs even if an earlier one raises, and none of them replaces
+        the run's own error: a malformed harness entry must not leak the
+        worktree and sandbox, nor turn a cancellation into a ValueError.
+        """
+        try:
+            if sync_harness:
+                try:
+                    await asyncio.to_thread(persist_spec, worktree_path, base_workspace, harness_seeded)
+                except Exception:  # noqa: BLE001 — cleanup must continue
+                    self._log.warning("harness persist failed during cleanup", exc_info=True)
+            try:
+                await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, worktree_tmp)
+            except Exception:  # noqa: BLE001 — cleanup must continue
+                self._log.warning("worktree removal failed during cleanup", exc_info=True)
+        finally:
+            if e2b_session is not None:
+                try:
+                    await e2b_session.close()
+                except Exception:  # pragma: no cover - best-effort
+                    pass
 
     @staticmethod
     def _remove_worktree(

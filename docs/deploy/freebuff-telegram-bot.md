@@ -12,11 +12,11 @@ single self-contained worker — no proxy server, no MongoDB, no public port
 
 ## Option A0 — Run inside your existing web service (free tier: ONE service)
 
-If you can only run a single Render service, host the bot **inside** the
-`local-llm-server` web service. On startup the app launches the bot in-process
+If you can only run a single service, host the bot **inside** the backend web
+service: the Altare backend today (`local-llm-server` on the retired Render). On startup the app launches the bot in-process
 (embedded mode) when a token is present.
 
-On the **`local-llm-server`** service, set these env vars:
+On the backend service (the Altare environment; on Render it was **`local-llm-server`**), set these env vars:
 
 | Variable | Value |
 |----------|-------|
@@ -120,7 +120,7 @@ If the bot doesn't respond to your Telegram messages, check these in order:
 ### 1. Hit the diagnostic endpoint
 
 ```bash
-curl -s https://local-llm-server.onrender.com/api/telegram/diag | python3 -m json.tool
+curl -s https://autonomous-ai-agency.go.altare.global/api/telegram/diag | python3 -m json.tool
 ```
 
 This returns a non-sensitive snapshot of the bot's runtime config (token masked,

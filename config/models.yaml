@@ -435,6 +435,33 @@ providers:
       - claude-haiku-5-5-20261007
       - claude-haiku-4-5-20251001
 
+  altare:
+    # Added 2026-12-11: Altare AI Platform, OpenAI-compatible. Paid (Token Plan
+    # or API credit; free inference ended 2026-11-13). Ids from the live
+    # GET https://inference.altare.global/v1/models. Not in
+    # recommended_priority: opt-in by choosing it in the BrainCard, or as a
+    # paid failover when ALLOW_PAID_BRAIN is on.
+    display_name: Altare AI Platform (paid)
+    tier: paid
+    key_env: ALTARE_API_KEY
+    base_url_env: ALTARE_BASE_URL
+    default_base_url: https://inference.altare.global/v1
+    role_presets:
+      # glm-5.3 and deepseek-v4.1-flash are "gated" (a Starter plan can refuse
+      # them with 403 model_not_allowed), so presets use ungated models.
+      planner:   qwen3.8-27b
+      executor:  qwen3.8-27b
+      verifier:  gpt-oss-120b
+      judge:     gpt-oss-120b
+    candidates:
+      - qwen3.8-27b
+      - gpt-oss-120b
+      - gemma-4-26b
+      - glm-4.7-flash
+      - gpt-oss-20b
+      - deepseek-v4.1-flash
+      - glm-5.3
+
   google:
     # Free tier: a Gemini API key from a Google Cloud project without billing
     # enabled is rate-limited (per-model RPM/RPD), never charged. Treated as

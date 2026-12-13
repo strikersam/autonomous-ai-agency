@@ -14,15 +14,15 @@ Self-hosted · MIT · Your servers, your models, your data
 
 [![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](https://github.com/strikersam/autonomous-ai-agency/releases/tag/v5.0.0)
 [![CI](https://github.com/strikersam/autonomous-ai-agency/actions/workflows/ci.yml/badge.svg)](https://github.com/strikersam/autonomous-ai-agency/actions/workflows/ci.yml)
-[![Deploy](https://github.com/strikersam/autonomous-ai-agency/actions/workflows/deploy-backend.yml/badge.svg)](https://github.com/strikersam/autonomous-ai-agency/actions/workflows/deploy-backend.yml)
+[![Deploy](https://github.com/strikersam/autonomous-ai-agency/actions/workflows/deploy-cloudflare.yml/badge.svg)](https://github.com/strikersam/autonomous-ai-agency/actions/workflows/deploy-cloudflare.yml)
 [![Python](https://img.shields.io/badge/python-3.13-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 **[▶ Try it live, free](https://autonomous-ai-agency.strikersam.workers.dev/) · [⚡ Run it in one command](#-run-it-in-one-command) · [🤪 Meet SAM](#-meet-sam) · [🧰 Agency Harness](harness/README.md) · [🔬 See the proof](proof/README.md) · [💬 Get help](#need-assistance)**
 
-<a href="https://autonomous-ai-agency-tour.onrender.com/"><img src="artifacts/brag/preview.gif" alt="Autonomous AI Agency feature tour preview: paste a URL, get a CTO-grade audit, and run a specialist fleet 24×7 on your own hardware." width="760" /></a>
+<a href="artifacts/brag/brag.mp4"><img src="artifacts/brag/preview.gif" alt="Autonomous AI Agency feature tour preview: paste a URL, get a CTO-grade audit, and run a specialist fleet 24×7 on your own hardware." width="760" /></a>
 
-_▶ **[Watch the full 64 s feature tour](https://autonomous-ai-agency-tour.onrender.com/)**: paste a URL → stack scan → audit → specialist fleet → plan, execute, verify → spec approval → 24×7 → failover → lessons → meet SAM → autonomy on a leash → what's next._
+_▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a URL → stack scan → audit → specialist fleet → plan, execute, verify → spec approval → 24×7 → failover → lessons → meet SAM → autonomy on a leash → what's next._
 
 </div>
 
@@ -85,7 +85,7 @@ idempotent: it writes a local `.env` with safe defaults, sets up a virtualenv, b
 dashboard and launches everything. First run takes a few minutes; after that it starts in seconds.
 
 > **Want top-tier output for free?** Put a free [NVIDIA NIM](https://build.nvidia.com) key
-> (`NVIDIA_API_KEY=nvapi-...`) in `.env` and restart. No GPU needed. Docker Compose, Render and
+> (`NVIDIA_API_KEY=nvapi-...`) in `.env` and restart. No GPU needed. Docker Compose, hosted deploys and
 > troubleshooting: **[docs/local-setup.md](docs/local-setup.md)**.
 
 **Requirements:** Python 3.11+ and Node 20+ (Node only builds the UI; `--api-only` skips it).
@@ -148,7 +148,7 @@ Works with Claude Code, Codex, Cursor and Gemini CLI.
 | `loops/`, `.github/workflows/` | The autonomous loop fleet and its registry |
 | `docs/` | Guides, runbooks, ADRs ([index](docs/README.md)) |
 | `scripts/`, `tests/`, `evals/` | Tooling, the pytest suite, agent evals |
-| `deploy/`, `docker/`, `Dockerfile*`, `render.yaml` | Deployment (Helm, Docker, Render, Cloudflare) |
+| `deploy/`, `docker/`, `Dockerfile*`, `render.yaml` | Deployment (Helm, Docker, Altare, Render, Cloudflare) |
 | [`scripts/local/`](scripts/local/) | Local launchers (`start_server.sh` / `.ps1`, proxy, Ollama, tunnels, Claude Code setup); `install.sh` / `install.ps1` stay at the root |
 
 ---
@@ -336,7 +336,7 @@ Responsive layout — sign in, view the dashboard, and work the task board from 
 
 ## Architecture and security
 
-A React SPA (Cloudflare Worker) over a FastAPI backend (Render or Docker), MongoDB or SQLite
+A React SPA (Cloudflare Worker) over a FastAPI backend (hosted on Altare, or self-hosted with Docker), MongoDB or SQLite
 storage, one LLM router for every model call, and a persisted workflow state machine with
 human-in-the-loop gates. Secrets are env-only, every endpoint is authenticated with
 three-role RBAC, tasks run in per-task git worktrees, and CI runs Bandit, CodeQL, secret
