@@ -26,7 +26,7 @@ def _fresh_state(monkeypatch):
         "queued": 0, "exported": 0, "failed": 0,
         "last_ok_at": None, "last_error": None, "last_error_at": None,
     })
-    monkeypatch.setattr(lo, "_last_error_logged", 0.0)
+    monkeypatch.setattr(lo, "_last_error_logged", None)
     monkeypatch.setattr(lo, "_health_cache", None)
     monkeypatch.setattr(lo, "_CLIENT", None)
     monkeypatch.setattr(lo, "_CLIENT_KEY", None)
@@ -107,6 +107,15 @@ def test_rejected_export_is_counted_and_logged_once(caplog) -> None:
     assert "rejected by Langfuse" in st["last_error"]
     errors = [r for r in caplog.records if "export failed" in r.getMessage()]
     assert len(errors) == 1  # rate-limited: the alerts feed is not flooded
+
+
+def test_first_failure_logs_on_a_freshly_booted_host(caplog, monkeypatch) -> None:
+    # Regression: the limiter started at 0.0 and monotonic() counts from boot,
+    # so a CI runner or container up < 30 min never logged its first failure.
+    monkeypatch.setattr(lo.time, "monotonic", lambda: 60.0)
+    with caplog.at_level(logging.ERROR, logger="qwen-proxy"):
+        lo._record_failure("boom")
+    assert [r for r in caplog.records if "export failed" in r.getMessage()]
 
 
 def test_export_exception_is_counted_and_reraised() -> None:

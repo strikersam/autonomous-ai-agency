@@ -160,7 +160,9 @@ _STATS: dict[str, Any] = {
 }
 _STATS_LOCK = threading.Lock()
 _ERROR_LOG_INTERVAL_S = 1800.0
-_last_error_logged = 0.0
+# None, not 0.0: time.monotonic() counts from host boot, so a 0.0 start
+# suppressed the first failure on any host up for less than the interval.
+_last_error_logged: float | None = None
 
 _CLIENT: Any = None
 _CLIENT_KEY: tuple[str, str, str] | None = None
@@ -186,7 +188,8 @@ def _record_failure(error: str) -> None:
         _STATS["last_error"] = error[:300]
         _STATS["last_error_at"] = datetime.now(timezone.utc).isoformat()
         mono = time.monotonic()
-        should_log = mono - _last_error_logged >= _ERROR_LOG_INTERVAL_S
+        should_log = (_last_error_logged is None
+                      or mono - _last_error_logged >= _ERROR_LOG_INTERVAL_S)
         if should_log:
             _last_error_logged = mono
     if should_log:
