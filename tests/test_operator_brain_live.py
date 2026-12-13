@@ -1,0 +1,195 @@
+"""The operator's home-PC brain serves agent work while it answers (2026-12-13).
+
+Regression: coding tasks ran on NVIDIA even with the home PC chosen as the brain,
+because ``resolve_provider_for("internal_agent")`` only honoured BrainConfig roles
+and otherwise took the free NVIDIA brain; and the internal agent sent NVIDIA's
+model id whatever endpoint it was given. Local runs were also cut off by the
+cloud-sized 120 s phase timeout.
+"""
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import httpx
+import pytest
+
+from services import operator_brain_live as live
+
+PC = {
+    "provider_id": "ollama-local",
+    "name": "Home PC",
+    "base_url": "https://pc.ngrok-free.dev/v1",
+    "api_key": "test-proxy-key",
+    "default_model": "qwen3.6:35b-a3b",
+}
+NVIDIA = ("https://integrate.api.nvidia.com/v1", {"Authorization": "Bearer nv"},
+          "nvidia/nemotron-3-ultra-550b-a55b")
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    live.reset_probe()
+    monkeypatch.setattr(live, "operator_local_brain", lambda: dict(PC))
+    yield
+    live.reset_probe()
+
+
+def _serve(monkeypatch, handler):
+    """Answer the probe with *handler*; returns the list of requests it saw."""
+    import packages.ai.router  # noqa: F401 - import before httpx is patched
+    from packages.security.bedrock_guard import install_bedrock_http_guard
+
+    install_bedrock_http_guard()  # wraps the real AsyncClient, not the stub below
+    seen: list[httpx.Request] = []
+    real = httpx.AsyncClient
+
+    def _record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+
+    class _Client(real):
+        def __init__(self, *a, **kw):
+            kw["transport"] = httpx.MockTransport(_record)
+            super().__init__(*a, **kw)
+
+    monkeypatch.setattr(live.httpx, "AsyncClient", _Client)
+    return seen
+
+
+async def test_live_pc_endpoint_uses_its_url_key_and_model(monkeypatch):
+    seen = _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": []}))
+    base, headers, model = await live.live_operator_endpoint()
+    assert (base, model) == ("https://pc.ngrok-free.dev/v1", "qwen3.6:35b-a3b")
+    assert headers == {"Authorization": "Bearer test-proxy-key"}
+    assert str(seen[0].url) == "https://pc.ngrok-free.dev/api/tags"
+
+
+async def test_pc_off_behind_tunnel_is_not_chosen(monkeypatch):
+    _serve(monkeypatch, lambda r: httpx.Response(404, headers={"Ngrok-Error-Code": "ERR_NGROK_3200"}))
+    assert await live.live_operator_endpoint() is None
+    assert live.local_brain_serving() is False
+
+
+async def test_unreachable_pc_is_not_chosen(monkeypatch):
+    def _refuse(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    _serve(monkeypatch, _refuse)
+    assert await live.live_operator_endpoint() is None
+
+
+async def test_probe_is_cached(monkeypatch):
+    seen = _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": []}))
+    await live.live_operator_endpoint()
+    await live.live_operator_endpoint()
+    assert len(seen) == 1
+
+
+async def test_no_operator_brain_means_no_local_endpoint(monkeypatch):
+    monkeypatch.setattr(live, "operator_local_brain", lambda: None)
+    assert await live.live_operator_endpoint() is None
+    assert live.local_brain_serving() is False
+
+
+async def _resolve(surface, local):
+    async def _endpoint():
+        return local
+
+    with patch("backend.server._get_provider_policy", return_value={"allow_paid": False, "surfaces": {}}), \
+         patch("backend.server._list_configured_provider_records", return_value=[]), \
+         patch("packages.ai.brain_config.resolve_role_model_sync", return_value=None), \
+         patch("packages.ai.brain.resolve_free_nvidia_brain", return_value=NVIDIA), \
+         patch.object(live, "live_operator_endpoint", _endpoint):
+        from services.workflow_orchestrator import resolve_provider_for
+        return await resolve_provider_for(surface)
+
+
+async def test_coding_agent_resolves_to_the_live_pc_before_nvidia():
+    pc = ("https://pc.ngrok-free.dev/v1", {"Authorization": "Bearer test-proxy-key"}, "qwen3.6:35b-a3b")
+    assert await _resolve("internal_agent", pc) == pc
+
+
+async def test_coding_agent_falls_back_to_nvidia_when_the_pc_is_off():
+    assert await _resolve("internal_agent", None) == NVIDIA
+
+
+async def test_phase_and_run_timeouts_lift_only_while_the_pc_serves(monkeypatch):
+    from services import orchestrator_queue, workflow_orchestrator
+
+    monkeypatch.setattr(live, "local_brain_serving", lambda: True)
+    assert workflow_orchestrator._phase_timeout() is None
+    assert orchestrator_queue._run_timeout() is None
+
+    monkeypatch.setattr(live, "local_brain_serving", lambda: False)
+    assert workflow_orchestrator._phase_timeout() == workflow_orchestrator._PHASE_TIMEOUT_SEC
+    assert orchestrator_queue._run_timeout() == orchestrator_queue._ORCHESTRATOR_TIMEOUT_SEC * 11
+
+
+async def test_coding_agent_calls_the_pc_with_the_pcs_model(monkeypatch, tmp_path):
+    """The internal agent used NVIDIA's model id whatever endpoint it was given."""
+    from types import SimpleNamespace
+
+    import services.workflow_orchestrator as wo
+    from runtimes.adapters import internal_agent as ia
+    from runtimes.base import TaskSpec
+
+    seen: dict = {}
+
+    class _Runner:
+        def __init__(self, **kw):
+            seen["base"] = kw.get("ollama_base")
+            seen["headers"] = kw.get("provider_headers")
+
+        async def run(self, **kw):
+            seen["model"] = kw.get("requested_model")
+            return {"report": "Read log_watcher.py; the marker is documented.", "changed_files": [],
+                    "steps": [{"status": "applied"}]}
+
+    async def _pc(surface):
+        return ("https://pc.ngrok-free.dev/v1", {"Authorization": "Bearer test-proxy-key"},
+                "qwen3.6:35b-a3b")
+
+    async def _workspace(self, spec, base):
+        return tmp_path, None
+
+    monkeypatch.setattr(ia, "AgentRunner", _Runner)
+    monkeypatch.setattr(wo, "resolve_provider_for", _pc)
+    monkeypatch.setattr(ia, "_nvidia_provider_chain",
+                        lambda: [SimpleNamespace(default_model="nvidia/nemotron-3-ultra-550b-a55b")])
+    monkeypatch.setattr(ia.InternalAgentAdapter, "_open_workspace", _workspace)
+    monkeypatch.setattr("packages.ai.brain_config.resolve_coding_model_preference", lambda *a, **k: None)
+
+    result = await ia.InternalAgentAdapter().execute(
+        TaskSpec(task_id="t1", instruction="Resolve the marker", workspace_path=str(tmp_path)))
+
+    assert seen["base"] == "https://pc.ngrok-free.dev/v1"
+    assert seen["model"] == "qwen3.6:35b-a3b"
+    assert result.provider_used == "ollama"
+
+
+async def test_limits_stay_on_until_the_pc_has_answered(monkeypatch):
+    assert live.local_brain_serving() is False  # never probed
+    _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": []}))
+    await live.live_operator_endpoint()
+    assert live.local_brain_serving() is True
+
+
+async def test_each_run_probes_the_pc_before_its_first_phase(monkeypatch):
+    import services.workflow_orchestrator as wo
+
+    calls = []
+
+    async def _probe():
+        calls.append(1)
+        return None
+
+    async def _golden(self, req, *, resume_run_id):
+        calls.append("phase")
+        return None
+
+    monkeypatch.setattr(live, "live_operator_brain", _probe)
+    monkeypatch.setattr(wo.WorkflowOrchestrator, "_execute_golden_path", _golden)
+    monkeypatch.setattr("packages.config.autonomy_limits.kill_switch_engaged", lambda: False)
+    req = wo.ExecutionRequest(request="probe test", user_id="u1", auto_approve=True)
+    await wo.WorkflowOrchestrator().execute(req)
+    assert calls == [1, "phase"]

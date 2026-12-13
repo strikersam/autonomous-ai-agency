@@ -29,6 +29,14 @@ log = logging.getLogger("qwen-proxy")
 
 _MAX_CONCURRENT = int(os.environ.get("ORCHESTRATOR_MAX_CONCURRENT", "2"))
 _ORCHESTRATOR_TIMEOUT_SEC = float(os.environ.get("ORCHESTRATOR_PHASE_TIMEOUT_SEC", "120"))
+
+
+def _run_timeout() -> float | None:
+    """Overall run timeout; none while the operator's self-hosted brain serves (no limits)."""
+    from services.operator_brain_live import local_brain_serving
+    return None if local_brain_serving() else _ORCHESTRATOR_TIMEOUT_SEC * 11  # generous
+
+
 _STOP_GRACE_S = 5.0  # how long stop() waits for cancelled tasks before keeping their leases
 _HOUSEKEEP_INTERVALS = 10  # renew intervals one settlement retry plus reconcile pass may take
 
@@ -423,7 +431,7 @@ class OrchestratorQueue:
                 return
             result = await asyncio.wait_for(
                 ent.fn(*ent.args, **ent.kwargs),
-                timeout=_ORCHESTRATOR_TIMEOUT_SEC * 11,  # generous overall timeout
+                timeout=_run_timeout(),
             )
             if ent.wait and not ent.future.done():
                 ent.future.set_result(result)
