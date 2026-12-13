@@ -48,7 +48,7 @@ jobs:
     steps:
       - name: Ping /api/ping + /api/health (warm the dyno)
         env:
-          BASE_URL: ${{ vars.KEEPALIVE_URL || 'https://local-llm-server.onrender.com' }}
+          BASE_URL: ${{ vars.KEEPALIVE_URL || 'https://autonomous-ai-agency.go.altare.global' }}
         run: |
           set -u
           # /api/ping is the primary keep-warm — no DB I/O, returns in <10ms
@@ -80,12 +80,15 @@ jobs:
           fi
 
       - name: Warm the Hermes sidecar
+        # Hermes runs in-process inside the backend since ADR-005, so there is no
+        # separate service to warm. Runs only if HERMES_KEEPALIVE_URL names one.
+        if: ${{ vars.HERMES_KEEPALIVE_URL != '' }}
         env:
           # The agency-hermes service (render.yaml) is a SEPARATE free-tier web
           # service, so it sleeps on its own schedule regardless of how warm the
           # main backend is. Keep it in sync with HERMES_BASE_URL on the web
           # service; override with a HERMES_KEEPALIVE_URL repo variable.
-          HERMES_URL: ${{ vars.HERMES_KEEPALIVE_URL || 'https://agency-hermes.onrender.com' }}
+          HERMES_URL: ${{ vars.HERMES_KEEPALIVE_URL }}
         run: |
           set -u
           # Why this step exists: runtimes/adapters/hermes.py is a SIDECAR

@@ -25,7 +25,7 @@ jobs:
     steps:
       - name: Execute agency tick
         env:
-          BASE_URL: ${{ vars.KEEPALIVE_URL || 'https://local-llm-server.onrender.com' }}
+          BASE_URL: ${{ vars.KEEPALIVE_URL || 'https://autonomous-ai-agency.go.altare.global' }}
         run: |
           echo "=== Agency Tick $(date -u) ==="
           

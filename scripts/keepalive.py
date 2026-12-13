@@ -21,7 +21,7 @@ Modes:
     --daemon     Foreground loop. Default when neither of the above is passed.
 
 Environment:
-    KEEPALIVE_URL           Override Render URL (default: https://local-llm-server.onrender.com)
+    KEEPALIVE_URL           Override backend URL (default: https://autonomous-ai-agency.go.altare.global)
     OLLAMA_BASE             Override local Ollama URL (default: http://localhost:11434)
     KEEPALIVE_INTERVAL_SEC  Tick interval for --daemon (default: 600 = 10 min)
     KEEPALIVE_LOG           Log file path (default: logs/keepalive.log)
@@ -57,7 +57,7 @@ def _env_bool(name: str, default: bool) -> bool:
 
 def _default_render_url() -> str:
     return os.environ.get(
-        "KEEPALIVE_URL", "https://local-llm-server.onrender.com"
+        "KEEPALIVE_URL", "https://autonomous-ai-agency.go.altare.global"
     ).rstrip("/")
 
 
