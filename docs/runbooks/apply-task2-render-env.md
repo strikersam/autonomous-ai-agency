@@ -1,6 +1,10 @@
 # Runbook — Apply the Fast Free NVIDIA Brain to Render (TASK 2)
 
-The live `https://local-llm-server.onrender.com/api/autonomy/status` reports
+> **Render is retired (2026-12).** The backend now runs on Altare, so the env vars below are
+> set in the Altare console (server → environment), not the Render dashboard. URLs point at
+> the Altare backend.
+
+The live `https://autonomous-ai-agency.go.altare.global/api/autonomy/status` reports
 
 ```json
 "brain": { "configured": true,
@@ -146,7 +150,7 @@ Run all three in sequence. Re-run until each one satisfies its expectation.
 ### V.1 — liveness
 
 ```bash
-curl -fsS https://local-llm-server.onrender.com/api/health
+curl -fsS https://autonomous-ai-agency.go.altare.global/api/health
 ```
 
 Expect: `200 OK`, body `{"status":"ok","mongo":true}`.
@@ -154,7 +158,7 @@ Expect: `200 OK`, body `{"status":"ok","mongo":true}`.
 ### V.2 — autonomy readiness
 
 ```bash
-curl -fsS https://local-llm-server.onrender.com/api/autonomy/status | python -m json.tool
+curl -fsS https://autonomous-ai-agency.go.altare.global/api/autonomy/status | python -m json.tool
 ```
 
 Expect (key fields):
@@ -176,7 +180,7 @@ Expect (key fields):
 ### V.3 — doctor (public, no auth)
 
 ```bash
-curl -fsS https://local-llm-server.onrender.com/api/doctor/public | python -m json.tool
+curl -fsS https://autonomous-ai-agency.go.altare.global/api/doctor/public | python -m json.tool
 ```
 
 Expect: `ready: true`, `summary: "5/5 checks passing — healthy"` (or 4/5 with

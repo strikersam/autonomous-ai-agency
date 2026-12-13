@@ -75,8 +75,8 @@ These files moved location but the env vars they read are unchanged:
 
 After merging + deploying:
 
-1. **Backend health**: `curl https://autonomous-ai-agency.onrender.com/health` → 200
-2. **Brain resolver**: `curl https://autonomous-ai-agency.onrender.com/api/autonomy/status` → `brain.provider` matches `BRAIN_PREFERENCE`
+1. **Backend health**: `curl https://autonomous-ai-agency.go.altare.global/health` → 200
+2. **Brain resolver**: `curl https://autonomous-ai-agency.go.altare.global/api/autonomy/status` → `brain.provider` matches `BRAIN_PREFERENCE`
 3. **Admin login**: POST `/api/auth/login` with `ADMIN_EMAIL` + `ADMIN_PASSWORD` → 200 + JWT
 4. **Brain policy**: GET `/admin/api/policy/brain` with the JWT → 200 + `config.primary_provider`
 5. **Frontend**: Visit `https://autonomous-ai-agency.strikersam.workers.dev/` → dashboard loads

@@ -9,7 +9,7 @@ The Cloudflare Workers deployment (`autonomous-ai-agency.strikersam.workers.dev`
 ```text
 Browser ──► autonomous-ai-agency.strikersam.workers.dev
               ├── /                  → React SPA (frontend/build, served as static assets)
-              └── /api/*, /runtimes/* → reverse-proxied to https://local-llm-server.onrender.com
+              └── /api/*, /runtimes/* → reverse-proxied to https://autonomous-ai-agency.go.altare.global
 ```
 
 - `worker/index.js` is the Worker entry: it proxies the backend prefixes (`/api`, `/runtimes`)
@@ -43,7 +43,8 @@ and the Render dashboard). If it points anywhere else — e.g. the old `https://
 Pages demo — the post-callback redirect lands the session tokens on the wrong origin and both
 GitHub and Google login silently fail (you bounce back to `/login` unauthenticated), even though
 the OAuth handshake itself succeeds. Email/password login is unaffected. The OAuth start uses
-`OAUTH_REDIRECT_BASE` (currently `https://local-llm-server.onrender.com`); its
+`OAUTH_REDIRECT_BASE` (was the Render URL; after the 2026-12 move set it to
+`https://autonomous-ai-agency.go.altare.global` in the Altare env, and register the new callbacks); its
 `/api/auth/{github,google}/callback` paths must stay registered in the GitHub and Google OAuth apps.
 
 If the backend URL changes, update `BACKEND_ORIGIN` in `worker/index.js`.

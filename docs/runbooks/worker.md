@@ -49,7 +49,7 @@ immediately visible to the worker's dispatcher.
 render logs --service local-llm-server-worker --tail 50
 
 # Or POST a task via the API and confirm it reaches COMPLETED status
-curl -X POST https://local-llm-server.onrender.com/api/tasks \
+curl -X POST https://autonomous-ai-agency.go.altare.global/api/tasks \
   -H "Authorization: Bearer $API_KEY" \
   -d '{"title":"ping","description":"echo hello"}'
 ```

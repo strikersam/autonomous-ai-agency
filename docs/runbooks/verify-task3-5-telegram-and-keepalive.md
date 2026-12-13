@@ -58,7 +58,7 @@ Schema:
 - `on.workflow_dispatch` — manual run.
 - Pings `$BASE_URL/api/health` with 6 retries × 15 s backoff
   (60 s timeout each), survives cold-start.
-- `BASE_URL` defaults to `https://local-llm-server.onrender.com`; override
+- `BASE_URL` defaults to `https://autonomous-ai-agency.go.altare.global`; override
   via repo variable `KEEPALIVE_URL` if the service URL ever changes.
 
 ### 5.2 — Trigger one run now (don't wait for the cron)
@@ -91,7 +91,7 @@ GitHub cron is best-effort (delays under load). For hard 24×7, point a free
 monitoring service at the same URL:
 
 - **UptimeRobot** → Add Monitor → HTTP(s) →
-  `https://local-llm-server.onrender.com/api/health` → interval **5 min**.
+  `https://autonomous-ai-agency.go.altare.global/api/health` → interval **5 min**.
 - **cron-job.org** → Create Cronjob → URL above → every **5 min**.
 - **Better Uptime** (alternative) — same shape.
 
@@ -176,7 +176,7 @@ so the session cookie (not a `Bearer` header) carries through.
 ```bash
 # Replace with your Render-deployed admin creds (ADMIN_EMAIL / ADMIN_PASSWORD).
 curl -fsS -c /tmp/.agency-cookies.txt \
-  -X POST https://local-llm-server.onrender.com/api/auth/login \
+  -X POST https://autonomous-ai-agency.go.altare.global/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"<ADMIN_EMAIL>","password":"<ADMIN_PASSWORD>"}' \
   | python -m json.tool
@@ -198,7 +198,7 @@ no `risk_class` field**; risk is inferred from the goal text + `decide_merge()`.
 
 ```bash
 curl -fsS -b /tmp/.agency-cookies.txt -X POST \
-  https://local-llm-server.onrender.com/api/workflow/orchestrator/execute \
+  https://autonomous-ai-agency.go.altare.global/api/workflow/orchestrator/execute \
   -H 'Content-Type: application/json' \
   -d @- <<'JSON'
 {
@@ -225,7 +225,7 @@ Capture the returned `id`/`run_id` from the response envelope (shape per
 
 ```bash
 curl -fsS -b /tmp/.agency-cookies.txt \
-  https://local-llm-server.onrender.com/api/workflow/orchestrator/runs \
+  https://autonomous-ai-agency.go.altare.global/api/workflow/orchestrator/runs \
   | python -c "
 import sys, json
 data = json.load(sys.stdin)
@@ -275,7 +275,7 @@ Expect within ~5 s:
 
 ```bash
 curl -fsS -b /tmp/.agency-cookies.txt \
-  https://local-llm-server.onrender.com/api/workflow/orchestrator/runs/<run_id> \
+  https://autonomous-ai-agency.go.altare.global/api/workflow/orchestrator/runs/<run_id> \
   | python -m json.tool
 ```
 

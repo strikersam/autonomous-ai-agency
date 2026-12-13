@@ -597,7 +597,7 @@ Required secrets:
 Live demo:
 - **Frontend**: `https://autonomous-ai-agency.strikersam.workers.dev/` (Cloudflare Worker — canonical; reverse-proxies `/api/*` to the Render backend so OAuth stays same-origin)
 - **Frontend mirror**: `https://strikersam.github.io/autonomous-ai-agency/` (GitHub Pages — secondary; the build's `REACT_APP_BACKEND_URL` points at the worker for `/api/*` calls)
-- **API**: `https://autonomous-ai-agency.onrender.com/docs` (pending Render service rename; currently still served at `https://local-llm-server.onrender.com/docs` until the Render dashboard service is renamed)
+- **API**: `https://autonomous-ai-agency.go.altare.global/docs` (backend hosted on Altare since 2026-12; the UI and `/api/*` are also served through `https://autonomous-ai-agency.strikersam.workers.dev`)
 
 > Render free tier sleeps after 15 min of inactivity (~30 s cold start). Upgrade to Starter ($7/mo) for always-on in production.
 

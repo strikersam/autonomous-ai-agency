@@ -120,7 +120,7 @@ If the bot doesn't respond to your Telegram messages, check these in order:
 ### 1. Hit the diagnostic endpoint
 
 ```bash
-curl -s https://local-llm-server.onrender.com/api/telegram/diag | python3 -m json.tool
+curl -s https://autonomous-ai-agency.go.altare.global/api/telegram/diag | python3 -m json.tool
 ```
 
 This returns a non-sensitive snapshot of the bot's runtime config (token masked,
