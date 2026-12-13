@@ -1146,12 +1146,13 @@ class BrainFailoverManager:
                         continue
 
                 # Preserve health state from the old registry
-                # Honor NVIDIA_DEFAULT_MODEL env var (set by the free-brain guard
-                # and operator config) so the failover uses the same model the
-                # rest of the system expects.
+                # Honor NVIDIA_DEFAULT_MODEL / OLLAMA_MODEL (set by the free-brain
+                # guard and operator config) so the failover uses the same model
+                # the rest of the system expects.
                 default_model = spec["default_model"]
-                if pid == "nvidia":
-                    env_model = (os.environ.get("NVIDIA_DEFAULT_MODEL") or "").strip()
+                model_env = {"nvidia": "NVIDIA_DEFAULT_MODEL", "ollama": "OLLAMA_MODEL"}.get(pid)
+                if model_env:
+                    env_model = (os.environ.get(model_env) or "").strip()
                     if env_model:
                         default_model = env_model
 

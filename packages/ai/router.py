@@ -259,6 +259,20 @@ async def _release_provider_probe(provider_id: str) -> None:
 _PROBE_LOCK_TTL_MIN_SEC: int = int(os.environ.get("PROVIDER_PROBE_LOCK_MIN_SEC", "30"))
 
 
+_TUNNEL_ERROR_HEADER = "ngrok-error-code"
+
+
+def _tunnel_endpoint_offline(response: httpx.Response) -> bool:
+    """True when a tunnel answered for an offline endpoint instead of the provider.
+
+    ngrok returns ``404`` + ``Ngrok-Error-Code: ERR_NGROK_3200`` when the
+    machine behind it is off, which otherwise reads as "model not found".
+    """
+    return bool(response.headers.get(_TUNNEL_ERROR_HEADER)) and response.status_code in (
+        404, 502, 503, 504,
+    )
+
+
 def get_cooldown_state() -> dict[str, float]:
     """Return a snapshot of active cooldowns {provider_id: expiry_unix_timestamp}."""
     # The shared_state backend is async; synchronously return an empty snapshot.
@@ -1346,6 +1360,10 @@ class ProviderRouter:
         rate_limited = False
         retry_after_sec: float | None = None
         candidates = self._candidate_models(provider, original_model, model_fallbacks, is_primary)
+        if candidates and provider.type == "ollama":
+            # Preset/default Ollama model names 404 when not pulled; use what is installed.
+            from packages.ai.ollama_models import reconcile_with_installed
+            candidates = await reconcile_with_installed(provider.normalized_base_url, candidates)
         if not candidates:
             # Every model this provider would try is on the operator deny-list.
             # Not a provider failure: no cooldown, no watchdog strike.
@@ -1489,6 +1507,14 @@ class ProviderRouter:
                         _mark_model_dead(provider.provider_id, model)
                         _extend_with_live_catalogue(provider, candidates)
                         break  # stop retrying this model; try next candidate
+                    if _tunnel_endpoint_offline(response):
+                        # A provider behind a tunnel (e.g. the operator's home PC
+                        # via ngrok) whose machine is off. The provider is down,
+                        # not the model: fail over now and let the short
+                        # connection cooldown retry it once the PC is back.
+                        last_was_conn_error = True
+                        last_status = None
+                        break
                     if response.status_code == 404:
                         # The provider does not serve this model id (NVIDIA's
                         # catalogue still lists ids that 404 on call). Retrying

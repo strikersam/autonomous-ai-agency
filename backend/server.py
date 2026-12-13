@@ -2041,6 +2041,11 @@ async def lifespan(app_: "FastAPI"):
             cfg = await store.get_brain_config()
             if not cfg.updated_at:
                 return  # no persisted config — safe default will be used
+            from packages.ai.brain import local_brain_choice_is_deliberate
+            if local_brain_choice_is_deliberate(
+                str(cfg.primary_provider), getattr(cfg, "ollama_base_url", "") or "",
+            ):
+                return  # operator chose a local brain on purpose — never reset it to NVIDIA
 
             # Known-good providers (have API keys configured on Render, OR are
             # explicitly opted-in local runtimes). colibri is local-only (no API

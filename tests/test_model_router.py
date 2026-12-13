@@ -872,3 +872,64 @@ def test_haiku_4_5_alias_routes():
 def test_haiku_4_5_dated_alias_routes():
     decision = _router().route(requested_model="claude-haiku-4-5-20251001")
     assert decision.selection_source == "model_map"
+
+
+# ── Installed-but-unregistered Ollama models ──────────────────────────────────
+
+
+def test_installed_model_outside_registry_passes_through(monkeypatch):
+    """Regression: an installed model the registry doesn't know was rewritten to a
+    registry pick (e.g. deepseek-v4-0324) that Ollama didn't have → 404."""
+    import router.model_router as mrmod
+    monkeypatch.setattr(mrmod, "get_available_models", lambda: {"qwen2.5-coder:7b"})
+    assert "qwen2.5-coder:7b" not in get_registry()
+
+    decision = _router().route(
+        requested_model="qwen2.5-coder:7b",
+        messages=[{"role": "user", "content": "hello"}],
+    )
+
+    assert decision.resolved_model == "qwen2.5-coder:7b"
+    assert decision.selection_source == "installed"
+
+
+def test_ensure_available_prefers_installed_model_over_missing_one(monkeypatch):
+    import router.model_router as mrmod
+    monkeypatch.setattr(mrmod, "is_model_available", lambda m: False)
+    monkeypatch.setattr(
+        mrmod, "get_available_models", lambda: {"qwen2.5-coder:7b", "nomic-embed-text:latest"}
+    )
+
+    chosen = _router()._ensure_available("deepseek-v4-0324", "conversation", None)
+
+    assert chosen == "qwen2.5-coder:7b"
+
+
+def test_ensure_available_returns_original_when_nothing_installed(monkeypatch):
+    import router.model_router as mrmod
+    monkeypatch.setattr(mrmod, "is_model_available", lambda m: False)
+    monkeypatch.setattr(mrmod, "get_available_models", lambda: set())
+
+    assert _router()._ensure_available("deepseek-v4-0324", "conversation", None) == "deepseek-v4-0324"
+
+
+def test_route_never_raises_when_installed_lookup_fails(monkeypatch):
+    import router.model_router as mrmod
+
+    def boom():
+        raise RuntimeError("ollama down")
+
+    monkeypatch.setattr(mrmod, "get_available_models", boom)
+    decision = _router().route(requested_model="unknown-model:1b")
+    assert decision.resolved_model
+
+
+def test_qwen36_moe_registered_and_routes_as_passthrough():
+    cap = get_registry()["qwen3.6:35b-a3b"]
+    assert cap.context_window == 262144
+    assert "tool_use" in cap.strengths and "code_generation" in cap.strengths
+    assert cap.cost_tier == 2
+
+    decision = _router().route(requested_model="qwen3.6:35b-a3b")
+    assert decision.resolved_model == "qwen3.6:35b-a3b"
+    assert decision.selection_source == "passthrough"

@@ -1,0 +1,98 @@
+"""Keep Ollama requests on models that are actually installed.
+
+The Ollama presets (``config/models.yaml``, ``packages/ai/brain_config.py``)
+and the router's built-in defaults name models such as ``deepseek-r1:32b`` or
+``qwen3-coder:30b``. When the operator has not pulled those, every call 404s
+and the local brain looks dead even though Ollama is serving other models.
+
+:func:`reconcile_with_installed` filters a provider's candidate list down to
+installed models and, when none of them is installed, substitutes the largest
+installed chat model. The ``/api/tags`` lookup is cached briefly; when it
+fails the candidates pass through unchanged (the pre-existing behaviour).
+"""
+from __future__ import annotations
+
+import logging
+import time
+
+import httpx
+
+log = logging.getLogger("qwen-proxy")
+
+_TAGS_TTL_SECONDS = 60.0
+# Tests switch the live lookup off (tests/conftest.py) so no test reaches a real
+# Ollama on the developer's machine; tests of this module switch it back on.
+lookup_enabled = True
+_tags_cache: dict[str, tuple[float, list[tuple[str, int]]]] = {}
+
+# Embedding models answer /api/tags but cannot serve chat completions.
+_NON_CHAT_MARKERS = ("embed", "bge-", "nomic-bert", "rerank")
+
+
+async def installed_models(base_url: str) -> list[tuple[str, int]] | None:
+    """Return ``[(name, size_bytes), ...]`` from ``GET /api/tags``, or ``None`` on failure."""
+    base = base_url.rstrip("/")
+    if base.endswith("/v1"):
+        base = base[: -len("/v1")]
+    cached = _tags_cache.get(base)
+    if cached and time.monotonic() - cached[0] < _TAGS_TTL_SECONDS:
+        return cached[1]
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
+            resp = await client.get(f"{base}/api/tags")
+        resp.raise_for_status()
+        models = [
+            (str(m.get("name") or m.get("model") or ""), int(m.get("size") or 0))
+            for m in (resp.json().get("models") or [])
+        ]
+    except Exception as exc:  # noqa: BLE001 - lookup is advisory, never fatal
+        log.debug("ollama_models: /api/tags unreachable at %s: %s", base, exc)
+        return None
+    models = [(name, size) for name, size in models if name]
+    _tags_cache[base] = (time.monotonic(), models)
+    return models
+
+
+def _is_installed(model: str, names: set[str]) -> bool:
+    return model in names or (":" not in model and f"{model}:latest" in names)
+
+
+def _best_chat_model(installed: list[tuple[str, int]]) -> str | None:
+    chat = [
+        (name, size) for name, size in installed
+        if not any(marker in name.lower() for marker in _NON_CHAT_MARKERS)
+    ]
+    if not chat:
+        return None
+    return max(chat, key=lambda item: item[1])[0]
+
+
+def pick_installed(candidates: list[str], installed: list[tuple[str, int]]) -> list[str]:
+    """Pure core of :func:`reconcile_with_installed` (kept sync for tests)."""
+    names = {name for name, _ in installed}
+    kept = [m for m in candidates if _is_installed(m, names)]
+    if kept:
+        return kept
+    best = _best_chat_model(installed)
+    if best is None:
+        return candidates
+    log.warning(
+        "ollama_models: none of %s is installed in Ollama; using installed model %s instead",
+        candidates, best,
+    )
+    return [best]
+
+
+async def reconcile_with_installed(base_url: str, candidates: list[str]) -> list[str]:
+    """Restrict *candidates* to installed Ollama models; unchanged if Ollama can't be listed."""
+    if not lookup_enabled:
+        return candidates
+    installed = await installed_models(base_url)
+    if not installed:
+        return candidates
+    return pick_installed(candidates, installed)
+
+
+def clear_cache() -> None:
+    """Drop the cached ``/api/tags`` results (tests, or after a pull)."""
+    _tags_cache.clear()

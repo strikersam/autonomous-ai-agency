@@ -625,6 +625,28 @@ _DEFAULT_REGISTRY: dict[str, ModelCapability] = {
         cost_tier=2,
         tags=["cohere", "north", "moe", "agentic", "swe-bench-top", "apache2"],
     ),
+    # Qwen3.6 35B MoE (~3B active/token): fast on unified-memory machines,
+    # 256K context, native tool calling. cost_tier=2 so it ties with (and, by
+    # insertion order, does not displace) the existing defaults.
+    "qwen3.6:35b-a3b": ModelCapability(
+        name="qwen3.6:35b-a3b",
+        strengths=[
+            "code_generation",
+            "code_debugging",
+            "code_review",
+            "tool_use",
+            "long_context",
+            "reasoning",
+            "planning",
+            "complex_tasks",
+            "data_analysis",
+            "conversation",
+        ],
+        context_window=262144,
+        type="coder",
+        cost_tier=2,
+        tags=["qwen", "moe", "agentic", "local", "free"],
+    ),
 }
 
 
