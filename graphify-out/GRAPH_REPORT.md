@@ -1,17 +1,17 @@
 # Graph Report - autonomous-ai-agency  (2026-12-13)
 
 ## Corpus Check
-- 1343 files · ~1,502,851 words
+- 1343 files · ~1,502,921 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 55 file(s) not represented in the graph (top: (none) 21, .bat 5, .toml 4)
 
 ## Summary
-- 27913 nodes · 53766 edges · 1291 communities (1080 shown, 211 thin omitted)
+- 27913 nodes · 53765 edges · 1291 communities (1080 shown, 211 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 2940 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `710b44c9`
+- Built from commit: `c5396988`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1233,20 +1233,20 @@
 6. `TaskStatus` - 79 edges
 7. `TaskWorkflowService` - 75 edges
 8. `TaskSpec` - 74 edges
-9. `RunRecord` - 73 edges
-10. `AuthContext` - 73 edges
+9. `AuthContext` - 73 edges
+10. `RunRecord` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `Auth flows` --references--> `_user_or_service_token()`  [INFERRED]
+  docs/reference/repo-reference.md → backend/server.py
+- `Background — why one process owns the poll` --references--> `WorkflowOrchestrator`  [INFERRED]
+  docs/runbooks/verify-task3-5-telegram-and-keepalive.md → services/workflow_orchestrator.py
+- `Unlimited by default` --references--> `_is_freebuff_unlimited()`  [INFERRED]
+  docs/agents.md → proxy.py
+- `HTTP API` --references--> `FreeBuffRunRequest`  [INFERRED]
+  docs/agents.md → proxy.py
 - `3e. Phase 4 — reliability spine ✅  (size: M)` --references--> `NotificationDispatcher`  [INFERRED]
   docs/plans/autonomy-uplift-roadmap.md → telegram_service.py
-- `Decision` --references--> `ModelRouter`  [INFERRED]
-  docs/adr/010-model-routing.md → router/model_router.py
-- `A0. Fix live scanner crashes on real-world sites (`services/scanner.py`) — do first` --references--> `DetectedSystem`  [INFERRED]
-  docs/architecture/onboarding-flow-fixes-plan-2026-06-13.md → models/company_graph.py
-- `Phase 6 — Green the tests + housekeeping` --references--> `DetectedSystem`  [INFERRED]
-  docs/context/free-brain-provider-policy.md → models/company_graph.py
-- `Phase 6 — Green tests + housekeeping ⏳` --references--> `DetectedSystem`  [INFERRED]
-  docs/context/pr-634-implementation-tracker.md → models/company_graph.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5591,7 +5591,7 @@ _Questions this graph is uniquely positioned to answer:_
   _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.033540575916230365 - nodes in this community are weakly interconnected._
-- **Why does `services` connect `services` to `goose`, `hermes`, `mcp-server`, `cloudflared`, `mongo`, `ollama`, `opencode`, `jcode`, `task-harness`, `ollama`, `dashboard-backend`, `ngrok`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `listCompanies()` connect `Glyph` to `api.js`, `KnowledgeScreen.jsx`, `get_webhook_info`, `WorkspaceTools`?**
+  _High betweenness centrality (0.013) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.02837145356830396 - nodes in this community are weakly interconnected._
