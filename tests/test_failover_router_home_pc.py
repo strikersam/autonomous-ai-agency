@@ -76,3 +76,9 @@ async def test_live_pc_is_first_in_the_legacy_chain(monkeypatch):
     assert "pc.example" in first.base_url
     after = fm.next_provider(exclude={"ollama"}, requested_model="qwen3.6:35b-a3b")
     assert after is not None and after.id != "ollama"
+    # An agent asking for NVIDIA's default model still gets the PC first, on the
+    # PC's own model; NVIDIA follows.
+    nv = "nvidia/nemotron-3-ultra-550b-a55b"
+    first = fm.next_provider(requested_model=nv)
+    assert first.id == "ollama" and fm.resolve_model(first, nv) == "qwen3.6:35b-a3b"
+    assert fm.next_provider(exclude={"ollama"}, requested_model=nv).id == "nvidia"
