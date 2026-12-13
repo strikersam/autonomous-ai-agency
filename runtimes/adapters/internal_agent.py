@@ -543,16 +543,21 @@ class InternalAgentAdapter(RuntimeAdapter):
                 time_budget_s=_remaining_budget_s(spec.context),
                 delegation_context=delegation_task_meta(spec.context),
             )
+        except asyncio.CancelledError:
+            # The coordinator's execution timeout cancels this coroutine. Without
+            # this branch the sandbox was never closed: its SDK client (aiohttp for
+            # Daytona) leaked and surfaced later as "Unclosed client session".
+            # Shielded so the cleanup itself is not cut short by the cancellation.
+            await asyncio.shield(self._cleanup_failed_run(
+                _sync_harness, worktree_path, base_workspace, _harness_seeded,
+                _worktree_tmp, _e2b_session,
+            ))
+            raise
         except Exception as exc:
-            if _sync_harness:
-                await asyncio.to_thread(persist_spec, worktree_path, base_workspace, _harness_seeded)
-            await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, _worktree_tmp)
-            # Close the E2B sandbox if it was opened (best-effort).
-            if _e2b_session is not None:
-                try:
-                    await _e2b_session.close()
-                except Exception:  # pragma: no cover - best-effort
-                    pass
+            await self._cleanup_failed_run(
+                _sync_harness, worktree_path, base_workspace, _harness_seeded,
+                _worktree_tmp, _e2b_session,
+            )
             raise RuntimeExecutionError(self.RUNTIME_ID, str(exc), spec.task_id) from exc
 
         # Close the E2B sandbox now that the agent run is complete (best-effort).
@@ -767,6 +772,25 @@ class InternalAgentAdapter(RuntimeAdapter):
         _log.debug("Workspace copied to %s for task %s", tmp.name, task_id)
         git_baseline(tmp.name)
         return tmp.name, tmp
+
+    async def _cleanup_failed_run(
+        self,
+        sync_harness: bool,
+        worktree_path: str,
+        base_workspace: str,
+        harness_seeded: Any,
+        worktree_tmp: Any,
+        e2b_session: Any,
+    ) -> None:
+        """Persist harness state, drop the worktree and close the sandbox after a failed run."""
+        if sync_harness:
+            await asyncio.to_thread(persist_spec, worktree_path, base_workspace, harness_seeded)
+        await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, worktree_tmp)
+        if e2b_session is not None:
+            try:
+                await e2b_session.close()
+            except Exception:  # pragma: no cover - best-effort
+                pass
 
     @staticmethod
     def _remove_worktree(

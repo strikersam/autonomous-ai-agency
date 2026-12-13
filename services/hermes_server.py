@@ -155,7 +155,12 @@ async def run_task(
     try:
         result = await InternalAgentAdapter().execute(spec)
     except Exception as exc:  # noqa: BLE001 — surface as a failed task, never 500-crash
-        log.exception("hermes_server: task %s failed", task_id)
+        # The reason goes on the first line: the activity feed and alerts show only
+        # that line, so without it every failure read as a bare "task X failed".
+        log.exception(
+            "hermes_server: task %s failed: %s: %s",
+            task_id, type(exc).__name__, str(exc)[:200],
+        )
         return {
             "task_id": task_id,
             "status": "failed",

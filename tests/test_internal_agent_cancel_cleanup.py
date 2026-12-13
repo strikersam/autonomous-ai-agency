@@ -1,0 +1,71 @@
+"""tests/test_internal_agent_cancel_cleanup.py — sandbox closed when a run is cancelled.
+
+The task coordinator's execution timeout ("Execution timed out after 600s")
+cancels ``InternalAgentAdapter.execute``. Cancellation is not an ``Exception``,
+so the old cleanup branch never ran: the sandbox stayed open and its SDK client
+(aiohttp, for Daytona) surfaced later as "Unclosed client session" errors.
+"""
+from __future__ import annotations
+
+import asyncio
+import tempfile
+
+import pytest
+
+from runtimes.adapters import internal_agent
+from runtimes.base import RuntimeExecutionError, TaskSpec
+
+
+class _FakeSession:
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def seed_from_worktree(self, path: str) -> bool:
+        return True
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def _attach(session: _FakeSession):
+    async def _maybe_attach(runner, spec):  # noqa: ANN001
+        return session
+
+    return _maybe_attach
+
+
+async def test_cancelled_run_closes_sandbox(monkeypatch):
+    session = _FakeSession()
+    started = asyncio.Event()
+
+    async def _hang(self, *args, **kwargs):  # noqa: ANN001
+        started.set()
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", _hang)
+    monkeypatch.setattr("services.e2b_sandbox.maybe_attach_e2b", _attach(session))
+    with tempfile.TemporaryDirectory() as tmp:
+        adapter = internal_agent.InternalAgentAdapter({"workspace_root": tmp})
+        task = asyncio.create_task(
+            adapter.execute(TaskSpec(task_id="t-cancel", instruction="x", workspace_path=tmp))
+        )
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert session.closed is True
+
+
+async def test_failed_run_still_closes_sandbox(monkeypatch):
+    session = _FakeSession()
+
+    async def _boom(self, *args, **kwargs):  # noqa: ANN001
+        raise RuntimeError("llm exploded")
+
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", _boom)
+    monkeypatch.setattr("services.e2b_sandbox.maybe_attach_e2b", _attach(session))
+    with tempfile.TemporaryDirectory() as tmp:
+        adapter = internal_agent.InternalAgentAdapter({"workspace_root": tmp})
+        with pytest.raises(RuntimeExecutionError):
+            await adapter.execute(TaskSpec(task_id="t-fail", instruction="x", workspace_path=tmp))
+    assert session.closed is True
