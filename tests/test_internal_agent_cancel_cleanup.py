@@ -169,6 +169,41 @@ async def test_cancel_during_close_still_finishes_the_kill(monkeypatch):
     assert killed == [True]
 
 
+async def test_second_cancel_waits_for_failed_run_cleanup(monkeypatch):
+    """A second cancel during ``_cleanup_failed_run`` must not let ``execute``
+    return (and the run be recorded cancelled) before the sandbox is closed."""
+    session = _FakeSession()
+    started, in_close, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def _hang(self, *args, **kwargs):  # noqa: ANN001
+        started.set()
+        await asyncio.sleep(3600)
+
+    async def _slow_close() -> None:
+        in_close.set()
+        await release.wait()
+        session.closed = True
+
+    session.close = _slow_close  # type: ignore[method-assign]
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", _hang)
+    monkeypatch.setattr("services.e2b_sandbox.maybe_attach_e2b", _attach(session))
+    with tempfile.TemporaryDirectory() as tmp:
+        adapter = internal_agent.InternalAgentAdapter({"workspace_root": tmp})
+        task = asyncio.create_task(
+            adapter.execute(TaskSpec(task_id="t-cancel2", instruction="x", workspace_path=tmp))
+        )
+        await started.wait()
+        task.cancel()
+        await in_close.wait()
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert not task.done()  # still waiting on cleanup after the second cancel
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert session.closed is True
+
+
 async def test_cleanup_survives_a_failing_harness_persist(monkeypatch):
     """A malformed harness entry must not leak the worktree and sandbox."""
     session = _FakeSession()

@@ -483,6 +483,12 @@ def _needs_funds(resp: httpx.Response) -> bool:
         return False
 
 
+def _model_not_allowed(resp: httpx.Response) -> bool:
+    """True when a 403's error code says this key's plan excludes the model."""
+    from packages.llm.quarantine import is_model_not_allowed
+    return is_model_not_allowed(resp.status_code, resp.text)
+
+
 def _quarantine(provider_id: str, reason: str) -> None:
     """Take a provider that needs credits out of rotation for the live window.
 
@@ -653,7 +659,7 @@ async def _try_provider(
             )
             continue
 
-        if resp.status_code == 403 and "model_not_allowed" in resp.text:
+        if _model_not_allowed(resp):
             # A plan-gated model (Altare's Starter plan refuses glm-5.3 this way).
             # Checked before funds: its message says "upgrade your plan", which
             # would otherwise quarantine the whole provider for a single model.

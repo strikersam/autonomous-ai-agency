@@ -156,3 +156,21 @@ def test_gateway_scopes_model_not_allowed_403_to_the_model():
         assert isinstance(err, TransientError) and err.scope == "model", body
     # A plain 403 (bad key) still blames the provider.
     assert not (isinstance(classify_error(403, "forbidden", provider_id="altare"), TransientError))
+
+
+def test_echoed_model_not_allowed_token_does_not_hide_a_funds_refusal():
+    # Regression: the check matched the raw body, so a funds refusal that echoed
+    # request text containing the token was scoped to one model, leaving a
+    # credit-less provider in rotation. Only the parsed error code counts.
+    from packages.llm.types import TransientError
+    from packages.llm.providers.base import classify_error
+    from packages.llm.quarantine import is_model_not_allowed
+
+    body = ('{"error":{"code":"insufficient_quota","message":"Upgrade your plan"},'
+            '"input":"why do I get model_not_allowed"}')
+    err = classify_error(403, body, provider_id="altare")
+    assert not (isinstance(err, TransientError) and err.scope == "model")
+    assert not is_model_not_allowed(403, body)
+    assert is_model_not_allowed(403, '{"code":"model_not_allowed"}')
+    assert not is_model_not_allowed(400, '{"error":{"code":"model_not_allowed"}}')
+    assert not is_model_not_allowed(403, "model_not_allowed")  # unparsed text

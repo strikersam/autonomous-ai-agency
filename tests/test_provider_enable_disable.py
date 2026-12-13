@@ -215,3 +215,21 @@ async def test_plan_refusal_cools_the_model_without_a_retirement_strike(
     assert "m1" in md.dead_models("p1")
     assert strikes == []
     assert quarantined == []  # one plan-gated model must not bench the provider
+
+
+@pytest.mark.asyncio
+async def test_funds_refusal_echoing_the_plan_token_still_quarantines(
+    one_provider, monkeypatch
+) -> None:
+    """The legacy path read the raw body too: an echoed ``model_not_allowed``
+    must not turn a real funds refusal into a one-model cooldown."""
+    import packages.ai.failover_client as fc
+
+    quarantined: list[str] = []
+    monkeypatch.setattr(fc, "_quarantine", lambda pid, reason: quarantined.append(pid))
+    one_provider([httpx.Response(403, json={
+        "error": {"code": "insufficient_quota", "message": "Upgrade your plan"},
+        "input": "why do I get model_not_allowed"})])
+    await _run()
+
+    assert quarantined == ["p1"]

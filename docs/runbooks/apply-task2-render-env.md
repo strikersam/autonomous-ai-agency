@@ -34,7 +34,8 @@ a code redeploy**, so this runbook is the manual sync step.
 
 After the Altare procedure, the verification curls at the bottom of this doc must show
 `status:"autonomous"`, `brain.model:"nvidia/llama-3.3-nemotron-super-49b-v1"`,
-`missing_secrets:[]`, and all four loops `true`.
+`missing_secrets:[]`, and all four loops `true`. If a brain was saved in the dashboard
+(Brain card), `brain.provider` and `brain.model` show that saved choice instead — see V.2.
 
 ---
 
@@ -190,6 +191,11 @@ Expect (key fields):
 | `loops.improvement_loop` | `true` |
 | `loops.trend_watcher` | `true` |
 | `loops_running` | `4` |
+
+`brain.provider` and `brain.model` come from the brain saved in the dashboard when one
+exists (the status endpoint reads it before these env keys). If an operator saved
+Altare, or any other provider, expect that provider and model instead of the NVIDIA
+values above.
 
 ### V.3 — doctor (public, no auth)
 

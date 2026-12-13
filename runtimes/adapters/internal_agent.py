@@ -166,6 +166,22 @@ def _remaining_budget_s(context: dict[str, Any]) -> float | None:
     return float(budget) if budget else None
 
 
+async def _finish_through_cancels(coro: Any) -> None:
+    """Await *coro* to completion even if this task is cancelled again meanwhile.
+
+    A bare ``asyncio.shield`` returns at the second cancel, so ``execute`` would
+    report the run cancelled while sandbox close and worktree removal still ran.
+    The caller re-raises its own ``CancelledError`` afterwards.
+    """
+    task = asyncio.ensure_future(coro)
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except (Exception, asyncio.CancelledError):  # noqa: BLE001 - result read below
+            pass
+    task.result()
+
+
 class InternalAgentAdapter(RuntimeAdapter):
     """Built-in agent loop — Nvidia NIM primary, Ollama fallback.
 
@@ -457,7 +473,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         try:
             await self._seed_sandbox(_e2b_session, spec, worktree_path)
         except asyncio.CancelledError:
-            await asyncio.shield(self._cleanup_failed_run(
+            await _finish_through_cancels(self._cleanup_failed_run(
                 _sync_harness, worktree_path, base_workspace, _harness_seeded,
                 _worktree_tmp, _e2b_session,
             ))
@@ -513,7 +529,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             # this branch the sandbox was never closed: its SDK client (aiohttp for
             # Daytona) leaked and surfaced later as "Unclosed client session".
             # Shielded so the cleanup itself is not cut short by the cancellation.
-            await asyncio.shield(self._cleanup_failed_run(
+            await _finish_through_cancels(self._cleanup_failed_run(
                 _sync_harness, worktree_path, base_workspace, _harness_seeded,
                 _worktree_tmp, _e2b_session,
             ))
@@ -534,7 +550,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             try:
                 await self._extract_and_close(_e2b_session, worktree_path)
             except asyncio.CancelledError:
-                await asyncio.shield(self._cleanup_failed_run(
+                await _finish_through_cancels(self._cleanup_failed_run(
                     _sync_harness, worktree_path, base_workspace, _harness_seeded,
                     _worktree_tmp, _e2b_session,
                 ))

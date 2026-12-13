@@ -92,12 +92,12 @@ def classify_error(
     provider's other models stay in the chain. A quota-exhausted 429 is still
     key-scoped — a spent account quota covers every model.
     """
-    from packages.llm.quarantine import is_funds_refusal
+    from packages.llm.quarantine import is_funds_refusal, is_model_not_allowed
 
     lowered = (body or "").lower()
     prefix = f"{provider_id} HTTP {status}" if status else provider_id
 
-    if status == 403 and "model_not_allowed" in lowered:
+    if is_model_not_allowed(status, body or ""):
         # Altare: the key is valid but its plan excludes this model. Scope it to
         # the model, ahead of the funds check (its "upgrade your plan" message
         # would quarantine the provider) and of the 403 bad-key verdict.
