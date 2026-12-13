@@ -38,7 +38,7 @@ def _sdk_client(monkeypatch):
 
     mem = InMemorySpanExporter()
     # The SDK caches one client per public key; a unique key isolates each test.
-    client = Langfuse(public_key=f"pk-lf-{uuid.uuid4().hex}", secret_key="sk-lf-test",
+    client = Langfuse(public_key=f"pk-lf-{uuid.uuid4().hex}", secret_key="sk-lf-test",  # nosec B106 — test fixture
                       host="http://127.0.0.1:9", span_exporter=lo._RecordingExporter(mem))
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-lf-test")
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-test")
@@ -197,7 +197,7 @@ def test_diag_probe_reports_real_export(monkeypatch) -> None:
 def test_diag_probe_reports_rejected_export(monkeypatch) -> None:
     from langfuse import Langfuse
 
-    client = Langfuse(public_key=f"pk-lf-{uuid.uuid4().hex}", secret_key="sk-lf-test",
+    client = Langfuse(public_key=f"pk-lf-{uuid.uuid4().hex}", secret_key="sk-lf-test",  # nosec B106 — test fixture
                       host="http://127.0.0.1:9",
                       span_exporter=lo._RecordingExporter(_Inner(SpanExportResult.FAILURE)))
     monkeypatch.setattr(client, "auth_check", lambda: True)
