@@ -7,6 +7,7 @@ import logging
 import os
 import secrets
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -67,6 +68,28 @@ def _truncate_for_langfuse(obj: Any, max_chars: int = 48_000) -> Any:
     return s[: max_chars - 20] + "\n…[truncated]"
 
 
+def _otlp_exporter(pk: str, sk: str, host: str) -> Any:
+    """The SDK's own OTLP exporter setup, wrapped so every batch result is counted."""
+    import base64
+
+    from langfuse import __version__ as sdk_version
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+    auth = base64.b64encode(f"{pk}:{sk}".encode()).decode("ascii")
+    inner = OTLPSpanExporter(
+        endpoint=f"{host.rstrip('/')}/api/public/otel/v1/traces",
+        headers={
+            "Authorization": f"Basic {auth}",
+            "x-langfuse-sdk-name": "python",
+            "x-langfuse-sdk-version": sdk_version,
+            "x-langfuse-public-key": pk,
+            # Without v4 Langfuse Cloud delays new spans by up to 15 minutes.
+            "x-langfuse-ingestion-version": "4",
+        },
+    )
+    return _RecordingExporter(inner)
+
+
 def get_langfuse_client():  # type: ignore[no-untyped-def]
     if not _langfuse_enabled():
         return None
@@ -77,13 +100,20 @@ def get_langfuse_client():  # type: ignore[no-untyped-def]
         return None
     host = _base_url()
     pk, sk = _env_val("LANGFUSE_PUBLIC_KEY"), _env_val("LANGFUSE_SECRET_KEY")
+    kwargs: dict[str, Any] = {"public_key": pk, "secret_key": sk, "host": host}
     try:
         fa = int(_env_val("LANGFUSE_FLUSH_AT") or "0")
         if fa > 0:
-            return Langfuse(public_key=pk, secret_key=sk, host=host, flush_at=fa)
+            kwargs["flush_at"] = fa
     except (TypeError, ValueError):
         pass
-    return Langfuse(public_key=pk, secret_key=sk, host=host)
+    try:
+        kwargs["span_exporter"] = _otlp_exporter(pk, sk, host)
+    except Exception:  # noqa: BLE001 — fall back to the SDK default, unmonitored
+        log.warning("langfuse: could not build monitored exporter; using SDK default", exc_info=True)
+    # The SDK keeps one client per public key and the first construction wins,
+    # so this module must stay the only place that builds one.
+    return Langfuse(**kwargs)
 
 
 def test_langfuse_connection() -> tuple[bool, str]:
@@ -117,6 +147,123 @@ def _department_trace_tags(department: str) -> list[str]:
     return [f"dept:{slug}"]
 
 
+# Task outcomes that Langfuse should show as errors, so a failed or timed-out
+# task can be filtered by level there instead of read out of metadata.
+_ERROR_STATUSES = frozenset({"failed", "timeout", "error", "blocked"})
+
+# In-process export bookkeeping, surfaced by langfuse_health() (Doctor) so a
+# broken export is visible in the app instead of failing silently.
+# queued = observations handed to the SDK; exported = spans Langfuse accepted.
+_STATS: dict[str, Any] = {
+    "queued": 0, "exported": 0, "failed": 0,
+    "last_ok_at": None, "last_error": None, "last_error_at": None,
+}
+_STATS_LOCK = threading.Lock()
+_ERROR_LOG_INTERVAL_S = 1800.0
+_last_error_logged = 0.0
+
+_CLIENT: Any = None
+_CLIENT_KEY: tuple[str, str, str] | None = None
+_CLIENT_LOCK = threading.Lock()
+
+
+def _shared_client() -> Any:
+    """One SDK client per (keys, host); the SDK batches and exports spans in the background."""
+    global _CLIENT, _CLIENT_KEY
+    key = (_env_val("LANGFUSE_PUBLIC_KEY"), _env_val("LANGFUSE_SECRET_KEY"), _base_url())
+    with _CLIENT_LOCK:
+        if _CLIENT is None or _CLIENT_KEY != key:
+            _CLIENT = get_langfuse_client()
+            _CLIENT_KEY = key
+        return _CLIENT
+
+
+def _record_failure(error: str) -> None:
+    """Count a failed emit or export; log at ERROR at most once per interval."""
+    global _last_error_logged
+    with _STATS_LOCK:
+        _STATS["failed"] += 1
+        _STATS["last_error"] = error[:300]
+        _STATS["last_error_at"] = datetime.now(timezone.utc).isoformat()
+        mono = time.monotonic()
+        should_log = mono - _last_error_logged >= _ERROR_LOG_INTERVAL_S
+        if should_log:
+            _last_error_logged = mono
+    if should_log:
+        # ERROR so it reaches the alerts feed: an export that failed silently
+        # went unnoticed for weeks when Langfuse removed its legacy endpoints.
+        log.error("langfuse: observation export failed: %s", error[:300])
+
+
+def _record_export(ok: bool, count: int = 0, error: str = "") -> None:
+    if not ok:
+        _record_failure(error or "export failed")
+        return
+    with _STATS_LOCK:
+        _STATS["exported"] += count
+        _STATS["last_ok_at"] = datetime.now(timezone.utc).isoformat()
+
+
+class _RecordingExporter:
+    """SpanExporter wrapper: delegates, and records whether Langfuse took the batch."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def export(self, spans: Any) -> Any:
+        from opentelemetry.sdk.trace.export import SpanExportResult
+
+        try:
+            result = self._inner.export(spans)
+        except Exception as exc:
+            _record_export(False, error=f"{type(exc).__name__}: {exc}")
+            raise
+        if result == SpanExportResult.SUCCESS:
+            _record_export(True, count=len(spans))
+        else:
+            _record_export(False, error=(
+                "OTLP export rejected by Langfuse (check keys and LANGFUSE_HOST; "
+                "the opentelemetry logger has the HTTP status)"
+            ))
+        return result
+
+    def shutdown(self) -> None:
+        self._inner.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30_000) -> bool:
+        return self._inner.force_flush(timeout_millis)
+
+
+def emit_stats() -> dict[str, Any]:
+    """Snapshot of emit/export counts since process start."""
+    with _STATS_LOCK:
+        return dict(_STATS)
+
+
+_HEALTH_TTL_S = 600.0
+_health_cache: tuple[float, dict[str, Any]] | None = None
+
+
+def langfuse_health(*, refresh: bool = False) -> dict[str, Any]:
+    """Configured? Keys accepted? Exports landing? Blocking; auth result cached 10 min."""
+    global _health_cache
+    if not _langfuse_enabled():
+        return {"configured": False, "auth_ok": None, "auth_error": None, "stats": emit_stats()}
+    now = time.monotonic()
+    if refresh or _health_cache is None or now - _health_cache[0] > _HEALTH_TTL_S:
+        auth_ok, auth_error = False, None
+        try:
+            lf = _shared_client()
+            auth_ok = bool(lf is not None and lf.auth_check())
+            if lf is None:
+                auth_error = "client unavailable (langfuse package missing?)"
+        except Exception as exc:  # noqa: BLE001 — a health probe reports, never raises
+            code = getattr(exc, "status_code", None)
+            auth_error = f"{type(exc).__name__}" + (f" (HTTP {code})" if code else "")
+        _health_cache = (now, {"auth_ok": auth_ok, "auth_error": auth_error})
+    return {"configured": True, **_health_cache[1], "stats": emit_stats()}
+
+
 def _emit_langfuse_http_sync(
     *,
     email: str,
@@ -132,55 +279,55 @@ def _emit_langfuse_http_sync(
     session_id: str | None = None,
     prompt_id: str | None = None,
 ) -> None:
-    base = _base_url()
-    pk, sk = _env_val("LANGFUSE_PUBLIC_KEY"), _env_val("LANGFUSE_SECRET_KEY")
-    trace_id = str(uuid.uuid4())
-    gen_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    """Record one generation through the SDK's OpenTelemetry exporter.
 
-    tags = _department_trace_tags(department)
-    if session_id:
-        tags = tags + [f"session:{session_id}"]
-    if prompt_id:
-        tags = tags + [f"prompt:{prompt_id}"]
+    The name is historical: this used to POST to ``/api/public/traces`` and
+    ``/api/public/generations``, which Langfuse Cloud removed on 2026-11-16
+    (they answer 404), so nothing reached Langfuse after that date. Raises on
+    failure; callers treat telemetry as best-effort.
+    """
+    try:
+        lf = _shared_client()
+        if lf is None:
+            raise RuntimeError("Langfuse client unavailable (keys unset or SDK missing)")
+        from langfuse import propagate_attributes
 
-    trace_body: dict[str, Any] = {
-        "id": trace_id,
-        "timestamp": now,
-        "name": task_name,
-        "userId": email,
-        "metadata": {"department": department},
-        "tags": tags,
-    }
-    if session_id:
-        trace_body["sessionId"] = session_id
-    if prompt_id:
-        trace_body.setdefault("metadata", {})["prompt_id"] = prompt_id
-    gen_body: dict[str, Any] = {
-        "id": gen_id,
-        "traceId": trace_id,
-        "name": task_name,
-        "startTime": now,
-        "endTime": now,
-        "model": model or "unknown",
-        "input": _truncate_for_langfuse(messages),
-        "output": _truncate_for_langfuse(output_text),
-        "metadata": meta,
-        "usage": {
-            "input": prompt_tokens,
-            "output": completion_tokens,
-            "total": prompt_tokens + completion_tokens,
-            "unit": "TOKENS",
-        },
-    }
-
-    with httpx.Client(timeout=30.0) as client:
-        t = client.post(f"{base}/api/public/traces", json=trace_body, auth=(pk, sk))
-        if t.status_code >= 400:
-            raise RuntimeError(f"trace HTTP {t.status_code}: {t.text[:500]}")
-        g = client.post(f"{base}/api/public/generations", json=gen_body, auth=(pk, sk))
-        if g.status_code >= 400:
-            raise RuntimeError(f"generation HTTP {g.status_code}: {g.text[:500]}")
+        tags = _department_trace_tags(department)
+        if session_id:
+            tags = tags + [f"session:{session_id}"]
+        if prompt_id:
+            tags = tags + [f"prompt:{prompt_id}"]
+        trace_meta = {"department": str(department)[:200]}
+        if prompt_id:
+            trace_meta["prompt_id"] = str(prompt_id)[:200]
+        status = str(meta.get("status") or "").lower()
+        level = "ERROR" if status in _ERROR_STATUSES else None
+        status_message = str(meta.get("error") or status)[:500] if level else None
+        with propagate_attributes(
+            user_id=email, session_id=session_id, tags=tags,
+            metadata=trace_meta, trace_name=task_name,
+        ):
+            gen = lf.start_observation(
+                name=task_name,
+                as_type="generation",
+                model=model or "unknown",
+                input=_truncate_for_langfuse(messages),
+                output=_truncate_for_langfuse(output_text),
+                metadata=meta,
+                usage_details={
+                    "input": int(prompt_tokens),
+                    "output": int(completion_tokens),
+                    "total": int(prompt_tokens) + int(completion_tokens),
+                },
+                level=level,
+                status_message=status_message,
+            )
+            gen.end()
+    except Exception as exc:
+        _record_failure(f"{type(exc).__name__}: {exc}")
+        raise
+    with _STATS_LOCK:
+        _STATS["queued"] += 1
 
 
 # Backward-compatible alias

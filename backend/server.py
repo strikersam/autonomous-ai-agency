@@ -7712,39 +7712,50 @@ async def observability_diag_public():
         diag["api_reachable"] = False
         diag["api_error"] = str(e)
 
-    # Try to create a client + emit a test trace
+    # Verify for real: are the keys accepted, and does a span actually land?
+    # The old version reported "emitted" whatever happened, which hid the
+    # 2026-11-16 removal of the legacy ingestion endpoints for weeks.
     if diag.get("api_reachable"):
-        try:
-            from langfuse_obs import get_langfuse_client, emit_chat_observation
-            client = get_langfuse_client()
-            diag["client_created"] = client is not None
-            if client is not None:
-                # Emit a test trace so the operator can verify the dashboard
-                emit_chat_observation(
-                    email="diag@test.local",
-                    department="diagnostics",
-                    key_id=None,
-                    model="diag-test",
-                    messages=[{"role": "user", "content": "Langfuse diagnostic test trace"}],
-                    output_text="If you see this trace in Langfuse, the integration is working.",
-                    prompt_tokens=10,
-                    completion_tokens=15,
-                    latency_ms=42,
-                    task_name="diag-test-trace",
-                )
-                # Force flush so the trace is sent immediately
-                try:
-                    client.flush()
-                except Exception:
-                    pass
-                diag["test_trace_emitted"] = True
-                diag["message"] = "Test trace emitted — check Langfuse dashboard for 'diag-test-trace' within ~5s"
-        except Exception as e:
-            diag["client_created"] = False
-            diag["test_trace_emitted"] = False
-            diag["error"] = f"Failed to emit test trace: {e}"
+        from fastapi.concurrency import run_in_threadpool
 
+        diag.update(await run_in_threadpool(_langfuse_diag_probe))
     return diag
+
+
+def _langfuse_diag_probe() -> dict:
+    """Blocking: auth check, then one generation exported and flushed, counted by the exporter."""
+    import langfuse_obs
+
+    out: dict = {}
+    health = langfuse_obs.langfuse_health(refresh=True)
+    out["auth_ok"] = health["auth_ok"]
+    if health["auth_error"]:
+        out["auth_error"] = health["auth_error"]
+    before = langfuse_obs.emit_stats()
+    try:
+        langfuse_obs._emit_langfuse_http_sync(
+            email="diag@test.local", department="diagnostics", key_id=None,
+            model="diag-test", messages=[{"role": "user", "content": "Langfuse diagnostic test trace"}],
+            output_text="If you see this trace in Langfuse, the integration is working.",
+            prompt_tokens=10, completion_tokens=15, meta={"diag": True}, task_name="diag-test-trace",
+        )
+        client = langfuse_obs._shared_client()
+        out["client_created"] = client is not None
+        client.flush()
+    except Exception as exc:  # noqa: BLE001 — a diagnostic reports, never raises
+        log.warning("langfuse diag emit failed: %s", type(exc).__name__)
+        out.update(client_created=False, test_trace_emitted=False,
+                   error=f"Failed to emit test trace: {type(exc).__name__}")
+        return out
+    after = langfuse_obs.emit_stats()
+    exported = after["exported"] > before["exported"]
+    out["test_trace_emitted"] = exported
+    out["export_stats"] = after
+    out["message"] = (
+        "Test trace exported — look for 'diag-test-trace' in Langfuse"
+        if exported else "Export FAILED — Langfuse did not accept the span; see export_stats.last_error"
+    )
+    return out
 
 
 @app.get("/api/observability/dashboard-url")
@@ -10756,6 +10767,39 @@ class _DoctorReport(BaseModel):
     run_at: str
 
 
+async def _langfuse_doctor_check() -> _DoctorCheck:
+    """Langfuse health for the Doctor. Never raises; reports counts and generic errors only."""
+    from fastapi.concurrency import run_in_threadpool
+
+    import langfuse_obs
+
+    def _check(status: str, detail: str, explanation: Optional[str] = None,
+               action: Optional[dict] = None) -> _DoctorCheck:
+        return _DoctorCheck(id="langfuse", category="Observability", label="Langfuse tracing",
+                            status=status, detail=detail, explanation=explanation, action=action)
+
+    try:
+        h = await run_in_threadpool(langfuse_obs.langfuse_health)
+    except Exception as exc:  # noqa: BLE001 — a diagnostic must never 500
+        log.exception("Doctor langfuse check failed")
+        return _check("warn", f"Could not query ({type(exc).__name__}); see server logs.")
+    if not h["configured"]:
+        return _check(
+            "warn", "LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY not set — tracing disabled.",
+            "Without Langfuse, LLM call and task traces are not stored.",
+            {"label": "Configure", "hint": "Set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY in environment."},
+        )
+    st = h["stats"]
+    counts = f"{st['exported']} spans exported, {st['failed']} failed since start"
+    if not h["auth_ok"]:
+        return _check("warn", f"Langfuse rejected the keys or is unreachable ({h['auth_error'] or 'auth check failed'}); {counts}.",
+                      "Check LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_HOST (region).")
+    if st["last_error_at"] and (not st["last_ok_at"] or st["last_error_at"] > st["last_ok_at"]):
+        return _check("warn", f"Latest export failed: {st['last_error']} ({counts}).",
+                      "Task failures and timeouts are not reaching Langfuse until this clears.")
+    return _check("pass", f"Keys accepted; {counts}.")
+
+
 @app.get("/api/doctor", response_model=_DoctorReport)
 async def get_doctor_report(user: Optional[dict] = Depends(get_optional_user)) -> _DoctorReport:
     """Consolidated system health report: preflight checks + runtime health.
@@ -10853,19 +10897,8 @@ async def get_doctor_report(user: Optional[dict] = Depends(get_optional_user)) -
             detail=f"Could not query RuntimeManager ({type(exc).__name__}); see server logs.",
         ))
 
-    # ── 3. Langfuse configuration ─────────────────────────────────────────────
-    langfuse_pk = os.environ.get("LANGFUSE_PUBLIC_KEY") or os.environ.get("LANGFUSE_PK")
-    langfuse_sk = os.environ.get("LANGFUSE_SECRET_KEY") or os.environ.get("LANGFUSE_SK")
-    checks.append(_DoctorCheck(
-        id="langfuse",
-        category="Observability",
-        label="Langfuse tracing",
-        status="pass" if (langfuse_pk and langfuse_sk) else "warn",
-        detail="Langfuse keys configured — traces will be emitted." if (langfuse_pk and langfuse_sk)
-               else "LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY not set — tracing disabled.",
-        action=None if (langfuse_pk and langfuse_sk) else {"label": "Configure", "hint": "Set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY in environment."},
-        explanation=None if (langfuse_pk and langfuse_sk) else "Without Langfuse, LLM call traces are not stored. Set the keys and restart to enable observability.",
-    ))
+    # ── 3. Langfuse: keys accepted and exports landing, not merely keys set ──
+    checks.append(await _langfuse_doctor_check())
 
     # ── 4. Ollama reachability (quick probe via RuntimeManager health cache) ──
     try:
@@ -11119,6 +11152,9 @@ async def get_public_doctor() -> _DoctorReport:
             status="warn",
             detail=f"Could not query ({type(exc).__name__}); see server logs.",
         ))
+
+    # 4b. Langfuse — so a broken trace export is visible without logging in
+    checks.append(await _langfuse_doctor_check())
 
     # 5. Feature gate status
     workflow_mode = os.environ.get("AGENCY_WORKFLOW_MODE", "orchestrator")
