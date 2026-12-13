@@ -1276,9 +1276,12 @@ class BrainFailoverManager:
         # Prefer providers that can serve the requested model
         if requested_model:
             model_lower = requested_model.lower()
+            # The operator's preferred brain (their home PC) stays in: it serves
+            # every request with its own model, and the operator chose it first.
             has_model = [
                 p for p in healthy
-                if any(model_lower in m.lower() for m in p.models)
+                if getattr(p, "preferred", False)
+                or any(model_lower in m.lower() for m in p.models)
                 or requested_model in _MODEL_ALIASES and p.id in _MODEL_ALIASES[requested_model]
             ]
             if has_model:
