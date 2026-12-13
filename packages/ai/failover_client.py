@@ -440,6 +440,13 @@ async def _disable_unless_key_serves_other_models(
     _auto_disable(provider.id, "no accessible model (404 model_not_found)")
 
 
+def _tunnel_offline(resp: Any) -> bool:
+    """True when an ngrok tunnel answered for a machine that is switched off."""
+    from packages.ai.router import _tunnel_endpoint_offline
+
+    return getattr(resp, "headers", None) is not None and _tunnel_endpoint_offline(resp)
+
+
 def _is_ollama(provider: Any) -> bool:
     return (
         "ollama" in (getattr(provider, "id", "") or "").lower()
@@ -611,6 +618,13 @@ async def _try_provider(
             return None, f"{provider.id} network error: {exc}"
 
         call_ms = int((time.perf_counter() - call_start) * 1000)
+
+        if _tunnel_offline(resp):
+            # The PC behind an ngrok tunnel is off: a connection failure, not a
+            # missing model. Marking the model dead or the key bad would bench a
+            # machine that is back online a minute later.
+            fm.record_failure(provider.id, "network_error")
+            return None, f"{provider.id} tunnel endpoint offline ({resp.status_code})"
 
         if resp.status_code < 400:
             fm.record_success(provider.id, latency_ms=call_ms)

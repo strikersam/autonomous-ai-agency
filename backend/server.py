@@ -6917,6 +6917,25 @@ async def delete_provider(provider_id: str, user: dict = Depends(get_current_use
     return {"ok": True}
 
 
+async def _list_ollama_provider_models(prov: dict) -> list[str]:
+    """Installed models of an ``ollama``-type provider record; raises on any HTTP error.
+
+    A remote Ollama is often reached through a key-protected proxy and tunnel, with
+    the record's base URL ending in ``/v1``. The probe sends the record's key and
+    strips ``/v1`` so ``/api/tags`` resolves; a 401 or 404 is a failed test, not an
+    empty but healthy provider.
+    """
+    base = _resolve_ollama_url(prov.get("base_url") or OLLAMA_BASE).rstrip("/")
+    if base.endswith("/v1"):
+        base = base[: -len("/v1")]
+    key = str(prov.get("api_key") or "").strip()
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    async with httpx.AsyncClient(timeout=15) as c:
+        r = await c.get(f"{base}/api/tags", headers=headers)
+        r.raise_for_status()
+        return [m["name"] for m in r.json().get("models", [])]
+
+
 @app.post("/api/providers/{provider_id}/test")
 async def test_provider(provider_id: str, user: dict = Depends(get_current_user)):
     prov = await get_db().providers.find_one({"provider_id": provider_id})
@@ -6924,12 +6943,7 @@ async def test_provider(provider_id: str, user: dict = Depends(get_current_user)
         raise HTTPException(status_code=404, detail="Provider not found")
     try:
         if prov["type"] == "ollama":
-            resolved_base = _resolve_ollama_url(
-                prov.get("base_url") or OLLAMA_BASE
-            ).rstrip("/")
-            async with httpx.AsyncClient(timeout=15) as c:
-                r = await c.get(f"{resolved_base}/api/tags")
-                models = [m["name"] for m in r.json().get("models", [])]
+            models = await _list_ollama_provider_models(prov)
             await get_db().providers.update_one(
                 {"provider_id": provider_id}, {"$set": {"status": "online"}}
             )
