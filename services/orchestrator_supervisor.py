@@ -241,7 +241,8 @@ class OrchestratorSupervisor:
                 "OrchestratorSupervisor: run_id=%s stalled with no _request — marked failed", run_id,
             )
             await self._fail_stalled(
-                run_id, f"P1: Run {run_id} failed — stalled with no persisted request (cannot resume)")
+                run, orchestrator,
+                f"P1: Run {run_id} failed — stalled with no persisted request (cannot resume)")
             return
 
         # Check retry budget
@@ -251,13 +252,23 @@ class OrchestratorSupervisor:
             run.error = (run.error or "") + f" | Stalled >{_STALL_TIMEOUT_SEC}s after {retry_count} retries"
             log.error("OrchestratorSupervisor: run_id=%s exceeded retry budget — marked failed", run_id)
             await self._fail_stalled(
-                run_id, f"P1: Run {run_id} failed after {retry_count} retries (stalled >{_STALL_TIMEOUT_SEC}s)")
+                run, orchestrator,
+                f"P1: Run {run_id} failed after {retry_count} retries (stalled >{_STALL_TIMEOUT_SEC}s)")
             return
 
         await self._requeue_stalled(run, orchestrator, retry_count)
 
-    async def _fail_stalled(self, run_id: str, message: str) -> None:
-        """Alert that a stalled run was failed and forget its stall counter."""
+    async def _fail_stalled(self, run: Any, orchestrator: Any, message: str) -> None:
+        """Persist a stalled run's failure, alert, and forget its stall counter.
+
+        The checkpoint must say "failed" too: one left "running" is revived by
+        ``restore_in_flight()`` at every restart and raises the same P1 again.
+        """
+        run_id = run.run_id
+        try:
+            await orchestrator._checkpoint(run)
+        except Exception:
+            log.warning("OrchestratorSupervisor: could not checkpoint failed run %s", run_id, exc_info=True)
         await self._emit_alert(message, run_id=run_id, severity="p1")
         self._state.alerts_emitted += 1
         self._stall_count.pop(run_id, None)
@@ -280,7 +291,8 @@ class OrchestratorSupervisor:
                 revoke_attempt(run)  # the stuck handler must not publish its late outcome over this
                 run.error = (run.error or "") + " | Stalled and could not be cancelled — not restarted"
                 log.error("OrchestratorSupervisor: run_id=%s hung and not cancellable — marked failed", run_id)
-                await self._fail_stalled(run_id, f"P1: Run {run_id} failed — hung and could not be cancelled")
+                await self._fail_stalled(run, orchestrator,
+                                         f"P1: Run {run_id} failed — hung and could not be cancelled")
                 return
             queued = await queue.enqueue(
                 run_id,
