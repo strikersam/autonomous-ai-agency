@@ -58,7 +58,20 @@ All other secrets and knobs left alone.
 
 ---
 
-## Option A — Blueprint sync (preferred)
+## Apply on Altare (current)
+
+1. Altare console → the backend server → **Environment**.
+2. Set the five keys listed in **B.2** below to the values shown there. The checks in
+   **B.3** apply here too: leave every secret in place.
+3. Restart the server so the new values load, then run **Verification** below against
+   `https://autonomous-ai-agency.go.altare.global`.
+
+Options A and B are the Render procedure, kept for reference until `render.yaml` is
+removed. They do not change the Altare backend.
+
+---
+
+## Option A — Blueprint sync (Render, retired)
 
 1. Render dashboard → **Blueprints** → the blueprint linked to
    `strikersam/autonomous-ai-agency`.
@@ -73,7 +86,7 @@ but the values have drifted in the dashboard), jump to **Option B**.
 
 ---
 
-## Option B — manual per-service editor
+## Option B — manual per-service editor (Render, retired)
 
 Repeat each step twice: once for `local-llm-server` (web), once for
 `local-llm-server-worker`. The freebuff-telegram-bot worker is already

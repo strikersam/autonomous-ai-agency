@@ -50,6 +50,11 @@ from runtimes.quarantine import quarantine, quarantined
 log = logging.getLogger("runtime.e2b")
 
 
+async def _close_all(sessions: list[E2BSandboxSession]) -> None:
+    """Close sessions concurrently; close() is idempotent and never raises."""
+    await asyncio.gather(*(s.close() for s in sessions))
+
+
 class E2BAdapter(RuntimeAdapter):
     """Runtime adapter that executes tasks inside an E2B sandbox.
 
@@ -191,6 +196,29 @@ class E2BAdapter(RuntimeAdapter):
                 spec.task_id,
             ) from exc
 
+        attached: list[E2BSandboxSession] = []
+        # Close every sandbox on every exit: success, failure, a failed clone or
+        # attach, or the coordinator's timeout cancelling us. maybe_attach_e2b
+        # opens a second session for the runner; it was never closed, so each
+        # run leaked its SDK client (aiohttp for Daytona) until the idle reaper.
+        try:
+            return await self._execute_in_session(spec, session, config, started, attached)
+        finally:
+            await asyncio.shield(_close_all([*attached, session]))
+
+    async def _execute_in_session(
+        self,
+        spec: TaskSpec,
+        session: E2BSandboxSession,
+        config: Any,
+        started: float,
+        attached_out: list[E2BSandboxSession],
+    ) -> TaskResult:
+        """Clone, run the agent, verify in-sandbox, and build the result.
+
+        The caller owns closing ``session`` and every session appended to
+        ``attached_out``.
+        """
         # Clone the real repo when one is provided (the company-repo wiring
         # in TaskExecutionCoordinator populates spec.context["repo_url"]).
         repo_url = (spec.context.get("repo_url") or spec.repo_url) if spec.context else None
@@ -245,6 +273,8 @@ class E2BAdapter(RuntimeAdapter):
         # If attach fails (rare — open() succeeded above), fall through to the
         # host-side runner (the existing circuit-breaker pattern).
         attached = await maybe_attach_e2b(runner, spec)
+        if attached is not None:
+            attached_out.append(attached)
         if attached is None:
             # E2B unavailable mid-flight — close the session and bail so the
             # caller (TaskExecutionCoordinator) can retry on internal_agent.
@@ -255,148 +285,142 @@ class E2BAdapter(RuntimeAdapter):
                 spec.task_id,
             )
 
-        # Close the sandbox on every exit: success, failure, or the coordinator's
-        # timeout cancelling us. It was never closed before, so each run leaked
-        # the SDK client (aiohttp for Daytona) until the idle timeout reaped it.
+        # ── Plan → Execute → Verify ────────────────────────────────────────
         try:
-            # ── Plan → Execute → Verify ────────────────────────────────────────
-            try:
-                result = await runner.run(
-                    instruction=spec.instruction,
-                    history=list((spec.context or {}).get("conversation", [])),
-                    requested_model=spec.model_preference,
-                    auto_commit=bool((spec.context or {}).get("auto_commit", False)),
-                    max_steps=int((spec.context or {}).get("max_steps", 30)),
-                    user_id=str((spec.context or {}).get("owner_id") or ""),
-                    department=(spec.context or {}).get("department"),
-                    key_id=(spec.context or {}).get("key_id"),
-                    session_id=(spec.context or {}).get("session_id"),
-                    delegation_context=delegation_task_meta(spec.context),
-                )
-            except Exception as exc:
-                raise RuntimeExecutionError(
-                    self.RUNTIME_ID,
-                    f"AgentRunner execution failed: {exc}",
-                    spec.task_id,
-                ) from exc
-
-            # ── In-sandbox pytest verifier (roadmap ★5) ───────────────────────
-            # Run the repo's pytest inside the sandbox. On failure, feed the
-            # captured stderr back to the agent for ONE retry. Skip when there
-            # is no repo (chat-only edits) or when pytest is not installed.
-            test_output = ""
-            test_passed = True
-            if repo_url:
-                test_output, test_passed = await self._run_in_sandbox_pytest(session)
-                if not test_passed:
-                    # One retry: feed the failure summary back to the agent.
-                    log.info("E2B in-sandbox pytest failed; retrying with failure feedback")
-                    retry_instruction = (
-                        f"{spec.instruction}\n\n"
-                        "The in-sandbox pytest run failed. Fix the failing tests:\n\n"
-                        f"{test_output[:4000]}"
-                    )
-                    try:
-                        result = await runner.run(
-                            instruction=retry_instruction,
-                            history=list((spec.context or {}).get("conversation", [])),
-                            requested_model=spec.model_preference,
-                            auto_commit=bool((spec.context or {}).get("auto_commit", False)),
-                            max_steps=int((spec.context or {}).get("max_steps", 30)),
-                            user_id=str((spec.context or {}).get("owner_id") or ""),
-                            department=(spec.context or {}).get("department"),
-                            key_id=(spec.context or {}).get("key_id"),
-                            session_id=(spec.context or {}).get("session_id"),
-                            delegation_context=delegation_task_meta(spec.context),
-                        )
-                        # Re-run pytest after the retry to confirm the fix.
-                        test_output, test_passed = await self._run_in_sandbox_pytest(session)
-                    except Exception as exc:
-                        log.warning("E2B agent retry after pytest failure errored: %s", exc)
-
-            # ── Land changes via in-sandbox git_commit + git_push ─────────────
-            # For the company-repo flow, commit and push the sandbox changes to
-            # a branch so they land as a PR (roadmap ★5: "only extracted diffs
-            # escape to host" — here the "diff" lands directly on the repo via
-            # git push, not via a host-side write).
-            pushed_branch: str | None = None
-            if repo_url and (spec.context or {}).get("github_token"):
-                try:
-                    # Create a feature branch for the changes.
-                    branch_name = f"e2b-agent/{spec.task_id[:40]}"
-                    await session.call_tool("run_command", {
-                        "cmd": f"git checkout -b {branch_name}",
-                        "timeout": 10,
-                    })
-                    await session.call_tool("git_commit", {
-                        "message": f"agent: {spec.instruction[:200]}",
-                    })
-                    await session.call_tool("git_push", {
-                        "branch": branch_name,
-                        "github_token": (spec.context or {}).get("github_token"),
-                    })
-                    pushed_branch = branch_name
-                    log.info("E2B changes pushed to branch %s", branch_name)
-                except Exception as exc:
-                    log.warning("E2B in-sandbox git push failed (best-effort): %s", exc)
-
-            # ── Extract diff via git_diff for metadata ────────────────────────
-            diff = ""
-            if repo_url:
-                try:
-                    diff = await session.call_tool("git_diff", {})
-                except Exception as exc:
-                    log.debug("E2B git_diff failed (best-effort): %s", exc)
-
-            metadata = dict(spec.context or {})
-            metadata["raw_result"] = result
-            used = session._config if session is not None else config
-            metadata["e2b"] = {
-                "provider": used.provider,
-                "template": used.template,
-                "timeout_sec": used.timeout_sec,
-                "test_passed": test_passed,
-                "test_output_excerpt": test_output[:2000] if test_output else "",
-                "diff_excerpt": diff[:2000] if diff else "",
-                "pushed_branch": pushed_branch,
-            }
-            # The list of changed files is what the coordinator surfaces in the
-            # task discussion comment. When the agent ran inside E2B against a
-            # real repo, the diff captures every in-sandbox edit; when no repo
-            # was cloned, fall back to the host-side changed_files list.
-            changed_files = []
-            for step in result.get("steps", []):
-                changed_files.extend(step.get("changed_files", []))
-            if not changed_files and diff:
-                # Best-effort: parse the diff header for changed file names.
-                for line in diff.splitlines():
-                    if line.startswith("diff --git "):
-                        parts = line.split(" b/", 1)
-                        if len(parts) == 2:
-                            changed_files.append(parts[1].strip())
-            unique_files = sorted(set(changed_files))
-
-            output_text = result.get("report") or result.get("summary") or ""
-            judge_verdict = str((result.get("judge") or {}).get("verdict") or "").upper()
-            did_work = (
-                bool(unique_files)
-                or len(output_text.strip()) > 20
-            ) and judge_verdict != "BLOCKED"
-
-            return TaskResult(
-                runtime_id=self.RUNTIME_ID,
-                task_id=spec.task_id,
-                success=did_work and test_passed,
-                output=output_text,
-                artifacts=unique_files,
-                tool_calls=[],
-                model_used=result.get("model_used") or spec.model_preference,
-                provider_used="e2b-sandbox",
-                execution_time_ms=(time.perf_counter() - started) * 1000,
-                metadata=metadata,
+            result = await runner.run(
+                instruction=spec.instruction,
+                history=list((spec.context or {}).get("conversation", [])),
+                requested_model=spec.model_preference,
+                auto_commit=bool((spec.context or {}).get("auto_commit", False)),
+                max_steps=int((spec.context or {}).get("max_steps", 30)),
+                user_id=str((spec.context or {}).get("owner_id") or ""),
+                department=(spec.context or {}).get("department"),
+                key_id=(spec.context or {}).get("key_id"),
+                session_id=(spec.context or {}).get("session_id"),
+                delegation_context=delegation_task_meta(spec.context),
             )
-        finally:
-            await asyncio.shield(session.close())
+        except Exception as exc:
+            raise RuntimeExecutionError(
+                self.RUNTIME_ID,
+                f"AgentRunner execution failed: {exc}",
+                spec.task_id,
+            ) from exc
+
+        # ── In-sandbox pytest verifier (roadmap ★5) ───────────────────────
+        # Run the repo's pytest inside the sandbox. On failure, feed the
+        # captured stderr back to the agent for ONE retry. Skip when there
+        # is no repo (chat-only edits) or when pytest is not installed.
+        test_output = ""
+        test_passed = True
+        if repo_url:
+            test_output, test_passed = await self._run_in_sandbox_pytest(session)
+            if not test_passed:
+                # One retry: feed the failure summary back to the agent.
+                log.info("E2B in-sandbox pytest failed; retrying with failure feedback")
+                retry_instruction = (
+                    f"{spec.instruction}\n\n"
+                    "The in-sandbox pytest run failed. Fix the failing tests:\n\n"
+                    f"{test_output[:4000]}"
+                )
+                try:
+                    result = await runner.run(
+                        instruction=retry_instruction,
+                        history=list((spec.context or {}).get("conversation", [])),
+                        requested_model=spec.model_preference,
+                        auto_commit=bool((spec.context or {}).get("auto_commit", False)),
+                        max_steps=int((spec.context or {}).get("max_steps", 30)),
+                        user_id=str((spec.context or {}).get("owner_id") or ""),
+                        department=(spec.context or {}).get("department"),
+                        key_id=(spec.context or {}).get("key_id"),
+                        session_id=(spec.context or {}).get("session_id"),
+                        delegation_context=delegation_task_meta(spec.context),
+                    )
+                    # Re-run pytest after the retry to confirm the fix.
+                    test_output, test_passed = await self._run_in_sandbox_pytest(session)
+                except Exception as exc:
+                    log.warning("E2B agent retry after pytest failure errored: %s", exc)
+
+        # ── Land changes via in-sandbox git_commit + git_push ─────────────
+        # For the company-repo flow, commit and push the sandbox changes to
+        # a branch so they land as a PR (roadmap ★5: "only extracted diffs
+        # escape to host" — here the "diff" lands directly on the repo via
+        # git push, not via a host-side write).
+        pushed_branch: str | None = None
+        if repo_url and (spec.context or {}).get("github_token"):
+            try:
+                # Create a feature branch for the changes.
+                branch_name = f"e2b-agent/{spec.task_id[:40]}"
+                await session.call_tool("run_command", {
+                    "cmd": f"git checkout -b {branch_name}",
+                    "timeout": 10,
+                })
+                await session.call_tool("git_commit", {
+                    "message": f"agent: {spec.instruction[:200]}",
+                })
+                await session.call_tool("git_push", {
+                    "branch": branch_name,
+                    "github_token": (spec.context or {}).get("github_token"),
+                })
+                pushed_branch = branch_name
+                log.info("E2B changes pushed to branch %s", branch_name)
+            except Exception as exc:
+                log.warning("E2B in-sandbox git push failed (best-effort): %s", exc)
+
+        # ── Extract diff via git_diff for metadata ────────────────────────
+        diff = ""
+        if repo_url:
+            try:
+                diff = await session.call_tool("git_diff", {})
+            except Exception as exc:
+                log.debug("E2B git_diff failed (best-effort): %s", exc)
+
+        metadata = dict(spec.context or {})
+        metadata["raw_result"] = result
+        used = session._config if session is not None else config
+        metadata["e2b"] = {
+            "provider": used.provider,
+            "template": used.template,
+            "timeout_sec": used.timeout_sec,
+            "test_passed": test_passed,
+            "test_output_excerpt": test_output[:2000] if test_output else "",
+            "diff_excerpt": diff[:2000] if diff else "",
+            "pushed_branch": pushed_branch,
+        }
+        # The list of changed files is what the coordinator surfaces in the
+        # task discussion comment. When the agent ran inside E2B against a
+        # real repo, the diff captures every in-sandbox edit; when no repo
+        # was cloned, fall back to the host-side changed_files list.
+        changed_files = []
+        for step in result.get("steps", []):
+            changed_files.extend(step.get("changed_files", []))
+        if not changed_files and diff:
+            # Best-effort: parse the diff header for changed file names.
+            for line in diff.splitlines():
+                if line.startswith("diff --git "):
+                    parts = line.split(" b/", 1)
+                    if len(parts) == 2:
+                        changed_files.append(parts[1].strip())
+        unique_files = sorted(set(changed_files))
+
+        output_text = result.get("report") or result.get("summary") or ""
+        judge_verdict = str((result.get("judge") or {}).get("verdict") or "").upper()
+        did_work = (
+            bool(unique_files)
+            or len(output_text.strip()) > 20
+        ) and judge_verdict != "BLOCKED"
+
+        return TaskResult(
+            runtime_id=self.RUNTIME_ID,
+            task_id=spec.task_id,
+            success=did_work and test_passed,
+            output=output_text,
+            artifacts=unique_files,
+            tool_calls=[],
+            model_used=result.get("model_used") or spec.model_preference,
+            provider_used="e2b-sandbox",
+            execution_time_ms=(time.perf_counter() - started) * 1000,
+            metadata=metadata,
+        )
 
     async def _run_in_sandbox_pytest(self, session: E2BSandboxSession) -> tuple[str, bool]:
         """Run ``pytest`` inside the sandbox. Returns ``(output, passed)``.

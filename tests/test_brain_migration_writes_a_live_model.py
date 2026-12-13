@@ -219,3 +219,15 @@ class TestNoBrainConfigWriterHardcodesAModel:
             "packages.ai.brain_config.PROVIDER_PRESETS, which the catalogue-probe "
             f"workflow checks against the live provider: {offenders}"
         )
+
+
+def test_an_opt_in_altare_selection_survives_the_migration() -> None:
+    """A provider outside the whitelist is reset to NVIDIA on every boot.
+
+    Altare is opt-in (chosen in the BrainCard); without it here an operator's
+    saved choice was silently undone by the next restart.
+    """
+    match = re.search(r"known_good_providers\s*=\s*\{([^}]*)\}", SERVER.read_text(encoding="utf-8"))
+    assert match, "the migration's provider whitelist moved; update this locator"
+    names = set(re.findall(r"[\"']([a-z0-9_-]+)[\"']", match.group(1)))
+    assert "altare" in names

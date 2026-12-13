@@ -117,7 +117,7 @@ describes cannot fire.
 
 ### File-size exceptions
 
-Five files are past rule 28's 800-line limit with justification on record. Add to this
+These files are past rule 28's 800-line limit with justification on record. Add to this
 list rather than silently exceeding it.
 
 **`packages/config/control_catalogue.py`** (1,064) is one flat declarative table — the
@@ -148,6 +148,8 @@ fetching (`_fetch_*`) versus the pure text-analysis helpers (`_extract_*`, `_ana
 which need no registry state.
 
 **`packages/llm/router.py`** (1,268) and **`services/brain_failover.py`** (1,588) were already past the limit on master (1,246 and 1,539) when 2026-12-05's failover fixes added `_ready_first` and the timed auto-disable. The router divides along candidate building (`_candidates`, `_models_for`, `_limit`, `_ready_first`) versus dispatch; `brain_failover.py` along its kill-switch store versus the legacy `FailoverManager`. Both are standalone refactors, not riders on a production fix.
+
+**`packages/ai/cost_tracker.py`** (811), **`runtimes/adapters/internal_agent.py`** (863) and **`packages/ai/failover_client.py`** (1,048) were at or past the limit on master (800, 801 and 1,035) when 2026-12-13's Altare provider and sandbox-cleanup fixes touched them. `cost_tracker.py` grew by Altare's five prices; its price table belongs in its own module, but about 35 tests read `cost_tracker.py` by path for model ids, so the split is a standalone refactor that moves those tests with it. `internal_agent.py` grew because cancellation cleanup now covers sandbox seeding and extraction; the next split is the provider-header and E2B wiring out of `execute`. `failover_client.py` gained the model-scoped `403 model_not_allowed` branch; it divides along response classification versus the chain walk.
 
 `backend/server.py` and `proxy.py` are also over the limit and are being migrated per
 `REWRITE_PLAN.md`. Neither is licence to add more.

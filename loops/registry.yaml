@@ -37,7 +37,7 @@ loops:
     source: .github/workflows/autonomous-cycle.yml
     self_heal: true
     gate: telegram
-    purpose: Drive one plan→execute→verify tick of the agency loop unattended.
+    purpose: Drive one plan→execute→verify tick of the agency loop unattended, against the Altare backend unless the KEEPALIVE_URL repo variable overrides it.
 
   - id: autonomous-agent
     name: Autonomous Agent
@@ -543,7 +543,7 @@ loops:
     source: .github/workflows/keepalive.yml
     self_heal: true
     gate: none
-    purpose: Ping the deploy to prevent free-tier spin-down.
+    purpose: Ping the Altare backend (KEEPALIVE_URL overrides) to prevent spin-down; warms a separate Hermes host only when HERMES_KEEPALIVE_URL is set.
 
   # ── Inbound intake + retrospective (signal loop) ─────────────────────────
   - id: inbound-issue-triage

@@ -48,8 +48,9 @@ immediately visible to the worker's dispatcher.
 # Check recent dispatcher logs
 render logs --service local-llm-server-worker --tail 50
 
-# Or POST a task via the API and confirm it reaches COMPLETED status
-curl -X POST https://autonomous-ai-agency.go.altare.global/api/tasks \
+# Or POST a task to the web service that shares this worker's MONGO_URL
+# (WEB_URL below) and confirm it reaches COMPLETED status
+curl -X POST "$WEB_URL/api/tasks" \
   -H "Authorization: Bearer $API_KEY" \
   -d '{"title":"ping","description":"echo hello"}'
 ```

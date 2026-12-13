@@ -33,13 +33,13 @@ Browser ──► autonomous-ai-agency.strikersam.workers.dev
 - **Root directory:** repository root
 - **Build env vars:** leave `REACT_APP_BACKEND_URL` **unset/empty** in the dashboard (the build command forces it empty regardless, but don't rely on a stale value).
 
-## Backend (Render)
+## Backend (Altare)
 
 Data APIs work through the proxy with no backend change. **OAuth/social login is the
 exception:** after a successful GitHub/Google callback the backend redirects to
 `FRONTEND_URL`. It MUST be the live app origin
-**`FRONTEND_URL=https://autonomous-ai-agency.strikersam.workers.dev`** (set in `render.yaml`
-and the Render dashboard). If it points anywhere else — e.g. the old `https://strikersam.github.io`
+**`FRONTEND_URL=https://autonomous-ai-agency.strikersam.workers.dev`** (set it in the Altare
+environment; unset, the backend falls back to `http://localhost:3000`). If it points anywhere else — e.g. the old `https://strikersam.github.io`
 Pages demo — the post-callback redirect lands the session tokens on the wrong origin and both
 GitHub and Google login silently fail (you bounce back to `/login` unauthenticated), even though
 the OAuth handshake itself succeeds. Email/password login is unaffected. The OAuth start uses

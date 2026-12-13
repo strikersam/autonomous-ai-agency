@@ -565,6 +565,7 @@ _ENV_PROVIDERS: tuple[tuple[str, str, str, str, str, str, int, str, str], ...] =
     ("fireworks", "openai",    "FIREWORKS_BASE_URL", "https://api.fireworks.ai/inference/v1", "FIREWORKS_API_KEY", "cheap", 44, "FIREWORKS_DEFAULT_MODEL", ""),
     ("deepinfra", "openai",    "DEEPINFRA_BASE_URL", "https://api.deepinfra.com/v1/openai", "DEEPINFRA_API_KEY", "cheap", 46, "DEEPINFRA_DEFAULT_MODEL", ""),
     ("mistral",   "openai",    "MISTRAL_BASE_URL",   "https://api.mistral.ai/v1", "MISTRAL_API_KEY", "cheap", 48, "MISTRAL_DEFAULT_MODEL", ""),
+    ("altare",    "openai",    "ALTARE_BASE_URL",    "https://inference.altare.global/v1", "ALTARE_API_KEY", "cheap", 50, "ALTARE_DEFAULT_MODEL", "qwen3.8-27b"),
     ("openai",    "openai",    "OPENAI_BASE_URL",    "https://api.openai.com/v1", "OPENAI_API_KEY", "premium", 60, "OPENAI_DEFAULT_MODEL", "gpt-4o-mini"),
     ("azure",     "openai",    "AZURE_OPENAI_BASE_URL", "",                    "AZURE_OPENAI_API_KEY", "premium", 62, "AZURE_OPENAI_DEPLOYMENT", ""),
     ("anthropic", "anthropic", "ANTHROPIC_BASE_URL", "https://api.anthropic.com", "ANTHROPIC_API_KEY", "premium", 64, "ANTHROPIC_DEFAULT_MODEL", "claude-sonnet-5"),

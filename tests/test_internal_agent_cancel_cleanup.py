@@ -69,3 +69,78 @@ async def test_failed_run_still_closes_sandbox(monkeypatch):
         with pytest.raises(RuntimeExecutionError):
             await adapter.execute(TaskSpec(task_id="t-fail", instruction="x", workspace_path=tmp))
     assert session.closed is True
+
+
+async def _hang_forever(*args, **kwargs):  # noqa: ANN001, ANN002, ANN003
+    await asyncio.sleep(3600)
+
+
+async def test_cancel_while_seeding_closes_sandbox(monkeypatch):
+    """Cancellation can land before the run starts, while the sandbox is seeded."""
+    session = _FakeSession()
+    started = asyncio.Event()
+
+    async def _slow_seed(path: str) -> bool:
+        started.set()
+        await asyncio.sleep(3600)
+        return True
+
+    session.seed_from_worktree = _slow_seed  # type: ignore[method-assign]
+    monkeypatch.setattr("services.e2b_sandbox.maybe_attach_e2b", _attach(session))
+    with tempfile.TemporaryDirectory() as tmp:
+        adapter = internal_agent.InternalAgentAdapter({"workspace_root": tmp})
+        task = asyncio.create_task(
+            adapter.execute(TaskSpec(task_id="t-seed", instruction="x", workspace_path=tmp))
+        )
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert session.closed is True
+
+
+async def test_cancel_while_extracting_closes_sandbox(monkeypatch):
+    """...or after it, while the sandbox's edits are copied back."""
+    session = _FakeSession()
+    started = asyncio.Event()
+
+    async def _done(self, *args, **kwargs):  # noqa: ANN001
+        return {"steps": [], "summary": "ok"}
+
+    async def _slow_extract(path: str) -> list[str]:
+        started.set()
+        await asyncio.sleep(3600)
+        return []
+
+    session.extract_changes_to_worktree = _slow_extract  # type: ignore[attr-defined]
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", _done)
+    monkeypatch.setattr("services.e2b_sandbox.maybe_attach_e2b", _attach(session))
+    with tempfile.TemporaryDirectory() as tmp:
+        adapter = internal_agent.InternalAgentAdapter({"workspace_root": tmp})
+        task = asyncio.create_task(
+            adapter.execute(TaskSpec(task_id="t-extract", instruction="x", workspace_path=tmp))
+        )
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert session.closed is True
+
+
+async def test_cleanup_survives_a_failing_harness_persist(monkeypatch):
+    """A malformed harness entry must not leak the worktree and sandbox."""
+    session = _FakeSession()
+    removed: list[str] = []
+
+    def _bad_persist(*args, **kwargs):  # noqa: ANN002, ANN003
+        raise ValueError("Exceeds the limit for integer string conversion")
+
+    monkeypatch.setattr(internal_agent, "persist_spec", _bad_persist)
+    monkeypatch.setattr(
+        internal_agent.InternalAgentAdapter, "_remove_worktree",
+        staticmethod(lambda workspace, path, tmp: removed.append(path)),
+    )
+    adapter = internal_agent.InternalAgentAdapter({})
+    await adapter._cleanup_failed_run(True, "/wt", "/base", None, None, session)
+    assert removed == ["/wt"]
+    assert session.closed is True

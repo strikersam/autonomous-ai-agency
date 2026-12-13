@@ -690,6 +690,19 @@ async def _try_provider(
         if resp.status_code == 413:
             fm.record_failure(provider.id, "payload_too_large", resp.status_code)
             return None, f"{provider.id} 413 payload too large"
+        if resp.status_code == 403 and "model_not_allowed" in resp.text:
+            # A plan-gated model (Altare's Starter plan refuses glm-5.3 this way):
+            # the key is valid, so hold out this one id and try the next model
+            # instead of switching the whole provider off as a bad key.
+            from packages.ai.model_discovery import DEAD_TTL_UNKNOWN_SEC, mark_dead
+
+            mark_dead(provider.id, try_model, ttl_sec=DEAD_TTL_UNKNOWN_SEC)
+            last_error = f"{provider.id} model {try_model} 403 model_not_allowed"
+            log.warning(
+                "brain_failover: %s model %s not allowed on this plan - trying next model",
+                provider.id, try_model,
+            )
+            continue
         if resp.status_code in (401, 403):
             fm.record_failure(provider.id, "auth_failed", resp.status_code)
             _auto_disable(provider.id, f"{resp.status_code} invalid or expired API key")

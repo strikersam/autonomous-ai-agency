@@ -169,6 +169,9 @@ async def test_unfixable_failures_auto_disable(one_provider, response, why) -> N
         (httpx.Response(500, json={"error": "server error"}), "transient"),
         (httpx.Response(503, json={"error": "unavailable"}), "transient"),
         (httpx.ConnectError("All connection attempts failed"), "may come back"),
+        # Plan-gated model (Altare Starter refuses glm-5.3): the key is valid
+        # and the provider's other models still serve.
+        (httpx.Response(403, json={"error": {"code": "model_not_allowed"}}), "model-scoped"),
     ],
 )
 async def test_transient_failures_do_not_auto_disable(

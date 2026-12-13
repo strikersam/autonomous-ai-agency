@@ -2046,7 +2046,9 @@ async def lifespan(app_: "FastAPI"):
             # explicitly opted-in local runtimes). colibri is local-only (no API
             # key on Render), so whitelist it here so a BrainConfig pointing at
             # BRAIN_PREFERENCE=colibri survives a Render cold-start migration.
-            known_good_providers = {"nvidia", "cerebras", "groq", "colibri"}
+            # altare is opt-in (chosen in the BrainCard), so a saved choice must
+            # survive a restart rather than be reset to the NVIDIA preset.
+            known_good_providers = {"nvidia", "cerebras", "groq", "colibri", "altare"}
             provider = str(cfg.primary_provider)
 
             # Dead model ids that must be migrated off (removed from the provider).

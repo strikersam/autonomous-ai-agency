@@ -95,6 +95,19 @@ def test_tasks_failure_log_line_carries_the_reason(caplog):
     assert "hermes_server: task task_abc failed: RuntimeError: brain unreachable" in first_lines
 
 
+
+def test_tasks_failure_log_line_survives_a_newline_in_the_task_id(caplog):
+    async def boom(self, spec):
+        raise RuntimeError("brain unreachable")
+
+    with caplog.at_level("ERROR"), patch(
+        "runtimes.adapters.internal_agent.InternalAgentAdapter.execute", boom
+    ):
+        client.post("/tasks", json={"instruction": "do a thing", "task_id": "a\nb"})
+
+    first_lines = [r.getMessage().splitlines()[0] for r in caplog.records]
+    assert "hermes_server: task a\\nb failed: RuntimeError: brain unreachable" in first_lines
+
 def test_tasks_auth_gate_when_key_set(monkeypatch):
     monkeypatch.setenv("HERMES_API_KEY", "secret-key")
     # No/incorrect bearer → 401.

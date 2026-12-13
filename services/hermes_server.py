@@ -159,7 +159,10 @@ async def run_task(
         # that line, so without it every failure read as a bare "task X failed".
         log.exception(
             "hermes_server: task %s failed: %s: %s",
-            task_id, type(exc).__name__, str(exc)[:200],
+            # Escaped so a task id with a line break cannot push the reason
+            # off the first line.
+            str(task_id).encode("unicode_escape").decode("ascii"),
+            type(exc).__name__, str(exc)[:200],
         )
         return {
             "task_id": task_id,

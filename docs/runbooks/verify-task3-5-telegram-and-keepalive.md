@@ -60,6 +60,11 @@ Schema:
   (60 s timeout each), survives cold-start.
 - `BASE_URL` defaults to `https://autonomous-ai-agency.go.altare.global`; override
   via repo variable `KEEPALIVE_URL` if the service URL ever changes.
+- **Check the override first.** `keepalive.yml` and `autonomous-cycle.yml` both prefer
+  the `KEEPALIVE_URL` repo variable (Settings → Secrets and variables → Actions →
+  Variables). If it still names an `onrender.com` host, both workflows keep pinging the
+  retired Render service and can stay green while doing nothing useful: point it at
+  the Altare URL or delete it.
 
 ### 5.2 — Trigger one run now (don't wait for the cron)
 
