@@ -967,12 +967,14 @@ class WorkflowOrchestrator:
             log.info(
                 "WorkflowOrchestrator: run=%s FAILED — verification did not pass", run.run_id
             )
-            await mirror_run(run)
+            # The checkpoint, not only the ledger: a checkpoint left "running" is
+            # revived and re-executed by restore_in_flight() on every restart.
+            await self._checkpoint(run)
             return run
 
         run.status = "done"
         log.info("WorkflowOrchestrator: run=%s DONE", run.run_id)
-        await mirror_run(run)
+        await self._checkpoint(run)
         return run
 
     async def _park_unapproved_resume(self, run: WorkflowRun) -> WorkflowRun:
@@ -1138,6 +1140,7 @@ class WorkflowOrchestrator:
                     run.error = (
                         f"Cannot resume run {run_id}: checkpoint has no persisted request"
                     )
+                    await self._checkpoint(run)  # terminal: not restored again next boot
                     count += 1
                     continue
                 # Re-enqueue queued/pending runs so they resume execution.

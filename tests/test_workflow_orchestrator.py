@@ -666,3 +666,70 @@ class TestRestoreInFlight:
         restored = orch._runs["no-request-1"]
         assert restored.status == "failed"
         assert "Cannot resume" in (restored.error or "")
+
+
+class TestFinishedRunsAreNotRevived:
+    """Regression (2026-12-13): a run that finished updated the run ledger but not
+    its checkpoint, which stayed "running". restore_in_flight() revived it on every
+    restart: three stale runs re-executed and raised P1 alerts after each deploy, and
+    a completed run would repeat its work."""
+
+    async def _finish(self, monkeypatch, run_id, passed):
+        from services.workflow_orchestrator import (
+            WorkflowRun, ExecutionRequest, VerificationResult, ClassifyOutput,
+            PlanOutput, SpecialistSelection, PreflightReport, BoundContext,
+            ExecutionResult, JudgeVerdict, SummaryOutput, PersistOutput,
+            MonitorOutput, get_workflow_orchestrator, reset_orchestrator,
+        )
+        from services.orchestrator_checkpoint import OrchestratorCheckpointStore, _NoopDB
+
+        reset_orchestrator()
+        orch = get_workflow_orchestrator()
+        req = ExecutionRequest(request="finish test", user_id="u1", auto_approve=True)
+        run = WorkflowRun(run_id=run_id)
+        run._request, run.user_id, run.status, run.approved = req, "u1", "queued", True
+        run.classify = ClassifyOutput(domain="dev", task_type="review")
+        run.plan = PlanOutput(goal="finish test")
+        run.specialist = SpecialistSelection()
+        run.preflight = PreflightReport(ready=True, workspace_ok=True)
+        run.bound_context = BoundContext()
+        run.execution = ExecutionResult(output="done", changed_files=[])
+        run.verification = VerificationResult(passed=passed, checks=[])
+        run.judge = JudgeVerdict(verdict="APPROVED")
+        run.summary = SummaryOutput(summary="ok")
+        run.persist = PersistOutput()
+        run.monitor = MonitorOutput()
+        store = OrchestratorCheckpointStore()
+        store._store = _NoopDB()
+        await store.save(run)
+        monkeypatch.setattr(orch, "_get_checkpoint_store", lambda: store)
+        orch._runs[run_id] = run  # resumed in-process: every phase is already done
+        result = await orch.execute(req, resume_run_id=run_id)
+        return result, store
+
+    async def test_failed_verification_is_not_restored_after_restart(self, monkeypatch):
+        result, store = await self._finish(monkeypatch, "fin-fail", passed=False)
+        assert result.status == "failed"
+        assert await store.list_in_flight() == []
+
+    async def test_done_run_is_not_restored_after_restart(self, monkeypatch):
+        result, store = await self._finish(monkeypatch, "fin-done", passed=True)
+        assert result.status == "done"
+        assert await store.list_in_flight() == []
+
+    async def test_unresumable_run_is_restored_only_once(self, monkeypatch):
+        from services.workflow_orchestrator import (
+            WorkflowRun, get_workflow_orchestrator, reset_orchestrator,
+        )
+        from services.orchestrator_checkpoint import OrchestratorCheckpointStore, _NoopDB
+
+        reset_orchestrator()
+        orch = get_workflow_orchestrator()
+        run = WorkflowRun(run_id="no-request-2")
+        run.status = "queued"
+        store = OrchestratorCheckpointStore()
+        store._store = _NoopDB()
+        await store.save(run)
+        monkeypatch.setattr(orch, "_get_checkpoint_store", lambda: store)
+        await orch.restore_in_flight()
+        assert await store.list_in_flight() == []
