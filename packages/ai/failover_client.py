@@ -696,7 +696,7 @@ async def _try_provider(
             # instead of switching the whole provider off as a bad key.
             from packages.ai.model_discovery import DEAD_TTL_UNKNOWN_SEC, mark_dead
 
-            mark_dead(provider.id, try_model, ttl_sec=DEAD_TTL_UNKNOWN_SEC)
+            mark_dead(provider.id, try_model, ttl_sec=DEAD_TTL_UNKNOWN_SEC, strike=False)
             last_error = f"{provider.id} model {try_model} 403 model_not_allowed"
             log.warning(
                 "brain_failover: %s model %s not allowed on this plan - trying next model",

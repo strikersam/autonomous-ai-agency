@@ -7750,12 +7750,15 @@ def _langfuse_diag_probe() -> dict:
                    error=f"Failed to emit test trace: {type(exc).__name__}")
         return out
     after = langfuse_obs.emit_stats()
-    exported = after["exported"] > before["exported"]
+    # The counters are global, so a background batch can move them too. Claim
+    # success only if something exported and nothing failed during the probe:
+    # a concurrent failure reads as a failed probe, never the other way round.
+    exported = after["exported"] > before["exported"] and after["failed"] == before["failed"]
     out["test_trace_emitted"] = exported
-    out["export_stats"] = after
+    out["export_stats"] = langfuse_obs.public_stats()  # public endpoint: no raw error text
     out["message"] = (
         "Test trace exported — look for 'diag-test-trace' in Langfuse"
-        if exported else "Export FAILED — Langfuse did not accept the span; see export_stats.last_error"
+        if exported else "Export FAILED — Langfuse did not accept the span; the server log has the error"
     )
     return out
 
@@ -10797,7 +10800,8 @@ async def _langfuse_doctor_check() -> _DoctorCheck:
         return _check("warn", f"Langfuse rejected the keys or is unreachable ({h['auth_error'] or 'auth check failed'}); {counts}.",
                       "Check LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_HOST (region).")
     if st["last_error_at"] and (not st["last_ok_at"] or st["last_error_at"] > st["last_ok_at"]):
-        return _check("warn", f"Latest export failed: {st['last_error']} ({counts}).",
+        # No error text: /api/doctor/public serves this; the server log has it.
+        return _check("warn", f"Latest export failed at {st['last_error_at']}; see server logs ({counts}).",
                       "Task failures and timeouts are not reaching Langfuse until this clears.")
     return _check("pass", f"Keys accepted; {counts}.")
 

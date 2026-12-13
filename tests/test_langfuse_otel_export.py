@@ -176,7 +176,8 @@ def test_doctor_warns_when_latest_export_failed(monkeypatch) -> None:
                                     "stats": _stats(exported=5, failed=1, last_error="boom",
                                                     last_ok_at="2026-12-13T08:00:00",
                                                     last_error_at="2026-12-13T09:00:00")})
-    assert c["status"] == "warn" and "boom" in c["detail"]
+    assert c["status"] == "warn" and "failed at 2026-12-13T09:00:00" in c["detail"]
+    assert "boom" not in c["detail"]  # served by /api/doctor/public: no raw error text
 
 
 def test_doctor_warns_when_keys_rejected(monkeypatch) -> None:
@@ -192,6 +193,23 @@ def test_public_doctor_includes_langfuse_check(monkeypatch) -> None:
     assert resp.status_code == 200, resp.text
     lf = next(c for c in resp.json()["checks"] if c["id"] == "langfuse")
     assert lf["status"] == "pass"
+
+
+def test_diag_probe_hides_error_text_and_ignores_unrelated_success(monkeypatch) -> None:
+    # The diag endpoint is public; and a background batch that succeeds while
+    # the diagnostic span fails must not read as "exported".
+    _, mem = _sdk_client(monkeypatch)
+    monkeypatch.setattr(lo, "langfuse_health", lambda **_: {
+        "configured": True, "auth_ok": True, "auth_error": None, "stats": lo.emit_stats()})
+
+    def _emit(**_kw):
+        lo._record_export(True, 3)                     # unrelated batch lands
+        lo._record_failure("ConnectionError: secret-ish host detail")  # ours fails
+    monkeypatch.setattr(lo, "_emit_langfuse_http_sync", _emit)
+    out = server._langfuse_diag_probe()
+    assert out["test_trace_emitted"] is False
+    assert "last_error" not in out["export_stats"]
+    assert "secret-ish" not in str(out)
 
 
 def test_diag_probe_reports_real_export(monkeypatch) -> None:

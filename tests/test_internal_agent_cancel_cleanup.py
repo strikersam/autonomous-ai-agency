@@ -127,6 +127,45 @@ async def test_cancel_while_extracting_closes_sandbox(monkeypatch):
     assert session.closed is True
 
 
+async def test_cancel_during_close_still_finishes_the_kill(monkeypatch):
+    """E2B's close() marks itself closed before awaiting kill(); a cancel landing
+    inside kill() must not abandon it, since a retried close() would no-op."""
+    session = _FakeSession()
+    in_kill, release = asyncio.Event(), asyncio.Event()
+    killed: list[bool] = []
+
+    async def _close() -> None:
+        if session.closed:
+            return
+        session.closed = True
+        in_kill.set()
+        await release.wait()
+        killed.append(True)
+
+    async def _done(self, *args, **kwargs):  # noqa: ANN001
+        return {"steps": [], "summary": "ok"}
+
+    async def _no_changes(path: str) -> list[str]:
+        return []
+
+    session.close = _close  # type: ignore[method-assign]
+    session.extract_changes_to_worktree = _no_changes  # type: ignore[attr-defined]
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", _done)
+    monkeypatch.setattr("services.e2b_sandbox.maybe_attach_e2b", _attach(session))
+    with tempfile.TemporaryDirectory() as tmp:
+        adapter = internal_agent.InternalAgentAdapter({"workspace_root": tmp})
+        task = asyncio.create_task(
+            adapter.execute(TaskSpec(task_id="t-close", instruction="x", workspace_path=tmp))
+        )
+        await in_kill.wait()
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert killed == [True]
+
+
 async def test_cleanup_survives_a_failing_harness_persist(monkeypatch):
     """A malformed harness entry must not leak the worktree and sandbox."""
     session = _FakeSession()

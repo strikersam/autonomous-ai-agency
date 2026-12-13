@@ -108,6 +108,22 @@ def test_tasks_failure_log_line_survives_a_newline_in_the_task_id(caplog):
     first_lines = [r.getMessage().splitlines()[0] for r in caplog.records]
     assert "hermes_server: task a\\nb failed: RuntimeError: brain unreachable" in first_lines
 
+
+def test_tasks_failure_log_keeps_unicode_ids_and_escapes_reason_newlines(caplog):
+    # A printable id stays searchable (not caf\xe9); a reason that starts with a
+    # line break still lands on the first line.
+    async def boom(self, spec):
+        raise RuntimeError("\nconnection refused")
+
+    with caplog.at_level("ERROR"), patch(
+        "runtimes.adapters.internal_agent.InternalAgentAdapter.execute", boom
+    ):
+        client.post("/tasks", json={"instruction": "do a thing", "task_id": "café"})
+
+    first_lines = [r.getMessage().splitlines()[0] for r in caplog.records]
+    assert "hermes_server: task café failed: RuntimeError: \\nconnection refused" in first_lines
+
+
 def test_tasks_auth_gate_when_key_set(monkeypatch):
     monkeypatch.setenv("HERMES_API_KEY", "secret-key")
     # No/incorrect bearer → 401.

@@ -211,8 +211,9 @@ key on both services to its prior value. The documented rollback target is
 `nvidia/llama-3.3-nemotron-super-49b-v1` — also a free NIM model, denser, and
 in the curated live list.
 
-Render dashboard → service → Environment → edit key → Save. The redeploy is
-fast (~30 s for the web service, ~60 s for the cold-start-free worker).
+Altare dashboard → the backend service → Environment → restore each key's
+prior value → Save, then restart the backend so it reloads them. (Render, where
+this used to be done, is retired.)
 
 ---
 

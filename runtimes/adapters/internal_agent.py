@@ -793,8 +793,17 @@ class InternalAgentAdapter(RuntimeAdapter):
                 )
         except Exception as exc:  # pragma: no cover - best-effort
             self._log.debug("E2B extract failed (best-effort): %s", exc)
+        # One close task, shielded: E2B's close() marks itself closed before it
+        # awaits kill(), so a retry after a cancel would no-op. Finish this one.
+        closing = asyncio.ensure_future(session.close())
         try:
-            await session.close()
+            await asyncio.shield(closing)
+        except asyncio.CancelledError:
+            try:  # shielded again: a second cancel must not cancel the kill itself
+                await asyncio.shield(closing)
+            except (Exception, asyncio.CancelledError):
+                pass
+            raise
         except Exception:  # pragma: no cover - best-effort
             pass
 

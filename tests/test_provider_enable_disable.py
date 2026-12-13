@@ -186,3 +186,22 @@ async def test_transient_failures_do_not_auto_disable(
         f"already handles it, and disabling here would take the whole free tier "
         f"offline on the first rate-limit burst"
     )
+
+
+@pytest.mark.asyncio
+async def test_plan_refusal_cools_the_model_without_a_retirement_strike(
+    one_provider, monkeypatch
+) -> None:
+    """A 403 model_not_allowed proves the model exists: cool it, never count it
+    towards retirement, or the healer could replace an operator's model choice."""
+    import packages.ai.model_discovery as md
+    import packages.ai.model_retirement as mr
+
+    strikes: list[tuple[str, str]] = []
+    monkeypatch.setattr(md, "_DEAD", {})
+    monkeypatch.setattr(mr, "record_strike", lambda p, m, **_: strikes.append((p, m)))
+    one_provider([httpx.Response(403, json={"error": {"code": "model_not_allowed"}})])
+    await _run()
+
+    assert "m1" in md.dead_models("p1")
+    assert strikes == []

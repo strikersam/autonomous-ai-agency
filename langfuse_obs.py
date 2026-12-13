@@ -243,6 +243,17 @@ def emit_stats() -> dict[str, Any]:
         return dict(_STATS)
 
 
+def public_stats() -> dict[str, Any]:
+    """``emit_stats`` without the raw error text, for unauthenticated responses.
+
+    The error text can carry exception detail from any observation; it stays in
+    the server log (``_record_failure``) and the authenticated stats only.
+    """
+    st = emit_stats()
+    st.pop("last_error", None)
+    return st
+
+
 _HEALTH_TTL_S = 600.0
 _health_cache: tuple[float, dict[str, Any]] | None = None
 

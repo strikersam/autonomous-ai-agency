@@ -115,7 +115,9 @@ catches Render free-tier spin-down faster than the GitHub cron alone.
 
 ### 3.1 — Confirm env vars on the **web** service
 
-Render dashboard → `local-llm-server` → **Environment**. Verify (do not
+The bot runs inside the backend, which now runs on Altare (Render is
+retired). Altare dashboard → the backend service
+(`autonomous-ai-agency.go.altare.global`) → **Environment**. Verify (do not
 print full values to chat or logs):
 
 | Key | Expectation | Mask |
@@ -131,7 +133,7 @@ If `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` is missing, generate them:
    `TELEGRAM_BOT_TOKEN` (sync:`false`).
 2. In Telegram, message @userinfobot → it returns your numeric id → paste
    into `TELEGRAM_CHAT_ID`.
-3. **Save** in Render → auto-redeploy.
+3. **Save** on Altare, then restart the backend service so it picks them up.
 
 ### 3.2 — Confirm single-poller guard on the **worker**
 

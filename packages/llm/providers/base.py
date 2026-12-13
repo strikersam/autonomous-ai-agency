@@ -132,6 +132,12 @@ def _classify_rate_or_request(
         return TransientError(f"{prefix}: rate limited (per-minute budget)",
                               status=status, scope="key")
 
+    if status == 403 and "model_not_allowed" in lowered:
+        # Altare: the key is valid but its plan excludes this model. Scope it to
+        # the model; as a bare 403 it would auto-disable the whole provider.
+        return TransientError(f"{prefix}: model not allowed on this plan",
+                              status=status, scope="model")
+
     if status in {404, 400, 422} and any(hint in lowered for hint in _MODEL_SCOPED_HINTS):
         # A bad model name is permanent for this model but not for the
         # provider — the router retries the next model on the same provider.

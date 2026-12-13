@@ -128,3 +128,26 @@ def test_cost_table_prices_altare_only_ids():
     assert cost_for_tokens("openai/gpt-oss-20b", million, million) == 0.0
     assert round(cost_for_tokens("qwen/qwen3.8-27b", million, million), 4) == 4.80
     assert round(cost_for_tokens("openai.gpt-oss-20b-1:0", million, million), 4) == 0.37
+
+
+def test_gateway_default_model_honours_env_override(monkeypatch):
+    # Regression: the YAML hardcoded qwen3.8-27b, so the documented
+    # ALTARE_DEFAULT_MODEL override was silently ignored.
+    from packages.llm.config import load_config
+
+    monkeypatch.setenv("ALTARE_DEFAULT_MODEL", "gemma-4-26b")
+    assert load_config().providers["altare"].default_model == "gemma-4-26b"
+    monkeypatch.delenv("ALTARE_DEFAULT_MODEL")
+    assert load_config().providers["altare"].default_model == "qwen3.8-27b"
+
+
+def test_gateway_scopes_model_not_allowed_403_to_the_model():
+    # Regression: a plan-excluded model answered 403 model_not_allowed, which the
+    # gateway classified as a permanent provider error, auto-disabling Altare.
+    from packages.llm.types import TransientError
+    from packages.llm.providers.base import classify_error
+
+    err = classify_error(403, '{"error":{"code":"model_not_allowed"}}', provider_id="altare")
+    assert isinstance(err, TransientError) and err.scope == "model"
+    # A plain 403 (bad key) still blames the provider.
+    assert not (isinstance(classify_error(403, "forbidden", provider_id="altare"), TransientError))

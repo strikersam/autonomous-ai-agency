@@ -293,7 +293,7 @@ providers:
     priority: 50
     max_concurrency: 4
     timeout_sec: 120
-    default_model: qwen3.8-27b
+    default_model: ${ALTARE_DEFAULT_MODEL:-qwen3.8-27b}
 
   anthropic:
     kind: anthropic
