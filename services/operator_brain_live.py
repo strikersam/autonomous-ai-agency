@@ -1,0 +1,94 @@
+"""services/operator_brain_live.py — is the operator's self-hosted brain answering now?
+
+Agent work (the internal agent's coding loop, and the surfaces that resolve an
+endpoint through ``resolve_provider_for``) calls one endpoint directly, with no
+failover chain behind it. Choosing the operator's home PC there is only safe while
+the PC is on, so :func:`live_operator_endpoint` probes it first and answers
+``None`` when it is off; callers then keep their cloud default.
+
+While the operator's brain is the one in use, it is not held to the cloud-sized
+phase timeout either: :func:`local_brain_serving` lets the orchestrator skip it
+(2026-12-13, "no limits for local models").
+"""
+from __future__ import annotations
+
+import logging
+import time
+
+import httpx
+
+from services.operator_brain_provider import operator_local_brain
+
+log = logging.getLogger("qwen-proxy")
+
+_PROBE_TTL_SEC = 30.0
+_PROBE_TIMEOUT_SEC = 5.0
+# (api root probed, answered, when) — one operator brain at a time.
+_probe: tuple[str, bool, float] = ("", False, 0.0)
+
+
+def _api_root(base_url: str) -> str:
+    base = base_url.strip().rstrip("/")
+    return base[: -len("/v1")] if base.endswith("/v1") else base
+
+
+def _auth_headers(brain: dict[str, str]) -> dict[str, str] | None:
+    key = str(brain.get("api_key") or "").strip()
+    return {"Authorization": f"Bearer {key}"} if key else None
+
+
+async def _answers(root: str, headers: dict[str, str] | None) -> bool:
+    # The URL is the operator's own provider record, the same endpoint the agent
+    # is about to call; redirects are not followed.
+    try:
+        async with httpx.AsyncClient(timeout=_PROBE_TIMEOUT_SEC) as client:
+            resp = await client.get(f"{root}/api/tags", headers=headers)
+        return resp.status_code == 200
+    except httpx.HTTPError as exc:
+        log.info("operator brain at %s is not answering: %s", root, type(exc).__name__)
+        return False
+
+
+async def live_operator_brain() -> dict[str, str] | None:
+    """The operator's default self-hosted provider record when it answers, else ``None``.
+
+    The probe result is cached for 30 s, so a busy agency probes at most twice a minute.
+    """
+    global _probe
+    brain = operator_local_brain()
+    if not brain:
+        return None
+    root = _api_root(brain["base_url"])
+    probed, ok, at = _probe
+    if probed != root or time.time() - at >= _PROBE_TTL_SEC:
+        ok = await _answers(root, _auth_headers(brain))
+        _probe = (root, ok, time.time())
+    return brain if ok else None
+
+
+async def live_operator_endpoint() -> tuple[str, dict[str, str] | None, str | None] | None:
+    """``(openai_base_url, auth_headers, model)`` of the live operator brain, else ``None``."""
+    brain = await live_operator_brain()
+    if brain is None:
+        return None
+    base = _api_root(brain["base_url"]) + "/v1"
+    return base, _auth_headers(brain), (brain.get("default_model") or None)
+
+
+def local_brain_serving() -> bool:
+    """True when the operator's self-hosted brain is chosen and its last probe answered.
+
+    Sync and cheap: it reads the cached record and the cached probe, never the network.
+    Until a probe has seen the brain answer, the cloud limits stay on.
+    """
+    brain = operator_local_brain()
+    if not brain:
+        return False
+    probed, ok, _ = _probe
+    return ok and probed == _api_root(brain["base_url"])
+
+
+def reset_probe() -> None:
+    """Forget the cached probe (tests)."""
+    global _probe
+    _probe = ("", False, 0.0)
