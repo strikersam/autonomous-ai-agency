@@ -430,6 +430,17 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     # --- NVIDIA NIM: DeepSeek V4.1-Flash (added 2026-09-22) ---
     # Same model as deepseek-flash on the DeepSeek API, served via NIM for free.
     "deepseek-ai/deepseek-v4.1-flash": (0.0, 0.0),
+    # --- Altare AI Platform (inference.altare.global, added 2026-12-11) ---
+    # List prices from its live GET /v1/models. Kept last so these bare ids
+    # never win a fuzzy match over an earlier, more specific key. glm-5.3 and
+    # gpt-oss-120b are absent on purpose: those bare keys already price the
+    # zhipu/zai and Cerebras routes (the table is keyed by model, not
+    # provider). Altare lists them at $1.40/$4.40 and $0.35/$0.75.
+    "deepseek-v4.1-flash": (0.30, 1.20),
+    "qwen3.8-27b": (0.45, 3.20),
+    "gemma-4-26b": (0.10, 0.30),
+    "glm-4.7-flash": (0.0605, 0.40),
+    "gpt-oss-20b": (0.20, 0.30),
 }
 
 

@@ -483,6 +483,12 @@ def _needs_funds(resp: httpx.Response) -> bool:
         return False
 
 
+def _model_not_allowed(resp: httpx.Response) -> bool:
+    """True when a 403's error code says this key's plan excludes the model."""
+    from packages.llm.quarantine import is_model_not_allowed
+    return is_model_not_allowed(resp.status_code, resp.text)
+
+
 def _quarantine(provider_id: str, reason: str) -> None:
     """Take a provider that needs credits out of rotation for the live window.
 
@@ -649,6 +655,21 @@ async def _try_provider(
             last_error = f"{provider.id} model {try_model} 410 gone"
             log.warning(
                 "brain_failover: %s model %s 410 Gone - trying next model",
+                provider.id, try_model,
+            )
+            continue
+
+        if _model_not_allowed(resp):
+            # A plan-gated model (Altare's Starter plan refuses glm-5.3 this way).
+            # Checked before funds: its message says "upgrade your plan", which
+            # would otherwise quarantine the whole provider for a single model.
+            # The key is valid too, so hold out this one id and try the next.
+            from packages.ai.model_discovery import DEAD_TTL_UNKNOWN_SEC, mark_dead
+
+            mark_dead(provider.id, try_model, ttl_sec=DEAD_TTL_UNKNOWN_SEC, strike=False)
+            last_error = f"{provider.id} model {try_model} 403 model_not_allowed"
+            log.warning(
+                "brain_failover: %s model %s not allowed on this plan - trying next model",
                 provider.id, try_model,
             )
             continue

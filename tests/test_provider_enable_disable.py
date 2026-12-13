@@ -169,6 +169,12 @@ async def test_unfixable_failures_auto_disable(one_provider, response, why) -> N
         (httpx.Response(500, json={"error": "server error"}), "transient"),
         (httpx.Response(503, json={"error": "unavailable"}), "transient"),
         (httpx.ConnectError("All connection attempts failed"), "may come back"),
+        # Plan-gated model (Altare Starter refuses glm-5.3): the key is valid
+        # and the provider's other models still serve.
+        (httpx.Response(403, json={"error": {"code": "model_not_allowed"}}), "model-scoped"),
+        (httpx.Response(403, json={"error": {"code": "model_not_allowed",
+                                             "message": "Upgrade your plan to access this model"}}),
+         "model-scoped, not a funds refusal"),
     ],
 )
 async def test_transient_failures_do_not_auto_disable(
@@ -183,3 +189,47 @@ async def test_transient_failures_do_not_auto_disable(
         f"already handles it, and disabling here would take the whole free tier "
         f"offline on the first rate-limit burst"
     )
+
+
+@pytest.mark.asyncio
+async def test_plan_refusal_cools_the_model_without_a_retirement_strike(
+    one_provider, monkeypatch
+) -> None:
+    """A 403 model_not_allowed proves the model exists: cool it, never count it
+    towards retirement, or the healer could replace an operator's model choice."""
+    import packages.ai.model_discovery as md
+    import packages.ai.model_retirement as mr
+
+    strikes: list[tuple[str, str]] = []
+    monkeypatch.setattr(md, "_DEAD", {})
+    import packages.ai.failover_client as fc
+
+    quarantined: list[str] = []
+    monkeypatch.setattr(mr, "record_strike", lambda p, m, **_: strikes.append((p, m)))
+    monkeypatch.setattr(fc, "_quarantine", lambda pid, reason: quarantined.append(pid))
+    # Altare's real wording: "upgrade your plan" also reads as a funds refusal.
+    one_provider([httpx.Response(403, json={"error": {
+        "code": "model_not_allowed", "message": "Upgrade your plan to access this model"}})])
+    await _run()
+
+    assert "m1" in md.dead_models("p1")
+    assert strikes == []
+    assert quarantined == []  # one plan-gated model must not bench the provider
+
+
+@pytest.mark.asyncio
+async def test_funds_refusal_echoing_the_plan_token_still_quarantines(
+    one_provider, monkeypatch
+) -> None:
+    """The legacy path read the raw body too: an echoed ``model_not_allowed``
+    must not turn a real funds refusal into a one-model cooldown."""
+    import packages.ai.failover_client as fc
+
+    quarantined: list[str] = []
+    monkeypatch.setattr(fc, "_quarantine", lambda pid, reason: quarantined.append(pid))
+    one_provider([httpx.Response(403, json={
+        "error": {"code": "insufficient_quota", "message": "Upgrade your plan"},
+        "input": "why do I get model_not_allowed"})])
+    await _run()
+
+    assert quarantined == ["p1"]

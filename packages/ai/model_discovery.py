@@ -142,17 +142,23 @@ def attempted(provider_id: str) -> set[str]:
     return set(_ATTEMPTED.get(provider_id, ()))
 
 
-def mark_dead(provider_id: str, model_id: str, *, ttl_sec: float) -> None:
+def mark_dead(provider_id: str, model_id: str, *, ttl_sec: float, strike: bool = True) -> None:
     """Hold *model_id* out of *provider_id*'s rotation for *ttl_sec* seconds.
 
     Called when a specific model answered 410 Gone or a bare 404 — the id is
     unusable for this key even though the catalogue may still list it. Marking
     the *model*, not the provider, is deliberate: a sibling model on the same
     provider may serve, so the provider stays enabled.
+
+    ``strike=False`` cools the model without counting retirement evidence: a
+    plan refusal (403 ``model_not_allowed``) says the model exists, so it must
+    never lead the retirement healer to replace an operator's model choice.
     """
     if not model_id:
         return
     _DEAD.setdefault(provider_id, {})[model_id] = time.time() + ttl_sec
+    if not strike:
+        return
     try:  # evidence for packages.ai.model_retirement; never let it break a call
         from packages.ai.model_retirement import record_strike
         record_strike(provider_id, model_id)

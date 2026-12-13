@@ -85,6 +85,25 @@ def _provider_message(body: str) -> str | None:
     return " ".join(parts)
 
 
+def is_model_not_allowed(status: int | None, body: str = "") -> bool:
+    """True for a 403 whose structured error code is ``model_not_allowed``.
+
+    Only the parsed ``code`` field counts, never the raw body: a funds refusal
+    that echoes request text containing the token must stay a funds refusal.
+    """
+    if status != 403:
+        return False
+    try:
+        data = json.loads((body or "").lstrip("\ufeff \t\r\n"))
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    error = data.get("error")
+    codes = [data.get("code"), error.get("code") if isinstance(error, dict) else None]
+    return "model_not_allowed" in codes
+
+
 def is_funds_refusal(status: int | None, body: str = "") -> bool:
     """True when *status*/*body* say the account needs credits, payment or a plan.
 

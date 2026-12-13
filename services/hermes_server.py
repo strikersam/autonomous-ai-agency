@@ -112,6 +112,25 @@ def _resolve_model_preference(requested: str | None) -> str | None:
         return None
 
 
+def _one_line(text: str) -> str:
+    """Escape control characters and backslashes; keep printable Unicode (``café``)."""
+    return "".join(
+        ch if ch.isprintable() and ch != "\\" else ch.encode("unicode_escape").decode("ascii")
+        for ch in text
+    )
+
+
+def _log_task_failure(task_id: str, exc: BaseException) -> None:
+    """Log a failed task with its reason on the first line.
+
+    The activity feed and alerts show only the first line, so without the reason
+    every failure read as a bare "task X failed". Line breaks in the id or the
+    message are escaped so neither can push the reason off that line.
+    """
+    log.exception("hermes_server: task %s failed: %s: %s",
+                  _one_line(str(task_id)), type(exc).__name__, _one_line(str(exc)[:200]))
+
+
 @app.post("/tasks")
 async def run_task(
     body: TaskIn,
@@ -155,7 +174,7 @@ async def run_task(
     try:
         result = await InternalAgentAdapter().execute(spec)
     except Exception as exc:  # noqa: BLE001 — surface as a failed task, never 500-crash
-        log.exception("hermes_server: task %s failed", task_id)
+        _log_task_failure(task_id, exc)
         return {
             "task_id": task_id,
             "status": "failed",

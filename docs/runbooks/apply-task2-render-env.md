@@ -1,6 +1,10 @@
 # Runbook — Apply the Fast Free NVIDIA Brain to Render (TASK 2)
 
-The live `https://local-llm-server.onrender.com/api/autonomy/status` reports
+> **Render is retired (2026-12).** The backend now runs on Altare, so the env vars below are
+> set in the Altare console (server → environment), not the Render dashboard. URLs point at
+> the Altare backend.
+
+The live `https://autonomous-ai-agency.go.altare.global/api/autonomy/status` reports
 
 ```json
 "brain": { "configured": true,
@@ -24,12 +28,14 @@ a code redeploy**, so this runbook is the manual sync step.
 
 | Option | When to use | Effort |
 |--------|-------------|--------|
-| **A. Blueprint sync** | You have write access to the Render Blueprint for this repo | 1 click + wait for redeploy |
-| **B. Manual per-service editor** | The Blueprint won't sync (e.g. YAML drift, locked infra) | ~5 minutes per service |
+| **[Apply on Altare (current)](#apply-on-altare-current)** | Always: the backend runs on Altare | ~5 minutes + restart |
+| A. Blueprint sync (Render, retired) | Historical only; does not change the Altare backend | — |
+| B. Manual per-service editor (Render, retired) | Historical only; does not change the Altare backend | — |
 
-After either path, the verification curls at the bottom of this doc must show
+After the Altare procedure, the verification curls at the bottom of this doc must show
 `status:"autonomous"`, `brain.model:"nvidia/llama-3.3-nemotron-super-49b-v1"`,
-`missing_secrets:[]`, and all four loops `true`.
+`missing_secrets:[]`, and all four loops `true`. If a brain was saved in the dashboard
+(Brain card), `brain.provider` and `brain.model` show that saved choice instead — see V.2.
 
 ---
 
@@ -54,7 +60,20 @@ All other secrets and knobs left alone.
 
 ---
 
-## Option A — Blueprint sync (preferred)
+## Apply on Altare (current)
+
+1. Altare console → the backend server → **Environment**.
+2. Set the five keys listed in **B.2** below to the values shown there. The checks in
+   **B.3** apply here too: leave every secret in place.
+3. Restart the server so the new values load, then run **Verification** below against
+   `https://autonomous-ai-agency.go.altare.global`.
+
+Options A and B are the Render procedure, kept for reference until `render.yaml` is
+removed. They do not change the Altare backend.
+
+---
+
+## Option A — Blueprint sync (Render, retired)
 
 1. Render dashboard → **Blueprints** → the blueprint linked to
    `strikersam/autonomous-ai-agency`.
@@ -69,7 +88,7 @@ but the values have drifted in the dashboard), jump to **Option B**.
 
 ---
 
-## Option B — manual per-service editor
+## Option B — manual per-service editor (Render, retired)
 
 Repeat each step twice: once for `local-llm-server` (web), once for
 `local-llm-server-worker`. The freebuff-telegram-bot worker is already
@@ -146,7 +165,7 @@ Run all three in sequence. Re-run until each one satisfies its expectation.
 ### V.1 — liveness
 
 ```bash
-curl -fsS https://local-llm-server.onrender.com/api/health
+curl -fsS https://autonomous-ai-agency.go.altare.global/api/health
 ```
 
 Expect: `200 OK`, body `{"status":"ok","mongo":true}`.
@@ -154,7 +173,7 @@ Expect: `200 OK`, body `{"status":"ok","mongo":true}`.
 ### V.2 — autonomy readiness
 
 ```bash
-curl -fsS https://local-llm-server.onrender.com/api/autonomy/status | python -m json.tool
+curl -fsS https://autonomous-ai-agency.go.altare.global/api/autonomy/status | python -m json.tool
 ```
 
 Expect (key fields):
@@ -173,10 +192,15 @@ Expect (key fields):
 | `loops.trend_watcher` | `true` |
 | `loops_running` | `4` |
 
+`brain.provider` and `brain.model` come from the brain saved in the dashboard when one
+exists (the status endpoint reads it before these env keys). If an operator saved
+Altare, or any other provider, expect that provider and model instead of the NVIDIA
+values above.
+
 ### V.3 — doctor (public, no auth)
 
 ```bash
-curl -fsS https://local-llm-server.onrender.com/api/doctor/public | python -m json.tool
+curl -fsS https://autonomous-ai-agency.go.altare.global/api/doctor/public | python -m json.tool
 ```
 
 Expect: `ready: true`, `summary: "5/5 checks passing — healthy"` (or 4/5 with
@@ -194,8 +218,9 @@ key on both services to its prior value. The documented rollback target is
 `nvidia/llama-3.3-nemotron-super-49b-v1` — also a free NIM model, denser, and
 in the curated live list.
 
-Render dashboard → service → Environment → edit key → Save. The redeploy is
-fast (~30 s for the web service, ~60 s for the cold-start-free worker).
+Altare dashboard → the backend service → Environment → restore each key's
+prior value → Save, then restart the backend so it reloads them. (Render, where
+this used to be done, is retired.)
 
 ---
 

@@ -58,8 +58,13 @@ Schema:
 - `on.workflow_dispatch` — manual run.
 - Pings `$BASE_URL/api/health` with 6 retries × 15 s backoff
   (60 s timeout each), survives cold-start.
-- `BASE_URL` defaults to `https://local-llm-server.onrender.com`; override
+- `BASE_URL` defaults to `https://autonomous-ai-agency.go.altare.global`; override
   via repo variable `KEEPALIVE_URL` if the service URL ever changes.
+- **Check the override first.** `keepalive.yml` and `autonomous-cycle.yml` both prefer
+  the `KEEPALIVE_URL` repo variable (Settings → Secrets and variables → Actions →
+  Variables). If it still names an `onrender.com` host, both workflows keep pinging the
+  retired Render service and can stay green while doing nothing useful: point it at
+  the Altare URL or delete it.
 
 ### 5.2 — Trigger one run now (don't wait for the cron)
 
@@ -91,7 +96,7 @@ GitHub cron is best-effort (delays under load). For hard 24×7, point a free
 monitoring service at the same URL:
 
 - **UptimeRobot** → Add Monitor → HTTP(s) →
-  `https://local-llm-server.onrender.com/api/health` → interval **5 min**.
+  `https://autonomous-ai-agency.go.altare.global/api/health` → interval **5 min**.
 - **cron-job.org** → Create Cronjob → URL above → every **5 min**.
 - **Better Uptime** (alternative) — same shape.
 
@@ -110,7 +115,9 @@ catches Render free-tier spin-down faster than the GitHub cron alone.
 
 ### 3.1 — Confirm env vars on the **web** service
 
-Render dashboard → `local-llm-server` → **Environment**. Verify (do not
+The bot runs inside the backend, which now runs on Altare (Render is
+retired). Altare dashboard → the backend service
+(`autonomous-ai-agency.go.altare.global`) → **Environment**. Verify (do not
 print full values to chat or logs):
 
 | Key | Expectation | Mask |
@@ -119,6 +126,7 @@ print full values to chat or logs):
 | `TELEGRAM_BOT_TOKEN` | looks like `<digits>:<base64>` from @BotFather | `****` |
 | `TELEGRAM_CHAT_ID` | your **numeric** Telegram user ID from @userinfobot | `****` |
 | `BOT_KEEPALIVE` | `"true"` (ensures the bot self-pings so the free instance stays awake) | — |
+| `SELF_BOOTSTRAP_URL` | `https://autonomous-ai-agency.go.altare.global` — the URL the self-ping hits. Without it (or `RENDER_EXTERNAL_URL`) `BOT_KEEPALIVE` pings nothing. `RENDER_EXTERNAL_URL` takes precedence, so it must be unset or also point at Altare, never the retired Render host | — |
 
 If `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` is missing, generate them:
 
@@ -126,7 +134,7 @@ If `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` is missing, generate them:
    `TELEGRAM_BOT_TOKEN` (sync:`false`).
 2. In Telegram, message @userinfobot → it returns your numeric id → paste
    into `TELEGRAM_CHAT_ID`.
-3. **Save** in Render → auto-redeploy.
+3. **Save** on Altare, then restart the backend service so it picks them up.
 
 ### 3.2 — Confirm single-poller guard on the **worker**
 
@@ -176,7 +184,7 @@ so the session cookie (not a `Bearer` header) carries through.
 ```bash
 # Replace with your Render-deployed admin creds (ADMIN_EMAIL / ADMIN_PASSWORD).
 curl -fsS -c /tmp/.agency-cookies.txt \
-  -X POST https://local-llm-server.onrender.com/api/auth/login \
+  -X POST https://autonomous-ai-agency.go.altare.global/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"<ADMIN_EMAIL>","password":"<ADMIN_PASSWORD>"}' \
   | python -m json.tool
@@ -198,7 +206,7 @@ no `risk_class` field**; risk is inferred from the goal text + `decide_merge()`.
 
 ```bash
 curl -fsS -b /tmp/.agency-cookies.txt -X POST \
-  https://local-llm-server.onrender.com/api/workflow/orchestrator/execute \
+  https://autonomous-ai-agency.go.altare.global/api/workflow/orchestrator/execute \
   -H 'Content-Type: application/json' \
   -d @- <<'JSON'
 {
@@ -225,7 +233,7 @@ Capture the returned `id`/`run_id` from the response envelope (shape per
 
 ```bash
 curl -fsS -b /tmp/.agency-cookies.txt \
-  https://local-llm-server.onrender.com/api/workflow/orchestrator/runs \
+  https://autonomous-ai-agency.go.altare.global/api/workflow/orchestrator/runs \
   | python -c "
 import sys, json
 data = json.load(sys.stdin)
@@ -275,7 +283,7 @@ Expect within ~5 s:
 
 ```bash
 curl -fsS -b /tmp/.agency-cookies.txt \
-  https://local-llm-server.onrender.com/api/workflow/orchestrator/runs/<run_id> \
+  https://autonomous-ai-agency.go.altare.global/api/workflow/orchestrator/runs/<run_id> \
   | python -m json.tool
 ```
 

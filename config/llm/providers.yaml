@@ -282,6 +282,19 @@ providers:
     default_model: qwen.qwen3-coder-next
     notes: Amazon Bedrock (paid, AWS credit). Set BEDROCK_BRAIN_ENABLED=true.
 
+  # Altare AI Platform: OpenAI-compatible, billed per token from plan or API
+  # credit. Paid, so the gateway's paid guard keeps it off unless allowed.
+  # Model ids are in config/llm/models.yaml (providers: [altare]).
+  altare:
+    kind: openai
+    base_url: ${ALTARE_BASE_URL:-https://inference.altare.global/v1}
+    key_env: [ALTARE_API_KEY]
+    tier: cheap
+    priority: 50
+    max_concurrency: 4
+    timeout_sec: 120
+    default_model: ${ALTARE_DEFAULT_MODEL:-qwen3.8-27b}
+
   anthropic:
     kind: anthropic
     base_url: ${ANTHROPIC_BASE_URL:-https://api.anthropic.com}

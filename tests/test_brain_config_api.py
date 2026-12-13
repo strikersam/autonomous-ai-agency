@@ -91,9 +91,9 @@ def test_get_returns_config_providers_and_safe_default(app_client, monkeypatch):
     assert provider_ids == {
         "nvidia", "tokenin", "omniroute", "cerebras", "groq", "ollama", "mistral",
         "siliconflow", "deepseek", "zhipu", "zai", "together", "dashscope",
-        "moonshot", "openrouter", "anthropic", "aerolink", "google",
+        "moonshot", "openrouter", "anthropic", "aerolink", "altare", "google",
     }
-    assert len(provider_ids) == 18
+    assert len(provider_ids) == 19
 
     # Each provider entry has key_present + key_env_var + display_name +
     # tier + candidates, but never the key.

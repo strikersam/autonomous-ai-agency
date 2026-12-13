@@ -7,7 +7,7 @@ on:
         description: "Backend base URL hosting the admin digest endpoint"
         required: false
         type: string
-        default: "https://local-llm-server.onrender.com"
+        default: "https://autonomous-ai-agency.go.altare.global"
 
 concurrency:
   group: telegram-trigger
