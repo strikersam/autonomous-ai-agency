@@ -32,7 +32,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 
 | Date | Change |
 |------|--------|
-| 2026-12-14 | **Local-first, crash-proof agency** — model calls stay on your machine by default (`PROVIDER_PRIVACY_MODE=local_only`; free cloud and paid are explicit choices, see [docs/local-first-autonomy.md](docs/local-first-autonomy.md)). Multi-step workflows run under a lease and continue on another worker after a crash; `python scripts/demo_durable_qa.py run` kills a real worker mid-run and shows the run finish without repeating its side effect. **Cloud deploys without a local model must set `PROVIDER_PRIVACY_MODE=local_first_free_cloud`.** |
+| 2026-12-14 | **Local-first, crash-proof agency** — model calls stay on your machine by default (`PROVIDER_PRIVACY_MODE=local_only`; free cloud and paid are explicit choices, see [docs/local-first-autonomy.md](docs/local-first-autonomy.md)). Multi-step workflows run under a lease and can continue on another worker after a crash (automatic takeover is off by default: set `RUNS_RECOVERY_ENABLED=true`); `python scripts/demo_durable_qa.py run` kills a real worker mid-run and shows the run finish without repeating its side effect. **Cloud deploys without a local model must set `PROVIDER_PRIVACY_MODE=local_first_free_cloud`.** |
 | 2026-12-08 | **Per-folder review policies** — the agent's PR judge now also reads `REVIEW.md` files in the folders above each changed file, not just the repository root, so per-package review rules apply. |
 | 2026-12-05 | **Honest Telegram approvals** — if a workflow approval tapped in Telegram cannot be saved, the message now says so and brings the Approve/Reject buttons back instead of claiming "Approved". |
 | 2026-11-30 | **Claude Haiku 5.5 routing + Sonnet 4.5 retirement** — `claude-haiku-5-5` added to the anthropic and aerolink routing candidates ($0.10/$0.50/MTok, 1M context). `claude-sonnet-4-5` retired today; `emergent-anthropic` now defaults to `claude-sonnet-5-5`. |
@@ -189,7 +189,7 @@ No agent PR merges itself without green CI and an independent verifier's pass on
 |---|---|
 | **Kill switch** halts all autonomous work, mid-run included, and reaches separate worker processes within 15 s | `AGENCY_KILL_SWITCH` |
 | **Privacy mode** decides where a prompt may go; unknown values fail closed to local only | `PROVIDER_PRIVACY_MODE` |
-| **Worker control**: pause, resume or drain every worker or one, admin only | Runs screen → Workers · `POST /api/runs/workers/command` |
+| **Worker control**: pause, resume or drain every composition worker or one, admin only. Resume lifts a pause or drain on those workers; it does not restart a stopped process or a drained worker that has exited | Runs screen → Workers · `POST /api/runs/workers/command` |
 | **Per-agent daily caps** in dollars and tokens | `AGENT_DAILY_USD_CAP` · `AGENT_DAILY_KTOKENS_CAP` |
 | **Canary credential** that blocks and alerts on a leak | `AGENCY_CANARY_ENABLED` |
 | **Policy engine** over tools, filesystem, network, shell, GitHub, MCP and more | [`config/agent_policy.yaml`](config/agent_policy.yaml) |
@@ -200,8 +200,9 @@ No agent PR merges itself without green CI and an independent verifier's pass on
 Governance ships in observe mode: rules are evaluated and logged, and nothing is blocked until
 you switch to enforcement. Guide and threat model: [docs/governance/](docs/governance/README.md).
 
-**Models.** By default no prompt leaves your machine: only local models (Ollama, LM Studio,
-vLLM, LocalAI) are called. `local_first_free_cloud` adds free cloud tiers (NVIDIA NIM, Groq,
+**Models.** By default no prompt leaves your local network: only local endpoints (Ollama,
+LM Studio, vLLM, LocalAI on loopback or a private-network address) are called; a model
+server elsewhere on your LAN counts as local, a tunnel does not. `local_first_free_cloud` adds free cloud tiers (NVIDIA NIM, Groq,
 Gemini), which may log prompts; `explicit_paid` plus paid access adds Claude, OpenAI, Bedrock
 and the rest. Each provider's billing class and when it was checked are in
 [`config/llm/billing.yaml`](config/llm/billing.yaml). The free sandbox runs on free cloud

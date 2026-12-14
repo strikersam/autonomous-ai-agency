@@ -12,13 +12,15 @@ export default function RunApprovals({ runId, onDecided }) {
   const [items, setItems] = React.useState(null);
   const [message, setMessage] = React.useState('');
   const [busy, setBusy] = React.useState(false);
+  const [loadError, setLoadError] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
       const { data } = await api.getRunApprovals(runId);
       setItems(data.approvals || []);
+      setLoadError(false);
     } catch {
-      setItems([]);
+      setLoadError(true);  // keep what was shown; an empty list would read as "nothing to approve"
     }
   }, [runId]);
 
@@ -40,6 +42,14 @@ export default function RunApprovals({ runId, onDecided }) {
     }
   };
 
+  if (loadError && !items?.length) {
+    return (
+      <div role="alert" style={{ ...card, display: 'flex', gap: 10, alignItems: 'center' }}>
+        Could not load this run's approvals.
+        <button style={btn} onClick={load}>Retry</button>
+      </div>
+    );
+  }
   if (!items || items.length === 0) return message ? <div role="status">{message}</div> : null;
   return (
     <section aria-label="Approvals" style={{ ...card, display: 'grid', gap: 10 }}>

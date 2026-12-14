@@ -19,18 +19,39 @@ const CLASS_LABEL = {
   paid: 'Paid', unknown_billing: 'Billing unknown',
 };
 
-/** Which providers may be called (PROVIDER_PRIVACY_MODE), what each costs, and local model status. */
-export default function InferencePrivacyCard() {
-  const [policy, setPolicy] = React.useState(null);
+/**
+ * Which providers may be called (PROVIDER_PRIVACY_MODE), what each costs, and local model status.
+ * On the Providers screen it shares that screen's policy (``policy`` / ``onPolicyChange``) so the
+ * paid access switch and this card never show different states; alone it loads its own.
+ */
+export default function InferencePrivacyCard({ policy: shared = null, onPolicyChange = null }) {
+  const [own, setOwn] = React.useState(null);
+  const policy = shared && shared.privacy_mode ? shared : own;
+  const radios = React.useRef([]);
   const [local, setLocal] = React.useState(null);
   const [pending, setPending] = React.useState(null);  // mode awaiting paid confirmation
   const [message, setMessage] = React.useState('');
   const [busy, setBusy] = React.useState(false);
 
   const load = React.useCallback(async () => {
-    try { setPolicy((await api.getProviderPolicy()).data); } catch { setPolicy({ error: true }); }
+    try {
+      const { data } = await api.getProviderPolicy();
+      setOwn(data);
+      if (onPolicyChange) onPolicyChange(data);
+    } catch { setOwn({ error: true }); }
     try { setLocal((await api.getLocalInferenceStatus()).data); } catch { setLocal(null); }
-  }, []);
+  }, [onPolicyChange]);
+
+  // Radio group keyboard: arrows, Home and End move focus; Space or Enter chooses (choosing
+  // saves, and paid needs a confirmation, so focus alone never changes the mode).
+  const onRadioKey = (event, index) => {
+    const last = MODES.length - 1;
+    const next = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1,
+      ArrowUp: index - 1, Home: 0, End: last }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    radios.current[(next + MODES.length) % MODES.length]?.focus();
+  };
 
   React.useEffect(() => { load(); }, [load]);
 
@@ -72,10 +93,13 @@ export default function InferencePrivacyCard() {
         <div style={muted}>Applies to every model call: chat, agents, scheduled work and recovery.</div>
       </div>
       <div role="radiogroup" aria-label="Privacy mode" style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-        {MODES.map((m) => {
+        {MODES.map((m, i) => {
           const on = policy.privacy_mode === m.id;
+          const anyOn = MODES.some((x) => x.id === policy.privacy_mode);
           return (
             <button key={m.id} role="radio" aria-checked={on} disabled={busy} onClick={() => choose(m.id)}
+              ref={(el) => { radios.current[i] = el; }} tabIndex={on || (!anyOn && i === 0) ? 0 : -1}
+              onKeyDown={(e) => onRadioKey(e, i)}
               style={{ ...btn, textAlign: 'left', padding: 12, border: `1px solid ${on ? 'var(--accent)' : 'var(--border-strong)'}` }}>
               <div style={{ fontWeight: 700 }}>{m.title}{on ? ' (current)' : ''}</div>
               <div style={{ ...muted, fontWeight: 400 }}>{m.text}</div>

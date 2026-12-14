@@ -58,8 +58,18 @@ def _digest(body: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _normalized(body: dict[str, Any]) -> dict[str, Any]:
+    """*body* as it reads back from JSON storage (integer keys become strings, etc.)."""
+    return json.loads(json.dumps(body, default=str))
+
+
 def seal(body: dict[str, Any]) -> dict[str, Any]:
-    """Wrap *body* in a schema 2 envelope carrying its digest."""
+    """Wrap *body* in a schema 2 envelope carrying its digest.
+
+    The body is normalized to its JSON form first, and that same form is stored, so
+    a store that serializes JSON (SQLite) reads back exactly what was hashed.
+    """
+    body = _normalized(body)
     return {"schema": CHECKPOINT_SCHEMA, "sha256": _digest(body), "body": body}
 
 
@@ -77,13 +87,17 @@ def unseal(stored: Any) -> tuple[dict[str, Any] | None, str]:
 
 
 async def save(checkpoint: dict[str, Any], *, run_id: str | None = None,
-               session_id: str | None = None) -> bool:
-    """Mirror *checkpoint* as its session's latest; the old latest becomes previous. Never raises."""
+               session_id: str | None = None, store: Any = None) -> bool:
+    """Mirror *checkpoint* as its session's latest; the old latest becomes previous. Never raises.
+
+    *store* (a ``RunStore``) writes beside that store's runs; default: the process store.
+    """
     session = str(session_id or checkpoint.get("session_id") or "")
     if not session:
         return False
     try:
-        table = _checkpoints()
+        table = (table_for(store._db, RUN_CHECKPOINTS, _memory) if store is not None
+                 else _checkpoints())
         doc = {"session_id": session, "run_id": run_id, "latest": seal(checkpoint),
                "previous": None, "schema": CHECKPOINT_SCHEMA, "updated_at": time.time()}
         if await table.insert_if_absent(session, doc):

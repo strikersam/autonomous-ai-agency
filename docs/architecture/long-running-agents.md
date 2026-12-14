@@ -57,4 +57,8 @@ event timeline work for either.
 
 `max_steps` of the agent loop, `RUNS_MAX_ATTEMPTS`, the composition `deadline_s`, budgets
 reserved per step (`Step.estimated_cost`), `RUNS_MAX_PARALLEL` children, the local model
-concurrency bound, and the provider backoff cap. There is no unbounded loop or retry.
+concurrency bound, and the provider backoff cap. Recovery (`RUNS_MAX_ATTEMPTS`) and
+child failures are bounded retries. Waiting for a model provider (`waiting_for_provider`)
+is bounded backoff, not a bounded count: the delay between attempts is capped at 15
+minutes, and the wait ends at the composition `deadline_s` or on cancel; with no deadline
+a root keeps waiting until a provider is allowed. There is no unbounded loop.

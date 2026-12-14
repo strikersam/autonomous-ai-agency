@@ -56,6 +56,9 @@ providers:
     verified_on: "2026-12-13"
     source: "https://ai.google.dev/gemini-api/docs/pricing"
     limits: "Per project; shown in Google AI Studio; some newer models are paid only"
+    # Only these models count as free; every other Gemini model (gemini-1.5-pro,
+    # 2.5-pro, 3.x ...) is unknown_billing and needs explicit_paid.
+    free_models: [gemini-2.5-flash]
     data_use: "Free-tier prompts and responses are used to improve Google products and may be read by human reviewers."
   huggingface:
     billing: unknown_billing
@@ -76,6 +79,7 @@ providers:
   altare:        {billing: paid, notes: "Paid since free inference ended 2026-11-13."}
   aerolink:      {billing: paid}
   minimax:       {billing: paid}
+  # free_models: when present, the row's billing applies only to those model ids.
   # OpenRouter bills by model: models whose id ends in ':free' are free (50 requests/day
   # without a 10-credit lifetime purchase, 1,000/day with); every other model is paid.
   openrouter:

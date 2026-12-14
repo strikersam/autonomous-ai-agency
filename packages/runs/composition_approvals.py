@@ -16,10 +16,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from typing import Any
 
 from packages.config import runs_settings
-from packages.runs.approvals import RUN_APPROVALS, ApprovalRecord, RunApprovals, target_digest
+from packages.runs.approvals import (RUN_APPROVALS, ApprovalRecord, ApprovalState, RunApprovals,
+                                     target_digest)
 from packages.runs.models import RunState
 from packages.runs.store import RunStore
 
@@ -45,28 +47,40 @@ async def action_digest(store: RunStore, run_id: str) -> str:
     for child in await store.list(parent_run_id=run_id, limit=500):
         if child.state is not RunState.SUCCEEDED:
             continue
-        output = None
-        for event in await store.list_events(child.run_id, limit=1000):
-            if event.kind == "step_result":
-                output = event.data.get("output")
+        stored = (await store.runs.get(child.run_id) or {}).get("step_result")
+        output = stored.get("output") if isinstance(stored, dict) else None
+        if stored is None:  # written before results were stored on the record
+            for event in await store.list_events(child.run_id, limit=1000):
+                if event.kind == "step_result":
+                    output = event.data.get("output")
         items.append([child.phase, output])
     items.sort(key=lambda i: str(i[0]))
     raw = json.dumps(items, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-async def _open(store: RunStore, run_id: str, digest: str, step: str) -> dict[str, Any] | None:
-    table = store.table(RUN_APPROVALS)
+async def _matching(store: RunStore, run_id: str, digest: str, step: str) -> list[dict[str, Any]]:
+    """Approval records of this run for *step* and this exact action digest."""
     want = target_digest(_target(step))
-    for doc in await table.find({"run_id": run_id}):
-        if (doc.get("action_hash") == digest and doc.get("target_digest") == want
-                and doc.get("state") in ("pending", "approved")):
+    return [d for d in await store.table(RUN_APPROVALS).find({"run_id": run_id})
+            if d.get("action_hash") == digest and d.get("target_digest") == want]
+
+
+async def _open(store: RunStore, run_id: str, digest: str, step: str) -> dict[str, Any] | None:
+    """A live (pending and unexpired) request for this action, else None."""
+    now = time.time()
+    for doc in await _matching(store, run_id, digest, step):
+        if doc.get("state") == "pending" and float(doc.get("expires_at") or 0) > now:
             return doc
     return None
 
 
 async def ensure_requested(store: RunStore, run_id: str, step: str) -> str | None:
-    """Open (or reuse) the approval for the run's current action; its id. Never raises."""
+    """Open (or reuse) a live approval for the run's current action; its id. Never raises.
+
+    Idempotent and safe to call on every scan: a failed lookup or insert returns None and
+    the next scan tries again; an expired request is replaced by a new one.
+    """
     if not runs_settings.durable_approvals_enabled():
         return None
     try:
@@ -81,48 +95,89 @@ async def ensure_requested(store: RunStore, run_id: str, step: str) -> str | Non
         return None
 
 
+async def bound_decision(store: RunStore, run_id: str, step: str) -> bool | None:
+    """The decision stored for *step* on the current action: True, False or None (none).
+
+    Read from the approval records themselves, so it holds even when the composer's
+    decision event was never written (a crash between the two writes).
+    """
+    digest = await action_digest(store, run_id)
+    approvals = RunApprovals(store)
+    if await approvals.check(run_id, digest, _target(step)):
+        return True
+    if any(d.get("state") == "denied" for d in await _matching(store, run_id, digest, step)):
+        return False
+    return None
+
+
+async def _deliver(store: RunStore, run_id: str, step: str, approved: bool, actor: str) -> None:
+    """Record the decision where the composer reads it, once (idempotent)."""
+    from packages.runs.composer import Composer
+
+    kind = "approval_granted" if approved else "approval_denied"
+    events = await store.list_events(run_id, limit=1000)
+    if not any(e.kind == kind and e.data.get("step") == step for e in events):
+        await Composer(store).approve(run_id, step, approved=approved, actor=actor)
+
+
 async def decided(store: RunStore, run: Any) -> bool:
-    """True when the parked root may resume: denied, or approved for the current action."""
+    """True when the parked root may resume: its step was approved or denied.
+
+    With durable approvals the approval record decides (bound to the current action);
+    a missing decision event is delivered here. Otherwise a live request is ensured, so
+    a failed or expired request is reopened on the next scan, and False is returned.
+    """
     step = waiting_step(run)
     if step is None:
         return False
-    events = await store.list_events(run.run_id, limit=1000)
-    mine = [e for e in events if e.data.get("step") == step]
-    if any(e.kind == "approval_denied" for e in mine):
-        return True
-    granted = any(e.kind == "approval_granted" for e in mine)
     if not runs_settings.durable_approvals_enabled():
-        return granted
-    if not granted:
-        return False
-    digest = await action_digest(store, run.run_id)
-    if await RunApprovals(store).check(run.run_id, digest, _target(step)):
+        events = await store.list_events(run.run_id, limit=1000)
+        return any(e.data.get("step") == step and e.kind in ("approval_granted", "approval_denied")
+                   for e in events)
+    decision = await bound_decision(store, run.run_id, step)
+    if decision is not None:
+        await _deliver(store, run.run_id, step, decision, ACTOR)
         return True
-    if not any(e.kind == "approval_stale" and e.data.get("action_hash") == digest for e in events):
-        await store.append_event(run.run_id, "approval_stale", {
-            "step": step, "action_hash": digest,
-            "detail": "the approval does not match the current action; a new one is needed"},
-            actor=ACTOR)
-        await ensure_requested(store, run.run_id, step)
+    await _note_stale(store, run.run_id, step)
+    await ensure_requested(store, run.run_id, step)
     return False
+
+
+async def _note_stale(store: RunStore, run_id: str, step: str) -> None:
+    """Report (once per digest) a grant that no longer matches the current action."""
+    events = await store.list_events(run_id, limit=1000)
+    if not any(e.kind == "approval_granted" and e.data.get("step") == step for e in events):
+        return
+    digest = await action_digest(store, run_id)
+    if any(e.kind == "approval_stale" and e.data.get("action_hash") == digest for e in events):
+        return
+    await store.append_event(run_id, "approval_stale", {
+        "step": step, "action_hash": digest,
+        "detail": "the approval does not match the current action; a new one is needed"},
+        actor=ACTOR)
 
 
 async def decide(store: RunStore, run_id: str, approval_id: str, approve: bool,
                  resolver: str, note: str | None = None) -> ApprovalRecord:
     """Decide a composition step approval and record it where the composer reads it.
 
+    Retry safe: when the record already holds this same decision (an earlier call
+    stored it and stopped before delivering it), the stored decision is delivered and
+    returned unchanged (resolver, target and digest are not rewritten).
     ``KeyError`` for an unknown approval or one of another run; ``ApprovalError`` (from
-    ``RunApprovals.decide``) when it is no longer pending or has expired.
+    ``RunApprovals.decide``) when it is expired or holds the other decision.
     """
-    from packages.runs.composer import Composer
-
     approvals = RunApprovals(store)
     record = await approvals.get(approval_id)
     if record is None or record.run_id != run_id or record.target.get("kind") != "composition_step":
         raise KeyError(approval_id)
-    decided_record = await approvals.decide(approval_id, approve, resolver, note)
-    await Composer(store).approve(run_id, str(record.target.get("step")), approved=approve,
-                                  actor=resolver)
+    wanted = ApprovalState.APPROVED if approve else ApprovalState.DENIED
+    if record.state is wanted:
+        decided_record = record
+    else:
+        decided_record = await approvals.decide(approval_id, approve, resolver, note)
+    await _deliver(store, run_id, str(record.target.get("step")), approve,
+                   decided_record.resolver or resolver)
     return decided_record
 
 

@@ -83,3 +83,23 @@ async def test_schema_one_documents_are_migrated_on_read_and_rewritten_on_save()
 async def test_workflow_checkpoints_can_be_keyed_by_run_id():
     assert await checkpoints.save({"plan": ["a"]}, session_id="run_1", run_id="run_1")
     assert await checkpoints.load_latest("run_1") == [{"plan": ["a"]}]
+
+
+@pytest.mark.asyncio
+async def test_saving_over_a_corrupt_latest_keeps_an_existing_previous():
+    await checkpoints.save(_cp(1))
+    await checkpoints.save(_cp(2))  # previous = 1
+    table = checkpoints._checkpoints()
+    await table.compare_and_set("s1", {}, {"latest": {"schema": 2, "sha256": "x", "body": {}}})
+    await checkpoints.save(_cp(3))
+    assert [c["step"] for c in await checkpoints.load_latest("s1")] == [3, 1]
+
+
+def test_a_body_with_integer_keys_survives_a_json_round_trip():
+    """SQLite stores JSON: integer keys come back as strings and must still verify."""
+    import json
+
+    sealed = checkpoints.seal({"tool_results": {2: "b", 10: "a"}})
+    reread = json.loads(json.dumps(sealed))
+    body, status = checkpoints.unseal(reread)
+    assert status == "ok" and body["tool_results"] == {"2": "b", "10": "a"}

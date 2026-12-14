@@ -214,3 +214,99 @@ async def test_local_slot_bounds_concurrency_per_local_endpoint(monkeypatch):
     active = peak = 0
     await asyncio.gather(*(call("https://api.groq.com/v1") for _ in range(8)))
     assert peak == 8  # remote endpoints are not throttled here
+
+
+# ── review fixes (PR #2146) ─────────────────────────────────────────────────────
+
+def test_google_is_free_only_for_listed_models(monkeypatch):
+    """gemini-1.5-pro is paid: the google alias must not admit it as free cloud."""
+    _mode(monkeypatch, "local_first_free_cloud")
+    url = "https://generativelanguage.googleapis.com/v1beta/openai"
+    assert ip.permits("google", url, "gemini-2.5-flash")
+    assert ip.classify("google", url, "gemini-1.5-pro").billing == ip.UNKNOWN_BILLING
+    assert not ip.permits("google", url, "gemini-1.5-pro")
+    assert not ip.permits("google", url, None)
+
+
+@pytest.mark.asyncio
+async def test_router_checks_the_model_it_actually_sends(monkeypatch):
+    """A provider kept for its free default must not carry a paid requested model."""
+    _mode(monkeypatch, "local_first_free_cloud")
+    await clear_cooldowns()
+    sent: list[str] = []
+    openrouter = ProviderConfig(provider_id="openrouter", type="openai",
+                                base_url="https://openrouter.ai/api/v1", api_key="test-key",
+                                default_model="vendor/model:free")
+    router = ProviderRouter([openrouter], keep_order=True)
+
+    async def fake_post(provider, payload, timeout_sec=300.0):
+        sent.append(payload["model"])
+        return httpx.Response(200, json={"model": payload["model"], "choices": [
+            {"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]})
+
+    router._post_chat = fake_post  # type: ignore[method-assign]
+    await router.chat_completion({"model": "vendor/paid-model",
+                                  "messages": [{"role": "user", "content": "hi"}]})
+    assert sent and all(m.endswith(":free") for m in sent)
+
+
+def test_free_requested_model_keeps_a_provider_with_a_paid_default(monkeypatch):
+    _mode(monkeypatch, "local_first_free_cloud")
+    paid_default = ProviderConfig(provider_id="openrouter", type="openai",
+                                  base_url="https://openrouter.ai/api/v1", api_key="test-key",
+                                  default_model="vendor/paid-model")
+    assert ip.filter_providers([paid_default])[0] == []
+    assert ip.filter_providers([paid_default], model="vendor/model:free")[0] == [paid_default]
+
+
+def test_local_first_puts_local_endpoints_ahead_keeping_order(monkeypatch):
+    items = [GROQ, CEREBRAS, LOCAL, TUNNEL]
+    _mode(monkeypatch, "local_first_free_cloud")
+    assert ip.local_first(items, lambda p: p.base_url) == [LOCAL, GROQ, CEREBRAS, TUNNEL]
+    _mode(monkeypatch, "explicit_paid")
+    assert ip.local_first(items, lambda p: p.base_url) == items
+
+
+@pytest.mark.asyncio
+async def test_failover_chain_refuses_a_remote_provider_in_local_only(monkeypatch):
+    """call_llm's fallback chain must not send what the primary router refused."""
+    from types import SimpleNamespace
+
+    from packages.ai import failover_client as fc
+
+    _mode(monkeypatch, "local_only")
+    nvidia = SimpleNamespace(id="nvidia", base_url="https://integrate.api.nvidia.com/v1",
+                             api_key="test-key", models=["nemotron"], keys=[])
+    fm = SimpleNamespace(resolve_model=lambda provider, model: "nemotron")
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("a blocked provider was contacted")
+
+    monkeypatch.setattr(fc, "_build_request", no_network)
+    result, why = await fc._try_provider(nvidia, {"model": "nemotron", "messages": []}, fm,
+                                         [], 5.0, budget=SimpleNamespace(spent=lambda: False,
+                                                                         charge=lambda: None))
+    assert result is None and "inference policy" in why
+
+
+@pytest.mark.asyncio
+async def test_local_concurrency_follows_a_changed_control(monkeypatch):
+    import asyncio
+
+    ip._slots.clear()
+    monkeypatch.setenv("LOCAL_MODEL_MAX_CONCURRENCY", "2")
+    async with ip.local_slot("ollama", "http://localhost:11434"):
+        pass
+    monkeypatch.setenv("LOCAL_MODEL_MAX_CONCURRENCY", "1")
+    active = peak = 0
+
+    async def call():
+        nonlocal active, peak
+        async with ip.local_slot("ollama", "http://localhost:11434"):
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+
+    await asyncio.gather(*(call() for _ in range(4)))
+    assert peak == 1

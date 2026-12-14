@@ -29,14 +29,16 @@ class WarmResult(BaseModel):
     already: bool
 
 
-def build_local_inference_router(get_current_user: Callable[..., Any]) -> APIRouter:
-    """The router; every route needs an admin."""
+def build_local_inference_router(get_current_user: Callable[..., Any],
+                                 require_admin: Callable[[Any], None]) -> APIRouter:
+    """The router; every route needs an admin.
+
+    *require_admin* is the application's own admin check (``backend.server._require_admin``),
+    injected so this package does not import the backend and cannot drift from it.
+    """
 
     async def admin(user: Any = Depends(get_current_user)) -> Any:
-        from backend.company_api import _is_admin
-
-        if not _is_admin(user):
-            raise HTTPException(status_code=403, detail="Admin access required")
+        require_admin(user)  # raises HTTPException(403) for a non-admin
         return user
 
     router = APIRouter(prefix="/api/providers", tags=["providers"], dependencies=[Depends(admin)])

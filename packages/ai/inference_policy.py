@@ -32,7 +32,7 @@ import ipaddress
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator, Iterable, TypeVar
+from typing import Any, AsyncIterator, Callable, Iterable, TypeVar
 from urllib.parse import urlparse
 
 import yaml
@@ -143,6 +143,14 @@ def classify(provider_id: str, base_url: str = "", model: str | None = None) -> 
     suffix = row.get("free_model_suffix")
     if suffix and model and str(model).endswith(str(suffix)):
         return Classification(pid, CLOUD_FREE_TIER, local, host, "model")
+    free_models = row.get("free_models")
+    if free_models is not None:
+        # The row's billing holds only for the listed models; any other model (or none
+        # named) has not been verified free and is treated as possibly paid.
+        name = str(model or "").strip().lower().rsplit("/", 1)[-1]
+        listed = {str(m).strip().lower() for m in free_models}
+        billing = row["billing"] if name in listed else UNKNOWN_BILLING
+        return Classification(pid, billing, local, host, "model")
     return Classification(pid, row["billing"], local, host, "registry")
 
 
@@ -166,8 +174,14 @@ def permits(provider_id: str, base_url: str = "", model: str | None = None) -> b
     return decide(classify(provider_id, base_url, model)).allowed
 
 
-def filter_providers(providers: Iterable[T]) -> tuple[list[T], list[tuple[str, str]]]:
+def filter_providers(
+    providers: Iterable[T], model: str | None = None,
+) -> tuple[list[T], list[tuple[str, str]]]:
     """Split ``ProviderConfig``-like objects into (allowed, [(provider_id, reason)]).
+
+    A provider is kept when its default model or the requested *model* is permitted;
+    the caller must still check each model it actually sends (``permits``), since a
+    kept provider can serve a model the mode forbids.
 
     Order is kept, except that under ``local_first_free_cloud`` local endpoints move to
     the front. Under ``explicit_paid`` the list is returned untouched.
@@ -179,9 +193,12 @@ def filter_providers(providers: Iterable[T]) -> tuple[list[T], list[tuple[str, s
     allowed: list[tuple[bool, T]] = []
     blocked: list[tuple[str, str]] = []
     for p in items:
-        d = decide(classify(str(getattr(p, "provider_id", "") or ""),
-                            str(getattr(p, "base_url", "") or ""),
-                            getattr(p, "default_model", None)), mode)
+        pid = str(getattr(p, "provider_id", "") or "")
+        url = str(getattr(p, "base_url", "") or "")
+        d = decide(classify(pid, url, getattr(p, "default_model", None)), mode)
+        if not d.allowed and model:
+            requested = decide(classify(pid, url, model), mode)
+            d = requested if requested.allowed else d
         if d.allowed:
             allowed.append((d.classification.local, p))
         else:
@@ -192,6 +209,20 @@ def filter_providers(providers: Iterable[T]) -> tuple[list[T], list[tuple[str, s
         log.info("inference policy (%s) blocked: %s", mode,
                  ", ".join(f"{pid} ({why})" for pid, why in blocked))
     return [p for _, p in allowed], blocked
+
+
+def local_first(items: Iterable[T], base_url_of: Callable[[T], str]) -> list[T]:
+    """*items* with local endpoints first under ``local_first_free_cloud``.
+
+    A stable partition: the caller's order (strategy, readiness) is kept inside each
+    group. Other modes return the list unchanged (``local_only`` is all local already).
+    """
+    items = list(items)
+    if cfg.privacy_mode() != cfg.LOCAL_FIRST_FREE_CLOUD:
+        return items
+    def _is_local(item: T) -> bool:
+        return is_local_host((urlparse(base_url_of(item) or "").hostname or "").lower())
+    return [i for i in items if _is_local(i)] + [i for i in items if not _is_local(i)]
 
 
 def describe() -> dict[str, Any]:
@@ -211,9 +242,11 @@ def describe() -> dict[str, Any]:
 # ── Bounded concurrency for local inference servers ───────────────────────────
 # A local GPU serves one or two requests efficiently; twenty concurrent requests only
 # queue inside the server and time out. One semaphore per local endpoint, sized by
-# LOCAL_MODEL_MAX_CONCURRENCY when it is first used on a loop. Remote providers are
-# not limited here (the traffic director and their own 429s handle that).
-_slots: dict[tuple[int, str], asyncio.Semaphore] = {}
+# LOCAL_MODEL_MAX_CONCURRENCY. The control is live: when its value changes, new
+# requests wait on a semaphore of the new size (requests already holding a slot on
+# the old one finish there). Remote providers are not limited here (the traffic
+# director and their own 429s handle that).
+_slots: dict[tuple[int, str], tuple[int, asyncio.Semaphore]] = {}
 
 
 @contextlib.asynccontextmanager
@@ -224,8 +257,9 @@ async def local_slot(provider_id: str, base_url: str) -> AsyncIterator[None]:
         yield
         return
     key = (id(asyncio.get_running_loop()), (base_url or "").rstrip("/").lower())
-    sem = _slots.get(key)
-    if sem is None:
-        sem = _slots[key] = asyncio.Semaphore(cfg.local_model_max_concurrency())
-    async with sem:
+    capacity = cfg.local_model_max_concurrency()
+    held = _slots.get(key)
+    if held is None or held[0] != capacity:
+        held = _slots[key] = (capacity, asyncio.Semaphore(capacity))
+    async with held[1]:
         yield

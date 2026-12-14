@@ -142,8 +142,9 @@ def _failure(exc: BaseException) -> tuple[str, str]:
     return BAD_RESPONSE, type(exc).__name__
 
 
-async def _get_json(client: httpx.AsyncClient, url: str) -> Any:
-    resp = await client.get(url)
+async def _get_json(client: httpx.AsyncClient, url: str,
+                    headers: dict[str, str] | None = None) -> Any:
+    resp = await client.get(url, headers=headers)
     resp.raise_for_status()
     return resp.json()
 
@@ -183,15 +184,44 @@ async def _ollama_show(client: httpx.AsyncClient, root: str, model: LocalModel) 
             model.context_length = value
 
 
+def _host(base_url: str) -> str:
+    return (httpx.URL(base_url).host or "").lower()
+
+
+def _auth(provider: Any) -> dict[str, str] | None:
+    """The provider's configured key as a Bearer header (LM Studio, vLLM with --api-key)."""
+    from packages.llm.keys import resolve_keys
+
+    keys = resolve_keys(list(getattr(provider, "key_env", None) or []))
+    return {"Authorization": f"Bearer {keys[0]}"} if keys else None
+
+
+def _same_machine(host: str) -> bool:
+    """Loopback only: the one case where this process's free memory is the model host's."""
+    import ipaddress
+
+    if host in ("localhost", "ip6-localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
 async def probe(provider: Any, client: httpx.AsyncClient | None = None) -> EndpointStatus:
     """Probe one configured local endpoint. Never raises; a failure is classified."""
     base = str(getattr(provider, "base_url", "") or "")
     status = EndpointStatus(
         provider_id=provider.id, kind=provider.kind, base_url=base,
         enabled=bool(provider.enabled), max_concurrency=getattr(provider, "max_concurrency", None),
-        local_host=inference_policy.is_local_host(httpx.URL(base).host if base else ""))
+        local_host=False)
     if not base:
         status.failure, status.detail = NOT_FOUND, "no base URL configured"
+        return status
+    try:
+        status.local_host = inference_policy.is_local_host(_host(base))
+    except (ValueError, httpx.InvalidURL) as exc:  # a malformed URL is classified, not raised
+        status.failure, status.detail = NOT_FOUND, f"invalid base URL: {exc}"[:200]
         return status
     own = client is None
     client = client or httpx.AsyncClient(timeout=PROBE_TIMEOUT_S, follow_redirects=False)
@@ -199,7 +229,7 @@ async def probe(provider: Any, client: httpx.AsyncClient | None = None) -> Endpo
         if provider.kind == "ollama":
             status.models = await _ollama_models(client, _ollama_root(base))
         else:
-            data = await _get_json(client, f"{base.rstrip('/')}/models")
+            data = await _get_json(client, f"{base.rstrip('/')}/models", _auth(provider))
             status.models = [LocalModel(name=str(m.get("id")), capabilities=["completion"])
                              for m in data.get("data", []) if m.get("id")]
         status.reachable = True
@@ -284,6 +314,10 @@ async def warm_up(provider: Any, model: str, client: httpx.AsyncClient | None = 
     state = await probe(provider, client)
     if not state.reachable or not state.local_host:
         raise WarmUpRefused(f"endpoint not usable: {state.failure or 'not a local host'}")
+    if not _same_machine(_host(state.base_url)):
+        # The memory check reads this machine; for a server elsewhere on the network it
+        # would check the wrong machine, so loading there is left to its operator.
+        raise WarmUpRefused("warm-up only loads models on this machine (a loopback endpoint)")
     match = next((m for m in state.models if m.name == model), None)
     if match is None:
         raise WarmUpRefused("model is not installed; it is never downloaded from here")
@@ -297,8 +331,10 @@ async def warm_up(provider: Any, model: str, client: httpx.AsyncClient | None = 
     own = client is None
     client = client or httpx.AsyncClient(timeout=WARM_TIMEOUT_S, follow_redirects=False)
     try:
-        resp = await client.post(f"{_ollama_root(state.base_url)}/api/generate",
-                                 json={"model": model, "prompt": "", "keep_alive": "10m"})
+        # A warm-up is a request like any other: it takes a slot (LOCAL_MODEL_MAX_CONCURRENCY).
+        async with inference_policy.local_slot(provider.id, state.base_url):
+            resp = await client.post(f"{_ollama_root(state.base_url)}/api/generate",
+                                     json={"model": model, "prompt": "", "keep_alive": "10m"})
         resp.raise_for_status()
     except Exception as exc:
         kind, detail = _failure(exc)

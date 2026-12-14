@@ -105,9 +105,11 @@ class Composer:
                  task_store: Any = None, cancel_poll_s: float = 1.0,
                  approval_hook: ApprovalHook | None = None,
                  clock: Callable[[], float] = time.time,
-                 fence_token: int | None = None) -> None:
+                 fence_token: int | None = None, bound_approvals: bool = False) -> None:
         self._store, self._task_store = store, task_store
         self._fence = fence_token
+        # True for the durable worker: a grant counts only with a matching approval record.
+        self._bound_approvals = bound_approvals
         self._parent_id: str | None = None
         self._executor = executor
         self._poll_s, self._approval_hook, self._clock = cancel_poll_s, approval_hook, clock
@@ -246,6 +248,12 @@ class Composer:
         return StepResult(key=step.key, state="failed", error="approval denied")
 
     async def _recorded_decision(self, run_id: str, key: str) -> bool | None:
+        if self._bound_approvals and runs_settings.durable_approvals_enabled():
+            # Consumed at the gate, on every path (queued, retry, recovered): a bare
+            # approval_granted event is not enough, the record must match this action.
+            from packages.runs import composition_approvals
+
+            return await composition_approvals.bound_decision(self._store, run_id, key)
         decision = None
         for event in await self._store.list_events(run_id, limit=_EVENTS):
             if event.data.get("step") == key and event.kind in ("approval_granted",
@@ -348,6 +356,7 @@ class Composer:
     async def _run_child(self, ctx: _Ctx, step: Step, child: RunRecord,
                          reserved: int = 0) -> StepResult:
         parent = ctx.parent
+        await self._stamp_child(child.run_id)
         await walk(self._store, child.run_id, RunState.RUNNING, token=None, actor=ACTOR)
         job = ChildJob(run_id=child.run_id, task_id=child.task_id or "", parent_run_id=parent.run_id,
                        depth=child.depth, step=step, company_id=parent.company_id,
@@ -436,12 +445,32 @@ class Composer:
                 return
             await asyncio.sleep(self._poll_s)
 
+    async def _stamp_child(self, run_id: str) -> None:
+        """Claim a child for this composer's fence before running it (storage enforced).
+
+        The parent's lease token is written on the child only if no equal or newer one is
+        there, so once a replacement worker has stamped a child, the former holder's
+        result write (``_commit_result``) is refused by the store, not by a prior read.
+        """
+        if self._fence is None:
+            return
+        if not await self._store.update(run_id, {"result_fence": self._fence}, any_of=[
+                {"result_fence": None}, {"result_fence": ("lt", self._fence)}]):
+            raise FencedOut(f"run {run_id}: a newer composer owns this child")
+
+    async def _commit_result(self, run_id: str, data: dict[str, Any]) -> None:
+        """Write the step result on the child, atomically fenced; then log it as an event."""
+        expect = {"result_fence": self._fence} if self._fence is not None else None
+        if not await self._store.update(run_id, {"step_result": data}, expect=expect):
+            raise FencedOut(f"run {run_id}: result refused, lease token {self._fence} is stale")
+        await self._store.append_event(run_id, "step_result", data)
+
     async def _settle_child(self, child: RunRecord, key: str,
                             outcome: ChildOutcome | None) -> StepResult:
         store = self._store
         await self._require_fence(child.parent_run_id)
         if outcome is None:
-            await store.append_event(child.run_id, "step_result", {"key": key, "state": "cancelled"})
+            await self._commit_result(child.run_id, {"key": key, "state": "cancelled"})
             # the child's in-process work is gone, so nothing else will settle what it spawned
             await settle_descendants(store, child.run_id, reason="parent cancelled", actor=ACTOR,
                                      task_store=self._task_store)
@@ -449,7 +478,7 @@ class Composer:
             await cancel_task(self._task_store, child.task_id, ACTOR, "Run cancelled")
             return StepResult(key=key, state="cancelled", error="cancelled", run_id=child.run_id)
         state = "succeeded" if outcome.success else "failed"
-        await store.append_event(child.run_id, "step_result", {
+        await self._commit_result(child.run_id, {
             "key": key, "state": state, "output": outcome.output, "error": outcome.error})
         target = RunState.SUCCEEDED if outcome.success else RunState.FAILED
         await self._to_state(child.run_id, target, outcome.error)
@@ -477,11 +506,13 @@ class Composer:
                           run_id=child.run_id)
 
     async def _recorded_result(self, child: RunRecord, key: str) -> StepResult:
-        """Rebuild a finished child's result from its last ``step_result`` event."""
-        data: dict[str, Any] = {}
-        for event in await self._store.list_events(child.run_id, limit=_EVENTS):
-            if event.kind == "step_result":
-                data = event.data
+        """Rebuild a finished child's result: the fenced record field, else the last event."""
+        stored = await self._store.runs.get(child.run_id) or {}
+        data: dict[str, Any] = dict(stored.get("step_result") or {})
+        if not data:  # written before results were stored on the record
+            for event in await self._store.list_events(child.run_id, limit=_EVENTS):
+                if event.kind == "step_result":
+                    data = event.data
         state = data.get("state") or ("succeeded" if child.state is RunState.SUCCEEDED
                                       else "cancelled" if child.state is RunState.CANCELLED
                                       else "failed")

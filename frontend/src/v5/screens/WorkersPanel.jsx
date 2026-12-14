@@ -23,7 +23,11 @@ export default function WorkersPanel() {
     }
   }, []);
 
-  React.useEffect(() => { load(); }, [load]);
+  React.useEffect(() => {
+    load();
+    const timer = setInterval(load, 15000);  // presence is refreshed by workers every 15 s
+    return () => clearInterval(timer);
+  }, [load]);
 
   const send = async (command, workerId = null) => {
     setBusy(true); setNote('');
@@ -40,7 +44,13 @@ export default function WorkersPanel() {
 
   if (!fleet) return null;
   if (fleet.error === 'admin') return null;  // worker control is admin only
-  if (fleet.error) return <div role="alert" style={card}>Could not load workers.</div>;
+  if (fleet.error) {
+    return (
+      <div role="alert" style={{ ...card, display: 'flex', gap: 10, alignItems: 'center' }}>
+        Could not load workers. <button style={btn} onClick={load}>Retry</button>
+      </div>
+    );
+  }
   const switchText = fleet.draining ? 'Draining' : fleet.paused ? 'Paused' : 'Running';
   return (
     <section aria-label="Workers" style={{ ...card, display: 'grid', gap: 10 }}>

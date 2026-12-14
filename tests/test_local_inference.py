@@ -45,7 +45,7 @@ def _ollama(request: httpx.Request) -> httpx.Response:
 
 def _route(request: httpx.Request) -> httpx.Response:
     host = request.url.host
-    if host == "ollama.local":
+    if host in ("ollama.local", "127.0.0.1"):
         return _ollama(request)
     if host == "lmstudio.local":
         return httpx.Response(200, json={"data": [{"id": "phi-4"}]})
@@ -127,7 +127,7 @@ async def test_with_little_memory_only_a_pull_is_suggested(client, monkeypatch):
 @pytest.mark.asyncio
 async def test_warm_up_loads_only_an_installed_model_that_fits(client, monkeypatch):
     monkeypatch.setattr(li, "hardware", lambda: li.Hardware(platform="t", ram_available_bytes=8 * GIB))
-    ollama = _p("ollama", "ollama", "http://ollama.local:11434")
+    ollama = _p("ollama", "ollama", "http://127.0.0.1:11434")  # warm-up: this machine only
     assert (await li.warm_up(ollama, "small:7b", client))["already"] is False
     assert "POST /api/generate" in CALLS
     assert (await li.warm_up(ollama, "big:35b", client))["already"] is True  # loaded already
@@ -145,7 +145,7 @@ async def test_warm_up_refuses_when_free_memory_is_unknown(client, monkeypatch):
     monkeypatch.setattr(li, "hardware", lambda: li.Hardware(platform="t"))  # psutil unavailable
     CALLS.clear()
     with pytest.raises(li.WarmUpRefused, match="unknown"):
-        await li.warm_up(_p("ollama", "ollama", "http://ollama.local:11434"), "small:7b", client)
+        await li.warm_up(_p("ollama", "ollama", "http://127.0.0.1:11434"), "small:7b", client)
     assert "POST /api/generate" not in CALLS
 
 
@@ -182,3 +182,35 @@ def test_without_a_loaded_model_summaries_prefer_the_smaller_one():
         li.LocalModel(name="small", parameter_size="7B", capabilities=["completion"])])
     recs = {r.role: r.model for r in li.recommend([ep], li.Hardware(platform="t"))}
     assert recs["summariser"] == "small" and recs["coder"] == "big"
+
+
+@pytest.mark.asyncio
+async def test_warm_up_refuses_a_server_elsewhere_on_the_network(client, monkeypatch):
+    """The memory check reads this machine, so it cannot vouch for another host."""
+    monkeypatch.setattr(li, "hardware", lambda: li.Hardware(platform="t", ram_available_bytes=64 * GIB))
+    CALLS.clear()
+    with pytest.raises(li.WarmUpRefused, match="this machine"):
+        await li.warm_up(_p("ollama", "ollama", "http://ollama.local:11434"), "small:7b", client)
+    assert "POST /api/generate" not in CALLS
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_base_url_is_a_classified_failure(client):
+    st = await li.probe(_p("bad", "ollama", "http://[::1"), client)
+    assert st.reachable is False and st.failure
+
+
+@pytest.mark.asyncio
+async def test_discovery_sends_the_configured_key(monkeypatch):
+    seen: list[str | None] = []
+
+    def handler(request):
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={"data": [{"id": "phi-4"}]})
+
+    monkeypatch.setenv("LMSTUDIO_TEST_KEY", "test-key")
+    prov = _p("lm", "lmstudio", "http://lmstudio.local/v1")
+    prov.key_env = ["LMSTUDIO_TEST_KEY"]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+        st = await li.probe(prov, c)
+    assert st.reachable and seen == ["Bearer test-key"]

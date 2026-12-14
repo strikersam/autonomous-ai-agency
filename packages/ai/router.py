@@ -1383,6 +1383,15 @@ class ProviderRouter:
             # Preset/default Ollama model names 404 when not pulled; use what is installed.
             from packages.ai.ollama_models import reconcile_with_installed
             candidates = await reconcile_with_installed(provider.normalized_base_url, candidates)
+        if candidates and not any(
+            inference_policy.permits(provider.provider_id, provider.base_url, m)
+            for m in candidates
+        ):
+            # Every model is outside PROVIDER_PRIVACY_MODE: nothing is sent, and it is
+            # not a provider failure (no cooldown, no watchdog strike).
+            log.info("Skipping provider %s: inference policy blocks every candidate model",
+                     provider.provider_id)
+            return None
         if not candidates:
             # Every model this provider would try is on the operator deny-list.
             # Not a provider failure: no cooldown, no watchdog strike.
@@ -1391,6 +1400,12 @@ class ProviderRouter:
         # Iterated as a live list: a 410 below can append the catalogue's live
         # models, so the same request continues on this provider.
         for model in candidates:
+            # The provider passed the policy on some model; this one may still be
+            # forbidden (a paid model on a free-tier provider). Never send it.
+            if not inference_policy.permits(provider.provider_id, provider.base_url, model):
+                attempts.append(ProviderAttempt(provider.provider_id, model, None,
+                                                error="blocked by inference policy"))
+                continue
             provider_payload = {**payload, "model": model, "stream": False}
             for attempt_number in range(max_retries + 1):
                 # Proactive pacing — no-op unless the operator has set
@@ -1729,7 +1744,9 @@ class ProviderRouter:
         # ── Inference privacy policy (local first, free second, paid by choice) ──
         # Applied before any request leaves the process; see
         # packages/ai/inference_policy.py. Nothing allowed: raise without calling.
-        candidates, _blocked = inference_policy.filter_providers(candidates)
+        candidates, _blocked = inference_policy.filter_providers(
+            candidates, model=str(payload.get("model") or "") or None
+        )
         if not candidates:
             raise InferencePolicyBlockedError(inference_policy.cfg.privacy_mode(), _blocked)
         # Skipping an over-budget provider only makes sense when there is

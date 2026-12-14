@@ -298,6 +298,9 @@ class LLMRouter:
                 provider is None
                 or bedrock_blocked(provider.config)
                 or not self._health.is_available(spec.provider)
+                # PROVIDER_PRIVACY_MODE covers embeddings too: no text leaves for a
+                # provider the mode forbids.
+                or not inference_policy.permits(spec.provider, provider.config.base_url, spec.id)
             ):
                 continue
             keys = resolve_keys(provider.config.key_env)
@@ -461,7 +464,12 @@ class LLMRouter:
             # has somewhere to go rather than failing outright.
             ordered = ordered + [c for c in pool if c not in fitting]
 
-        return self._limit(self._ready_first(ordered), routing.max_providers_per_request,
+        # local_first_free_cloud: every local endpoint before any cloud one, ahead of
+        # the breadth limit, so a faster free cloud model never pre-empts Ollama.
+        ordered = inference_policy.local_first(
+            self._ready_first(ordered), lambda c: c.provider.base_url
+        )
+        return self._limit(ordered, routing.max_providers_per_request,
                            routing.max_models_per_provider)
 
     def _ready_first(self, ordered: list[Candidate]) -> list[Candidate]:

@@ -24,16 +24,20 @@ Rules that apply to every task:
 ### A1. Choose the privacy mode on the cloud deploy
 - Why: `PROVIDER_PRIVACY_MODE` defaults to `local_only`. The Render backend has no local
   model, so every model call there would be refused after this merges.
-- Do: in the dashboard, Settings → Platform controls → `PROVIDER_PRIVACY_MODE` →
-  `local_first_free_cloud` (or Providers → Brain & Routing → "Where model calls may go").
-- Done when: `GET /api/providers/policy` on the deploy returns
-  `"privacy_mode": "local_first_free_cloud"`.
+- Do (before merging, because the dashboard control and the `privacy_mode` field arrive
+  with this PR): set the environment variable `PROVIDER_PRIVACY_MODE=local_first_free_cloud`
+  on the Render backend service (`srv-d7cb43beo5us73e1leug`), then deploy the merge.
+- Done when, after the deploy: `GET /api/providers/policy` returns
+  `"privacy_mode": "local_first_free_cloud"`. From then on the value can also be changed in
+  Settings → Platform controls or Providers → "Where model calls may go".
 
 ### A2. Decide CI autofix paid use
-- Why: `.github/scripts/provider_policy.py` now needs `PROVIDER_PRIVACY_MODE=explicit_paid`
-  as a repository variable as well as allow-paid before CI autofix calls a paid model.
-- Do: either set the repo variable `PROVIDER_PRIVACY_MODE=explicit_paid`, or leave it unset
-  (CI autofix then uses free providers only).
+- Why: `.github/workflows/ci-failure-autofix.yml` calls a paid model (Claude) only when
+  the repository variables `PROVIDER_POLICY_ALLOW_PAID=true` AND
+  `PROVIDER_PRIVACY_MODE=explicit_paid` are both set; this PR binds both into the step.
+- Do: set both repository variables (Settings → Secrets and variables → Actions →
+  Variables) to enable paid autofix, or leave either unset. Unset means the autofix job is
+  skipped; it does not fall back to a free provider.
 
 ### A3. Review default changes
 - `ORCHESTRATOR_QUEUE_DURABLE` now defaults to `true`.
@@ -101,7 +105,12 @@ Rules that apply to every task:
      `publish_once` in `packages/runs/reference_workflows/qa_regression_incident.py`:
      digest = sha256 of `f"{kind}|{target}|{text}"`; skip (return True) if a committed op with
      that digest exists for the run; else `OperationLedger.begin(...)` with the lease token,
-     call `send()`, then commit on True / fail on False.
+     call `send()`, then commit on True. `failed` is only for a confirmed non-delivery
+     (Telegram answered with an error before accepting). A timeout or dropped connection
+     after the request was sent may have been delivered: leave the operation `executing`
+     so the reconciler sees it (and parks the run) instead of marking it `failed`, which
+     would let a later attempt send it again. `_real_send_card` returns `False` for both
+     cases today, so `send` must return three outcomes (sent / not sent / unknown).
   2. Register a reconciler with `register_reconciler("notify_telegram", fn)` that returns
      "unknown" (Telegram cannot be queried), so an interrupted send parks the run for a person
      instead of resending.
@@ -124,23 +133,58 @@ Rules that apply to every task:
   "committed" when found; `comment` returns "unknown".
 - Test with `httpx.MockTransport` (pattern: `tests/test_local_inference.py`).
 
-### B6. Bind a denial to the approval record too
-- Why: `composition_approvals.decided` accepts a bare `approval_denied` event. That fails safe
-  (it only stops the run) but is not bound to the action hash.
-- Do: in `decided`, when durable approvals are on, treat the run as denied only if a
-  `RunApprovals` record for this step is in state `denied` (or the event carries its
-  `approval_id`). Keep the bare event working when `RUNS_DURABLE_APPROVALS` is off.
-- Test: add to `tests/test_runs_fleet_and_approvals.py`.
+### B6. Bind a denial to the approval record too — DONE in PR #2146
+- `composition_approvals.decided` and the worker's composer gate now read the approval
+  record (`bound_decision`): a denial counts only from a `denied` record for this action.
 
 ### B7. Verify crash recovery on a real MongoDB
 - Why: Mongo recovery is only tested against a fake; `RUNS_RECOVERY_ENABLED` stays off.
-- Do: start MongoDB locally (`docker run -d -p 27017:27017 mongo:7`), then run
-  `tests/test_run_lease_backends.py` and `tests/test_runs_worker.py` with
-  `STORAGE_BACKEND=mongo MONGO_URL=mongodb://localhost:27017` (`MONGO_URL` is read in `packages/config/settings.py`; check `STORAGE_BACKEND`
-  in `packages/config/` first; do not guess). Add `scripts/demo_durable_qa.py --backend mongo`
-  only if the demo can be pointed at Mongo without new env reads.
+- Note: setting env vars does not help. `tests/test_run_lease_backends.py` uses
+  `FakeMotorDb` and `tests/test_runs_worker.py` uses SQLite (`tests/_runs_backends.py`
+  `open_pair`), whatever `STORAGE_BACKEND` says. Passing them proves nothing about Mongo.
+- Do: start MongoDB locally (`docker run -d -p 27017:27017 mongo:7`). Add a `"mongo"` case
+  to `open_pair` in `tests/_runs_backends.py` that opens two real Motor clients on a fresh
+  database (skip the test when MongoDB is not reachable, marked `@pytest.mark.live`), and
+  parametrize the two-worker recovery tests in `tests/test_runs_worker.py` over it. Read
+  the connection string the way the app does (`MONGO_URL`, read in
+  `packages/config/settings.py`); do not add a new env read.
 - Done when: results are written into `docs/runbooks/worker-recovery.md`. Only then propose
   turning `RUNS_RECOVERY_ENABLED` on by default, in its own PR.
+
+### B9. A resolution path for runs parked with `uncertain_side_effect` (review of PR #2146)
+- Why: recovery parks a root whose operation may or may not have happened
+  (`waiting_reason=uncertain_side_effect`). Nothing can resume it: `waiting_step()` only
+  accepts `approval:` reasons and composition roots have no task for `/retry`. Today the
+  operator can only cancel it (runbook `docs/runbooks/worker-recovery.md`).
+- Do: when `CompositionWorker._recover` parks, open a `RunApprovals` record with target
+  `{"kind": "uncertain_operation", "op_id": ...}`. Add `POST /api/runs/{run_id}/operations/{op_id}/resolve`
+  (admin, Pydantic body `{"happened": bool, "note": str}`) that commits the operation
+  (`happened=true`) or fails it (`happened=false`, so the step may run again), records the
+  decision, and lets `runnable()` return `"approval_decided"` for this reason. Never resume
+  on cancel or deadline.
+- Test: park via the existing `test_an_uncertain_side_effect_parks_the_root_for_a_person`,
+  resolve both ways, assert the step runs again only for `happened=false`.
+
+### B10. Re-check an uncertain operation at its deadline (review of PR #2146)
+- Why: a worker can die after the side effect but before `ledger.commit`. If the takeover
+  happens before the operation deadline, `_reconcile_executing` returns `unknown` ("the old
+  holder may still be inside the call") and the run is parked for a person, although the
+  reconciler could decide once the deadline passes.
+- Do: in `CompositionWorker._recover`, when every non-final outcome is "too early" (not a
+  real `unknown` from a reconciler), do not park: set `not_before = op_deadline` on the root
+  and leave it `recovering`/`retrying` so the next scan reconciles again. Only a reconciler
+  answer of `unknown` parks. Test with the QA publish reconciler: file present with the
+  right digest after the deadline → committed, not republished.
+
+### B11. Make the demo's kill land inside a model request (review of PR #2146)
+- Why: `scripts/demo_durable_qa.py` kills the worker after it sees a
+  `model_request_started` event. That event is written just before the call and stays
+  after it, so the kill can land before the request was sent or between requests, while the
+  demo prints that it killed the worker inside a model call.
+- Do: either (a) add a test-only hook in `_ask_model` that, when a demo env flag read in
+  `packages/config/` is set, writes `model_request_in_flight` and blocks until the parent
+  kills the process, or (b) narrow the printed claim to "killed during the root_cause step"
+  and synchronize on the step's child run being `running`. Prefer (b) unless (a) is cheap.
 
 ### B8. Embedding model recommendation
 - `GET /api/providers/local-status` suggests `ollama pull nomic-embed-text` for the embedding

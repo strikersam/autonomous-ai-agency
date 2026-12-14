@@ -9,6 +9,7 @@ twice. The local-model path is exercised by ``scripts/demo_durable_qa.py``.
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ from packages.runs.composer import Composer
 from packages.runs.lease import RunLease, run_lease_key
 from packages.runs.operations import OperationLedger
 from packages.runs.reference_workflows import qa_regression_incident as qa
-from packages.runs.store import RunStore
+from packages.runs.store import FencedOut, RunStore
 from packages.runs.worker import CompositionWorker, current_lease
 from tests._runs_backends import open_pair
 
@@ -70,6 +71,17 @@ async def test_deterministic_run_parks_for_approval_then_publishes_once(pair, tm
     assert (await w.tick()).outcomes[run.run_id] == "succeeded"
     report = (tmp_path / "outbox" / f"{run.run_id}.json").read_text(encoding="utf-8")
     assert "deterministic (no model)" in report  # labelled, never passed off as a model
+    findings = {f["test"]: f["classification"]
+                for f in json.loads(report)["report"]["findings"]}
+    assert findings == {
+        "checkout total applies 10% promo": "application_defect",
+        "cart badge counts items": "application_defect",
+        "search debounces input": "flaky_test",
+        "product images load": "infrastructure_failure",
+    }
+    causes = json.loads(report)["root_causes"]
+    assert {c["test"] for c in causes if c["cause"].strip()} == {
+        "checkout total applies 10% promo", "cart badge counts items"}
     ops = await OperationLedger(s1).list(run.run_id)
     assert [o.state.value for o in ops] == ["committed"]
     done = await s1.get(run.run_id)
@@ -88,7 +100,7 @@ async def test_findings_classify_and_correlate_the_fixture():
 async def test_publish_needs_the_worker_lease(pair, tmp_path):
     s1, *_ = pair
     assert current_lease() is None
-    with pytest.raises(Exception):
+    with pytest.raises(FencedOut, match="needs the worker's lease"):
         await qa.publish_once(s1, "run_x", tmp_path / "x.json", "{}")
     assert not (tmp_path / "x.json").exists()
 
@@ -134,3 +146,28 @@ async def test_crash_after_publish_is_recovered_without_publishing_twice(pair, t
     runs = await _executions(s2, run.run_id)
     for step in ("intake", "triage", "correlate", "evidence", "root_cause", "consolidate", "verify"):
         assert runs.count(step) == 1, (step, runs)
+
+
+@pytest.mark.asyncio
+async def test_verify_rejects_an_application_defect_with_an_empty_cause(pair):
+    """A model that answers with nothing must not pass verification into approval."""
+    from packages.runs.composition import ChildJob, Step
+
+    s1, _, d1, _ = pair
+    w = _worker(s1, d1, "w1", Clock())
+    run = await w.submit(qa.WORKFLOW, {"mode": "deterministic"})
+    await w.tick()
+    [consolidate] = [c for c in await s1.list(parent_run_id=run.run_id)
+                     if c.phase == "step:consolidate"]
+    good = (await s1.runs.get(consolidate.run_id))["step_result"]["output"]
+    wf = qa.IncidentWorkflow(s1, {"mode": "deterministic"})
+
+    def job(body):
+        return ChildJob(run_id="c", task_id="", parent_run_id=run.run_id, depth=1,
+                        step=Step(key="verify", title="verify"), prior={"consolidate": body})
+
+    assert (await wf._verify(job(good))).success  # the deterministic rule output is valid
+    empty = {**good, "root_causes": [{**c, "cause": "  "} for c in good["root_causes"]]}
+    outcome = await wf._verify(job(empty))
+    assert not outcome.success
+    assert any("no root cause" in d for d in outcome.output["defects_found"])

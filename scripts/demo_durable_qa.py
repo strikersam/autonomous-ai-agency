@@ -27,6 +27,7 @@ import os
 import subprocess  # nosec B404 - list form only, fixed interpreter and this script
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,9 @@ def _stores(db_path: Path) -> tuple[Any, Any]:
     db = SQLiteStore(str(db_path))
     return db, RunStore(db)
 
+
+_PUBLISH_TIMEOUT_S = 10.0  # the operation timeout publish_once asks the ledger for
+_MIN_TTL_S = 20.0  # renewed every ttl/3: 2/3 of the TTL (>10s) is left at any moment
 
 async def worker_main(args: argparse.Namespace) -> None:
     """One worker process: tick until killed (or SIGTERM / Ctrl-C)."""
@@ -126,7 +130,8 @@ async def _approve(store: Any, root: str, auto: bool) -> None:
     if not auto:
         answer = input("Approve publishing the QA report? [y/N] ").strip().lower()
         if answer != "y":
-            raise SystemExit("not approved; the run stays parked (approve it in the dashboard)")
+            raise SystemExit("not approved; the demo stops its workers and the run stays parked "
+                             "in this demo's database. Run the demo again with --auto-approve.")
     await composition_approvals.decide(store, root, pending[0].approval_id, True, "operator:demo")
 
 
@@ -157,9 +162,9 @@ async def run_main(args: argparse.Namespace) -> int:
     from packages.runs.reference_workflows import qa_regression_incident as qa
     from packages.runs.worker import CompositionWorker
 
-    stamp = time.strftime("%Y%m%d-%H%M%S")
+    stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     workdir = DEMO_DIR / stamp
-    workdir.mkdir(parents=True, exist_ok=True)
+    workdir.mkdir(parents=True, exist_ok=False)  # never share a database with another run
     db_path = workdir / "runs.db"
     db, store = _stores(db_path)
     procs: list[subprocess.Popen] = []
@@ -242,10 +247,13 @@ def main() -> int:
     r.add_argument("--auto-approve", action="store_true")
     r.add_argument("--timeout", type=float, default=900)
     for p in (w, r):
-        p.add_argument("--ttl", type=float, default=15, help="lease TTL seconds")
+        p.add_argument("--ttl", type=float, default=20, help="lease TTL seconds (at least 20)")
         p.add_argument("--privacy-mode", default="local_only",
                        choices=("local_only", "local_first_free_cloud", "explicit_paid"))
     args = parser.parse_args()
+    if args.ttl < _MIN_TTL_S:
+        parser.error(f"--ttl must be at least {_MIN_TTL_S:.0f}s: publishing the report needs "
+                     f"more than {_PUBLISH_TIMEOUT_S:.0f}s of lease left")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.cmd == "worker":
         asyncio.run(worker_main(args))

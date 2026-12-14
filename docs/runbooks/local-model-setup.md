@@ -9,15 +9,22 @@
 2. Point the agency at it: `OLLAMA_BASE=http://127.0.0.1:11434` (use `127.0.0.1`, not
    `localhost`, on Windows: Ollama listens on IPv4 only). For the gateway, set
    `OLLAMA_ENABLED=true` (or `LMSTUDIO_ENABLED`, `VLLM_ENABLED`, `LOCALAI_ENABLED`).
-3. Keep `PROVIDER_PRIVACY_MODE=local_only` (the default): nothing leaves the machine.
+3. Keep `PROVIDER_PRIVACY_MODE=local_only` (the default): prompts go only to local
+   endpoints. "Local" is decided by the host: loopback, private (RFC 1918) and link-local
+   addresses, single-label container names and `.local`/`.internal`/`.lan` names. A model
+   server elsewhere on your private network therefore counts as local; a tunnel does not.
 4. Check: Providers → Brain tab → "Where model calls may go" → Local models, or
    `GET /api/providers/local-status`. It lists reachable endpoints, installed and loaded
    models with capabilities and context length, and the model each role should use. A
    role with no fitting model shows a `ollama pull ...` suggestion; nothing runs it.
 5. Optional: "Load" (`POST /api/providers/local-warm`) loads an installed model ahead of
-   the first request, refused when it would not fit in free memory.
-6. Concurrency: `LOCAL_MODEL_MAX_CONCURRENCY` (default 2) requests per local endpoint;
-   the rest wait. Raise it for vLLM, keep it low for a single consumer GPU.
+   the first request. Only for a loopback endpoint (this machine), and refused when it
+   would not fit in free memory.
+6. Concurrency: `LOCAL_MODEL_MAX_CONCURRENCY` (default 2) requests per local endpoint
+   for calls through `ProviderRouter` (`packages/ai/router.py`); the rest wait. It is live:
+   a changed value applies to new requests. Raise it for vLLM, keep it low for a single
+   consumer GPU. The gateway (`packages/llm`, `LLM_ROUTER_ENABLED`) has its own,
+   separate per-provider limit, `max_concurrency` in `config/llm/providers.yaml`.
 
 Failure classes in the status: `unreachable` (not running / wrong port), `timeout`
 (busy or loading), `unauthorized` (a key is required), `not_found` (wrong path or no base

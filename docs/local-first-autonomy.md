@@ -8,9 +8,9 @@ model) without holding anything open, and it does not need a paid AI API to do s
 
 | Mode | Storage | Models | Survives a crash | Use |
 |---|---|---|---|---|
-| Single PC, local only | SQLite file | Ollama / LM Studio on the PC, `local_only` | yes, across processes on that PC | private, no spend |
-| Cloud free tier | MongoDB | `local_first_free_cloud` (NVIDIA, Groq, Gemini free tiers) | yes (Mongo; unverified against real MongoDB here) | always-on without a PC; free tiers may log prompts |
-| Hybrid | MongoDB | local PC through a tunnel counts as **remote**; free cloud as fallback | yes | knowingly not private |
+| Single PC, local only | SQLite file | Ollama / LM Studio on the PC, `local_only` | yes, across processes on that PC, with `RUNS_RECOVERY_ENABLED` on and a worker running | private, no spend |
+| Cloud free tier | MongoDB | `local_first_free_cloud` (NVIDIA, Groq, Gemini free tiers) | only with `RUNS_RECOVERY_ENABLED` on (default off) and a worker running; unverified against real MongoDB | always-on without a PC; free tiers may log prompts |
+| Hybrid | MongoDB | local PC through a tunnel counts as **remote**; free cloud as fallback | only with `RUNS_RECOVERY_ENABLED` on (default off) and a worker running; unverified against real MongoDB | knowingly not private |
 | Explicit paid | any | `explicit_paid` + paid access on | as above | when you choose to spend |
 | Demo / tests | memory | any | **no** | never production |
 

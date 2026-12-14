@@ -40,7 +40,7 @@ from packages.config import runs_settings
 from packages.config.autonomy_limits import kill_switch_engaged
 from packages.runs import composition_approvals
 from packages.runs.composer import Composer
-from packages.runs.fleet import WorkerFleet, sync_platform_controls
+from packages.runs.fleet import SYNC_EVERY_S, WorkerFleet, sync_platform_controls
 from packages.runs.composition import ChildExecutor, CompositionResult, CompositionSpec
 from packages.runs.lease import LeaseHeartbeat, RunLease, remaining_s, run_lease_key
 from packages.runs.models import RunRecord, RunState
@@ -57,6 +57,7 @@ DISPATCH_KIND = "composition"
 _IN_FLIGHT = (RunState.STARTING, RunState.RUNNING, RunState.VERIFYING, RunState.RECOVERING)
 _SCAN = (RunState.QUEUED, RunState.RETRYING, RunState.WAITING_FOR_APPROVAL) + _IN_FLIGHT
 _SCAN_LIMIT = 200
+_SCAN_PAGES = 25  # 5,000 rows per state per tick at most
 
 WorkflowFactory = Callable[[RunStore, dict[str, Any]], tuple[CompositionSpec, ChildExecutor]]
 _REGISTRY: dict[str, tuple[str, WorkflowFactory]] = {}
@@ -138,6 +139,7 @@ class CompositionWorker:
         self.drained = False  # set when a drain finished: run_forever then returns
         self.fleet = WorkerFleet(store)
         self._started = time.time()  # presence is wall clock: other processes read it
+        self._state = "active"
         self._current: str | None = None
 
     # ── submission ──────────────────────────────────────────────────────────
@@ -199,9 +201,11 @@ class CompositionWorker:
                 continue
             self._current = run.run_id
             try:
+                await self._beat()
                 await self._process(run.run_id, token, why, report, previous_owner=previous)
             finally:
                 self._current = None
+                await self._beat()
         return report
 
     async def _may_claim(self) -> bool:
@@ -213,15 +217,45 @@ class CompositionWorker:
         state = "draining" if draining else "paused" if paused else "active"
         if draining and self._current is None:
             self.drained, state = True, "drained"
+        self._state = state
         await self.fleet.beat(self.worker_id, state, self._current, self._started)
         return not (draining or paused)
 
+    async def _beat(self) -> None:
+        """Publish presence now (claimed run, state). Never raises."""
+        try:
+            await self.fleet.beat(self.worker_id, self._state, self._current, self._started)
+        except Exception:
+            log.warning("composition worker %s: presence beat failed", self.worker_id,
+                        exc_info=True)
+
+    async def _keep_in_sync(self) -> None:
+        """While a pass runs: re-apply dashboard controls and refresh presence.
+
+        Every ``fleet.SYNC_EVERY_S``, independent of the lease heartbeat (whose default
+        interval is longer), so a kill switch or privacy change reaches a busy worker.
+        """
+        while True:
+            await asyncio.sleep(SYNC_EVERY_S)
+            await sync_platform_controls()
+            await self._beat()
+
     async def _candidates(self) -> list[RunRecord]:
+        """Composition roots worth checking, oldest first.
+
+        Each state is read a page at a time and walked to its end, so a long tail of
+        parked roots can never hide an older one that became runnable. Work per tick
+        is still bounded: at most ``_SCAN_PAGES`` pages per state.
+        """
         runs: list[RunRecord] = []
         for state in _SCAN:
-            for run in await self.store.list(state=state, limit=_SCAN_LIMIT):
-                if isinstance(run.dispatch, dict) and run.dispatch.get("kind") == DISPATCH_KIND:
-                    runs.append(run)
+            for page in range(_SCAN_PAGES):
+                rows = await self.store.list(state=state, limit=_SCAN_LIMIT,
+                                             skip=page * _SCAN_LIMIT)
+                runs.extend(r for r in rows if isinstance(r.dispatch, dict)
+                            and r.dispatch.get("kind") == DISPATCH_KIND)
+                if len(rows) < _SCAN_LIMIT:
+                    break
         runs.sort(key=lambda r: r.created_at)
         return runs
 
@@ -256,9 +290,12 @@ class CompositionWorker:
                                          now=self._clock())
         if token is None:
             return None
+        # The token only moves forward: a claimant that stalled after acquiring an older
+        # lease can never overwrite a newer holder's token (storage enforced).
         fenced = await self.store.update(run.run_id, {
             "lease_token": token, "lease_owner": self.worker_id, "heartbeat_at": self._clock()},
-            expect={"state": run.state.value})
+            expect={"state": run.state.value},
+            any_of=[{"lease_token": None}, {"lease_token": ("lt", token)}])
         if not fenced:  # the state moved between the scan and the claim
             await self.lease.release(key, self.worker_id, token)
             return None
@@ -345,19 +382,27 @@ class CompositionWorker:
         bound = _CURRENT.set(HeldLease(run_id, token, self.lease, self.worker_id, self._clock))
         try:  # the task copies the context now, so every step sees this lease
             work = asyncio.create_task(
-                Composer(self.store, executor, fence_token=token,
-                         clock=self._clock).run(run_id, spec))
+                Composer(self.store, executor, fence_token=token, clock=self._clock,
+                         bound_approvals=True).run(run_id, spec))
         finally:
             _CURRENT.reset(bound)
         lost = asyncio.create_task(heartbeat.lost.wait())
+        sync = asyncio.create_task(self._keep_in_sync())
+        stopped_early = False
         try:
             await asyncio.wait({work, lost}, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            await heartbeat.stop()
+            # Also on cancellation (shutdown): the composer is stopped and awaited
+            # before the caller releases the lease, so no executor outlives ownership.
+            if not work.done():
+                stopped_early = True
+                work.cancel()
+                await asyncio.gather(work, return_exceptions=True)
+            sync.cancel()
             lost.cancel()
-        if not work.done():
-            work.cancel()
-            await asyncio.gather(work, return_exceptions=True)
+            await asyncio.gather(sync, lost, return_exceptions=True)
+            await heartbeat.stop()
+        if stopped_early:
             await self.store.append_event(run_id, "worker_lost_lease", {
                 "worker": self.worker_id, "token": token}, actor=ACTOR)
             report.lost_lease.append(run_id)
@@ -388,7 +433,11 @@ class CompositionWorker:
             usage = dict(run.usage) if run else {}
             waits = int(usage.get("provider_waits") or 0) + 1
             usage["provider_waits"] = waits
-            backoff = _provider_backoff(waits)
+            # Never sooner than the step asked for (RetryLater.retry_after_s).
+            asked = [float(e.data.get("retry_after_s") or 0)
+                     for e in await self.store.list_events(run_id, limit=1000)
+                     if e.kind == "step_deferred"]
+            backoff = max(_provider_backoff(waits), asked[-1] if asked else 0.0)
             await self.store.update(run_id, {"not_before": self._clock() + backoff, "usage": usage,
                                              "waiting_reason": "waiting_for_provider"}, token=token)
             await self.store.append_event(run_id, "waiting_for_provider", {
@@ -444,7 +493,7 @@ async def save_checkpoint(store: RunStore, run_id: str, token: int) -> bool:
         if not body or not await store.update(run_id, {"checkpoint_ref": f"run_checkpoints/{run_id}"},
                                               token=token):
             return False
-        return await checkpoints.save(body, session_id=run_id, run_id=run_id)
+        return await checkpoints.save(body, session_id=run_id, run_id=run_id, store=store)
     except Exception:
         log.warning("composition worker: checkpoint of %s failed", run_id, exc_info=True)
         return False

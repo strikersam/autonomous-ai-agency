@@ -164,7 +164,7 @@ Temporal and DBOS were evaluated and not adopted (`docs/adr/durable-execution-en
 |---|---|---|---|
 | One durable run identity | yes (`RunRecord`) | unchanged | — |
 | Durable queue, no double claims | orchestrator queue behind a flag (off) | on by default; compositions claimed under a fenced lease | `tests/test_runs_worker.py` (two workers, one SQLite file) |
-| No secrets in dispatch payloads | redaction existed | composition input redacted on submit | `CompositionWorker.submit` uses `redact_value` |
+| No secrets in dispatch payloads | redaction existed | **incomplete**: composition input is redacted on submit, but a numeric secret (`{"password": 12345}`) passes `redact_value` unchanged | `CompositionWorker.submit` uses `redact_value`; numeric secrets: follow-up B2 in `docs/plans/2026-12-14-local-first-durable-agency-followups.md` |
 | Checkpoints: atomic, versioned, corruption detected, fallback | none of the last three | schema 2 + sha256, fallback to previous, `health()` | `tests/test_runs_checkpoint_integrity.py` |
 | No false exactly-once claims; park when uncertain | ledger existed | composition recovery reconciles and parks | `test_an_uncertain_side_effect_parks_the_root_for_a_person` |
 | Approvals bound to the exact action | for task runs | compositions bound by action hash, stale → re-request | `tests/test_runs_fleet_and_approvals.py` |

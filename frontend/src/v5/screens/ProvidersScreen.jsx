@@ -774,7 +774,7 @@ function ProvidersScreen() {
           <ProviderConsole {...consoleProps} section="routing" />
           {policyErr && <div style={errBox}>{policyErr}</div>}
 
-          <InferencePrivacyCard />
+          <InferencePrivacyCard policy={policy} onPolicyChange={setPolicy} />
           <BrainCard />
           <LocalBrainToggleCard />
 

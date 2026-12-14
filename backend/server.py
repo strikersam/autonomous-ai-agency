@@ -11560,7 +11560,7 @@ app.include_router(task_router)
 import packages.runs.api as runs_api_module  # noqa: E402
 app.include_router(runs_api_module.build_runs_router(get_current_user))
 from packages.ai.local_inference_api import build_local_inference_router  # noqa: E402
-app.include_router(build_local_inference_router(get_current_user))
+app.include_router(build_local_inference_router(get_current_user, _require_admin))
 app.include_router(schedules_router, dependencies=[Depends(get_current_user)])
 app.include_router(setup_router)
 app.include_router(activation_router)

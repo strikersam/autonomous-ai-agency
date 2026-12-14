@@ -149,6 +149,10 @@ jobs:
         id: policy
         env:
           MASTER_EXIT: ${{ steps.reproduce.outputs.master_exit }}
+          # Repository variables (Settings -> Secrets and variables -> Variables). Unset
+          # means paid off and local_only, so the auto-fix is skipped.
+          PROVIDER_POLICY_ALLOW_PAID: ${{ vars.PROVIDER_POLICY_ALLOW_PAID }}
+          PROVIDER_PRIVACY_MODE: ${{ vars.PROVIDER_PRIVACY_MODE }}
         run: |
           # `skip` gates every later step. The step above only logs that master
           # is broken; without this, the run went on to patch on a red base.

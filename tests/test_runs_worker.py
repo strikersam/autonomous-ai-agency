@@ -237,8 +237,11 @@ async def test_an_uncertain_side_effect_parks_the_root_for_a_person(pair):
     clock = Clock()
     w = _worker(s1, d1, "w2", clock)
     run = await w.submit("test.flow")
-    await s1.update(run.run_id, {"state": "running", "lease_token": 1})
-    await OperationLedger(s1).begin(run.run_id, "send_email", {"to": "x"}, {}, 1, 600,
+    # A dead worker held token 1 through the real lease, which has since expired.
+    dead = await w.lease.acquire(run_lease_key(run.run_id), "dead-worker", 1.0, run.run_id,
+                                 now=clock.now - 3600)
+    await s1.update(run.run_id, {"state": "running", "lease_token": dead})
+    await OperationLedger(s1).begin(run.run_id, "send_email", {"to": "x"}, {}, dead, 600,
                                     lease_remaining_s=900, now=clock.now)
     report = await w.tick()
     assert report.parked == [run.run_id]

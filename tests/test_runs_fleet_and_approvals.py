@@ -121,8 +121,9 @@ async def test_an_approval_for_other_inputs_is_stale_and_a_new_one_is_requested(
     [first] = await composition_approvals.pending(s1, run.run_id)
     await composition_approvals.decide(s1, run.run_id, first.approval_id, True, "operator:test")
     work = next(c for c in await s1.list(parent_run_id=run.run_id) if c.phase == "step:work")
-    await s1.append_event(work.run_id, "step_result", {"state": "succeeded",
-                                                       "output": {"step": "different"}})
+    different = {"state": "succeeded", "output": {"step": "different"}}
+    await s1.update(work.run_id, {"step_result": different})  # the fenced result field
+    await s1.append_event(work.run_id, "step_result", different)
     assert (await w.tick()).ran == []  # the approved action is not the current one
     kinds = [e.kind for e in await s1.list_events(run.run_id, limit=1000)]
     assert "approval_stale" in kinds

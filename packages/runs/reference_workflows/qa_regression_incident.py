@@ -225,7 +225,9 @@ class IncidentWorkflow:
         except ValidationError:
             return verdict(["report parsed"], ["the report is missing or malformed"], [])
         defects = report_defects(report, [f.test for f in self.fixture.failures], "failed")
-        causes = {c["test"] for c in body.get("root_causes", [])}
+        # a record with an empty cause is no diagnosis (a model that answered with nothing)
+        causes = {c["test"] for c in body.get("root_causes", [])
+                  if str(c.get("cause") or "").strip()}
         for f in report.findings:
             if f.classification is FailureClass.APPLICATION_DEFECT:
                 if not body.get("correlation", {}).get(f.test):
@@ -321,20 +323,31 @@ async def publish_once(store: RunStore, run_id: str, target: Path, payload: str)
     op = await ledger.begin(run_id, PUBLISH_TOOL, {"path": str(target)},
                             {"path": str(target), "sha256": digest}, lease.token, 10,
                             lease_remaining_s=remaining)
+    # Only the slow part (writing a per-attempt temporary file) runs in a thread. The
+    # replace that makes the report visible runs here, with no await between the
+    # ownership check and it, so a cancelled or fenced-out attempt never publishes.
+    tmp = target.with_name(f"{target.name}.{_digest(op.op_id)[:16]}.tmp")  # op ids hold ':'
     try:
-        await asyncio.to_thread(_write_atomically, target, payload)
-    except OSError as exc:
-        await ledger.fail(op, str(exc))
+        await asyncio.to_thread(_prepare, tmp, payload)
+        if await lease.remaining_s() <= 0:
+            raise FencedOut(f"run {run_id}: lease lost before the report was published")
+        os.replace(tmp, target)  # atomic: a crash never leaves half a report
+    except BaseException as exc:
+        tmp.unlink(missing_ok=True)
+        await asyncio.shield(ledger.fail(op, f"{type(exc).__name__}: {exc}"))
         raise
-    await ledger.commit(op, result_ref=str(target))
+    if not await ledger.commit(op, result_ref=str(target)):
+        # Settled meanwhile (a replacement worker reconciled it): success only if that
+        # settlement says this same publish landed.
+        now = next((o for o in await ledger.list(run_id) if o.op_id == op.op_id), None)
+        if now is None or now.state.value != "committed":
+            raise FencedOut(f"operation {op.op_id} was settled by another worker")
     return op.op_id
 
 
-def _write_atomically(target: Path, payload: str) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".tmp")
+def _prepare(tmp: Path, payload: str) -> None:
+    tmp.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_text(payload, encoding="utf-8")
-    os.replace(tmp, target)  # atomic: a crash never leaves half a report
 
 
 def factory(store: RunStore, data: dict[str, Any]) -> tuple[CompositionSpec, IncidentWorkflow]:

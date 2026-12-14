@@ -12,7 +12,9 @@ Order of preference for every model call (`docs/adr/local-first-provider-routing
    (`waiting_for_provider`) with backoff up to 15 minutes, holding no worker.
 
 Within the allowed set the existing failover rules hold: `429` → next provider with
-backoff, `410` → provider removed with a long cooldown, `419` → skip that model only, an
+backoff, `410` → that model is marked dead and the next model on the same provider is
+tried (the long provider cooldown applies only when the provider has no live model left),
+`419` → skip that model only, an
 ngrok "endpoint offline" reply → short cooldown, model not marked dead.
 
 | Symptom | Cause | Fix |

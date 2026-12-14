@@ -83,6 +83,17 @@ export default function RunDetail({ runId, onBack, onChanged }) {
 
   React.useEffect(() => { setState({ loading: true }); load(); }, [load]);
 
+  // After a decision a worker resumes the run on its next scan, not at once: keep
+  // refreshing (every 3 s, at most a minute) until the run leaves the approval wait.
+  const [following, setFollowing] = React.useState(0);
+  const waiting = state.run?.state === 'waiting_for_approval';
+  React.useEffect(() => {
+    if (!following) return undefined;
+    if (!waiting || following > 20) { setFollowing(0); return undefined; }
+    const timer = setTimeout(async () => { await load(); setFollowing((n) => n + 1); }, 3000);
+    return () => clearTimeout(timer);
+  }, [following, waiting, load]);
+
   const act = async (fn, okText) => {
     setBusy(true); setMessage('');
     try {
@@ -119,7 +130,7 @@ export default function RunDetail({ runId, onBack, onChanged }) {
       </div>
       {message && <div role="status" style={{ fontSize: 13 }}>{message}</div>}
       {run.state === 'waiting_for_approval' && (
-        <RunApprovals runId={run.run_id} onDecided={() => { load(); if (onChanged) onChanged(); }} />
+        <RunApprovals runId={run.run_id} onDecided={() => { load(); setFollowing(1); if (onChanged) onChanged(); }} />
       )}
       <section aria-label="Run summary" style={{ ...card, display: 'grid', gap: 14,
         gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
