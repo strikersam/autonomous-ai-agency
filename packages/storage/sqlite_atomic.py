@@ -202,8 +202,8 @@ async def increment_and_get(col: Any, doc_id: str, field: str, *, by: int = 1) -
         f"WHERE id = ? RETURNING {expr}"  # nosec B608
     )
     conn = await col._conn()
-    cur = await conn.execute(sql, [by, str(doc_id)])
-    row = await cur.fetchone()
-    await cur.close()
+    # execute + fetch in one call: a commit from another coroutine cannot land while
+    # this statement's cursor is still open on the shared writer connection.
+    rows = list(await conn.execute_fetchall(sql, [by, str(doc_id)]))
     await conn.commit()
-    return int(row[0]) if row else None
+    return int(rows[0][0]) if rows else None

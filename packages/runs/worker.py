@@ -27,6 +27,7 @@ name and a JSON input. Credentials are re-resolved from the environment on resum
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import os
 import socket
@@ -56,6 +57,38 @@ _SCAN_LIMIT = 200
 
 WorkflowFactory = Callable[[RunStore, dict[str, Any]], tuple[CompositionSpec, ChildExecutor]]
 _REGISTRY: dict[str, tuple[str, WorkflowFactory]] = {}
+
+
+@dataclass(frozen=True)
+class HeldLease:
+    """The lease the current composition pass runs under, for steps with side effects.
+
+    A step must fence a side effect with THIS token, never with the token it reads off
+    the run record: after a takeover the record holds the new owner's token, and a stale
+    worker reading it would pass the fence it is meant to fail.
+    """
+
+    run_id: str
+    token: int
+    lease: RunLease
+    holder: str
+    clock: Callable[[], float] = time.time
+
+    async def remaining_s(self) -> float:
+        """Seconds left on the lease (0 when another holder took it)."""
+        doc = await self.lease.current(run_lease_key(self.run_id))
+        if not doc or doc.get("holder") != self.holder or doc.get("token") != self.token:
+            return 0.0
+        return remaining_s(doc, self.clock())
+
+
+_CURRENT: contextvars.ContextVar[HeldLease | None] = contextvars.ContextVar(
+    "composition_lease", default=None)
+
+
+def current_lease() -> HeldLease | None:
+    """The lease of the composition pass this coroutine belongs to, if any."""
+    return _CURRENT.get()
 
 
 def register_workflow(name: str, factory: WorkflowFactory, *, version: str = "1") -> None:
@@ -290,7 +323,13 @@ class CompositionWorker:
             return RunState.FAILED.value
         spec, executor = factory(self.store, dict(run.dispatch.get("input") or {}))
         heartbeat = self._heartbeat(run_id, token)
-        work = asyncio.create_task(Composer(self.store, executor, fence_token=token).run(run_id, spec))
+        bound = _CURRENT.set(HeldLease(run_id, token, self.lease, self.worker_id, self._clock))
+        try:  # the task copies the context now, so every step sees this lease
+            work = asyncio.create_task(
+                Composer(self.store, executor, fence_token=token,
+                         clock=self._clock).run(run_id, spec))
+        finally:
+            _CURRENT.reset(bound)
         lost = asyncio.create_task(heartbeat.lost.wait())
         try:
             await asyncio.wait({work, lost}, return_when=asyncio.FIRST_COMPLETED)
@@ -312,6 +351,7 @@ class CompositionWorker:
 
         async def beat() -> None:
             await self.store.update(run_id, {"heartbeat_at": self._clock()}, token=token)
+            await save_checkpoint(self.store, run_id, token)
 
         hb.on_tick = beat
         hb.start()
@@ -319,6 +359,7 @@ class CompositionWorker:
 
     async def _after(self, run_id: str, token: int, result: CompositionResult) -> str:
         """Record why a root that rests (not finished) is waiting, and when it may run again."""
+        await save_checkpoint(self.store, run_id, token)
         if result.state == RunState.RETRYING.value:
             run = await self.store.get(run_id)
             usage = dict(run.usage) if run else {}
@@ -342,3 +383,45 @@ def _provider_backoff(waits: int) -> float:
     """Bounded backoff for a root waiting on a model provider: base x 2^(n-1), at most 15 min."""
     base = max(runs_settings.retry_backoff_base_s(), 1)
     return float(min(base * (2 ** min(max(waits - 1, 0), 10)), 900))
+
+
+async def build_checkpoint(store: RunStore, run_id: str) -> dict[str, Any]:
+    """A bounded resume summary of a composition, built from its records (no transcript).
+
+    Goal, plan, finished and pending steps with references to their child runs, pending
+    approval, artifacts and retry history. The child run records stay the source of
+    truth for results; this is what an operator (or a fresh worker) reads first.
+    """
+    run = await store.get(run_id)
+    if run is None:
+        return {}
+    children = await store.list(parent_run_id=run_id, limit=500)
+    done = {c.phase: c.run_id for c in children if c.state is RunState.SUCCEEDED}
+    open_ = {c.phase: c.state.value for c in children if not c.is_terminal}
+    failed = {c.phase: c.failure_reason for c in children
+              if c.is_terminal and c.state is not RunState.SUCCEEDED}
+    return {
+        "run_id": run_id, "workflow": run.workflow_id, "version": run.workflow_version,
+        "goal": (run.dispatch or {}).get("workflow"), "state": run.state.value,
+        "attempt": run.attempt, "completed_steps": done, "in_progress": open_,
+        "failed_steps": failed, "pending_approval": run.waiting_reason
+        if run.state is RunState.WAITING_FOR_APPROVAL else None,
+        "artifact_refs": list(run.artifact_refs), "requested_model": run.requested_model,
+        "resolved_model": run.resolved_model, "recovery_history": run.recovery_history[-10:],
+        "saved_at": time.time(),
+    }
+
+
+async def save_checkpoint(store: RunStore, run_id: str, token: int) -> bool:
+    """Persist the summary and point ``checkpoint_ref`` at it (only while fenced). Never raises."""
+    from packages.runs import checkpoints
+
+    try:
+        body = await build_checkpoint(store, run_id)
+        if not body or not await store.update(run_id, {"checkpoint_ref": f"run_checkpoints/{run_id}"},
+                                              token=token):
+            return False
+        return await checkpoints.save(body, session_id=run_id, run_id=run_id)
+    except Exception:
+        log.warning("composition worker: checkpoint of %s failed", run_id, exc_info=True)
+        return False

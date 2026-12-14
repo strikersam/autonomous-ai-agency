@@ -450,9 +450,11 @@ class _Collection:
         if write_conn:
             # Read-modify-write callers read through the writer connection so they
             # observe their own connection's latest committed view.
+            # One call (execute + fetchall on aiosqlite's thread), so no other
+            # coroutine can commit on this connection while the cursor is open
+            # ("cannot commit transaction - SQL statements in progress").
             conn = await self._conn()
-            async with conn.execute(sql, params) as cur:
-                rows = await cur.fetchall()
+            rows = await conn.execute_fetchall(sql, params)
         else:
             # Pure reads use a pooled read connection so they run concurrently
             # with the writer (and each other) instead of serializing on it.
