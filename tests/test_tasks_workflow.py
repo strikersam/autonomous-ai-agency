@@ -661,7 +661,7 @@ async def test_human_retry_resets_runtime_unavailable_counter(workflow: TaskWork
 
 
 @pytest.mark.asyncio
-async def test_each_execution_records_its_own_start(task_store: TaskStore, agent_store: AgentStore):
+async def test_each_execution_records_its_own_start(task_store: TaskStore, agent_store: AgentStore, tmp_path):
     """A retried task's started_at is this run's start, not its first run's.
 
     Self-heal measures "stuck" from started_at; a task retried a week after its
@@ -685,7 +685,7 @@ async def test_each_execution_records_its_own_start(task_store: TaskStore, agent
     coordinator = TaskExecutionCoordinator(
         store=task_store, workflow=TaskWorkflowService(store=task_store),
         agent_store=agent_store, runtime_manager=_FakeRuntimeManager(),
-        workspace_root="/tmp/workspace",
+        workspace_root=str(tmp_path),
     )
 
     before = time.time()
