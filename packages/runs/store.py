@@ -125,6 +125,8 @@ class RunStore:
         values = {k: _plain(v) for k, v in fields.items() if k not in _IMMUTABLE}
         if "failure_reason" in values and values["failure_reason"]:
             values["failure_reason"] = redact_value(values["failure_reason"])
+        if values.get("step_result") is not None:  # a step's output, kept like its event
+            values["step_result"] = redact_value(values["step_result"])
         values["updated_at"] = time.time()
         conditions = dict(expect or {})
         if token is not None:
