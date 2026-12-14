@@ -62,18 +62,26 @@ Later runs skip the slow install/build steps and start in seconds.
 
 ### Add a model provider (optional but recommended)
 
-The agency boots and the UI works with no provider key, but agent output is
-degraded until you add one. The quickest is a **free NVIDIA NIM** key — no GPU,
-no card:
+The agency boots and the UI works with no model, but agent output is degraded
+until it can reach one. Model calls stay on this machine by default
+(`PROVIDER_PRIVACY_MODE=local_only`), so pick one of:
 
-1. Get a key at <https://build.nvidia.com>.
-2. Add `NVIDIA_API_KEY=nvapi-...` to `.env`.
-3. Restart the script.
+- **A local model (private, free):** install [Ollama](https://ollama.com), run
+  `ollama pull qwen2.5-coder:7b` (or a larger model that fits your RAM), and set
+  `OLLAMA_BASE=http://127.0.0.1:11434` in `.env`. Full guide:
+  [runbooks/local-model-setup.md](runbooks/local-model-setup.md).
+- **A free cloud tier (no GPU, no card):** get a key at <https://build.nvidia.com>,
+  add `NVIDIA_API_KEY=nvapi-...` **and** `PROVIDER_PRIVACY_MODE=local_first_free_cloud`
+  to `.env`. Free tiers may log or train on prompts.
+
+Then restart the script. Paid providers are used only with
+`PROVIDER_PRIVACY_MODE=explicit_paid` and paid access switched on
+([local-first-autonomy.md](local-first-autonomy.md)).
 
 Any of these providers works the same way (add its key to `.env`): NVIDIA NIM,
 TokenIn, Groq, Cerebras, DeepSeek, Anthropic, OpenAI-compatible endpoints, AWS
-Bedrock, or a local **Ollama** (`OLLAMA_BASE=http://localhost:11434`). The router
-tries them in priority order with automatic failover — see
+Bedrock, or a local **Ollama** (`OLLAMA_BASE=http://127.0.0.1:11434`). The router
+tries the ones the privacy mode allows in priority order, with automatic failover — see
 [model-routing.md](model-routing.md).
 
 ### What this path does *not* start
