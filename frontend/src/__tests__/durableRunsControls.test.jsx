@@ -73,6 +73,17 @@ describe('RunDetail approvals and steps', () => {
     await waitFor(() => expect(api.decideRunApproval).toHaveBeenCalledWith('run_parked0000001', 'apr_1', true));
   });
 
+  it('shows an approval request written after the run entered the wait', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.getRunApprovals.mockResolvedValueOnce({ data: { approvals: [] } });
+      render(<RunDetail runId="run_parked0000001" onBack={() => {}} />);
+      expect(await screen.findByText(/approval request to appear/)).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(await screen.findByText('abcdef012345')).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('explains a refused decision', async () => {
     api.decideRunApproval.mockRejectedValue({ response: { status: 409 } });
     render(<RunDetail runId="run_parked0000001" onBack={() => {}} />);
@@ -112,5 +123,17 @@ describe('InferencePrivacyCard', () => {
     fireEvent.click(screen.getByText('Explicit paid'));
     fireEvent.click(screen.getByText('Yes, allow paid providers'));
     await waitFor(() => expect(api.setPlatformControls).toHaveBeenCalledWith({ PROVIDER_PRIVACY_MODE: 'explicit_paid' }));
+  });
+});
+
+describe('InferencePrivacyCard on the Providers screen', () => {
+  it('re-reads through the screen and ignores a read that a newer write overtook', async () => {
+    const shared = { privacy_mode: 'local_first_free_cloud', allow_paid: false, billing: [] };
+    api.getLocalInferenceStatus.mockResolvedValue({ data: { endpoints: [], recommendations: [] } });
+    const reloadPolicy = vi.fn().mockResolvedValue(shared);
+    render(<InferencePrivacyCard policy={shared} reloadPolicy={reloadPolicy} />);
+    expect(await screen.findByText(/Local first, then free cloud \(current\)/)).toBeInTheDocument();
+    expect(reloadPolicy).toHaveBeenCalled();
+    expect(api.getProviderPolicy).not.toHaveBeenCalled();  // the screen orders policy reads
   });
 });

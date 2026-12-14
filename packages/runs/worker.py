@@ -307,9 +307,22 @@ class CompositionWorker:
         if not fenced:  # the state moved between the scan and the claim
             await self.lease.release(key, self.worker_id, token)
             return None
+        if not await self._still_due(run.run_id):
+            # Another worker ran it after this scan and set a later retry time.
+            await self.lease.release(key, self.worker_id, token)
+            return None
         await self.store.append_event(run.run_id, "worker_claimed", {
             "worker": self.worker_id, "token": token, "from_state": run.state.value}, actor=ACTOR)
         return token
+
+    async def _still_due(self, run_id: str) -> bool:
+        """Re-read under the lease: a queued or retrying root must not be early."""
+        run = await self.store.get(run_id)
+        if run is None:
+            return False
+        if run.state in (RunState.QUEUED, RunState.RETRYING) and run.not_before is not None:
+            return run.not_before <= self._clock()
+        return True
 
     # ── one pass over one root ──────────────────────────────────────────────
 

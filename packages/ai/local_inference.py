@@ -307,8 +307,8 @@ class WarmUpRefused(Exception):
     """The model is unknown, not local, or would not fit in free memory."""
 
 
-async def warm_up(provider: Any, model: str, client: httpx.AsyncClient | None = None) -> dict[str, Any]:
-    """Load *model* on a local Ollama endpoint (operator request only) after a fit check."""
+async def _checked(provider: Any, model: str, client: httpx.AsyncClient | None) -> tuple[Any, Any]:
+    """Probe the endpoint and check that *model* may be loaded now: (state, model entry)."""
     if provider.kind != "ollama":
         raise WarmUpRefused("warm-up is supported for Ollama endpoints only")
     state = await probe(provider, client)
@@ -326,6 +326,16 @@ async def warm_up(provider: Any, model: str, client: httpx.AsyncClient | None = 
         raise WarmUpRefused("free memory or model size is unknown; not loading it blind")
     if not _fits(match, hw.ram_available_bytes):
         raise WarmUpRefused("model is larger than the free memory allows")
+    return state, match
+
+
+async def warm_up(provider: Any, model: str, client: httpx.AsyncClient | None = None) -> dict[str, Any]:
+    """Load *model* on a local Ollama endpoint (operator request only) after a fit check.
+
+    The check runs once to refuse early, and again after the request slot is held: a
+    warm-up that queued behind another load must see the memory that load left free.
+    """
+    state, match = await _checked(provider, model, client)
     if match.loaded:
         return {"model": model, "loaded": True, "already": True}
     own = client is None
@@ -333,9 +343,14 @@ async def warm_up(provider: Any, model: str, client: httpx.AsyncClient | None = 
     try:
         # A warm-up is a request like any other: it takes a slot (LOCAL_MODEL_MAX_CONCURRENCY).
         async with inference_policy.local_slot(provider.id, state.base_url):
+            state, match = await _checked(provider, model, client)  # fresh, under the slot
+            if match.loaded:
+                return {"model": model, "loaded": True, "already": True}
             resp = await client.post(f"{_ollama_root(state.base_url)}/api/generate",
                                      json={"model": model, "prompt": "", "keep_alive": "10m"})
         resp.raise_for_status()
+    except WarmUpRefused:
+        raise
     except Exception as exc:
         kind, detail = _failure(exc)
         raise WarmUpRefused(f"warm-up failed: {kind} ({detail})") from exc

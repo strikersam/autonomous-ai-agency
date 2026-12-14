@@ -14,7 +14,8 @@ Order of preference for every model call (`docs/adr/local-first-provider-routing
 Within the allowed set the existing failover rules hold: `429` → next provider with
 backoff, `410` → that model is marked dead and the next model on the same provider is
 tried (the long provider cooldown applies only when the provider has no live model left),
-`419` → skip that model only, an
+`419` → skip that model only (in the gateway router, `packages/llm/router.py`; the legacy
+`call_llm` path treats `419` like `429` and moves to the next provider), an
 ngrok "endpoint offline" reply → short cooldown, model not marked dead.
 
 | Symptom | Cause | Fix |

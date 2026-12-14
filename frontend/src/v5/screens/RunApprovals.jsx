@@ -1,6 +1,7 @@
 import React from 'react';
 import * as api from '../../api';
 
+const POLL_MS = 5000;
 const card = { border: '1px solid var(--warning)', borderRadius: 10, background: 'var(--bg-surface)', padding: 16 };
 const btn = {
   padding: '6px 14px', borderRadius: 8, border: '1px solid var(--border-strong)',
@@ -24,7 +25,18 @@ export default function RunApprovals({ runId, onDecided }) {
     }
   }, [runId]);
 
-  React.useEffect(() => { load(); }, [load]);
+  // Mounted only while the run waits for approval. Keep re-reading: the run can enter the
+  // wait before its approval request is written, and a sequence can reach a second gate.
+  React.useEffect(() => {
+    let stopped = false;
+    let timer;
+    const tick = async () => {
+      await load();
+      if (!stopped) timer = setTimeout(tick, POLL_MS);
+    };
+    tick();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [load]);
 
   const decide = async (approvalId, approve) => {
     setBusy(true); setMessage('');
@@ -50,7 +62,10 @@ export default function RunApprovals({ runId, onDecided }) {
       </div>
     );
   }
-  if (!items || items.length === 0) return message ? <div role="status">{message}</div> : null;
+  if (!items || items.length === 0) {
+    return message ? <div role="status">{message}</div>
+      : <div role="status" style={{ fontSize: 13, color: 'var(--text-muted)' }}>Waiting for the approval request to appear…</div>;
+  }
   return (
     <section aria-label="Approvals" style={{ ...card, display: 'grid', gap: 10 }}>
       <strong>Waiting for your approval</strong>

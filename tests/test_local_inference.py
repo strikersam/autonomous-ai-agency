@@ -214,3 +214,15 @@ async def test_discovery_sends_the_configured_key(monkeypatch):
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
         st = await li.probe(prov, c)
     assert st.reachable and seen == ["Bearer test-key"]
+
+
+@pytest.mark.asyncio
+async def test_warm_up_rechecks_free_memory_after_waiting_for_its_slot(client, monkeypatch):
+    """Memory fits when asked, but not once the slot is free (another load used it)."""
+    readings = iter([8 * GIB, 2 * GIB])  # before the slot, then under the slot
+    monkeypatch.setattr(li, "hardware",
+                        lambda: li.Hardware(platform="t", ram_available_bytes=next(readings)))
+    CALLS.clear()
+    with pytest.raises(li.WarmUpRefused, match="larger"):
+        await li.warm_up(_p("ollama", "ollama", "http://127.0.0.1:11434"), "small:7b", client)
+    assert "POST /api/generate" not in CALLS

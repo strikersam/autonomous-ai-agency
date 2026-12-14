@@ -85,11 +85,18 @@ export default function RunDetail({ runId, onBack, onChanged }) {
 
   // After a decision a worker resumes the run on its next scan, not at once: keep
   // refreshing (every 3 s, at most a minute) until the run leaves the approval wait.
+  // The worker scan interval is configurable (RUNS_COMPOSITION_WORKER_POLL_SEC), so it can
+  // outlast that minute: then say so and offer a refresh instead of a silent stale state.
   const [following, setFollowing] = React.useState(0);
+  const [followExpired, setFollowExpired] = React.useState(false);
   const waiting = state.run?.state === 'waiting_for_approval';
   React.useEffect(() => {
     if (!following) return undefined;
-    if (!waiting || following > 20) { setFollowing(0); return undefined; }
+    if (!waiting || following > 20) {
+      setFollowExpired(waiting);
+      setFollowing(0);
+      return undefined;
+    }
     const timer = setTimeout(async () => { await load(); setFollowing((n) => n + 1); }, 3000);
     return () => clearTimeout(timer);
   }, [following, waiting, load]);
@@ -129,8 +136,14 @@ export default function RunDetail({ runId, onBack, onChanged }) {
         )}
       </div>
       {message && <div role="status" style={{ fontSize: 13 }}>{message}</div>}
+      {followExpired && waiting && (
+        <div role="status" style={{ fontSize: 13, display: 'flex', gap: 10, alignItems: 'center' }}>
+          The decision is recorded; no worker has resumed the run yet.
+          <button style={btn} onClick={() => { setFollowExpired(false); setFollowing(1); load(); }}>Refresh</button>
+        </div>
+      )}
       {run.state === 'waiting_for_approval' && (
-        <RunApprovals runId={run.run_id} onDecided={() => { load(); setFollowing(1); if (onChanged) onChanged(); }} />
+        <RunApprovals runId={run.run_id} onDecided={() => { load(); setFollowExpired(false); setFollowing(1); if (onChanged) onChanged(); }} />
       )}
       <section aria-label="Run summary" style={{ ...card, display: 'grid', gap: 14,
         gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>

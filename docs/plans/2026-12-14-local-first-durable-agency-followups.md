@@ -101,10 +101,14 @@ Rules that apply to every task:
 - Do:
   1. New module `packages/runs/notify_once.py` with
      `SendOutcome = Literal["sent", "not_sent", "unknown"]` and
-     `async def send_once(kind: str, target: str, text: str, send: Callable[[], Awaitable[SendOutcome]]) -> SendOutcome`.
+     `async def send_once(kind: str, target: str, text: str, send: Callable[[], Awaitable[SendOutcome]], *, occurrence: str | None = None) -> SendOutcome`.
      If `current_lease()` is `None`: `return await send()`. Otherwise follow the pattern of
      `publish_once` in `packages/runs/reference_workflows/qa_regression_incident.py`:
-     digest = sha256 of `f"{kind}|{target}|{text}"`; skip if a committed op with
+     digest = sha256 of `f"{kind}|{target}|{occurrence}|{text}"`. The occurrence tells two
+     intended identical messages apart while a replay of the same step reproduces it: default
+     it to `f"{step_key}#{n}"`, where `n` counts `send_once` calls made by this step execution
+     (keep the counter on the `HeldLease`, reset when the step starts; the same step replayed
+     makes the same calls in the same order). Skip if a committed op with
      that digest exists for the run (return `"sent"`); else `OperationLedger.begin(...)` with the lease token,
      call `send()`, then commit on `"sent"`, fail on `"not_sent"`, and leave the operation
      `executing` on `"unknown"`. `failed` is only for a confirmed non-delivery
@@ -119,7 +123,8 @@ Rules that apply to every task:
   3. Do NOT change the three call sites in this task; only provide `send_once` and its tests.
      Wiring them is task B4.
 - Test: `tests/test_notify_once.py`: outside a lease `send` is called every time; inside a
-  held lease the second identical call does not call `send`; a different text calls it.
+  held lease a replayed call (same occurrence) does not call `send`; a different text calls it;
+  two identical messages sent on purpose in one step (occurrences `#0` and `#1`) are both sent.
   Build the lease like `tests/test_qa_regression_incident.py` does.
 - Done when: tests pass. Ask a human before B4 (it touches `telegram_bot.py` call paths).
 
@@ -161,11 +166,15 @@ Rules that apply to every task:
 - Do: when `CompositionWorker._recover` parks, open a `RunApprovals` record with target
   `{"kind": "uncertain_operation", "op_id": ...}`. Add `POST /api/runs/{run_id}/operations/{op_id}/resolve`
   (admin, Pydantic body `{"happened": bool, "note": str}`) that commits the operation
-  (`happened=true`) or fails it (`happened=false`, so the step may run again), records the
+  (`happened=true`) or fails it (`happened=false`, so the step may run again).
+  Refuse `happened=false` (409) until the operation's `op_deadline` has passed or
+  its lease is confirmed gone with a newer token (the old holder may still be inside the call
+  and finish the effect); `happened=true` may be accepted at any time. It records the
   decision, and lets `runnable()` return `"approval_decided"` for this reason. Never resume
   on cancel or deadline.
 - Test: park via the existing `test_an_uncertain_side_effect_parks_the_root_for_a_person`,
-  resolve both ways, assert the step runs again only for `happened=false`.
+  resolve both ways, assert the step runs again only for `happened=false`, and that
+  `happened=false` before `op_deadline` is refused with 409.
 
 ### B10. Re-check an uncertain operation at its deadline (review of PR #2146)
 - Why: a worker can die after the side effect but before `ledger.commit`. If the takeover
@@ -174,8 +183,12 @@ Rules that apply to every task:
   reconciler could decide once the deadline passes.
 - Do: in `CompositionWorker._recover`, when every non-final outcome is "too early" (not a
   real `unknown` from a reconciler), do not park: set `not_before = op_deadline` on the root
-  and leave it `recovering`/`retrying` so the next scan reconciles again. Only a reconciler
-  answer of `unknown` parks. Test with the QA publish reconciler: file present with the
+  and leave it `recovering` so the next scan reconciles again. Only a reconciler answer of
+  `unknown` parks. Dispatch rules this needs (today neither holds): (a) `runnable()` returns
+  `"abandoned"` for a `recovering` root only when `not_before` is unset or has passed; (b)
+  the claim of a `recovering` root goes through `_recover` (reconciliation) before
+  `_execute`. Do not use `retrying` for this: the `retry_due` path calls `_execute` without
+  `_recover`, so the operation would never be reconciled. Test with the QA publish reconciler: file present with the
   right digest after the deadline → committed, not republished.
 
 ### B11. Make the demo's kill land inside a model request (review of PR #2146)

@@ -34,6 +34,7 @@ log = logging.getLogger("qwen-proxy")
 RUN_APPROVALS = "run_approvals"
 DEFAULT_TTL_S = 3600.0
 MAX_TTL_S = 7 * 24 * 3600.0
+_ANNOUNCE_STALE_S = 30.0  # a claim older than this was left by a caller that stopped
 
 
 class ApprovalState(str, Enum):
@@ -102,14 +103,35 @@ class RunApprovals:
             "requested_at": now, "expires_at": now + min(max(float(ttl_s), 1.0), MAX_TTL_S),
         }
         await self._table.insert_if_absent(approval_id, doc)
-        # Whoever inserted it, exactly one caller announces it: a racing caller loses the
-        # claim, and a retry after a crash before the claim announces it then.
-        if not await self._table.compare_and_set(approval_id, {"announced": None},
-                                                 {"announced": True}):
-            return approval_id
-        await self._runs.append_event(run_id, "approval_requested", {
+        await self._announce(approval_id, run_id, {
             "approval_id": approval_id, "action_hash": action_hash, "reason": doc["reason"]})
         return approval_id
+
+    async def _announce(self, approval_id: str, run_id: str, data: dict[str, Any]) -> None:
+        """Write the ``approval_requested`` event once, retryably.
+
+        A caller claims the announcement (``announced="pending"``), writes the event, then
+        marks it done (``announced=True``). Racing callers lose the claim. A claim left
+        behind by a caller that stopped (older than ``_ANNOUNCE_STALE_S``) is taken over;
+        the event is written again only if it is not already in the run's recent events.
+        """
+        now = time.time()
+        if not await self._table.compare_and_set(
+                approval_id, {"announced": None}, {"announced": "pending", "announce_at": now}):
+            doc = await self._table.get(approval_id) or {}
+            stale = now - float(doc.get("announce_at") or 0) >= _ANNOUNCE_STALE_S
+            if doc.get("announced") != "pending" or not stale:
+                return  # done, or another caller is announcing it now
+            if not await self._table.compare_and_set(
+                    approval_id, {"announced": "pending", "announce_at": doc.get("announce_at")},
+                    {"announce_at": now}):
+                return
+            if any(e.kind == "approval_requested" and e.data.get("approval_id") == approval_id
+                   for e in await self._runs.recent_events(run_id)):
+                await self._table.compare_and_set(approval_id, {}, {"announced": True})
+                return
+        await self._runs.append_event(run_id, "approval_requested", data)
+        await self._table.compare_and_set(approval_id, {}, {"announced": True})
 
     async def get(self, approval_id: str) -> ApprovalRecord | None:
         """The approval, with an overdue pending one reported (and stored) as expired."""

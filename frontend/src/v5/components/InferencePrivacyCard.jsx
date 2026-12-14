@@ -21,12 +21,13 @@ const CLASS_LABEL = {
 
 /**
  * Which providers may be called (PROVIDER_PRIVACY_MODE), what each costs, and local model status.
- * On the Providers screen it shares that screen's policy (``policy`` / ``onPolicyChange``) so the
- * paid access switch and this card never show different states; alone it loads its own.
+ * On the Providers screen it shows that screen's policy (``policy``) and asks the screen to
+ * re-read it (``reloadPolicy``), so the screen alone orders reads and writes and the paid
+ * access switch and this card never show different states; alone it loads its own.
  */
-export default function InferencePrivacyCard({ policy: shared = null, onPolicyChange = null }) {
+export default function InferencePrivacyCard({ policy: shared = null, reloadPolicy = null }) {
   const [own, setOwn] = React.useState(null);
-  const policy = shared && shared.privacy_mode ? shared : own;
+  const policy = reloadPolicy ? shared : own;
   const radios = React.useRef([]);
   const [local, setLocal] = React.useState(null);
   const [pending, setPending] = React.useState(null);  // mode awaiting paid confirmation
@@ -35,12 +36,11 @@ export default function InferencePrivacyCard({ policy: shared = null, onPolicyCh
 
   const load = React.useCallback(async () => {
     try {
-      const { data } = await api.getProviderPolicy();
-      setOwn(data);
-      if (onPolicyChange) onPolicyChange(data);
+      if (reloadPolicy) await reloadPolicy();
+      else setOwn((await api.getProviderPolicy()).data);
     } catch { setOwn({ error: true }); }
     try { setLocal((await api.getLocalInferenceStatus()).data); } catch { setLocal(null); }
-  }, [onPolicyChange]);
+  }, [reloadPolicy]);
 
   // Radio group keyboard: arrows, Home and End move focus; Space or Enter chooses (choosing
   // saves, and paid needs a confirmation, so focus alone never changes the mode).

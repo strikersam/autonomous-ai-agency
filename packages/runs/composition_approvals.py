@@ -87,7 +87,7 @@ async def ensure_requested(store: RunStore, run_id: str, step: str) -> str | Non
         digest = await action_digest(store, run_id)
         docs = await _matching(store, run_id, digest, step)  # one read decides both below
         existing = _live(docs)
-        if existing is not None and existing.get("announced"):
+        if existing is not None and existing.get("announced") is True:
             return str(existing.get("approval_id"))
         if existing is not None:  # inserted, but its opener stopped before announcing it
             return await RunApprovals(store).request(

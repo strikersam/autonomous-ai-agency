@@ -419,3 +419,98 @@ async def test_a_takeover_between_stamp_and_start_refuses_the_stale_start(pair, 
     with pytest.raises(FencedOut):
         await old._run_child(__import__("types").SimpleNamespace(parent=None), None, child)
     assert (await s1.get(child.run_id)).state is RunState.QUEUED
+
+
+@pytest.mark.asyncio
+async def test_a_request_event_that_failed_to_write_is_written_on_a_later_scan(pair, monkeypatch):
+    """The claim was taken, then the event write failed: once the claim is stale, retry."""
+    from packages.runs import approvals as approvals_mod
+
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, _, d1, _ = pair
+    w = base._worker(s1, d1, "w1", base.Clock())
+    run = await w.submit("test.flow", {"approval": True})
+    await w.tick()
+    [first] = await s1.table(RUN_APPROVALS).find({"run_id": run.run_id})
+    await s1.table(RUN_APPROVALS).compare_and_set(first["approval_id"], {},
+                                                  {"expires_at": time.time() - 1})
+    real_append, fails = RunStore.append_event, [1]
+
+    async def append_fails_once(self, run_id, kind, data=None, actor=None):
+        if kind == "approval_requested" and fails:
+            fails.pop()
+            raise RuntimeError("store unavailable")
+        return await real_append(self, run_id, kind, data, actor)
+
+    monkeypatch.setattr(RunStore, "append_event", append_fails_once)
+    assert await composition_approvals.ensure_requested(s1, run.run_id, "approve") is None
+    monkeypatch.setattr(approvals_mod, "_ANNOUNCE_STALE_S", 0.0)  # the claim is now stale
+    aid = await composition_approvals.ensure_requested(s1, run.run_id, "approve")
+    assert await composition_approvals.ensure_requested(s1, run.run_id, "approve") == aid
+    asked = [e for e in await s1.list_events(run.run_id, limit=1000)
+             if e.kind == "approval_requested" and e.data.get("approval_id") == aid]
+    assert len(asked) == 1
+    assert (await s1.table(RUN_APPROVALS).get(aid))["announced"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_claim_from_an_old_scan_respects_a_newer_retry_time(pair, monkeypatch):
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    run = await w.submit("test.flow")
+    await s1.update(run.run_id, {"state": "retrying", "not_before": clock.now - 1})
+    seen = await s1.get(run.run_id)  # this worker's scan: due now
+    await s1.update(run.run_id, {"not_before": clock.now + 600})  # another worker ran it meanwhile
+    assert await w._claim(seen) is None
+    lease = await w.lease.current(run_lease_key(run.run_id))
+    assert not lease or lease.get("holder") != "w1" or float(lease.get("expires_at", 0)) <= clock.now
+
+
+@pytest.mark.asyncio
+async def test_a_retry_delay_survives_a_stop_before_the_worker_records_it(pair, monkeypatch):
+    """The process stops after the root became RETRYING but before the worker's own write."""
+    from packages.runs.worker import CompositionWorker
+
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    _NOTIFY["down"] = True
+    run = await w.submit("review.post_gate")
+    await w.tick()
+    await base._approve(s1, run.run_id)
+
+    async def stopped(self, *args, **kwargs):
+        return (await self.store.get(args[0])).state.value
+
+    monkeypatch.setattr(CompositionWorker, "_after", stopped)
+    await w.tick()
+    root = await s1.get(run.run_id)
+    assert root.state is RunState.RETRYING and root.not_before >= clock.now + 5
+    monkeypatch.undo()
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    base.CALLS.clear()
+    clock.now += 1  # still inside the step's 5 s delay
+    await base._worker(s1, d1, "w2", clock).tick()
+    assert "notify" not in base.CALLS
+
+
+@pytest.mark.asyncio
+async def test_a_refused_parallel_step_stops_its_siblings_before_propagating():
+    sibling_stopped = asyncio.Event()
+
+    async def refused():
+        await asyncio.sleep(0)
+        raise FencedOut("a newer composer owns this child")
+
+    async def sibling():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            sibling_stopped.set()
+
+    with pytest.raises(FencedOut):
+        await composer_mod._gather_all_or_none([refused(), sibling()])
+    assert sibling_stopped.is_set()  # stopped and awaited, not left running

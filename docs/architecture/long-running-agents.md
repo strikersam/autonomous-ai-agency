@@ -59,6 +59,7 @@ event timeline work for either.
 reserved per step (`Step.estimated_cost`), `RUNS_MAX_PARALLEL` children, the local model
 concurrency bound, and the provider backoff cap. Recovery (`RUNS_MAX_ATTEMPTS`) and
 child failures are bounded retries. Waiting for a model provider (`waiting_for_provider`)
-is bounded backoff, not a bounded count: the delay between attempts is capped at 15
-minutes, and the wait ends at the composition `deadline_s` or on cancel; with no deadline
+is bounded backoff, not a bounded count: the calculated backoff between attempts is capped
+at 15 minutes (an executor's own `RetryLater(retry_after_s=…)` can ask for longer, and the
+worker waits the larger of the two), and the wait ends at the composition `deadline_s` or on cancel; with no deadline
 a root keeps waiting until a provider is allowed. There is no unbounded loop.

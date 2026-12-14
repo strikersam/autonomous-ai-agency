@@ -465,9 +465,11 @@ class LLMRouter:
             ordered = ordered + [c for c in pool if c not in fitting]
 
         # local_first_free_cloud: every local endpoint before any cloud one, ahead of
-        # the breadth limit, so a faster free cloud model never pre-empts Ollama.
-        ordered = inference_policy.local_first(
-            self._ready_first(ordered), lambda c: c.provider.base_url
+        # the breadth limit, so a faster free cloud model never pre-empts Ollama. Readiness
+        # is applied last, so a local endpoint whose breaker is open cannot take the only
+        # slot from a ready cloud fallback; ready local ones still lead.
+        ordered = self._ready_first(
+            inference_policy.local_first(ordered, lambda c: c.provider.base_url)
         )
         return self._limit(ordered, routing.max_providers_per_request,
                            routing.max_models_per_provider)

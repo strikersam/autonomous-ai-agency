@@ -98,6 +98,23 @@ class _Ctx:
     overspent: bool = False
 
 
+async def _gather_all_or_none(coros: Any) -> list[StepResult]:
+    """Run sibling steps together; if one raises (e.g. ``FencedOut``), stop the rest first.
+
+    Plain ``asyncio.gather`` propagates the first exception and leaves the siblings
+    running, so an executor could outlive the pass and its lease. Here every sibling is
+    cancelled and awaited before the exception propagates.
+    """
+    tasks = [asyncio.ensure_future(c) for c in coros]
+    try:
+        return list(await asyncio.gather(*tasks))
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
 class Composer:
     """Runs compositions over one ``RunStore``; *executor* does each child's work."""
 
@@ -161,8 +178,7 @@ class Composer:
                           quorum: int | None, parent_grp: _Group) -> tuple[str, list[StepResult]]:
         grp = _Group(parent=parent_grp)
         if mode == "parallel":
-            results = list(await asyncio.gather(
-                *(self._exec_step(ctx, s, policy, grp) for s in steps)))
+            results = await _gather_all_or_none(self._exec_step(ctx, s, policy, grp) for s in steps)
         else:
             results = []
             for step in steps:
@@ -591,6 +607,11 @@ class Composer:
         await self._store.append_event(run_id, "composition_finished", {
             "state": target.value, "failed": result.failed, "skipped": result.skipped,
             "waiting_on": result.waiting_on, "partial": result.partial}, actor=ACTOR)
+        if target is RunState.RETRYING and ctx.retry_after is not None:
+            # Written before the root becomes RETRYING (a runnable state): if the process
+            # stops between the two writes, a replacement still honours the delay.
+            await self._store.update(run_id, {"not_before": self._clock() + ctx.retry_after},
+                                     token=self._fence)
         await self._to_state(run_id, target, reason if not waiting else f"approval:{result.waiting_on}")
         return result
 

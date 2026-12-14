@@ -657,15 +657,32 @@ function ProvidersScreen() {
     return () => { cancelled = true; };
   }, []);
 
+  // Every policy read goes through here. A write bumps the revision, so a read that
+  // started before a newer write finished is discarded instead of restoring old values
+  // (which a later surface save would then write back).
+  const policyRev = React.useRef(0);
+  const reloadPolicy = React.useCallback(async () => {
+    const rev = policyRev.current;
+    const { data } = await api.getProviderPolicy();
+    if (rev !== policyRev.current) return null;
+    setPolicy(data);
+    return data;
+  }, []);
+
   // The segmented control names the state it wants rather than flipping
   // whatever is current, so a double-click cannot race itself into the
   // opposite of what the operator clicked.
   const setPaidAccess = async (next) => {
     if (policyBusy || !policy || next === policy.allow_paid) return;
     setPolicyBusy(true); setPolicyErr(null);
+    policyRev.current += 1;
     try {
       const { data } = await api.updateProviderPolicy({ allow_paid: next });
-      setPolicy(data);
+      // PUT answers only allow_paid and surfaces: keep the other fields, then re-read
+      // them all (allow_paid_effective depends on the privacy mode too).
+      setPolicy((prev) => ({ ...(prev || {}), ...data }));
+      policyRev.current += 1;
+      await reloadPolicy().catch(() => null);
     } catch (e) {
       setPolicyErr(api.fmtErr(e?.response?.data?.detail) || 'Failed to update policy.');
     } finally { setPolicyBusy(false); }
@@ -677,6 +694,7 @@ function ProvidersScreen() {
     const next = {...surfaces, [surface]: providerId};
     setSurfaces(next);
     setSurfaceBusy(surface);
+    policyRev.current += 1;
     try {
       const { data } = await api.updateProviderPolicy({
         allow_paid: policy?.allow_paid ?? false,
@@ -774,7 +792,7 @@ function ProvidersScreen() {
           <ProviderConsole {...consoleProps} section="routing" />
           {policyErr && <div style={errBox}>{policyErr}</div>}
 
-          <InferencePrivacyCard policy={policy} onPolicyChange={setPolicy} />
+          <InferencePrivacyCard policy={policy} reloadPolicy={reloadPolicy} />
           <BrainCard />
           <LocalBrainToggleCard />
 

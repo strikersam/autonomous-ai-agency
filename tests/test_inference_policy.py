@@ -52,6 +52,8 @@ def _mode(monkeypatch, mode: str | None) -> None:
     ("192.168.1.20", True), ("host.docker.internal", True), ("ollama", True),
     ("gpu-box.local", True), ("api.groq.com", False), ("example.ngrok-free.dev", False),
     ("8.8.8.8", False), ("", False),
+    # A bare number is an IPv4 address to a resolver (134744072 is 8.8.8.8), not a LAN name.
+    ("134744072", False), ("0x8080808", False), ("2130706433", False),
 ])
 def test_locality_is_decided_by_the_host(host, local):
     assert ip.is_local_host(host) is local
@@ -310,3 +312,45 @@ async def test_local_concurrency_follows_a_changed_control(monkeypatch):
 
     await asyncio.gather(*(call() for _ in range(4)))
     assert peak == 1
+
+
+@pytest.mark.asyncio
+async def test_a_lowered_limit_also_holds_back_requests_queued_before_the_change(monkeypatch):
+    """Two hold capacity 2, a third queues, the limit drops to 1: never two running after."""
+    import asyncio
+
+    ip._slots.clear()
+    monkeypatch.setenv("LOCAL_MODEL_MAX_CONCURRENCY", "2")
+    url = "http://localhost:11434"
+    release_first, release_second = asyncio.Event(), asyncio.Event()
+    running: list[str] = []
+    peak_after_change = 0
+
+    async def hold(name, until):
+        nonlocal peak_after_change
+        async with ip.local_slot("ollama", url):
+            running.append(name)
+            if lowered.is_set():
+                peak_after_change = max(peak_after_change, len(running))
+            await until.wait()
+            running.remove(name)
+
+    lowered = asyncio.Event()
+    a = asyncio.create_task(hold("a", release_first))
+    b = asyncio.create_task(hold("b", release_second))
+    await asyncio.sleep(0.01)
+    queued = asyncio.create_task(hold("queued", asyncio.Event()))  # waits on the full limiter
+    await asyncio.sleep(0.01)
+    monkeypatch.setenv("LOCAL_MODEL_MAX_CONCURRENCY", "1")
+    lowered.set()
+    late = asyncio.create_task(hold("late", asyncio.Event()))  # arrives under the new limit
+    await asyncio.sleep(0.01)
+    release_first.set()  # one holder left: the limit of 1 is still full
+    await asyncio.sleep(0.01)
+    assert running == ["b"]
+    release_second.set()
+    await asyncio.sleep(0.01)
+    assert len(running) == 1 and peak_after_change == 1
+    for task in (queued, late):
+        task.cancel()
+    await asyncio.gather(a, b, queued, late, return_exceptions=True)

@@ -612,11 +612,12 @@ async def _try_provider(
     base_url = str(getattr(provider, "base_url", "") or "")
     # Bind the capped list once: the disable gate must be told exactly what was
     # sent, and slicing it in two places is how the two drift apart.
+    # Filter first, then cap: capping first could fill all three slots with forbidden
+    # models and never reach a permitted one further down the list.
     models_to_try = [
         m for m in _models_to_try(provider, fm.resolve_model(provider, requested_model))
-        [:_MAX_MODELS_PER_PROVIDER]
         if inference_policy.permits(str(provider.id), base_url, m)
-    ]
+    ][:_MAX_MODELS_PER_PROVIDER]
     if not models_to_try:
         return None, f"{provider.id} blocked by inference policy"
     chat_url, headers, is_anthropic = _build_request(provider, api_key=active_key)

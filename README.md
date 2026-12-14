@@ -202,7 +202,9 @@ you switch to enforcement. Guide and threat model: [docs/governance/](docs/gover
 
 **Models.** By default no prompt leaves your local network: only local endpoints (Ollama,
 LM Studio, vLLM, LocalAI on loopback or a private-network address) are called; a model
-server elsewhere on your LAN counts as local, a tunnel does not. `local_first_free_cloud` adds free cloud tiers (NVIDIA NIM, Groq,
+server elsewhere on your LAN counts as local, a tunnel does not. Locality is read from the host
+name without resolving it, so use names your own DNS or container network controls (see
+[local model setup](docs/runbooks/local-model-setup.md)). `local_first_free_cloud` adds free cloud tiers (NVIDIA NIM, Groq,
 Gemini), which may log prompts; `explicit_paid` plus paid access adds Claude, OpenAI, Bedrock
 and the rest. Each provider's billing class and when it was checked are in
 [`config/llm/billing.yaml`](config/llm/billing.yaml). The free sandbox runs on free cloud

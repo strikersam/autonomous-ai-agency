@@ -13,6 +13,11 @@
    endpoints. "Local" is decided by the host: loopback, private (RFC 1918) and link-local
    addresses, single-label container names and `.local`/`.internal`/`.lan` names. A model
    server elsewhere on your private network therefore counts as local; a tunnel does not.
+   The check reads the host name as written and does not resolve it: a name such as
+   `gpu-box.local` or `ollama` is trusted to point inside your network. Use names your
+   own DNS or container network controls (or an IP address); a name that resolves to a
+   public address would be treated as local. A bare number such as `134744072` is
+   refused, since resolvers read it as an IPv4 address.
 4. Check: Providers → Brain tab → "Where model calls may go" → Local models, or
    `GET /api/providers/local-status`. It lists reachable endpoints, installed and loaded
    models with capabilities and context length, and the model each role should use. A

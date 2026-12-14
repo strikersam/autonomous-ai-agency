@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ipaddress
+import re
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -117,6 +118,9 @@ def billing_rows() -> list[dict[str, Any]]:
     return sorted(seen.values(), key=lambda r: r["id"])
 
 
+_NUMERIC_LABEL = re.compile(r"^(0x[0-9a-f]+|[0-9]+)$")
+
+
 def is_local_host(host: str) -> bool:
     """True for loopback, private, link-local, container-local and ``.local`` style names."""
     host = (host or "").strip().lower().strip("[]")
@@ -127,6 +131,10 @@ def is_local_host(host: str) -> bool:
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
+        if _NUMERIC_LABEL.match(host):
+            # "134744072" or "0x8080808" is an IPv4 address to a resolver (8.8.8.8),
+            # not a LAN name: never local.
+            return False
         return "." not in host  # a single label is a container or LAN name
     return ip.is_loopback or ip.is_private or ip.is_link_local
 
@@ -241,12 +249,39 @@ def describe() -> dict[str, Any]:
 
 # ── Bounded concurrency for local inference servers ───────────────────────────
 # A local GPU serves one or two requests efficiently; twenty concurrent requests only
-# queue inside the server and time out. One semaphore per local endpoint, sized by
-# LOCAL_MODEL_MAX_CONCURRENCY. The control is live: when its value changes, new
-# requests wait on a semaphore of the new size (requests already holding a slot on
-# the old one finish there). Remote providers are not limited here (the traffic
-# director and their own 429s handle that).
-_slots: dict[tuple[int, str], tuple[int, asyncio.Semaphore]] = {}
+# queue inside the server and time out. One limiter per local endpoint, sized by
+# LOCAL_MODEL_MAX_CONCURRENCY. The control is live: every request reads the current
+# value, and a lowered limit holds back queued requests until enough holders finish.
+# Remote providers are not limited here (the traffic director and their own 429s
+# handle that).
+class _Limiter:
+    """At most ``capacity`` holders, where capacity may change while requests wait.
+
+    One counter for active requests and one queue for waiting ones, so a lowered
+    capacity applies to everyone, including requests that queued before the change
+    (swapping in a new semaphore would let those enter through the old one).
+    """
+
+    def __init__(self) -> None:
+        self.active = 0
+        self.capacity = 1
+        self.cond = asyncio.Condition()
+
+    async def acquire(self, capacity: int) -> None:
+        async with self.cond:
+            if capacity > self.capacity:
+                self.cond.notify_all()  # a raised limit may admit waiters now
+            self.capacity = capacity
+            await self.cond.wait_for(lambda: self.active < self.capacity)
+            self.active += 1
+
+    async def release(self) -> None:
+        async with self.cond:
+            self.active -= 1
+            self.cond.notify_all()
+
+
+_slots: dict[tuple[int, str], _Limiter] = {}
 
 
 @contextlib.asynccontextmanager
@@ -257,9 +292,9 @@ async def local_slot(provider_id: str, base_url: str) -> AsyncIterator[None]:
         yield
         return
     key = (id(asyncio.get_running_loop()), (base_url or "").rstrip("/").lower())
-    capacity = cfg.local_model_max_concurrency()
-    held = _slots.get(key)
-    if held is None or held[0] != capacity:
-        held = _slots[key] = (capacity, asyncio.Semaphore(capacity))
-    async with held[1]:
+    limiter = _slots.setdefault(key, _Limiter())
+    await limiter.acquire(max(1, int(cfg.local_model_max_concurrency())))
+    try:
         yield
+    finally:
+        await asyncio.shield(limiter.release())

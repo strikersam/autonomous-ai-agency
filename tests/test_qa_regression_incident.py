@@ -193,26 +193,29 @@ async def test_cancel_while_preparing_publishes_nothing_and_leaves_no_temp_file(
     clock = Clock()
     run = await _worker(s1, d1, "w1", clock).submit(qa.WORKFLOW, {"mode": "deterministic"})
     await _held(s1, d1, run.run_id, clock)
-    started, release = asyncio.Event(), __import__("threading").Event()
+    threading = __import__("threading")
+    started, release, finished = asyncio.Event(), threading.Event(), threading.Event()
     loop = asyncio.get_running_loop()
     real_prepare = qa._prepare
 
     def slow_prepare(tmp, payload, abandoned):
-        loop.call_soon_threadsafe(started.set)
-        release.wait(10)  # still writing when the attempt is cancelled
-        real_prepare(tmp, payload, abandoned)
+        try:
+            loop.call_soon_threadsafe(started.set)
+            release.wait(10)  # still writing when the attempt is cancelled
+            real_prepare(tmp, payload, abandoned)
+        finally:
+            finished.set()
 
     monkeypatch.setattr(qa, "_prepare", slow_prepare)
     target = tmp_path / "out" / "report.json"
     task = asyncio.create_task(qa.publish_once(s1, run.run_id, target, "{}"))
-    await asyncio.wait_for(started.wait(), 10)
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
-    release.set()  # the thread now writes its file after the cleanup already ran
-    for _ in range(100):
-        await asyncio.sleep(0.02)
-        if target.parent.exists() and not list(target.parent.glob("*.tmp")):
-            break
+    try:
+        await asyncio.wait_for(started.wait(), 10)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    finally:
+        release.set()  # the thread now writes its file after the cleanup already ran
+    assert await asyncio.to_thread(finished.wait, 10), "the writer never finished"
     assert not target.exists()
     assert list(target.parent.glob("*.tmp")) == []
     [op] = await OperationLedger(s1).list(run.run_id)
@@ -259,30 +262,35 @@ async def test_cancel_with_the_temp_file_still_open_fails_the_operation(pair, tm
     clock = Clock()
     run = await _worker(s1, d1, "w1", clock).submit(qa.WORKFLOW, {"mode": "deterministic"})
     await _held(s1, d1, run.run_id, clock)
-    in_write, release = threading.Event(), threading.Event()
+    in_write, release, finished = threading.Event(), threading.Event(), threading.Event()
 
     def half_written(tmp, payload, abandoned):
-        tmp.parent.mkdir(parents=True, exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(payload[:1])
-            in_write.set()
-            release.wait(10)  # cancelled while the file is open
-            fh.write(payload[1:])
-        if abandoned.is_set():
-            tmp.unlink(missing_ok=True)
+        try:
+            tmp.parent.mkdir(parents=True, exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(payload[:1])
+                in_write.set()
+                release.wait(10)  # cancelled while the file is open
+                fh.write(payload[1:])
+            if abandoned.is_set():
+                tmp.unlink(missing_ok=True)
+        finally:
+            finished.set()
 
     monkeypatch.setattr(qa, "_prepare", half_written)
     target = tmp_path / "o" / "report.json"
     task = asyncio.create_task(qa.publish_once(s1, run.run_id, target, '{"a": 1}'))
-    while not in_write.is_set():
-        await asyncio.sleep(0.01)
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
-    release.set()
-    for _ in range(100):
-        await asyncio.sleep(0.02)
-        if not list(target.parent.glob("*.tmp")):
-            break
+    try:
+        for _ in range(500):  # bounded: a writer that failed early must not hang the test
+            if in_write.is_set() or task.done():
+                break
+            await asyncio.sleep(0.01)
+        assert in_write.is_set(), f"the writer never started: {task.done() and task.exception()!r}"
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    finally:
+        release.set()
+    assert await asyncio.to_thread(finished.wait, 10), "the writer never finished"
     assert task.cancelled()
     assert not target.exists() and list(target.parent.glob("*.tmp")) == []
     [op] = await OperationLedger(s1).list(run.run_id)
