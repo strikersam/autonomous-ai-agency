@@ -1,7 +1,7 @@
-fastapi>=0.165.1
-uvicorn[standard]>=0.55.0
+fastapi>=0.167.0
+uvicorn[standard]>=0.56.0
 motor>=3.7.1
-pymongo>=4.20.2
+pymongo>=4.20.3
 pydantic>=2.14.4
 python-dotenv>=1.2.4
 httpx>=0.28.1
@@ -25,13 +25,13 @@ lxml>=6.2.1           # HTML parser for BeautifulSoup (seo_audit.py uses bs4 "lx
 #     (without it, gucci.com-class Akamai sites return a blocked/empty body).
 #   - dnspython: the MX/NS/TXT/CNAME analysis (_analyze_dns) that yields the
 #     ~11 "no-browser-needed" systems (Akamai, Microsoft 365, Salesforce, …).
-curl_cffi>=0.17.0
+curl_cffi>=0.17.1
 dnspython>=2.9.2
 
 # Headless-browser rendering for the website scanner (JS-rendered / bot-protected
 # sites). The Chromium binary is installed in the Docker image (see Dockerfile.backend);
 # where it is absent the scanner gracefully falls back to static-HTML detection.
-playwright>=1.65.3
+playwright>=1.66.0
 
 # CTO-level PDF export for SEO/GEO/AEO/AIO audit reports (services/seo_report_pdf.py).
 # Must stay in sync with the root requirements.txt entry.
@@ -58,7 +58,7 @@ langfuse>=5.3.0,<6
 # Anthropic SDK — agent/loop.py imports it for the native Messages API path.
 # Without it the import raises, the loop silently falls through to the
 # OpenAI-compatible failover, and paid Claude calls degrade.
-anthropic>=2.17.0
+anthropic>=2.20.0
 
 # E2B Firecracker micro-VM sandbox — services/e2b_config.is_e2b_sdk_importable().
 # Without it the Providers screen reports "e2b OFFLINE / SDK not installed"
