@@ -74,6 +74,15 @@ async def test_home_pc_keeps_a_shorter_timeout_the_caller_chose(_manager):
     assert _Clock.seen[0].read == 20.0
 
 
+async def test_home_pc_keeps_a_longer_timeout_the_operator_set(_manager):
+    """The Brain card allows up to 600 s; a slow home model must not be cut to 300."""
+    await fc._try_provider(
+        _provider(_manager, "ollama"), {"model": "qwen3.6:35b-a3b", "messages": []},
+        _manager, [], 600.0, fc._Budget(6, 180.0),
+    )
+    assert _Clock.seen[0].read == 600.0
+
+
 async def test_the_walk_gets_back_the_time_the_home_pc_took(_manager, monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(fc.time, "perf_counter", lambda: now[0])

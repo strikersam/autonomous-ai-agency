@@ -643,8 +643,8 @@ async def _try_provider(
         # Only callers on the default timeout are lengthened; one that asked for
         # less on purpose (the 20 s direct chat) keeps its own limit.
         call_timeout = (
-            _LOCAL_BRAIN_TIMEOUT_SEC if local and timeout_sec >= _DEFAULT_TIMEOUT_SEC
-            else timeout_sec
+            max(timeout_sec, _LOCAL_BRAIN_TIMEOUT_SEC)
+            if local and timeout_sec >= _DEFAULT_TIMEOUT_SEC else timeout_sec
         )
         call_start = time.perf_counter()
         try:

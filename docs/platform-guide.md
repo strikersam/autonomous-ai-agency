@@ -61,7 +61,7 @@ With Autonomous AI Agency:
 You're running Shopify or a custom store. Your team spends half their time on tasks a machine could do: updating product descriptions, checking for broken pages, triaging support tickets, monitoring SEO rankings.
 
 With Autonomous AI Agency:
-- An **E-commerce specialist** monitors your storefront every 30 minutes for uptime issues, TLS expiry, and stack changes
+- An **E-commerce specialist** monitors your storefront every 4 hours for uptime issues, TLS expiry, and stack changes
 - A **PIM specialist** keeps product descriptions, attributes, and taxonomy consistent
 - A **Support specialist** triages incoming tickets, drafts responses, and flags edge cases for human review
 - An **SEO specialist** runs Screaming Frog-class site audits (103 checks across SEO/GEO/AEO/AIO pillars), quantifies findings as revenue-at-risk, can auto-fix issues when your repo is connected (dry-run diffs by default; `apply=true` writes changes), and delegates the rest as WSJF-prioritized tasks — see [docs/seo-audit.md](seo-audit.md)
