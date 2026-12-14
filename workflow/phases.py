@@ -266,6 +266,7 @@ class PhaseRunner:
         import asyncio
         import hashlib
         import secrets
+        import shlex
         import subprocess
 
         role: AgentRole = "verifier"
@@ -303,7 +304,8 @@ class PhaseRunner:
 
         for cmd in commands:
             try:
-                proc = subprocess.run(
+                proc = await asyncio.to_thread(
+                    subprocess.run,
                     shlex.split(cmd),
                     shell=False,
                     cwd=str(ws),
