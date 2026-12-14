@@ -3384,6 +3384,42 @@ async def proxy_request(request: Request, target_path: str, auth: AuthContext | 
 
 
 
+# --- OpenAI Responses API (/v1/responses) -------------------------------------------------------
+# Enables Codex CLI 2026+ clients using the Responses API instead of Chat Completions.
+
+@app.post("/v1/responses")
+
+async def openai_responses(
+    request: Request,
+    auth: AuthContext = Depends(verify_api_key),
+):
+
+    """OpenAI Responses API — translates to Chat Completions internally.
+
+    Accepts the Responses API request format used by Codex CLI 2026+ and
+    other clients migrating from Chat Completions.
+    """
+
+    try:
+        raw = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    from handlers.responses_compat import ResponsesRequest, handle_responses_api
+    try:
+        req = ResponsesRequest.model_validate(raw)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    return await handle_responses_api(
+        req,
+        ollama_base=OLLAMA_BASE,
+        email=auth.email,
+        department=auth.department,
+        key_id=auth.key_id,
+    )
+
+
 # --- Anthropic Messages API (/v1/messages) -------------------------------------
 
 # Enables Claude Code CLI (set ANTHROPIC_BASE_URL=https://your-tunnel-url)
