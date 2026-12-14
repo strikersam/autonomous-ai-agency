@@ -65,6 +65,33 @@ async def test_home_pc_call_waits_long_enough_for_a_queued_request(_manager):
     assert _Clock.seen[0].read == fc._LOCAL_BRAIN_TIMEOUT_SEC >= 300
 
 
+async def test_home_pc_keeps_a_shorter_timeout_the_caller_chose(_manager):
+    """The direct chat asks for 20 s inside a 120 s limit; 300 s would starve its cloud fallback."""
+    await fc._try_provider(
+        _provider(_manager, "ollama"), {"model": "qwen3.6:35b-a3b", "messages": []},
+        _manager, [], 20.0, fc._Budget(6, 180.0),
+    )
+    assert _Clock.seen[0].read == 20.0
+
+
+async def test_the_walk_gets_back_the_time_the_home_pc_took(_manager, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(fc.time, "perf_counter", lambda: now[0])
+
+    class _Slow(_Clock):
+        async def post(self, *args, **kwargs):
+            now[0] += 250.0
+            raise httpx.ReadTimeout("no answer in time")
+
+    monkeypatch.setattr(fc.httpx, "AsyncClient", _Slow)
+    budget = fc._Budget(6, 180.0)
+    await fc._try_provider(
+        _provider(_manager, "ollama"), {"model": "qwen3.6:35b-a3b", "messages": []},
+        _manager, [], 120.0, budget,
+    )
+    assert budget._deadline == 180.0 + 250.0
+
+
 async def test_cloud_call_keeps_the_callers_timeout(_manager):
     result, _ = await fc._try_provider(
         _provider(_manager, "nvidia"), {"model": "m", "messages": []},
@@ -83,3 +110,11 @@ def test_time_spent_on_the_home_pc_is_given_back_to_the_budget(monkeypatch):
     assert budget.spent()
     budget.grant(250.0)
     assert not budget.spent()
+
+
+def test_time_given_back_is_capped_per_walk():
+    """Three slow local attempts must not stretch one walk without bound."""
+    budget = fc._Budget(6, 180.0)
+    for _ in range(3):
+        budget.grant(290.0)
+    assert budget._deadline == 180.0 + fc._LOCAL_BRAIN_TIMEOUT_SEC

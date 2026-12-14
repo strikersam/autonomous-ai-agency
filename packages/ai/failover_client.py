@@ -235,13 +235,21 @@ class _Budget:
         self._used = 0
         self._started = time.monotonic()
         self._deadline = deadline_sec
+        self._granted = 0.0
 
     def charge(self) -> None:
         self._used += 1
 
     def grant(self, seconds: float) -> None:
-        """Give back wall-clock time, so a long local call leaves the cloud its full budget."""
-        self._deadline += max(seconds, 0.0)
+        """Give back time a local call took, so the cloud keeps its full budget.
+
+        Capped at one local call's timeout per walk: several slow local attempts
+        must not stretch the walk without bound.
+        """
+        give = min(max(seconds, 0.0), _LOCAL_BRAIN_TIMEOUT_SEC - self._granted)
+        if give > 0:
+            self._granted += give
+            self._deadline += give
 
     def spent(self) -> bool:
         if self._used >= self._max:
@@ -632,7 +640,12 @@ async def _try_provider(
 
         attempts.append(f"{provider.id}/{try_model}")
         local = bool(getattr(provider, "preferred", False))
-        call_timeout = max(timeout_sec, _LOCAL_BRAIN_TIMEOUT_SEC) if local else timeout_sec
+        # Only callers on the default timeout are lengthened; one that asked for
+        # less on purpose (the 20 s direct chat) keeps its own limit.
+        call_timeout = (
+            _LOCAL_BRAIN_TIMEOUT_SEC if local and timeout_sec >= _DEFAULT_TIMEOUT_SEC
+            else timeout_sec
+        )
         call_start = time.perf_counter()
         try:
             async with httpx.AsyncClient(
