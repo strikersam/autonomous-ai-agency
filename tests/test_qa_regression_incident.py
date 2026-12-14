@@ -247,3 +247,43 @@ async def test_cancel_during_the_ledger_commit_still_commits_the_landed_report(p
     assert target.read_text(encoding="utf-8") == "{}"
     [op] = await OperationLedger(s1).list(run.run_id)
     assert op.state.value == "committed"
+
+
+@pytest.mark.asyncio
+async def test_cancel_with_the_temp_file_still_open_fails_the_operation(pair, tmp_path,
+                                                                       monkeypatch):
+    """On Windows the cleanup cannot delete a file the thread holds open: still failed."""
+    import threading
+
+    s1, _, d1, _ = pair
+    clock = Clock()
+    run = await _worker(s1, d1, "w1", clock).submit(qa.WORKFLOW, {"mode": "deterministic"})
+    await _held(s1, d1, run.run_id, clock)
+    in_write, release = threading.Event(), threading.Event()
+
+    def half_written(tmp, payload, abandoned):
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(payload[:1])
+            in_write.set()
+            release.wait(10)  # cancelled while the file is open
+            fh.write(payload[1:])
+        if abandoned.is_set():
+            tmp.unlink(missing_ok=True)
+
+    monkeypatch.setattr(qa, "_prepare", half_written)
+    target = tmp_path / "o" / "report.json"
+    task = asyncio.create_task(qa.publish_once(s1, run.run_id, target, '{"a": 1}'))
+    while not in_write.is_set():
+        await asyncio.sleep(0.01)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    release.set()
+    for _ in range(100):
+        await asyncio.sleep(0.02)
+        if not list(target.parent.glob("*.tmp")):
+            break
+    assert task.cancelled()
+    assert not target.exists() and list(target.parent.glob("*.tmp")) == []
+    [op] = await OperationLedger(s1).list(run.run_id)
+    assert op.state.value == "failed"

@@ -16,6 +16,7 @@ import pytest
 
 from packages.runs import composition_approvals
 from packages.runs.approvals import RUN_APPROVALS
+from packages.runs import composer as composer_mod
 from packages.runs.composer import Composer
 from packages.runs.composition import ChildJob, ChildOutcome, CompositionSpec, RetryLater, Step
 from packages.runs.lease import RunLease, run_lease_key
@@ -254,18 +255,18 @@ async def test_two_workers_renewing_at_once_open_one_request(pair, monkeypatch):
     [first] = await s1.table(RUN_APPROVALS).find({"run_id": run.run_id})
     await s1.table(RUN_APPROVALS).compare_and_set(first["approval_id"], {},
                                                   {"expires_at": time.time() - 1})
-    real_open, waiting = composition_approvals._open, []
+    real_matching, waiting = composition_approvals._matching, []
     both_looked = asyncio.Event()
 
-    async def open_then_wait(*args):
-        found = await real_open(*args)
+    async def look_then_wait(*args):
+        found = await real_matching(*args)
         waiting.append(1)
         if len(waiting) == 2:
             both_looked.set()
         await asyncio.wait_for(both_looked.wait(), 5)  # neither inserts before both looked
         return found
 
-    monkeypatch.setattr(composition_approvals, "_open", open_then_wait)
+    monkeypatch.setattr(composition_approvals, "_matching", look_then_wait)
     a, b = await asyncio.gather(composition_approvals.ensure_requested(s1, run.run_id, "approve"),
                                 composition_approvals.ensure_requested(s2, run.run_id, "approve"))
     assert a == b and a != first["approval_id"]
@@ -274,3 +275,83 @@ async def test_two_workers_renewing_at_once_open_one_request(pair, monkeypatch):
     asked = [e for e in await s1.list_events(run.run_id, limit=1000)
              if e.kind == "approval_requested" and e.data.get("approval_id") == a]
     assert len(asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_worker_that_looked_first_and_inserts_last_reuses_the_same_request(pair,
+                                                                                  monkeypatch):
+    """B reads before A inserts but inserts after: still one live request (one snapshot)."""
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, s2, d1, _ = pair
+    w = base._worker(s1, d1, "w1", base.Clock())
+    run = await w.submit("test.flow", {"approval": True})
+    await w.tick()
+    [first] = await s1.table(RUN_APPROVALS).find({"run_id": run.run_id})
+    await s1.table(RUN_APPROVALS).compare_and_set(first["approval_id"], {},
+                                                  {"expires_at": time.time() - 1})
+    real_matching, calls, a_done = composition_approvals._matching, [], asyncio.Event()
+
+    async def b_stalls(*args):
+        found = await real_matching(*args)
+        calls.append(1)
+        if len(calls) == 1:  # B has looked; it waits until A has inserted
+            await asyncio.wait_for(a_done.wait(), 5)
+        return found
+
+    monkeypatch.setattr(composition_approvals, "_matching", b_stalls)
+
+    async def a_side():
+        await asyncio.sleep(0.05)
+        try:
+            return await composition_approvals.ensure_requested(s1, run.run_id, "approve")
+        finally:
+            a_done.set()
+
+    b, a = await asyncio.gather(
+        composition_approvals.ensure_requested(s2, run.run_id, "approve"), a_side())
+    docs = await s1.table(RUN_APPROVALS).find({"run_id": run.run_id})
+    live = [d for d in docs if d["state"] == "pending" and d["expires_at"] > time.time()]
+    assert a == b and len(live) == 1
+    asked = [e for e in await s1.list_events(run.run_id, limit=1000)
+             if e.kind == "approval_requested" and e.data.get("approval_id") == a]
+    assert len(asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_takeover_between_stamp_check_and_move_refuses_the_stale_move(pair,
+                                                                             monkeypatch):
+    s1, _, _, _ = pair
+    parent = await s1.create(RunRecord(state=RunState.RUNNING))
+    child = await s1.create(RunRecord(parent_run_id=parent.run_id, state=RunState.QUEUED))
+    old, new = Composer(s1, fence_token=1), Composer(s1, fence_token=2)
+    await old._stamp_child(child.run_id)
+    real_walk = composer_mod.walk
+
+    async def takeover_lands_first(store, run_id, target, **kw):
+        await new._stamp_open_children(parent.run_id)
+        return await real_walk(store, run_id, target, **kw)
+
+    monkeypatch.setattr(composer_mod, "walk", takeover_lands_first)
+    await old._to_state(child.run_id, RunState.CANCELLED, "stopped before start")  # logged
+    assert (await s1.runs.get(child.run_id))["result_fence"] == 2
+    assert (await s1.get(child.run_id)).state is RunState.QUEUED
+
+
+@pytest.mark.asyncio
+async def test_a_passed_gate_is_remembered_past_a_thousand_events(pair, monkeypatch):
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    _NOTIFY["down"] = True
+    run = await w.submit("review.post_gate")
+    await w.tick()
+    for i in range(1000):  # a long-lived run: many events before the gate passes
+        await s1.append_event(run.run_id, "note", {"i": i})
+    await base._approve(s1, run.run_id)
+    assert (await w.tick()).outcomes[run.run_id] == "retrying"
+    _NOTIFY["down"] = False
+    clock.now += 3600
+    await w.tick()
+    final = await s1.get(run.run_id)
+    assert final.state is RunState.SUCCEEDED, (final.state, final.waiting_reason)

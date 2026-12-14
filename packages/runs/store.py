@@ -134,11 +134,13 @@ class RunStore:
         return await self.runs.compare_and_set(run_id, conditions, values, any_of=any_of)
 
     async def transition(self, run_id: str, to_state: RunState, *, token: int | None = None,
-                         reason: str | None = None, actor: str | None = None) -> RunRecord:
+                         reason: str | None = None, actor: str | None = None,
+                         expect: dict[str, Any] | None = None) -> RunRecord:
         """Move the run to *to_state* if the ``run`` lifecycle allows it.
 
+        *expect* adds field conditions checked in the same atomic write as the state.
         Raises ``IllegalTransition`` for an undeclared move, ``KeyError`` for an
-        unknown run and ``FencedOut`` when the token or the state changed under us.
+        unknown run and ``FencedOut`` when the token, the state or *expect* changed.
         """
         run = await self.get(run_id)
         if run is None:
@@ -154,7 +156,8 @@ class RunStore:
             fields["failure_reason"] = reason
         if to_state in (RunState.WAITING_FOR_AGENT, RunState.WAITING_FOR_APPROVAL):
             fields["waiting_reason"] = reason
-        if not await self.update(run_id, fields, token=token, expect={"state": run.state.value}):
+        if not await self.update(run_id, fields, token=token,
+                                 expect={**(expect or {}), "state": run.state.value}):
             raise FencedOut(f"run {run_id}: state or lease changed; transition refused")
         await self.append_event(run_id, "state_changed", {
             "from": run.state.value, "to": to_state.value, "reason": reason,
@@ -174,6 +177,12 @@ class RunStore:
                          actor=actor, data=redact_value(dict(data or {})))
         await self.events.insert_if_absent(event.event_id, event.model_dump(mode="json"))
         return event
+
+    async def recent_events(self, run_id: str, limit: int = 1000) -> list[RunEvent]:
+        """The run's newest *limit* events (at most 1000), oldest first."""
+        run = await self.get(run_id)
+        newest = int(getattr(run, "event_seq", 0) or 0) if run else 0
+        return await self.list_events(run_id, after_seq=max(0, newest - limit), limit=limit)
 
     async def list_events(self, run_id: str, after_seq: int = 0, limit: int = 100) -> list[RunEvent]:
         """Events with ``seq > after_seq``, oldest first."""

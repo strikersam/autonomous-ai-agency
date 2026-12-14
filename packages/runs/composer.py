@@ -451,8 +451,8 @@ class Composer:
 
         The parent's lease token is written on the child only if no newer one is there,
         so once a replacement worker has stamped a child, the former holder's result
-        write (``_commit_result``) and child moves are refused by the store, not by a
-        prior read. Re-stamping with the same token is a no-op.
+        write (``_commit_result``) and child moves (``_to_state``, each hop conditioned on
+        ``result_fence``) are refused by the store. Re-stamping with the same token is a no-op.
         """
         if self._fence is None:
             return
@@ -512,10 +512,13 @@ class Composer:
 
     async def _to_state(self, run_id: str, target: RunState, reason: str | None) -> None:
         token = self._fence if run_id == self._parent_id else None
+        expect = None
         try:
-            if token is None:
+            if token is None and self._fence is not None:
                 await self._stamp_child(run_id)  # a newer composer owns it: FencedOut
-            await walk(self._store, run_id, target, token=token, reason=reason, actor=ACTOR)
+                expect = {"result_fence": self._fence}  # and every hop re-checks it atomically
+            await walk(self._store, run_id, target, token=token, reason=reason, actor=ACTOR,
+                       expect=expect)
         except (IllegalTransition, FencedOut):
             log.warning("composer: run %s could not move to %s", run_id, target.value)
 

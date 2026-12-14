@@ -66,10 +66,10 @@ async def _matching(store: RunStore, run_id: str, digest: str, step: str) -> lis
             if d.get("action_hash") == digest and d.get("target_digest") == want]
 
 
-async def _open(store: RunStore, run_id: str, digest: str, step: str) -> dict[str, Any] | None:
-    """A live (pending and unexpired) request for this action, else None."""
+def _live(docs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The live (pending and unexpired) request among *docs*, else None."""
     now = time.time()
-    for doc in await _matching(store, run_id, digest, step):
+    for doc in docs:
         if doc.get("state") == "pending" and float(doc.get("expires_at") or 0) > now:
             return doc
     return None
@@ -85,12 +85,15 @@ async def ensure_requested(store: RunStore, run_id: str, step: str) -> str | Non
         return None
     try:
         digest = await action_digest(store, run_id)
-        existing = await _open(store, run_id, digest, step)
+        docs = await _matching(store, run_id, digest, step)  # one read decides both below
+        existing = _live(docs)
         if existing is not None:
             return str(existing.get("approval_id"))
         # The id is derived from what is being approved and how many requests came
-        # before, so workers that renew at the same moment insert one record, not two.
-        generation = len(await _matching(store, run_id, digest, step))
+        # before, read from the same snapshot that found none live: workers that renew
+        # at the same moment either see the same snapshot (same id, one insert) or see
+        # the other's request (and reuse it).
+        generation = len(docs)
         key = f"{run_id}|{digest}|{step}|{generation}"
         approval_id = "apr_" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
         return await RunApprovals(store).request(
@@ -122,17 +125,24 @@ GATE_PASSED = "approval_gate_passed"
 async def consume_gate(store: RunStore, run_id: str, step: str) -> bool | None:
     """The gate decision for *step*, made once and then remembered.
 
-    The first time the gate opens under a record bound to the current action, an
-    ``approval_gate_passed`` event (with the digest it was approved for) is written.
-    Later passes trust that event: steps after the gate change the live digest, so
-    re-deriving the decision would ask again for an action that already ran.
+    The first time the gate opens under a record bound to the current action, that
+    approval record is marked ``gate_passed`` (and an ``approval_gate_passed`` event is
+    written for the history). Later passes trust the mark, read from the approval table
+    (not from the event log, which can outgrow any read window): steps after the gate
+    change the live digest, so re-deriving would ask again for an action that already ran.
     """
-    for event in await store.list_events(run_id, limit=1000):
-        if event.kind == GATE_PASSED and event.data.get("step") == step:
-            return True
+    want = target_digest(_target(step))
+    table = store.table(RUN_APPROVALS)
+    if any(d.get("gate_passed") and d.get("target_digest") == want
+           for d in await table.find({"run_id": run_id})):
+        return True
     decision = await bound_decision(store, run_id, step)
     if decision:
         digest = await action_digest(store, run_id)
+        for doc in await _matching(store, run_id, digest, step):
+            if doc.get("state") == "approved":
+                await table.compare_and_set(str(doc["approval_id"]), {"state": "approved"},
+                                            {"gate_passed": True})
         await store.append_event(run_id, GATE_PASSED, {"step": step, "action_hash": digest},
                                  actor="composer")
     return decision
@@ -143,7 +153,7 @@ async def _deliver(store: RunStore, run_id: str, step: str, approved: bool, acto
     from packages.runs.composer import Composer
 
     kind = "approval_granted" if approved else "approval_denied"
-    events = await store.list_events(run_id, limit=1000)
+    events = await store.recent_events(run_id)
     if not any(e.kind == kind and e.data.get("step") == step for e in events):
         await Composer(store).approve(run_id, step, approved=approved, actor=actor)
 
@@ -159,7 +169,7 @@ async def decided(store: RunStore, run: Any) -> bool:
     if step is None:
         return False
     if not runs_settings.durable_approvals_enabled():
-        events = await store.list_events(run.run_id, limit=1000)
+        events = await store.recent_events(run.run_id)
         return any(e.data.get("step") == step and e.kind in ("approval_granted", "approval_denied")
                    for e in events)
     decision = await bound_decision(store, run.run_id, step)
@@ -173,7 +183,7 @@ async def decided(store: RunStore, run: Any) -> bool:
 
 async def _note_stale(store: RunStore, run_id: str, step: str) -> None:
     """Report (once per digest) a grant that no longer matches the current action."""
-    events = await store.list_events(run_id, limit=1000)
+    events = await store.recent_events(run_id)
     if not any(e.kind == "approval_granted" and e.data.get("step") == step for e in events):
         return
     digest = await action_digest(store, run_id)

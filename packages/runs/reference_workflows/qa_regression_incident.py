@@ -21,6 +21,7 @@ crash demo can count executions across processes.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -336,7 +337,8 @@ async def publish_once(store: RunStore, run_id: str, target: Path, payload: str)
         os.replace(tmp, target)  # atomic: a crash never leaves half a report
     except BaseException as exc:
         abandoned.set()  # a thread still writing removes its own file (see _prepare)
-        tmp.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # Windows: the thread may still hold it open
+            tmp.unlink(missing_ok=True)
         await asyncio.shield(ledger.fail(op, f"{type(exc).__name__}: {exc}"))
         raise
     if not await _record_commit(ledger, op, str(target)):

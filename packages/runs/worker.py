@@ -444,7 +444,7 @@ class CompositionWorker:
             # Never sooner than the longest wait a step asked for in this pass
             # (RetryLater.retry_after_s); deferrals of earlier passes are ignored.
             asked = 0.0
-            for e in await self.store.list_events(run_id, limit=1000):
+            for e in await self.store.recent_events(run_id):
                 if e.kind == "waiting_for_provider":
                     asked = 0.0
                 elif e.kind == "step_deferred":

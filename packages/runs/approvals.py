@@ -101,7 +101,11 @@ class RunApprovals:
             "reason": redact_text(reason)[:2000], "state": ApprovalState.PENDING.value,
             "requested_at": now, "expires_at": now + min(max(float(ttl_s), 1.0), MAX_TTL_S),
         }
-        if not await self._table.insert_if_absent(approval_id, doc):
+        await self._table.insert_if_absent(approval_id, doc)
+        # Whoever inserted it, exactly one caller announces it: a racing caller loses the
+        # claim, and a retry after a crash before the claim announces it then.
+        if not await self._table.compare_and_set(approval_id, {"announced": None},
+                                                 {"announced": True}):
             return approval_id
         await self._runs.append_event(run_id, "approval_requested", {
             "approval_id": approval_id, "action_hash": action_hash, "reason": doc["reason"]})
