@@ -658,3 +658,38 @@ async def test_human_retry_resets_runtime_unavailable_counter(workflow: TaskWork
             count += 1
     assert count == 0
     assert task.pending_agent_run is True
+
+
+@pytest.mark.asyncio
+async def test_each_execution_records_its_own_start(task_store: TaskStore, agent_store: AgentStore):
+    """A retried task's started_at is this run's start, not its first run's.
+
+    Self-heal measures "stuck" from started_at; a task retried a week after its
+    first run kept that start and was pulled 17 minutes in (2026-12-14).
+    """
+    import time
+
+    agent = AgentDefinition(
+        owner_id="owner@example.com", agent_id="agent_retry", name="Retry",
+        model="qwen3-coder:30b", runtime_id="hermes", system_prompt="x",
+        task_types=["code_generation"], cost_policy="local_only",
+    )
+    await agent_store.create(agent)
+    week_ago = time.time() - 7 * 86400
+    task = Task(
+        owner_id="owner@example.com", title="Retried", prompt="Do it.",
+        agent_id=agent.agent_id, task_type="code_generation", pending_agent_run=True,
+    )
+    task.started_at = week_ago
+    await task_store.create(task)
+    coordinator = TaskExecutionCoordinator(
+        store=task_store, workflow=TaskWorkflowService(store=task_store),
+        agent_store=agent_store, runtime_manager=_FakeRuntimeManager(),
+        workspace_root="/tmp/workspace",
+    )
+
+    before = time.time()
+    updated = await coordinator.execute(task.task_id)
+
+    assert updated.started_at is not None
+    assert updated.started_at >= before

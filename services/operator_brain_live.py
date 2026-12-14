@@ -88,6 +88,19 @@ def local_brain_serving() -> bool:
     return ok and probed == _api_root(brain["base_url"])
 
 
+def operator_brain_status() -> dict[str, object]:
+    """Which stored provider is the operator's brain, and whether it is serving.
+
+    Non-secret (no URL, no key): the Providers screen uses it to badge that row,
+    because the routing list it reads never includes the operator's home PC.
+    """
+    brain = operator_local_brain()
+    return {
+        "provider_id": brain["provider_id"] if brain else None,
+        "serving": local_brain_serving(),
+    }
+
+
 def reset_probe() -> None:
     """Forget the cached probe (tests)."""
     global _probe
