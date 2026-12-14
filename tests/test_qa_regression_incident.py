@@ -30,9 +30,19 @@ class Clock:
         return self.now
 
 
+async def _approve(store, run_id, step="approve", approve=True):
+    """Decide the open approval the worker requested, the way the API does."""
+    from packages.runs import composition_approvals
+
+    [pending] = await composition_approvals.pending(store, run_id)
+    assert pending.target["step"] == step
+    await composition_approvals.decide(store, run_id, pending.approval_id, approve, "operator:test")
+
+
 @pytest.fixture
 async def pair(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(qa, "OUTBOX", tmp_path / "outbox")
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
     async with open_pair("sqlite", tmp_path) as (a, b):
         yield RunStore(a), RunStore(b), a, b
 
@@ -56,7 +66,7 @@ async def test_deterministic_run_parks_for_approval_then_publishes_once(pair, tm
     w = _worker(s1, d1, "w1", Clock())
     run = await w.submit(qa.WORKFLOW, {"mode": "deterministic"})
     assert (await w.tick()).outcomes[run.run_id] == "waiting_for_approval"
-    await Composer(s1).approve(run.run_id, "approve", actor="operator:test")
+    await _approve(s1, run.run_id)
     assert (await w.tick()).outcomes[run.run_id] == "succeeded"
     report = (tmp_path / "outbox" / f"{run.run_id}.json").read_text(encoding="utf-8")
     assert "deterministic (no model)" in report  # labelled, never passed off as a model
@@ -91,7 +101,7 @@ async def test_crash_after_publish_is_recovered_without_publishing_twice(pair, t
     w1 = _worker(s1, d1, "w1", clock)
     run = await w1.submit(qa.WORKFLOW, {"mode": "deterministic"})
     await w1.tick()
-    await Composer(s1).approve(run.run_id, "approve", actor="operator:test")
+    await _approve(s1, run.run_id)
 
     real_publish = qa.IncidentWorkflow._publish
     landed = asyncio.Event()

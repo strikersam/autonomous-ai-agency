@@ -1671,6 +1671,29 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         live=True,
     ),
     _toggle(
+        "RUNS_COMPOSITION_WORKER_ENABLED",
+        "Run multi-step compositions in this process",
+        "platform_ops",
+        "false",
+        "Start a composition worker with the background services: it claims queued "
+        "multi-step workflow runs from the run store under a lease, runs them, parks "
+        "them for approvals and provider waits without holding a worker, and (with "
+        "'Resume runs after a crash' on) takes over runs whose worker died. Takes "
+        "effect on restart.",
+        live=False,
+        risk=RISK_HIGH,
+    ),
+    _number(
+        "RUNS_COMPOSITION_WORKER_POLL_SEC",
+        "Composition worker scan interval (seconds)",
+        "platform_ops",
+        "5",
+        "How often the composition worker looks for runnable runs. Takes effect on restart.",
+        minimum=1,
+        maximum=300,
+        live=False,
+    ),
+    _toggle(
         "RUNS_RECOVERY_ENABLED",
         "Resume runs after a crash",
         "platform_ops",
@@ -1796,13 +1819,13 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         "ORCHESTRATOR_QUEUE_DURABLE",
         "Durable orchestrator queue",
         "platform_ops",
-        "false",
+        "true",
         "Record each queued orchestrator run in the database and start it again after "
         "a restart, instead of losing it with the process. An entry that cannot be "
         "described as data is marked failed (lost_on_restart) so the loss is visible. "
-        "Off (the default until the open review findings in issue #2036 are fixed): no "
-        "queue records, leases or restart re-dispatch; the queue's duplicate and stall "
-        "requeue fixes still apply.",
+        "On by default since the issue #2036 findings were fixed and verified. Off: no "
+        "queue records, leases or restart re-dispatch (the in-memory queue); the "
+        "queue's duplicate and stall requeue fixes still apply.",
         live=True,
     ),
     _toggle(

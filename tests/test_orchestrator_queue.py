@@ -137,6 +137,13 @@ class TestApproveAsync:
     """approve_async uses the queue to return 202 immediately."""
 
     async def test_approve_async_sets_queued_status(self):
+        # The durable queue (default on) saves the approval before queuing it; the suite's
+        # autouse fake DB has no awaitable checkpoint collection, so give it one here.
+        from unittest.mock import AsyncMock
+
+        import backend.server as server
+        checkpoints = server.get_db().orchestrator_checkpoints
+        checkpoints.replace_one = AsyncMock(return_value=None)
         from services.workflow_orchestrator import (
             ExecutionRequest,
             get_workflow_orchestrator,
@@ -163,6 +170,7 @@ class TestApproveAsync:
         run2 = await orch.approve_async(run1.run_id, approved_by="test")
         assert run2.status == "queued", f"Expected queued, got {run2.status!r}"
         assert run2.approved is True
+        checkpoints.replace_one.assert_awaited()  # the approval was persisted first
 
         await asyncio.sleep(0.3)
         await q.stop()

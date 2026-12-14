@@ -1,3 +1,18 @@
+# NEXT_ACTION — updated 2026-12-14 (branch `feat/local-first-durable-agency`, draft PR)
+
+**What shipped (draft, not merged):** local-first privacy modes and billing classes; composition worker with lease, fencing, crash recovery, approval and provider waits; fleet pause/resume/drain; bound composition approvals; local inference status and warm-up; QA incident workflow with a real kill-and-recover demo; durable orchestrator queue on by default. Audit, ADRs, runbooks in `docs/`.
+
+## Before merging
+
+1. Set `PROVIDER_PRIVACY_MODE=local_first_free_cloud` on the cloud deploy (Platform controls), or every model call there is refused.
+2. Decide whether CI autofix may use paid providers (`explicit_paid` repo variable).
+3. Operator review of the default flip of `ORCHESTRATOR_QUEUE_DURABLE` and the new `run_workers` collection (additive, no migration).
+
+## Open items
+
+1. MongoDB recovery is unverified against a real MongoDB; `RUNS_RECOVERY_ENABLED` stays off by default.
+2. Telegram, email and the bounty/PR-gate GitHub calls are not in the operation ledger (audit, side-effect table).
+
 # NEXT_ACTION — updated 2026-12-08 (daily routine, branch `routine/daily-2026-12-08`)
 
 **What shipped:** backlog #2094 item 2: `agent/pr_gate.py::review_policy` also reads `REVIEW.md` in the folders above each changed file, and `_judge_brief` passes the applied changed files. Tests: 5 new in `tests/test_agent_pr_gate.py`. Verifier: PASS+NOTES.

@@ -6,6 +6,7 @@ import { useSafeData } from '../hooks/useSafeData';
 import * as api from '../../api';
 import McpCard from '../components/McpCard';
 import BrainCard from '../components/BrainCard';
+import InferencePrivacyCard from '../components/InferencePrivacyCard';
 import LocalBrainToggleCard from '../components/LocalBrainToggleCard';
 import ProviderHealthToggleCard from '../components/ProviderHealthToggleCard';
 import ProviderConsole from '../components/ProviderConsole';
@@ -773,6 +774,7 @@ function ProvidersScreen() {
           <ProviderConsole {...consoleProps} section="routing" />
           {policyErr && <div style={errBox}>{policyErr}</div>}
 
+          <InferencePrivacyCard />
           <BrainCard />
           <LocalBrainToggleCard />
 

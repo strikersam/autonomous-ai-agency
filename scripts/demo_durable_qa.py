@@ -48,7 +48,10 @@ def _stores(db_path: Path) -> tuple[Any, Any]:
 
 async def worker_main(args: argparse.Namespace) -> None:
     """One worker process: tick until killed (or SIGTERM / Ctrl-C)."""
-    os.environ["PROVIDER_PRIVACY_MODE"] = args.privacy_mode  # a write, for this process only
+    # Writes, for this worker process only: the demo's privacy mode, and takeover of a
+    # dead worker's run (RUNS_RECOVERY_ENABLED, off by default) is what it demonstrates.
+    os.environ["PROVIDER_PRIVACY_MODE"] = args.privacy_mode
+    os.environ["RUNS_RECOVERY_ENABLED"] = "true"
     from packages.runs.lease import RunLease
     from packages.runs.reference_workflows import qa_regression_incident  # noqa: F401 - registers
     from packages.runs.worker import CompositionWorker
@@ -115,13 +118,36 @@ async def _model_calls(store: Any, root: str) -> list[dict[str, Any]]:
 
 
 async def _approve(store: Any, root: str, auto: bool) -> None:
-    from packages.runs.composer import Composer
+    """Decide the approval the worker opened (bound to the finished steps' outputs)."""
+    from packages.runs import composition_approvals
 
+    pending = await _wait("the approval request",
+                          lambda: composition_approvals.pending(store, root), 60)
     if not auto:
         answer = input("Approve publishing the QA report? [y/N] ").strip().lower()
         if answer != "y":
-            raise SystemExit("not approved; the run stays parked (approve later and rerun w2)")
-    await Composer(store).approve(root, "approve", actor="operator:demo")
+            raise SystemExit("not approved; the run stays parked (approve it in the dashboard)")
+    await composition_approvals.decide(store, root, pending[0].approval_id, True, "operator:demo")
+
+
+async def _kill_and_take_over(store: Any, db_path: Path, root: str, args: argparse.Namespace,
+                              workdir: Path, procs: list) -> tuple[int, int]:
+    """Start w1, kill it inside the root cause step, start w2 and wait for its takeover."""
+    w1 = _spawn(db_path, "w1", args.ttl, args.privacy_mode, workdir)
+    procs.append(w1)
+    await _wait("w1 to reach the root cause step",
+                lambda: _in_root_cause(store, root, args.mode), args.timeout)
+    w1.kill()  # a hard kill: no finally blocks, no lease release
+    w1.wait(10)
+    before = await store.get(root)
+    print(f"[demo] killed w1 (pid {w1.pid}) inside root_cause; run state "
+          f"{before.state.value}, lease owner {before.lease_owner}")
+    w2 = _spawn(db_path, "w2", args.ttl, args.privacy_mode, workdir)
+    procs.append(w2)
+    await _wait("w2 to recover the run", lambda: _event(store, root, "run_recovered"),
+                args.ttl * 4 + 30)
+    print("[demo] w2 recovered the run after w1's lease expired")
+    return w1.pid, w2.pid
 
 
 async def run_main(args: argparse.Namespace) -> int:
@@ -145,28 +171,14 @@ async def run_main(args: argparse.Namespace) -> int:
         root = run.run_id
         print(f"[demo] run {root} submitted ({args.mode}); store {db_path}")
 
-        w1 = _spawn(db_path, "w1", args.ttl, args.privacy_mode, workdir)
-        procs.append(w1)
-        await _wait("w1 to reach the root cause step",
-                    lambda: _in_root_cause(store, root, args.mode), args.timeout)
-        w1.kill()  # a hard kill: no finally blocks, no lease release
-        w1.wait(10)
-        before = await store.get(root)
-        print(f"[demo] killed w1 (pid {w1.pid}) inside root_cause; run state "
-              f"{before.state.value}, lease owner {before.lease_owner}")
-
-        w2 = _spawn(db_path, "w2", args.ttl, args.privacy_mode, workdir)
-        procs.append(w2)
-        await _wait("w2 to recover the run", lambda: _event(store, root, "run_recovered"),
-                    args.ttl * 4 + 30)
-        print("[demo] w2 recovered the run after w1's lease expired")
+        pid1, pid2 = await _kill_and_take_over(store, db_path, root, args, workdir, procs)
         await _wait("the approval step", lambda: _state_is(store, root, "waiting_for_approval"),
                     args.timeout)
         print("[demo] run parked for approval (no worker holds it)")
         await _approve(store, root, args.auto_approve)
         final = await _wait("the run to finish", lambda: _finished(store, root), args.timeout)
 
-        summary = await _summary(store, OperationLedger(store), root, final, w1.pid, w2.pid,
+        summary = await _summary(store, OperationLedger(store), root, final, pid1, pid2,
                                  qa.OUTBOX / f"{root}.json", args.mode)
         (workdir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
         print(json.dumps(summary, indent=2))

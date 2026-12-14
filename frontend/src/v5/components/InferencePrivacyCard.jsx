@@ -1,0 +1,139 @@
+import React from 'react';
+import * as api from '../../api';
+
+const card = { border: '1px solid var(--border)', borderRadius: 12, background: 'var(--bg-surface)', padding: 16, display: 'grid', gap: 12 };
+const muted = { fontSize: 13, color: 'var(--text-muted)' };
+const btn = {
+  padding: '5px 12px', borderRadius: 8, border: '1px solid var(--border-strong)',
+  background: 'var(--bg-elevated)', color: 'var(--text-primary)', fontWeight: 600, cursor: 'pointer',
+};
+
+export const MODES = [
+  { id: 'local_only', title: 'Local only', text: 'Only models on this machine or your private network. Nothing leaves it.' },
+  { id: 'local_first_free_cloud', title: 'Local first, then free cloud', text: 'Free cloud tiers when no local model can answer. Free tiers may log or train on prompts.' },
+  { id: 'explicit_paid', title: 'Explicit paid', text: 'Every provider, including paid ones, which still also need "Paid allowed" in the paid access switch. Can cost money.' },
+];
+
+const CLASS_LABEL = {
+  local_free: 'Local, free', cloud_free_tier: 'Free cloud tier', promotional_credit: 'Promotional credit',
+  paid: 'Paid', unknown_billing: 'Billing unknown',
+};
+
+/** Which providers may be called (PROVIDER_PRIVACY_MODE), what each costs, and local model status. */
+export default function InferencePrivacyCard() {
+  const [policy, setPolicy] = React.useState(null);
+  const [local, setLocal] = React.useState(null);
+  const [pending, setPending] = React.useState(null);  // mode awaiting paid confirmation
+  const [message, setMessage] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    try { setPolicy((await api.getProviderPolicy()).data); } catch { setPolicy({ error: true }); }
+    try { setLocal((await api.getLocalInferenceStatus()).data); } catch { setLocal(null); }
+  }, []);
+
+  React.useEffect(() => { load(); }, [load]);
+
+  const save = async (mode) => {
+    setBusy(true); setMessage(''); setPending(null);
+    try {
+      await api.setPlatformControls({ PROVIDER_PRIVACY_MODE: mode });
+      setMessage(`Privacy mode set to ${MODES.find((m) => m.id === mode)?.title}.`);
+      await load();
+    } catch (err) {
+      setMessage(err?.response?.status === 403 ? 'Only an admin can change this.' : 'Could not save the mode.');
+    } finally { setBusy(false); }
+  };
+
+  const choose = (mode) => {
+    if (busy || !policy || mode === policy.privacy_mode) return;
+    if (mode === 'explicit_paid') { setPending(mode); return; }  // paid needs a second, explicit click
+    save(mode);
+  };
+
+  const warm = async (providerId, model) => {
+    setBusy(true); setMessage('');
+    try {
+      const { data } = await api.warmLocalModel(providerId, model);
+      setMessage(data.already ? `${model} is already loaded.` : `${model} loaded.`);
+      await load();
+    } catch { setMessage(`${model} was not loaded (not installed, or too big for free memory).`); }
+    finally { setBusy(false); }
+  };
+
+  if (!policy) return null;
+  if (policy.error) return <div role="alert" style={card}>Could not load the inference policy.</div>;
+  const byClass = {};
+  (policy.billing || []).forEach((row) => { (byClass[row.billing] = byClass[row.billing] || []).push(row.id); });
+  return (
+    <section aria-label="Inference privacy" style={card}>
+      <div>
+        <strong>Where model calls may go</strong>
+        <div style={muted}>Applies to every model call: chat, agents, scheduled work and recovery.</div>
+      </div>
+      <div role="radiogroup" aria-label="Privacy mode" style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+        {MODES.map((m) => {
+          const on = policy.privacy_mode === m.id;
+          return (
+            <button key={m.id} role="radio" aria-checked={on} disabled={busy} onClick={() => choose(m.id)}
+              style={{ ...btn, textAlign: 'left', padding: 12, border: `1px solid ${on ? 'var(--accent)' : 'var(--border-strong)'}` }}>
+              <div style={{ fontWeight: 700 }}>{m.title}{on ? ' (current)' : ''}</div>
+              <div style={{ ...muted, fontWeight: 400 }}>{m.text}</div>
+            </button>
+          );
+        })}
+      </div>
+      {pending && (
+        <div role="alertdialog" aria-label="Confirm paid providers" style={{ border: '1px solid var(--danger)', borderRadius: 10, padding: 12, display: 'grid', gap: 8 }}>
+          <div>Allowing paid providers can spend money on every model call that reaches one. Continue?</div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button style={{ ...btn, borderColor: 'var(--danger)' }} onClick={() => save(pending)}>Yes, allow paid providers</button>
+            <button style={btn} onClick={() => setPending(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {message && <div role="status" style={{ fontSize: 13 }}>{message}</div>}
+      <div style={{ fontSize: 13 }}>
+        Paid calls are currently <strong>{policy.allow_paid_effective ? 'allowed' : 'blocked'}</strong>.
+      </div>
+      <details>
+        <summary style={{ cursor: 'pointer', fontSize: 13 }}>Billing class of each provider</summary>
+        <dl style={{ margin: '8px 0 0', display: 'grid', gap: 6, fontSize: 13 }}>
+          {Object.entries(byClass).map(([klass, ids]) => (
+            <div key={klass}><dt style={{ fontWeight: 700 }}>{CLASS_LABEL[klass] || klass}</dt><dd style={{ margin: 0, color: 'var(--text-secondary)' }}>{ids.join(', ')}</dd></div>
+          ))}
+        </dl>
+      </details>
+      {local && (
+        <div style={{ display: 'grid', gap: 8 }}>
+          <strong style={{ fontSize: 14 }}>Local models</strong>
+          {local.endpoints.map((e) => (
+            <div key={e.provider_id} style={{ fontSize: 13 }}>
+              <span style={{ fontWeight: 700 }}>{e.provider_id}</span>{' '}
+              <span style={{ color: e.reachable ? 'var(--success)' : 'var(--text-muted)' }}>
+                {e.reachable ? `reachable, ${e.models.length} model(s)` : `not reachable (${e.failure})`}
+              </span>
+              {e.models.map((m) => (
+                <div key={m.name} style={{ display: 'flex', gap: 8, alignItems: 'center', paddingLeft: 12, flexWrap: 'wrap' }}>
+                  <code>{m.name}</code>
+                  <span style={muted}>{(m.capabilities || []).join(', ')}{m.loaded ? ' · loaded' : ''}</span>
+                  {!m.loaded && e.kind === 'ollama' && (
+                    <button style={btn} disabled={busy} onClick={() => warm(e.provider_id, m.name)}>Load</button>
+                  )}
+                </div>
+              ))}
+            </div>
+          ))}
+          <div style={{ fontSize: 13 }}>
+            {local.recommendations.map((r) => (
+              <div key={r.role}>
+                <strong>{r.role}</strong>: {r.model || 'none installed'}
+                {r.suggest_pull && <span style={muted}> (you can run <code>{r.suggest_pull}</code>; nothing is downloaded for you)</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

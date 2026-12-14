@@ -6708,7 +6708,8 @@ async def get_provider_policy_route(user: dict = Depends(get_current_user)):
     mode = _ip.describe()
     return {**policy, "privacy_mode": mode["privacy_mode"],
             "allow_free_cloud": mode["allow_free_cloud"],
-            "allow_paid_effective": bool(policy.get("allow_paid")) and mode["allow_paid_by_mode"]}
+            "allow_paid_effective": bool(policy.get("allow_paid")) and mode["allow_paid_by_mode"],
+            "privacy_modes": mode["modes"], "billing": mode["billing"]}
 
 
 @app.put("/api/providers/policy")
@@ -11558,6 +11559,8 @@ app.include_router(runtime_router, dependencies=[Depends(get_current_user)])
 app.include_router(task_router)
 import packages.runs.api as runs_api_module  # noqa: E402
 app.include_router(runs_api_module.build_runs_router(get_current_user))
+from packages.ai.local_inference_api import build_local_inference_router  # noqa: E402
+app.include_router(build_local_inference_router(get_current_user))
 app.include_router(schedules_router, dependencies=[Depends(get_current_user)])
 app.include_router(setup_router)
 app.include_router(activation_router)

@@ -37,7 +37,10 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from packages.config import runs_settings
+from packages.config.autonomy_limits import kill_switch_engaged
+from packages.runs import composition_approvals
 from packages.runs.composer import Composer
+from packages.runs.fleet import WorkerFleet, sync_platform_controls
 from packages.runs.composition import ChildExecutor, CompositionResult, CompositionSpec
 from packages.runs.lease import LeaseHeartbeat, RunLease, remaining_s, run_lease_key
 from packages.runs.models import RunRecord, RunState
@@ -132,6 +135,10 @@ class CompositionWorker:
         self._clock = clock
         self.paused = False
         self.draining = False
+        self.drained = False  # set when a drain finished: run_forever then returns
+        self.fleet = WorkerFleet(store)
+        self._started = time.time()  # presence is wall clock: other processes read it
+        self._current: str | None = None
 
     # ── submission ──────────────────────────────────────────────────────────
 
@@ -164,7 +171,7 @@ class CompositionWorker:
 
     async def run_forever(self, stop: asyncio.Event, *, poll_s: float = 1.0) -> None:
         """Tick until *stop* is set. A failing tick is logged, never fatal."""
-        while not stop.is_set():
+        while not stop.is_set() and not self.drained:
             try:
                 await self.tick()
             except Exception:
@@ -177,9 +184,11 @@ class CompositionWorker:
     async def tick(self) -> TickReport:
         """Claim and run every root that is runnable now, one at a time."""
         report = TickReport()
-        if self.paused or self.draining:
+        if not await self._may_claim():
             return report
         for run in await self._candidates():
+            if not await self._may_claim():
+                break
             why = await self.runnable(run)
             if why is None:
                 continue
@@ -188,8 +197,24 @@ class CompositionWorker:
             token = await self._claim(run)
             if token is None:
                 continue
-            await self._process(run.run_id, token, why, report, previous_owner=previous)
+            self._current = run.run_id
+            try:
+                await self._process(run.run_id, token, why, report, previous_owner=previous)
+            finally:
+                self._current = None
         return report
+
+    async def _may_claim(self) -> bool:
+        """Apply the fleet switch, the kill switch and local pause; record presence."""
+        await sync_platform_controls()
+        directive = await self.fleet.directive(self.worker_id)
+        draining = self.draining or directive == "drain"
+        paused = self.paused or directive == "pause" or kill_switch_engaged()
+        state = "draining" if draining else "paused" if paused else "active"
+        if draining and self._current is None:
+            self.drained, state = True, "drained"
+        await self.fleet.beat(self.worker_id, state, self._current, self._started)
+        return not (draining or paused)
 
     async def _candidates(self) -> list[RunRecord]:
         runs: list[RunRecord] = []
@@ -217,18 +242,12 @@ class CompositionWorker:
         if run.state is RunState.RETRYING:
             return "retry_due" if run.not_before is None or run.not_before <= now else None
         if run.state is RunState.WAITING_FOR_APPROVAL:
-            return "approval_decided" if await self._decision_recorded(run) else None
+            return "approval_decided" if await composition_approvals.decided(self.store, run) \
+                else None
         if run.state in _IN_FLIGHT:
-            return None if live else "abandoned"
+            # Taking over a dead worker's run obeys the same switch as task bound runs.
+            return None if live or not runs_settings.runs_recovery_enabled() else "abandoned"
         return None
-
-    async def _decision_recorded(self, run: RunRecord) -> bool:
-        step = (run.waiting_reason or "").removeprefix("approval:")
-        if not step:
-            return False
-        events = await self.store.list_events(run.run_id, limit=1000)
-        return any(e.kind in ("approval_granted", "approval_denied") and e.data.get("step") == step
-                   for e in events)
 
     async def _claim(self, run: RunRecord) -> int | None:
         """Take the run lease and install its token on the record; None if someone else won."""
@@ -360,6 +379,10 @@ class CompositionWorker:
     async def _after(self, run_id: str, token: int, result: CompositionResult) -> str:
         """Record why a root that rests (not finished) is waiting, and when it may run again."""
         await save_checkpoint(self.store, run_id, token)
+        if result.state == RunState.WAITING_FOR_APPROVAL.value:
+            step = composition_approvals.waiting_step(await self.store.get(run_id))
+            if step:
+                await composition_approvals.ensure_requested(self.store, run_id, step)
         if result.state == RunState.RETRYING.value:
             run = await self.store.get(run_id)
             usage = dict(run.usage) if run else {}

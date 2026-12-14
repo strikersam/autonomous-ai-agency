@@ -57,8 +57,18 @@ class Clock:
         return self.now
 
 
+async def _approve(store, run_id, step="approve", approve=True):
+    """Decide the open approval the worker requested, the way the API does."""
+    from packages.runs import composition_approvals
+
+    [pending] = await composition_approvals.pending(store, run_id)
+    assert pending.target["step"] == step
+    await composition_approvals.decide(store, run_id, pending.approval_id, approve, "operator:test")
+
+
 @pytest.fixture(autouse=True)
-def _reset():
+def _reset(monkeypatch):
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")  # off: see the test that says so
     CALLS.clear()
     GATE.clear()
     PROVIDER_DOWN["value"] = False
@@ -172,7 +182,7 @@ async def test_an_approval_wait_holds_no_worker_and_resumes_after_a_decision(pai
     assert parked.waiting_reason == "approval:approve"
     assert (await RunLease(d1).current(run_lease_key(run.run_id)))["holder"] == ""
     assert (await w.tick()).ran == []  # nothing to do until someone decides
-    await Composer(s1).approve(run.run_id, "approve", actor="operator:test")
+    await _approve(s1, run.run_id)
     assert (await w.tick()).outcomes[run.run_id] == "succeeded"
     assert CALLS == ["plan", "work", "publish"]
 
@@ -258,3 +268,16 @@ async def test_dispatch_payload_never_carries_a_credential(pair):
     text = str(stored)
     assert "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in text
     assert "sk-live-1234567890abcdef" not in text
+
+
+@pytest.mark.asyncio
+async def test_with_recovery_off_an_abandoned_root_is_left_as_it_is(pair, monkeypatch):
+    s1, s2, d1, d2 = pair
+    clock = Clock()
+    w2 = _worker(s2, d2, "w2", clock)
+    run = await w2.submit("test.flow")
+    await s1.update(run.run_id, {"state": "running", "lease_owner": "w1"})
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "false")
+    assert await w2.runnable(await s2.get(run.run_id)) is None
+    assert (await w2.tick()).ran == []
+    assert (await s2.get(run.run_id)).state.value == "running"

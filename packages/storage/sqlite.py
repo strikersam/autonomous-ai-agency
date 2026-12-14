@@ -105,6 +105,7 @@ _COLLECTIONS = [
     # Durable runs (packages/runs): the run lease, run records and their ledgers.
     "task_run_leases", "runs", "run_events", "run_operations", "run_artifacts",
     "run_approvals", "run_idempotency", "run_checkpoints",
+    "run_workers",  # packages/runs/fleet.py: worker presence and pause/drain
     # Deliberately NOT "agent_schedules": agent/schedule_store.py shares this DB
     # file and creates its own (job_id, doc, updated_at) table of that name;
     # whichever initialises first wins CREATE TABLE IF NOT EXISTS, so listing it
