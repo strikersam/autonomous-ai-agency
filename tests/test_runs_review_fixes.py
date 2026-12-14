@@ -355,3 +355,67 @@ async def test_a_passed_gate_is_remembered_past_a_thousand_events(pair, monkeypa
     await w.tick()
     final = await s1.get(run.run_id)
     assert final.state is RunState.SUCCEEDED, (final.state, final.waiting_reason)
+
+
+@pytest.mark.asyncio
+async def test_a_plain_grant_beyond_a_thousand_events_resumes_the_run(pair, monkeypatch):
+    """Durable approvals off: the worker and the composer read the same (newest) events."""
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    monkeypatch.setenv("RUNS_DURABLE_APPROVALS", "false")
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    run = await w.submit("test.flow", {"approval": True})
+    assert (await w.tick()).outcomes[run.run_id] == "waiting_for_approval"
+    for i in range(1100):
+        await s1.append_event(run.run_id, "note", {"i": i})
+    await Composer(s1).approve(run.run_id, "approve")
+    clock.now += 1
+    await w.tick()
+    assert (await s1.get(run.run_id)).state is RunState.SUCCEEDED
+
+
+@pytest.mark.asyncio
+async def test_a_request_whose_opener_stopped_before_announcing_is_announced_on_retry(
+        pair, monkeypatch):
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, _, d1, _ = pair
+    w = base._worker(s1, d1, "w1", base.Clock())
+    run = await w.submit("test.flow", {"approval": True})
+    await w.tick()
+    [first] = await s1.table(RUN_APPROVALS).find({"run_id": run.run_id})
+    await s1.table(RUN_APPROVALS).compare_and_set(first["approval_id"], {},
+                                                  {"expires_at": time.time() - 1})
+    table_cls = type(s1.table(RUN_APPROVALS))
+    real_cas, crashes = table_cls.compare_and_set, [1]
+
+    async def crash_before_claim(self, doc_id, expect, set_, any_of=None):
+        if "announced" in set_ and crashes:
+            crashes.pop()
+            raise RuntimeError("process stopped before announcing")
+        return await real_cas(self, doc_id, expect, set_, any_of=any_of)
+
+    monkeypatch.setattr(table_cls, "compare_and_set", crash_before_claim)
+    assert await composition_approvals.ensure_requested(s1, run.run_id, "approve") is None
+    again = await composition_approvals.ensure_requested(s1, run.run_id, "approve")
+    asked = [e for e in await s1.list_events(run.run_id, limit=1000)
+             if e.kind == "approval_requested" and e.data.get("approval_id") == again]
+    assert again != first["approval_id"] and len(asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_takeover_between_stamp_and_start_refuses_the_stale_start(pair, monkeypatch):
+    s1, _, _, _ = pair
+    parent = await s1.create(RunRecord(state=RunState.RUNNING))
+    child = await s1.create(RunRecord(parent_run_id=parent.run_id, state=RunState.QUEUED))
+    old, new = Composer(s1, fence_token=1), Composer(s1, fence_token=2)
+    real_walk = composer_mod.walk
+
+    async def takeover_lands_first(store, run_id, target, **kw):
+        await new._stamp_open_children(parent.run_id)
+        return await real_walk(store, run_id, target, **kw)
+
+    monkeypatch.setattr(composer_mod, "walk", takeover_lands_first)
+    with pytest.raises(FencedOut):
+        await old._run_child(__import__("types").SimpleNamespace(parent=None), None, child)
+    assert (await s1.get(child.run_id)).state is RunState.QUEUED

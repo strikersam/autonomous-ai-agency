@@ -87,8 +87,12 @@ async def ensure_requested(store: RunStore, run_id: str, step: str) -> str | Non
         digest = await action_digest(store, run_id)
         docs = await _matching(store, run_id, digest, step)  # one read decides both below
         existing = _live(docs)
-        if existing is not None:
+        if existing is not None and existing.get("announced"):
             return str(existing.get("approval_id"))
+        if existing is not None:  # inserted, but its opener stopped before announcing it
+            return await RunApprovals(store).request(
+                run_id, digest, _target(step), f"approve step {step} of this composition",
+                approval_id=str(existing.get("approval_id")))
         # The id is derived from what is being approved and how many requests came
         # before, read from the same snapshot that found none live: workers that renew
         # at the same moment either see the same snapshot (same id, one insert) or see

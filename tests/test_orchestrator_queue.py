@@ -136,14 +136,17 @@ class TestOrchestratorQueue:
 class TestApproveAsync:
     """approve_async uses the queue to return 202 immediately."""
 
-    async def test_approve_async_sets_queued_status(self):
-        # The durable queue (default on) saves the approval before queuing it; the suite's
-        # autouse fake DB has no awaitable checkpoint collection, so give it one here.
+    async def test_approve_async_sets_queued_status(self, monkeypatch):
+        # The durable queue (default on) saves the approval before queuing it. Stub the
+        # checkpoint store itself, not a collection of whatever DB earlier tests left behind:
+        # a real motor DB hands out a new collection object on every access (so a patched
+        # method does not stick) and may be bound to a closed event loop.
         from unittest.mock import AsyncMock
 
-        import backend.server as server
-        checkpoints = server.get_db().orchestrator_checkpoints
-        checkpoints.replace_one = AsyncMock(return_value=None)
+        from services.orchestrator_checkpoint import OrchestratorCheckpointStore
+        saved = AsyncMock(return_value=None)
+        monkeypatch.setattr(OrchestratorCheckpointStore, "save_strict", saved)
+        monkeypatch.setattr(OrchestratorCheckpointStore, "save", AsyncMock(return_value=None))
         from services.workflow_orchestrator import (
             ExecutionRequest,
             get_workflow_orchestrator,
@@ -170,7 +173,7 @@ class TestApproveAsync:
         run2 = await orch.approve_async(run1.run_id, approved_by="test")
         assert run2.status == "queued", f"Expected queued, got {run2.status!r}"
         assert run2.approved is True
-        checkpoints.replace_one.assert_awaited()  # the approval was persisted first
+        saved.assert_awaited()  # the approval was persisted first
 
         await asyncio.sleep(0.3)
         await q.stop()

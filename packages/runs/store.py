@@ -179,7 +179,12 @@ class RunStore:
         return event
 
     async def recent_events(self, run_id: str, limit: int = 1000) -> list[RunEvent]:
-        """The run's newest *limit* events (at most 1000), oldest first."""
+        """The run's newest *limit* events (at most 1000), oldest first.
+
+        The window is taken by sequence number, so a gap in ``seq`` (an append that
+        never landed) can return fewer than *limit*; never older events.
+        """
+        limit = max(1, min(int(limit), 1000))
         run = await self.get(run_id)
         newest = int(getattr(run, "event_seq", 0) or 0) if run else 0
         return await self.list_events(run_id, after_seq=max(0, newest - limit), limit=limit)

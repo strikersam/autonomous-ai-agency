@@ -256,7 +256,7 @@ class Composer:
 
             return await composition_approvals.consume_gate(self._store, run_id, key)
         decision = None
-        for event in await self._store.list_events(run_id, limit=_EVENTS):
+        for event in await self._store.recent_events(run_id, limit=_EVENTS):  # newest, like decided()
             if event.data.get("step") == key and event.kind in ("approval_granted",
                                                                 "approval_denied"):
                 decision = event.kind == "approval_granted"
@@ -358,7 +358,10 @@ class Composer:
                          reserved: int = 0) -> StepResult:
         parent = ctx.parent
         await self._stamp_child(child.run_id)
-        await walk(self._store, child.run_id, RunState.RUNNING, token=None, actor=ACTOR)
+        fence = {"result_fence": self._fence} if self._fence is not None else None
+        if await walk(self._store, child.run_id, RunState.RUNNING, token=None, actor=ACTOR,
+                      expect=fence) is None and fence is not None:
+            raise FencedOut(f"run {child.run_id}: a newer composer owns this child")
         job = ChildJob(run_id=child.run_id, task_id=child.task_id or "", parent_run_id=parent.run_id,
                        depth=child.depth, step=step, company_id=parent.company_id,
                        owner_id=parent.owner_id,
@@ -533,7 +536,7 @@ class Composer:
         stored = await self._store.runs.get(child.run_id) or {}
         data: dict[str, Any] = dict(stored.get("step_result") or {})
         if not data:  # written before results were stored on the record
-            for event in await self._store.list_events(child.run_id, limit=_EVENTS):
+            for event in await self._store.recent_events(child.run_id, limit=_EVENTS):
                 if event.kind == "step_result":
                     data = event.data
         state = data.get("state") or ("succeeded" if child.state is RunState.SUCCEEDED
