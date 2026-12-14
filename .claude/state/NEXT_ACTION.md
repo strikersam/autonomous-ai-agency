@@ -2,16 +2,14 @@
 
 **What shipped (draft, not merged):** local-first privacy modes and billing classes; composition worker with lease, fencing, crash recovery, approval and provider waits; fleet pause/resume/drain; bound composition approvals; local inference status and warm-up; QA incident workflow with a real kill-and-recover demo; durable orchestrator queue on by default. Audit, ADRs, runbooks in `docs/`.
 
-## Before merging
+## Pending work: step-by-step plan
 
-1. Set `PROVIDER_PRIVACY_MODE=local_first_free_cloud` on the cloud deploy (Platform controls), or every model call there is refused.
-2. Decide whether CI autofix may use paid providers (`explicit_paid` repo variable).
-3. Operator review of the default flip of `ORCHESTRATOR_QUEUE_DURABLE` and the new `run_workers` collection (additive, no migration).
+**Read `docs/plans/2026-12-14-local-first-durable-agency-followups.md`.** Each task lists the files, the change, the test and when it is done.
 
-## Open items
+- Group A (operator, before merge): A1 set `PROVIDER_PRIVACY_MODE=local_first_free_cloud` on the cloud deploy; A2 decide CI autofix paid use; A3 review default changes; A4 fix the stale token in the `origin` URL and add the `workflow` scope to `gh`.
+- Group B (code): B1 Doctor run-durability check; B2 redact numeric secrets; B3/B4 Telegram sends through the ledger; B5 bounty GitHub writes through the ledger; B6 bind denials to the approval record; B7 verify recovery on a real MongoDB; B8 embedding model (operator).
 
-1. MongoDB recovery is unverified against a real MongoDB; `RUNS_RECOVERY_ENABLED` stays off by default.
-2. Telegram, email and the bounty/PR-gate GitHub calls are not in the operation ledger (audit, side-effect table).
+The PR stays a draft until the operator says to continue.
 
 # NEXT_ACTION — updated 2026-12-08 (daily routine, branch `routine/daily-2026-12-08`)
 
