@@ -7962,7 +7962,11 @@ async def brain_failover_status() -> dict:
     included in the snapshot).
     """
     from services.brain_failover import get_failover_manager
-    return get_failover_manager().status_snapshot()
+    from services.operator_brain_live import operator_brain_status
+
+    snapshot = get_failover_manager().status_snapshot()
+    snapshot["operator_brain"] = operator_brain_status()
+    return snapshot
 
 
 class ProviderEnabledBody(BaseModel):
