@@ -585,19 +585,6 @@ async def _try_provider(
         return None, "bedrock disabled (BEDROCK_DISABLED)"
 
     requested_model = str(payload.get("model") or "")
-    # PROVIDER_PRIVACY_MODE (packages/ai/inference_policy.py) applies here too: this
-    # chain is the fallback call_llm reaches after the primary router refuses, so it
-    # must refuse the same models. Checked before a key is taken or anything is sent.
-    from packages.ai import inference_policy
-
-    base_url = str(getattr(provider, "base_url", "") or "")
-    models_to_try = [
-        m for m in _models_to_try(provider, fm.resolve_model(provider, requested_model))
-        [:_MAX_MODELS_PER_PROVIDER]
-        if inference_policy.permits(str(provider.id), base_url, m)
-    ]
-    if not models_to_try:
-        return None, f"{provider.id} blocked by inference policy"
     # Key rotation: pick this attempt's key from the provider's pool. Falls back
     # to the single key already on the provider record when no extra keys are
     # configured, which is the default and changes nothing.
@@ -616,9 +603,23 @@ async def _try_provider(
         return None, (
             f"{provider.id} all {len(pool_keys)} key(s) rate-limited"
         )
+    # PROVIDER_PRIVACY_MODE (packages/ai/inference_policy.py) applies here too: this
+    # chain is the fallback call_llm reaches after the primary router refuses, so it
+    # must refuse the same models. Checked before anything is built or sent (the key
+    # check above only reads the pool, and must still win when every key is resting).
+    from packages.ai import inference_policy
+
+    base_url = str(getattr(provider, "base_url", "") or "")
+    # Bind the capped list once: the disable gate must be told exactly what was
+    # sent, and slicing it in two places is how the two drift apart.
+    models_to_try = [
+        m for m in _models_to_try(provider, fm.resolve_model(provider, requested_model))
+        [:_MAX_MODELS_PER_PROVIDER]
+        if inference_policy.permits(str(provider.id), base_url, m)
+    ]
+    if not models_to_try:
+        return None, f"{provider.id} blocked by inference policy"
     chat_url, headers, is_anthropic = _build_request(provider, api_key=active_key)
-    # models_to_try is bound once above: the disable gate must be told exactly what
-    # was sent, and slicing it in two places is how the two drift apart.
     last_error = ""
 
     for try_model in models_to_try:
