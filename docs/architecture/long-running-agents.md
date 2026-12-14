@@ -13,8 +13,12 @@ register_workflow + submit ─► composition root ─► CompositionWorker   (m
           packages/runs: RunRecord · lease · ledger · approvals · artifacts · checkpoints
 ```
 
-Both write the same run records, so the dashboard's Runs screen, cancel, retry and the
-event timeline work for either.
+Both write the same run records, so the dashboard's Runs screen, cancel and the event
+timeline work for either. Retry (`POST /api/runs/{id}/retry`) is for task-bound runs only:
+a composition root has no task, so the endpoint answers 409. An unfinished composition is
+picked up again by an enabled composition worker (with `RUNS_RECOVERY_ENABLED` on); a
+terminal one is not retried, you submit a new composition, and a new run can repeat
+side effects the old one already completed.
 
 ## A composition, step by step
 

@@ -143,9 +143,16 @@ class LLMRouter:
                         limits=httpx.Limits(
                             max_connections=100, max_keepalive_connections=20
                         ),
-                        follow_redirects=True,
+                        # Never follow a redirect: the privacy mode was checked for the
+                        # provider's own endpoint, and a 307 would resend the prompt to a
+                        # host nobody checked (a local endpoint redirecting to a cloud).
+                        follow_redirects=False,
                     )
         return self._client
+
+    def _embedder_base_url(self, spec: Any) -> str:
+        provider = self._providers.get(spec.provider)
+        return str(provider.config.base_url or "") if provider is not None else ""
 
     @property
     def config(self) -> LLMConfig:
@@ -227,6 +234,11 @@ class LLMRouter:
                         continue
                     if bedrock_blocked(candidate.provider):  # the switch may have flipped while waiting
                         continue
+                    # The privacy mode may have changed while this waited for its slot.
+                    if not inference_policy.permits(candidate.provider.id,
+                                                    candidate.provider.base_url,
+                                                    candidate.model.id):
+                        continue
                     # Charged only once the candidate will really be called, as in _dispatch: a
                     # candidate skipped above must not use up the attempt budget, or with a
                     # one-attempt budget it would stop the fallback provider from being tried.
@@ -286,6 +298,10 @@ class LLMRouter:
             return results
 
         candidates = self._registry.candidates(require_embeddings=True, require_chat=False)
+        # Under local_first_free_cloud a local embedder goes before any cloud one (the
+        # registry order is kept inside each group, and cloud stays as the fallback).
+        # An explicitly requested model is still tried first.
+        candidates = inference_policy.local_first(candidates, self._embedder_base_url)
         if model:
             spec = self._registry.get(model)
             if spec is not None:
@@ -721,6 +737,11 @@ class LLMRouter:
                     # that never reached any provider at all.
                     return None, None, None
                 if bedrock_blocked(config):  # the switch may have flipped while waiting
+                    return None, None, None
+                # Re-checked right before sending: PROVIDER_PRIVACY_MODE is live, and a
+                # request queued for this slot was admitted under the mode of its start.
+                # Skipped, not attempted: no charge, no penalty.
+                if not inference_policy.permits(config.id, config.base_url, candidate.model.id):
                     return None, None, None
                 budget.charge()
                 started = time.monotonic()

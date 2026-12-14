@@ -4,7 +4,7 @@
  * finished must not restore the old value (a later surface save would write it back).
  */
 import React from 'react';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -94,8 +94,75 @@ test('a saved change whose re-read fails shows the effective state as unknown, w
   await userEvent.click(screen.getByText('allow paid'));
   expect(await screen.findByText('paid:true')).toBeInTheDocument();
   await userEvent.click(screen.getByRole('tab', { name: 'Brain & Routing' }));
-  expect(await screen.findByText('unknown')).toBeInTheDocument();
+  expect((await screen.findAllByText('unknown')).length).toBeGreaterThan(0);
   expect(screen.queryByText('blocked')).not.toBeInTheDocument();
-  expect(screen.getByText('Retry')).toBeInTheDocument();
-  expect(screen.getByText(/could not be re-read/)).toBeInTheDocument();
+  expect(screen.getAllByText('Retry').length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/could not be re-read/).length).toBeGreaterThan(0);
+});
+
+
+// A fake server: reads answer its current state unless a test holds the next read back.
+function fakeServer(initial) {
+  const state = { ...initial };
+  const held = [];
+  api.getProviderPolicy.mockReset();
+  api.getProviderPolicy.mockImplementation(() => {
+    const snapshot = { data: { ...state } };
+    if (held.length) return held.shift()(snapshot);
+    return Promise.resolve(snapshot);
+  });
+  api.setPlatformControls.mockReset();
+  api.setPlatformControls.mockImplementation(async (body) => { state.privacy_mode = body.PROVIDER_PRIVACY_MODE; return { data: {} }; });
+  api.updateProviderPolicy.mockReset();
+  api.updateProviderPolicy.mockImplementation(async (body) => { Object.assign(state, body); return { data: { allow_paid: state.allow_paid, surfaces: state.surfaces } }; });
+  // Hold the next read: it answers the state as it was when it was sent, once released.
+  const holdNext = () => new Promise((ready) => {
+    held.push((snapshot) => new Promise((resolve) => ready(() => resolve(snapshot))));
+  });
+  return { state, holdNext };
+}
+
+const localOnly = { allow_paid: false, allow_paid_effective: false, privacy_mode: 'local_only', billing: [], surfaces: { chat: 'auto' } };
+
+async function openCard() {
+  window.location.hash = '';
+  render(<MemoryRouter><ProvidersScreen /></MemoryRouter>);
+  await userEvent.click(await screen.findByRole('tab', { name: 'Brain & Routing' }));
+  expect(await screen.findByText(/Local only \(current\)/)).toBeInTheDocument();
+}
+
+test('a mode re-read overtaken by a surface save is read again, not dropped', async () => {
+  const server = fakeServer(localOnly);
+  await openCard();
+  const released = server.holdNext();                 // the re-read after the mode write
+  await userEvent.click(screen.getByRole('radio', { name: /Local first, then free cloud/ }));
+  const release = await released;
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'auto' } });  // a newer write
+  await act(async () => { release(); });              // the old re-read lands, overtaken
+  expect(await screen.findByText(/Local first, then free cloud \(current\)/)).toBeInTheDocument();
+  expect(screen.queryByText(/Local only \(current\)/)).not.toBeInTheDocument();
+});
+
+test('a failed mode re-read leaves the mode unknown, so choosing the old mode still writes', async () => {
+  fakeServer(localOnly);
+  await openCard();
+  api.getProviderPolicy.mockRejectedValue(new Error('offline'));
+  await userEvent.click(screen.getByRole('radio', { name: /Local first, then free cloud/ }));
+  expect(await screen.findByText(/privacy mode is/)).toBeInTheDocument();
+  expect(screen.queryByText(/\(current\)/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('radio', { name: /Local only/ }));
+  await waitFor(() => expect(api.setPlatformControls).toHaveBeenLastCalledWith({ PROVIDER_PRIVACY_MODE: 'local_only' }));
+});
+
+test('a read sent before a mode write cannot replace the saved mode', async () => {
+  const server = fakeServer(localOnly);
+  await openCard();
+  const released = server.holdNext();                 // a slow read, sent while local_only
+  await userEvent.click(screen.getByRole('tab', { name: 'Providers' }));
+  await userEvent.click(screen.getByRole('tab', { name: 'Brain & Routing' }));  // the card re-reads
+  const release = await released;
+  await userEvent.click(await screen.findByRole('radio', { name: /Local first, then free cloud/ }));
+  expect(await screen.findByText(/Local first, then free cloud \(current\)/)).toBeInTheDocument();
+  await act(async () => { release(); });              // the old local_only answer lands last
+  expect(screen.getByText(/Local first, then free cloud \(current\)/)).toBeInTheDocument();
 });

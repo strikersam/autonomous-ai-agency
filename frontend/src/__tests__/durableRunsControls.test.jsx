@@ -124,6 +124,18 @@ describe('InferencePrivacyCard', () => {
     fireEvent.click(screen.getByText('Yes, allow paid providers'));
     await waitFor(() => expect(api.setPlatformControls).toHaveBeenCalledWith({ PROVIDER_PRIVACY_MODE: 'explicit_paid' }));
   });
+
+  it.each([
+    [403, 'Only an admin can load a model.'],
+    [404, 'small:7b was not loaded: that local provider was not found.'],
+    [undefined, 'small:7b was not loaded. The request failed; try again.'],
+  ])('names the cause of a failed model load only when it is known (%s)', async (status, text) => {
+    api.warmLocalModel.mockRejectedValue(status ? { response: { status } } : new Error('network'));
+    render(<InferencePrivacyCard />);
+    fireEvent.click(await screen.findByText('Load'));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByText(/too big for free memory/)).not.toBeInTheDocument();
+  });
 });
 
 describe('InferencePrivacyCard on the Providers screen', () => {

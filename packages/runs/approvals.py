@@ -135,13 +135,18 @@ class RunApprovals:
         """Announce *doc* (an approval record) if that never completed, whatever its state.
 
         A request decided before its event was written still gets the event, so the run's
-        history shows what was asked.
+        history shows what was asked. No claim is taken: the event's fixed id makes the
+        write idempotent, so this retries at once (a fresh claim by a caller that failed
+        would otherwise hold delivery back for ``_ANNOUNCE_STALE_S``). Raises when the
+        write fails, so the caller can retry before letting the run move on.
         """
         if doc.get("announced") is True:
             return
-        await self._announce(str(doc["approval_id"]), str(doc["run_id"]), {
+        approval_id, run_id = str(doc["approval_id"]), str(doc["run_id"])
+        await self._runs.append_event(run_id, "approval_requested", {
             "approval_id": doc["approval_id"], "action_hash": doc.get("action_hash"),
-            "reason": doc.get("reason")})
+            "reason": doc.get("reason")}, event_id=f"{run_id}:approval_requested:{approval_id}")
+        await self._table.compare_and_set(approval_id, {}, {"announced": True})
 
     async def get(self, approval_id: str) -> ApprovalRecord | None:
         """The approval, with an overdue pending one reported (and stored) as expired."""

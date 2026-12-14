@@ -36,7 +36,8 @@ class DocTable(Protocol):
     async def insert_if_absent(self, doc_id: str, doc: dict[str, Any]) -> bool: ...
     async def compare_and_set(self, doc_id: str, expect: Expect, set_: dict[str, Any],
                               any_of: Sequence[Expect] | None = None) -> bool: ...
-    async def increment(self, doc_id: str, field: str, by: int = 1) -> int | None: ...
+    async def increment(self, doc_id: str, field: str, by: int = 1,
+                        expect: Expect | None = None) -> int | None: ...
     async def find(self, query: dict[str, Any], *, sort: str | None = None,
                    descending: bool = False, limit: int = 0, skip: int = 0) -> list[dict[str, Any]]: ...
 
@@ -86,10 +87,12 @@ class MongoTable:
         result = await self._col.update_one(_mongo_filter(doc_id, expect, any_of), {"$set": set_})
         return int(getattr(result, "matched_count", 0) or 0) == 1
 
-    async def increment(self, doc_id: str, field: str, by: int = 1) -> int | None:
+    async def increment(self, doc_id: str, field: str, by: int = 1,
+                        expect: Expect | None = None) -> int | None:
         # return_document=True is pymongo's ReturnDocument.AFTER.
         doc = await self._col.find_one_and_update(
-            {"_id": doc_id}, {"$inc": {field: by}}, return_document=True
+            _mongo_filter(doc_id, expect or {}, None), {"$inc": {field: by}},
+            return_document=True,
         )
         return int(doc[field]) if doc else None
 
@@ -129,8 +132,10 @@ class SqliteTable:
                               any_of: Sequence[Expect] | None = None) -> bool:
         return await sqlite_atomic.compare_and_set(self._col, doc_id, expect, set_, any_of=any_of)
 
-    async def increment(self, doc_id: str, field: str, by: int = 1) -> int | None:
-        return await sqlite_atomic.increment_and_get(self._col, doc_id, field, by=by)
+    async def increment(self, doc_id: str, field: str, by: int = 1,
+                        expect: Expect | None = None) -> int | None:
+        return await sqlite_atomic.increment_and_get(self._col, doc_id, field, by=by,
+                                                     expect=expect)
 
     async def find(self, query: dict[str, Any], *, sort: str | None = None,
                    descending: bool = False, limit: int = 0, skip: int = 0) -> list[dict[str, Any]]:
@@ -187,9 +192,10 @@ class MemoryTable:
         doc.update(copy.deepcopy(set_))
         return True
 
-    async def increment(self, doc_id: str, field: str, by: int = 1) -> int | None:
+    async def increment(self, doc_id: str, field: str, by: int = 1,
+                        expect: Expect | None = None) -> int | None:
         doc = self.docs.get(doc_id)
-        if doc is None:
+        if doc is None or (expect and not _memory_matches(doc, expect)):
             return None
         doc[field] = int(doc.get(field) or 0) + by
         return doc[field]

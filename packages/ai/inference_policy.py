@@ -83,6 +83,22 @@ class Decision:
     classification: Classification
 
 
+# Used only when billing.yaml cannot be read: inference daemons that never forward a
+# prompt elsewhere by themselves. Anything else on a local host (a LiteLLM or other
+# proxy, which can forward to paid clouds) is then unknown_billing, not local_free.
+_BUILTIN_LOCAL_DAEMONS = ("ollama", "lmstudio", "vllm", "localai", "local-brain")
+
+# Ollama serves "cloud" models (names ending in -cloud or :cloud) through the same local
+# daemon, but runs them on ollama.com: the prompt leaves the machine. Their billing terms
+# are not recorded here, so they are unknown_billing (refused unless explicit_paid).
+_OLLAMA_CLOUD_SUFFIXES = ("-cloud", ":cloud")
+
+
+def _is_hosted_model(model: str | None) -> bool:
+    name = str(model or "").strip().lower()
+    return name.endswith(_OLLAMA_CLOUD_SUFFIXES)
+
+
 def _load_registry() -> dict[str, dict[str, Any]]:
     """Billing rows keyed by every id and alias. An unreadable file yields no rows (fail closed)."""
     global _registry
@@ -99,7 +115,9 @@ def _load_registry() -> dict[str, dict[str, Any]]:
             for key in [str(pid), *[str(a) for a in row.get("aliases") or []]]:
                 rows[key.lower()] = entry
     except Exception:
-        log.exception("billing.yaml could not be read; every remote provider is unknown_billing")
+        log.exception("billing.yaml could not be read; only built-in local daemons stay local_free")
+        rows = {pid: {"id": pid, "billing": LOCAL_FREE} for pid in _BUILTIN_LOCAL_DAEMONS}
+        rows["__unreadable__"] = {"id": "__unreadable__", "billing": UNKNOWN_BILLING}
     _registry = rows
     return rows
 
@@ -144,9 +162,13 @@ def classify(provider_id: str, base_url: str = "", model: str | None = None) -> 
     pid = (provider_id or "").strip().lower()
     host = (urlparse(base_url or "").hostname or "").lower()
     local = is_local_host(host)
-    row = _load_registry().get(pid)
+    registry = _load_registry()
+    if _is_hosted_model(model):
+        return Classification(pid, UNKNOWN_BILLING, local, host, "model")
+    row = registry.get(pid)
     if row is None:
-        billing = LOCAL_FREE if local else UNKNOWN_BILLING
+        unreadable = "__unreadable__" in registry
+        billing = LOCAL_FREE if local and not unreadable else UNKNOWN_BILLING
         return Classification(pid, billing, local, host, "endpoint")
     suffix = row.get("free_model_suffix")
     if suffix and model and str(model).endswith(str(suffix)):

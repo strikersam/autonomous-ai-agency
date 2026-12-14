@@ -187,7 +187,7 @@ No agent PR merges itself without green CI and an independent verifier's pass on
 
 | Guardrail | Where |
 |---|---|
-| **Kill switch** halts all autonomous work, mid-run included, and reaches separate worker processes within 15 s | `AGENCY_KILL_SWITCH` |
+| **Kill switch** halts all autonomous work, mid-run included, and reaches separate worker processes within 15 s while the control store is readable | `AGENCY_KILL_SWITCH` |
 | **Privacy mode** decides where a prompt may go; unknown values fail closed to local only | `PROVIDER_PRIVACY_MODE` |
 | **Worker control**: pause, resume or drain every composition worker or one, admin only. Resume lifts a pause or drain on those workers; it does not restart a stopped process or a drained worker that has exited | Runs screen → Workers · `POST /api/runs/workers/command` |
 | **Per-agent daily caps** in dollars and tokens | `AGENT_DAILY_USD_CAP` · `AGENT_DAILY_KTOKENS_CAP` |

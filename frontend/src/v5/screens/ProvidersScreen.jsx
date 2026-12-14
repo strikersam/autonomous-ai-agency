@@ -663,13 +663,29 @@ function ProvidersScreen() {
     return () => { cancelled = true; };
   }, []);
 
+  // Re-reads until a read is not overtaken by a write. If none succeeds, the mode and the
+  // paid state become unknown (null) rather than stay at old values, which would make the
+  // card treat an old mode as current and skip the next write. Never throws.
   const reloadPolicy = React.useCallback(async () => {
-    const rev = policyRev.current;
-    const { data } = await api.getProviderPolicy();
-    if (rev !== policyRev.current) return null;
-    setPolicy(data);
-    return data;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const rev = policyRev.current;
+      let data;
+      try { data = (await api.getProviderPolicy()).data; } catch { break; }
+      if (rev === policyRev.current) { setPolicy(data); return data; }
+    }
+    setPolicy((prev) => ({ ...(prev || {}), privacy_mode: null, allow_paid_effective: null }));
+    return null;
   }, []);
+
+  // The card's privacy-mode write, ordered like the paid-access one: a read that started
+  // before it is discarded, and the policy is re-read once it lands.
+  const savePrivacyMode = React.useCallback(async (mode) => {
+    policyRev.current += 1;
+    try {
+      await api.setPlatformControls({ PROVIDER_PRIVACY_MODE: mode });
+    } finally { policyRev.current += 1; }
+    return reloadPolicy();
+  }, [reloadPolicy]);
 
   // The segmented control names the state it wants rather than flipping
   // whatever is current, so a double-click cannot race itself into the
@@ -684,12 +700,9 @@ function ProvidersScreen() {
       // them all (allow_paid_effective depends on the privacy mode too).
       setPolicy((prev) => ({ ...(prev || {}), ...data }));
       policyRev.current += 1;
-      try {
-        await reloadPolicy();
-      } catch {
-        // Saved, but whether paid calls are now allowed also depends on the privacy
-        // mode: say it is unknown rather than show the value from before the change.
-        setPolicy((prev) => ({ ...(prev || {}), allow_paid_effective: null }));
+      // Saved, but whether paid calls are now allowed also depends on the privacy mode:
+      // a failed re-read leaves it unknown rather than the value from before the change.
+      if (!(await reloadPolicy())) {
         setPolicyErr('Saved, but the policy could not be re-read; whether paid calls are allowed is unknown.');
       }
     } catch (e) {
@@ -801,7 +814,7 @@ function ProvidersScreen() {
           <ProviderConsole {...consoleProps} section="routing" />
           {policyErr && <div style={errBox}>{policyErr}</div>}
 
-          <InferencePrivacyCard policy={policy} reloadPolicy={reloadPolicy} />
+          <InferencePrivacyCard policy={policy} reloadPolicy={reloadPolicy} savePrivacyMode={savePrivacyMode} />
           <BrainCard />
           <LocalBrainToggleCard />
 

@@ -152,6 +152,9 @@ class Composer:
         if parent.is_terminal:
             return CompositionResult(run_id=parent.run_id, state=parent.state.value)
         await walk(self._store, parent_run_id, RunState.RUNNING, token=self._fence, actor=ACTOR)
+        # walk() does not check a token-only fence when the root is already RUNNING (the
+        # orchestrator queue relies on that); this composer must still hold the root.
+        await self._require_fence(parent_run_id)
         self._parent_id = parent_run_id
         await self._stamp_open_children(parent_run_id)
         parent = await self._store.get(parent_run_id) or parent
@@ -304,8 +307,10 @@ class Composer:
         if (parent.root_run_id or parent.run_id) != parent.run_id:
             return  # nested: the root composer's estimate already covers this subtree
         ctx.reserving = run_budget.cost_cap_micro(parent) is not None
-        if ctx.reserving:
-            await self._store.update(parent.run_id, {"reserved_micro_usd": 0})
+        # Fenced: a composer that lost the root must not wipe its replacement's holds.
+        if ctx.reserving and not await self._store.update(
+                parent.run_id, {"reserved_micro_usd": 0}, token=self._fence):
+            raise FencedOut(f"run {parent.run_id}: lease token {self._fence} is no longer current")
 
     async def _reserve(self, ctx: _Ctx, step: Step, grp: _Group) -> int | None:
         """Reserve the step's estimated cost; ``None`` means do not start the child."""
@@ -315,7 +320,8 @@ class Composer:
             while not (ctx.stop or grp.is_stopped() or ctx.overspent):
                 est = (round(step.estimated_cost * 1_000_000) if step.estimated_cost is not None
                        else ctx.cost_seen or None)
-                got = await run_budget.try_reserve(self._store, ctx.parent.run_id, est)
+                got = await run_budget.try_reserve(self._store, ctx.parent.run_id, est,
+                                                   token=self._fence)
                 if got is not None:
                     ctx.inflight += 1
                     return got
@@ -332,7 +338,14 @@ class Composer:
             return
         async with ctx.cond:
             ctx.inflight -= 1
-            await run_budget.release_reservation(self._store, ctx.parent.run_id, reserved)
+            try:
+                await run_budget.release_reservation(self._store, ctx.parent.run_id, reserved,
+                                                     token=self._fence)
+            except FencedOut:
+                # The root moved on: its new holder reset the counter, so this hold is
+                # already gone and must not be taken off the new holder's.
+                log.warning("composer: release on %s refused, lease moved on",
+                            ctx.parent.run_id)
             ctx.cond.notify_all()
 
     async def _refuse_start(self, ctx: _Ctx, child: RunRecord, key: str) -> StepResult:

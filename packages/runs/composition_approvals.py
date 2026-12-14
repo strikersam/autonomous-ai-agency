@@ -42,8 +42,17 @@ def waiting_step(run: Any) -> str | None:
 
 
 async def action_digest(store: RunStore, run_id: str) -> str:
-    """Digest of every finished child's phase and recorded output, in phase order."""
-    items = []
+    """Digest of what the approval allows: the workflow, and every finished child's output.
+
+    The workflow part is the identity registered now (``workflow_identity``): after a
+    deploy that changed the workflow, a grant given for the old one no longer matches,
+    so the parked run asks again instead of running the changed step on the old grant.
+    """
+    from packages.runs.workflow_identity import identity_of
+
+    root = await store.get(run_id)
+    workflow = (getattr(root, "dispatch", None) or {}).get("workflow")
+    items: list[list[Any]] = [["~workflow", workflow, identity_of(workflow)]]
     for child in await store.list(parent_run_id=run_id, limit=500):
         if child.state is not RunState.SUCCEEDED:
             continue
@@ -175,7 +184,8 @@ async def decided(store: RunStore, run: Any) -> bool:
     if not runs_settings.durable_approvals_enabled():
         return await store.latest_event(run.run_id, ("approval_granted", "approval_denied"),
                                         {"step": step}) is not None
-    await _deliver_announcements(store, run.run_id, step)
+    if not await _deliver_announcements(store, run.run_id, step):
+        return False  # retried on the next scan, before the run may resume
     decision = await bound_decision(store, run.run_id, step)
     if decision is not None:
         await _deliver(store, run.run_id, step, decision, ACTOR)
@@ -185,15 +195,21 @@ async def decided(store: RunStore, run: Any) -> bool:
     return False
 
 
-async def _deliver_announcements(store: RunStore, run_id: str, step: str) -> None:
-    """Write any request event of *step* that was never delivered, decided or not. Never raises."""
+async def _deliver_announcements(store: RunStore, run_id: str, step: str) -> bool:
+    """Write any request event of *step* never delivered, decided or not; True when all are.
+
+    Never raises. False keeps the run parked so the next scan tries again: once it
+    resumes, nothing would come back to write the event.
+    """
     try:
         approvals = RunApprovals(store)
         for doc in await store.table(RUN_APPROVALS).find({"run_id": run_id}):
             if doc.get("target_digest") == target_digest(_target(step)):
                 await approvals.deliver_announcement(doc)
+        return True
     except Exception:
         log.exception("composition approvals: announcing %s/%s failed", run_id, step)
+        return False
 
 
 async def _note_stale(store: RunStore, run_id: str, step: str) -> None:

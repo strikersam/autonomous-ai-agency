@@ -5,7 +5,13 @@
    ```bash
    ollama pull qwen3.6:35b-a3b     # ~23 GB, tools + thinking, needs ~32 GB free
    ollama pull qwen2.5-coder:7b    # ~5 GB, tools
+   ollama pull qwen3-coder:30b     # ~19 GB, tools; listed in the gateway's model registry
    ```
+   `ProviderRouter` can use any installed model. The gateway (`LLM_ROUTER_ENABLED`) only
+   routes to models listed in `config/llm/models.yaml`, which ships `qwen3-coder:30b` and
+   `deepseek-r1:32b` for Ollama: pull one of those, or add an entry for your model there
+   (`provider: ollama`, a `priority`, and its capabilities) before expecting gateway chat
+   to pick it.
 2. Point the agency at it: `OLLAMA_BASE=http://127.0.0.1:11434` (use `127.0.0.1`, not
    `localhost`, on Windows: Ollama listens on IPv4 only). For the gateway, set
    `OLLAMA_ENABLED=true` (or `LMSTUDIO_ENABLED`, `VLLM_ENABLED`, `LOCALAI_ENABLED`).

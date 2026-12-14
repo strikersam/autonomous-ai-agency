@@ -5,7 +5,10 @@
 Settings → Platform controls:
 - "Run multi-step compositions in this process" (`RUNS_COMPOSITION_WORKER_ENABLED`), restart;
 - "Resume runs after a crash" (`RUNS_RECOVERY_ENABLED`): without it a dead worker's run is
-  left as it is (visible in Runs, retry by hand).
+  left as it is (visible in Runs). A task-bound run can then be retried by hand from Runs;
+  a composition cannot (the retry endpoint answers 409 for it). Turn recovery on and an
+  enabled composition worker resumes it, or, once it is terminal, submit a new
+  composition, knowing a new run can repeat side effects the old one completed.
 
 Use SQLite (one host) or MongoDB (several hosts). The memory backend recovers nothing.
 

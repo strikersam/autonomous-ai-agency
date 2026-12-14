@@ -204,6 +204,20 @@ Rules that apply to every task:
   kills the process, or (b) narrow the printed claim to "killed during the root_cause step"
   and synchronize on the step's child run being `running`. Prefer (b) unless (a) is cheap.
 
+### B12. Bind plain approvals to the workflow too (review of PR #2146)
+- Why: with `RUNS_DURABLE_APPROVALS=true` (the default) an approval is bound to an action
+  digest that includes the workflow's identity (`packages/runs/workflow_identity.py`:
+  registered version plus a hash of the defining module's source), so after a deploy that
+  changed the workflow a parked run asks again. With durable approvals turned off, the
+  decision is a plain `approval_granted` event matched by step name only
+  (`composition_approvals.decided`, `Composer._recorded_decision`), so it still carries over.
+- Do: write `workflow_identity` into the `approval_granted` / `approval_denied` event data
+  in `Composer.approve` / `deny`, and in both readers accept only a decision whose identity
+  equals `identity_of(root.dispatch["workflow"])`. A decision event without the field
+  (written before this change) must count as stale, not as granted.
+- Test: the `test_a_grant_does_not_carry_over_to_a_changed_workflow` case in
+  `tests/test_runs_review_round5.py`, run with `RUNS_DURABLE_APPROVALS=false`.
+
 ### B8. Embedding model recommendation
 - `GET /api/providers/local-status` suggests `ollama pull nomic-embed-text` for the embedding
   role on the operator's PC. Nothing to code; the operator decides whether to pull it.

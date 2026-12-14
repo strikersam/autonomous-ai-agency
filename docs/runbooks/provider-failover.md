@@ -23,5 +23,5 @@ ngrok "endpoint offline" reply → short cooldown, model not marked dead.
 | Every call refused on the cloud deploy | `local_only` and no local model there | set `PROVIDER_PRIVACY_MODE=local_first_free_cloud` (Platform controls) |
 | Cerebras / Together never used | not `cloud_free_tier` | intended; `explicit_paid` enables them |
 | CI autofix skips paid models | CI needs `explicit_paid` + allow paid | set the repo variable if intended |
-| Local model slow under load | concurrency bound | `LOCAL_MODEL_MAX_CONCURRENCY` |
+| Local model slow under load | concurrency bound | `LOCAL_MODEL_MAX_CONCURRENCY` for `ProviderRouter` calls; for the gateway (`LLM_ROUTER_ENABLED`), `max_concurrency` in `config/llm/providers.yaml` |
 | Billing class wrong | the provider changed its terms | edit `config/llm/billing.yaml` with a new `verified_on` and source |

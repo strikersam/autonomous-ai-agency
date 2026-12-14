@@ -187,8 +187,12 @@ async def compare_and_set(
     return int(cur.rowcount or 0) == 1
 
 
-async def increment_and_get(col: Any, doc_id: str, field: str, *, by: int = 1) -> int | None:
+async def increment_and_get(col: Any, doc_id: str, field: str, *, by: int = 1,
+                            expect: dict[str, Any] | None = None) -> int | None:
     """Add *by* to *field* of an existing *doc_id* and return the new value, in one statement.
+
+    With *expect* (as in ``compare_and_set``) the row is changed only while it matches;
+    ``None`` is returned when it does not.
 
     ``UPDATE ... RETURNING`` reads the value this call wrote, so two concurrent
     callers can never be handed the same number (an increment followed by a
@@ -197,13 +201,14 @@ async def increment_and_get(col: Any, doc_id: str, field: str, *, by: int = 1) -
     _checked(field)
     expr = f"json_extract(data, '$.{field}')"
     # Table is allowlisted by _Collection, field passes _IDENT, the step is bound.
+    where_sql, where_params = _where(expect, None) if expect else ("1 = 1", [])
     sql = (
         f"UPDATE {col._name} SET data = json_set(data, '$.{field}', COALESCE({expr}, 0) + ?) "  # nosec B608
-        f"WHERE id = ? RETURNING {expr}"  # nosec B608
+        f"WHERE id = ? AND {where_sql} RETURNING {expr}"  # nosec B608
     )
     conn = await col._conn()
     # execute + fetch in one call: a commit from another coroutine cannot land while
     # this statement's cursor is still open on the shared writer connection.
-    rows = list(await conn.execute_fetchall(sql, [by, str(doc_id)]))
+    rows = list(await conn.execute_fetchall(sql, [by, str(doc_id), *where_params]))
     await conn.commit()
     return int(rows[0][0]) if rows else None

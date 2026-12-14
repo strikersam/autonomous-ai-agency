@@ -32,6 +32,7 @@ from packages.ai import inference_policy
 log = logging.getLogger("qwen-proxy")
 
 PROBE_TIMEOUT_S = 4.0
+_CLIENT_TIMEOUT = httpx.USE_CLIENT_DEFAULT  # a request with no timeout of its own
 WARM_TIMEOUT_S = 300.0
 GIB = 1024 ** 3
 # Fraction of free memory a model may take; the rest is left for the OS, the KV
@@ -143,8 +144,8 @@ def _failure(exc: BaseException) -> tuple[str, str]:
 
 
 async def _get_json(client: httpx.AsyncClient, url: str,
-                    headers: dict[str, str] | None = None) -> Any:
-    resp = await client.get(url, headers=headers)
+                    headers: dict[str, str] | None = None, timeout: Any = _CLIENT_TIMEOUT) -> Any:
+    resp = await client.get(url, headers=headers, timeout=timeout)
     resp.raise_for_status()
     return resp.json()
 
@@ -154,26 +155,35 @@ def _ollama_root(base_url: str) -> str:
     return root[:-3] if root.endswith("/v1") else root
 
 
-async def _ollama_models(client: httpx.AsyncClient, root: str) -> list[LocalModel]:
-    tags = await _get_json(client, f"{root}/api/tags")
-    loaded = {m.get("name"): m for m in (await _get_json(client, f"{root}/api/ps")).get("models", [])}
+async def _ollama_models(client: httpx.AsyncClient, root: str,
+                         headers: dict[str, str] | None = None, *, only: str | None = None,
+                         timeout: Any = _CLIENT_TIMEOUT) -> list[LocalModel]:
+    """Installed models. With *only*, just that one and no ``/api/show`` (a fit check
+    needs size and load state, not capabilities)."""
+    tags = await _get_json(client, f"{root}/api/tags", headers, timeout)
+    ps = await _get_json(client, f"{root}/api/ps", headers, timeout)
+    loaded = {m.get("name"): m for m in ps.get("models", [])}
     models = []
     for m in tags.get("models", []):
         details = m.get("details") or {}
         name = str(m.get("name"))
+        if only is not None and name != only:
+            continue
         model = LocalModel(name=name, size_bytes=m.get("size"),
                            parameter_size=details.get("parameter_size"),
                            quantization=details.get("quantization_level"),
                            loaded=name in loaded, vram_bytes=(loaded.get(name) or {}).get("size_vram"))
-        await _ollama_show(client, root, model)
+        if only is None:
+            await _ollama_show(client, root, model, headers)
         models.append(model)
     return models
 
 
-async def _ollama_show(client: httpx.AsyncClient, root: str, model: LocalModel) -> None:
+async def _ollama_show(client: httpx.AsyncClient, root: str, model: LocalModel,
+                       headers: dict[str, str] | None = None) -> None:
     """Fill capabilities and context length from ``/api/show``; leaves them empty on error."""
     try:
-        resp = await client.post(f"{root}/api/show", json={"model": model.name})
+        resp = await client.post(f"{root}/api/show", json={"model": model.name}, headers=headers)
         resp.raise_for_status()
         info = resp.json()
     except Exception:
@@ -208,8 +218,13 @@ def _same_machine(host: str) -> bool:
         return False
 
 
-async def probe(provider: Any, client: httpx.AsyncClient | None = None) -> EndpointStatus:
-    """Probe one configured local endpoint. Never raises; a failure is classified."""
+async def probe(provider: Any, client: httpx.AsyncClient | None = None, *,
+                only: str | None = None, timeout: Any = _CLIENT_TIMEOUT) -> EndpointStatus:
+    """Probe one configured local endpoint. Never raises; a failure is classified.
+
+    The provider's configured key is sent as a Bearer header (an Ollama behind a proxy
+    that needs one). *only* and *timeout* narrow it to one model for a fit check.
+    """
     base = str(getattr(provider, "base_url", "") or "")
     status = EndpointStatus(
         provider_id=provider.id, kind=provider.kind, base_url=base,
@@ -227,9 +242,10 @@ async def probe(provider: Any, client: httpx.AsyncClient | None = None) -> Endpo
     client = client or httpx.AsyncClient(timeout=PROBE_TIMEOUT_S, follow_redirects=False)
     try:
         if provider.kind == "ollama":
-            status.models = await _ollama_models(client, _ollama_root(base))
+            status.models = await _ollama_models(client, _ollama_root(base), _auth(provider),
+                                                 only=only, timeout=timeout)
         else:
-            data = await _get_json(client, f"{base.rstrip('/')}/models", _auth(provider))
+            data = await _get_json(client, f"{base.rstrip('/')}/models", _auth(provider), timeout)
             status.models = [LocalModel(name=str(m.get("id")), capabilities=["completion"])
                              for m in data.get("data", []) if m.get("id")]
         status.reachable = True
@@ -311,7 +327,8 @@ async def _checked(provider: Any, model: str, client: httpx.AsyncClient | None) 
     """Probe the endpoint and check that *model* may be loaded now: (state, model entry)."""
     if provider.kind != "ollama":
         raise WarmUpRefused("warm-up is supported for Ollama endpoints only")
-    state = await probe(provider, client)
+    # Short probe timeout and the one model only: this also runs while a slot is held.
+    state = await probe(provider, client, only=model, timeout=PROBE_TIMEOUT_S)
     if not state.reachable or not state.local_host:
         raise WarmUpRefused(f"endpoint not usable: {state.failure or 'not a local host'}")
     if not _same_machine(_host(state.base_url)):
@@ -347,7 +364,8 @@ async def warm_up(provider: Any, model: str, client: httpx.AsyncClient | None = 
             if match.loaded:
                 return {"model": model, "loaded": True, "already": True}
             resp = await client.post(f"{_ollama_root(state.base_url)}/api/generate",
-                                     json={"model": model, "prompt": "", "keep_alive": "10m"})
+                                     json={"model": model, "prompt": "", "keep_alive": "10m"},
+                                     headers=_auth(provider))
         resp.raise_for_status()
     except WarmUpRefused:
         raise

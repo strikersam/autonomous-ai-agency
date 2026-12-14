@@ -127,6 +127,27 @@ def test_unreadable_billing_file_treats_remote_as_unknown(monkeypatch, tmp_path)
     assert allowed == [LOCAL]  # groq can no longer be shown to be free
 
 
+def test_unreadable_billing_file_does_not_make_a_local_proxy_free(monkeypatch, tmp_path):
+    """A LiteLLM proxy on localhost can forward to paid clouds: never local_free by default."""
+    monkeypatch.setattr(ip, "_BILLING_FILE", tmp_path / "missing.yaml")
+    ip.reset_cache()
+    _mode(monkeypatch, "local_only")
+    assert not ip.permits("litellm", "http://localhost:4000", "gpt-4o")
+    assert not ip.permits("my-proxy", "http://127.0.0.1:8080", "x")
+    assert ip.permits("ollama", "http://127.0.0.1:11434", "qwen3:8b")  # a known daemon still is
+    ip.reset_cache()
+
+
+@pytest.mark.parametrize("model", ["gpt-oss:120b-cloud", "deepseek-v3.1:671b-cloud", "qwen3-coder:cloud"])
+def test_an_ollama_cloud_model_is_not_local_inference(monkeypatch, model):
+    """Ollama runs these on ollama.com through the local daemon: the prompt leaves the host."""
+    _mode(monkeypatch, "local_only")
+    assert not ip.permits("ollama", "http://127.0.0.1:11434", model)
+    _mode(monkeypatch, "local_first_free_cloud")
+    assert not ip.permits("ollama", "http://127.0.0.1:11434", model)
+    assert ip.permits("ollama", "http://127.0.0.1:11434", "qwen3:8b")
+
+
 # ── ProviderRouter: blocked providers are never contacted ───────────────────────
 
 def _router(providers, seen: list[str]) -> ProviderRouter:
@@ -386,3 +407,28 @@ async def test_a_queued_request_rereads_a_lowered_limit_with_no_new_request(monk
     assert running == ["queued"]
     gates["queued"].set()
     await asyncio.gather(*tasks)
+
+
+@pytest.mark.asyncio
+async def test_the_gateway_client_never_follows_a_redirect_to_another_host():
+    """A local endpoint answering 307 to a public host must not get the prompt re-sent there."""
+    import httpx
+    from packages.llm.router import LLMRouter
+
+    router = LLMRouter()
+    client = await router._http()
+    try:
+        assert client.follow_redirects is False
+        seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.url.host)
+            if request.url.host == "localhost":
+                return httpx.Response(307, headers={"location": "https://cloud.example/v1/chat"})
+            return httpx.Response(200, json={})
+
+        client._transport = httpx.MockTransport(handler)
+        resp = await client.post("http://localhost:11434/v1/chat", json={"prompt": "secret"})
+        assert resp.status_code == 307 and seen == ["localhost"]
+    finally:
+        await client.aclose()

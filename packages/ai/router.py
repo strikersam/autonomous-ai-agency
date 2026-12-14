@@ -403,6 +403,10 @@ _CACHE_PROVIDER = ProviderConfig(
 )
 
 
+class _RefusedByPolicy(Exception):
+    """The privacy mode forbids this model now (checked again right before sending)."""
+
+
 class ProviderFallbackError(RuntimeError):
     def __init__(self, attempts: list[ProviderAttempt]) -> None:
         self.attempts = attempts
@@ -1451,6 +1455,11 @@ class ProviderRouter:
                     async with inference_policy.local_slot(
                         provider.provider_id, provider.base_url
                     ):
+                        # PROVIDER_PRIVACY_MODE is live: pacing, quota and slot waits
+                        # above can outlast a mode change, so check again before sending.
+                        if not inference_policy.permits(provider.provider_id,
+                                                        provider.base_url, model):
+                            raise _RefusedByPolicy(model)
                         response = await self._post_chat(
                             provider, provider_payload, provider_timeout_sec
                         )
@@ -1580,6 +1589,11 @@ class ProviderRouter:
                         break  # skip this model, try next candidate
                     if not self._should_retry_status(response.status_code):
                         break
+                except _RefusedByPolicy:
+                    # Not a provider failure: no error flag, no retry, next model.
+                    attempts.append(ProviderAttempt(provider.provider_id, model, None,
+                                                    error="blocked by inference policy"))
+                    break
                 except Exception as exc:
                     latency_ms = int((time.perf_counter() - started) * 1000)
                     attempts.append(ProviderAttempt(

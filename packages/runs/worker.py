@@ -38,7 +38,7 @@ from typing import Any, Callable
 
 from packages.config import runs_settings
 from packages.config.autonomy_limits import kill_switch_engaged
-from packages.runs import composition_approvals
+from packages.runs import composition_approvals, workflow_identity
 from packages.runs.composer import Composer
 from packages.runs.fleet import SYNC_EVERY_S, WorkerFleet, sync_platform_controls
 from packages.runs.composition import ChildExecutor, CompositionResult, CompositionSpec
@@ -48,7 +48,7 @@ from packages.runs.operations import OperationLedger
 from packages.runs.redaction import redact_value
 from packages.runs.store import FencedOut, RunStore
 from packages.runs.task_binding import walk
-from packages.runs.tree import cancel_tree
+from packages.runs.tree import cancel_tree, settle_descendants
 
 log = logging.getLogger("qwen-proxy")
 
@@ -98,6 +98,7 @@ def current_lease() -> HeldLease | None:
 def register_workflow(name: str, factory: WorkflowFactory, *, version: str = "1") -> None:
     """Make workflow *name* runnable by every worker in this process."""
     _REGISTRY[name] = (version, factory)
+    workflow_identity.remember(name, version, factory)
 
 
 def registered_workflows() -> dict[str, str]:
@@ -154,15 +155,18 @@ class CompositionWorker:
         spec, _ = factory(self.store, data)
         dispatch = {"kind": DISPATCH_KIND, "workflow": workflow, "input": data}
         deadline = self._clock() + spec.deadline_s if spec.deadline_s else None
+        # One company for the run and its idempotency scope: a factory's company must not
+        # be replaced by the "_" scope, or two companies' runs would share one key.
+        company = company_id or spec.company_id
 
         def make() -> RunRecord:
-            return RunRecord(company_id=company_id or spec.company_id, owner_id=owner_id,
+            return RunRecord(company_id=company, owner_id=owner_id,
                              initiated_by=ACTOR, workflow_id=spec.name, workflow_version=version,
                              budget=dict(spec.budget), deadline_at=deadline,
                              state=RunState.QUEUED, dispatch=dispatch)
 
         if idempotency_key:
-            run, created = await self.store.get_or_create(company_id or "_", idempotency_key, make)
+            run, created = await self.store.get_or_create(company or "_", idempotency_key, make)
         else:
             run, created = await self.store.create(make()), True
         if created:
@@ -358,8 +362,27 @@ class CompositionWorker:
         target = RunState.CANCELLED if why == "cancel" else RunState.TIMED_OUT
         reason = "cancelled by operator" if why == "cancel" else "deadline passed"
         await cancel_tree(self.store, run_id, reason=reason, actor=ACTOR, include_self=False)
+        await self._settle_orphans(run_id, token, reason)
         await walk(self.store, run_id, target, token=token, reason=reason, actor=ACTOR)
         return target.value
+
+    async def _settle_orphans(self, run_id: str, token: int, reason: str) -> None:
+        """Settle every unfinished descendant before the root becomes terminal.
+
+        Children run inside the composer that held the root's lease. This worker holds it
+        now, so a child still ``running`` has no executor left and nothing else would ever
+        settle it. The former holder is fenced out of each unfinished child first (the
+        composer's own takeover stamp), so it cannot commit a result afterwards; finished
+        children are kept as they are.
+        """
+        for child in await self.store.list(parent_run_id=run_id, limit=1000):
+            if not child.is_terminal:
+                await self.store.update(child.run_id, {"result_fence": token}, any_of=[
+                    {"result_fence": None}, {"result_fence": ("lt", token)},
+                    {"result_fence": token}])
+        if not await self.store.update(run_id, {}, token=token):
+            raise FencedOut(f"run {run_id}: lease token {token} is no longer current")
+        await settle_descendants(self.store, run_id, reason=reason, actor=ACTOR)
 
     async def _recover(self, run_id: str, token: int, report: TickReport,
                        previous: str | None) -> bool:
@@ -379,6 +402,7 @@ class CompositionWorker:
             report.parked.append(run_id)
             return False
         if run.attempt >= runs_settings.max_attempts():
+            await self._settle_orphans(run_id, token, f"recovered {run.attempt} times")
             await walk(self.store, run_id, RunState.FAILED, token=token,
                        reason=f"recovered {run.attempt} times", actor=ACTOR)
             await walk(self.store, run_id, RunState.DEAD_LETTER, token=token, actor=ACTOR)

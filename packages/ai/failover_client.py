@@ -626,6 +626,11 @@ async def _try_provider(
     for try_model in models_to_try:
         if budget.spent():
             return None, last_error or f"{provider.id} skipped (budget spent)"
+        # The live privacy mode may have changed during an earlier model's attempt:
+        # check again before each send; a refused model is skipped, not charged.
+        if not inference_policy.permits(str(provider.id), base_url, try_model):
+            last_error = f"{provider.id}/{try_model} blocked by inference policy"
+            continue
         budget.charge()
         call_payload = {**payload, "model": try_model}
         post_payload = with_nemotron_thinking_off(with_ollama_reasoning_effort(

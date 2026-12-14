@@ -226,3 +226,44 @@ async def test_warm_up_rechecks_free_memory_after_waiting_for_its_slot(client, m
     with pytest.raises(li.WarmUpRefused, match="larger"):
         await li.warm_up(_p("ollama", "ollama", "http://127.0.0.1:11434"), "small:7b", client)
     assert "POST /api/generate" not in CALLS
+
+
+@pytest.mark.asyncio
+async def test_an_ollama_behind_a_key_gets_it_on_discovery_and_warm_up(monkeypatch):
+    """/api/tags, /api/ps, /api/show and /api/generate all carry the configured key."""
+    seen: dict[str, str | None] = {}
+
+    def handler(request):
+        seen[request.url.path] = request.headers.get("authorization")
+        if request.headers.get("authorization") != "Bearer test-key":
+            return httpx.Response(401)
+        return _ollama(request)
+
+    monkeypatch.setenv("OLLAMA_TEST_KEY", "test-key")
+    monkeypatch.setattr(li, "hardware", lambda: li.Hardware(platform="t", ram_available_bytes=64 * GIB))
+    prov = _p("ollama", "ollama", "http://127.0.0.1:11434")
+    prov.key_env = ["OLLAMA_TEST_KEY"]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+        assert (await li.probe(prov, c)).reachable
+        assert (await li.warm_up(prov, "small:7b", c))["already"] is False
+    assert set(seen) == {"/api/tags", "/api/ps", "/api/show", "/api/generate"}
+    assert set(seen.values()) == {"Bearer test-key"}
+
+
+@pytest.mark.asyncio
+async def test_the_fit_check_reads_only_the_target_model_on_the_short_timeout(client, monkeypatch):
+    """Held inside a request slot, it must not walk every installed model on a 300 s timeout."""
+    timeouts: list[object] = []
+    real_send = client.send
+
+    async def send(request, **kw):
+        timeouts.append(request.extensions.get("timeout", {}).get("read"))
+        return await real_send(request, **kw)
+
+    monkeypatch.setattr(client, "send", send)
+    monkeypatch.setattr(li, "hardware", lambda: li.Hardware(platform="t", ram_available_bytes=64 * GIB))
+    CALLS.clear()
+    await li.warm_up(_p("ollama", "ollama", "http://127.0.0.1:11434"), "small:7b", client)
+    assert "POST /api/show" not in CALLS
+    checks = [t for t, c in zip(timeouts, CALLS) if c.startswith("GET")]
+    assert checks and all(t == li.PROBE_TIMEOUT_S for t in checks)

@@ -8,6 +8,13 @@ const btn = {
   background: 'var(--bg-elevated)', color: 'var(--text-primary)', fontWeight: 600, cursor: 'pointer',
 };
 
+function warmFailure(model, status) {
+  if (status === 403) return 'Only an admin can load a model.';
+  if (status === 404) return `${model} was not loaded: that local provider was not found.`;
+  if (status === 409) return `${model} was not loaded (not installed, too big for free memory, or the server refused); see the local model status.`;
+  return `${model} was not loaded. The request failed; try again.`;
+}
+
 export const MODES = [
   { id: 'local_only', title: 'Local only', text: 'Only models on this machine or your private network. Nothing leaves it.' },
   { id: 'local_first_free_cloud', title: 'Local first, then free cloud', text: 'Free cloud tiers when no local model can answer. Free tiers may log or train on prompts.' },
@@ -21,11 +28,15 @@ const CLASS_LABEL = {
 
 /**
  * Which providers may be called (PROVIDER_PRIVACY_MODE), what each costs, and local model status.
- * On the Providers screen it shows that screen's policy (``policy``) and asks the screen to
- * re-read it (``reloadPolicy``), so the screen alone orders reads and writes and the paid
- * access switch and this card never show different states; alone it loads its own.
+ * On the Providers screen it shows that screen's policy (``policy``), asks the screen to
+ * re-read it (``reloadPolicy``) and saves the mode through it (``savePrivacyMode``), so the
+ * screen alone orders reads and writes and the paid access switch and this card never show
+ * different states; alone it loads its own. A ``privacy_mode`` of null means the screen
+ * could not confirm the mode: the card says so and never treats a mode as current.
  */
-export default function InferencePrivacyCard({ policy: shared = null, reloadPolicy = null }) {
+export default function InferencePrivacyCard({
+  policy: shared = null, reloadPolicy = null, savePrivacyMode = null,
+}) {
   const [own, setOwn] = React.useState(null);
   const policy = reloadPolicy ? shared : own;
   const radios = React.useRef([]);
@@ -58,7 +69,8 @@ export default function InferencePrivacyCard({ policy: shared = null, reloadPoli
   const save = async (mode) => {
     setBusy(true); setMessage(''); setPending(null);
     try {
-      await api.setPlatformControls({ PROVIDER_PRIVACY_MODE: mode });
+      if (savePrivacyMode) await savePrivacyMode(mode);
+      else await api.setPlatformControls({ PROVIDER_PRIVACY_MODE: mode });
       setMessage(`Privacy mode set to ${MODES.find((m) => m.id === mode)?.title}.`);
       await load();
     } catch (err) {
@@ -78,7 +90,7 @@ export default function InferencePrivacyCard({ policy: shared = null, reloadPoli
       const { data } = await api.warmLocalModel(providerId, model);
       setMessage(data.already ? `${model} is already loaded.` : `${model} loaded.`);
       await load();
-    } catch { setMessage(`${model} was not loaded (not installed, or too big for free memory).`); }
+    } catch (err) { setMessage(warmFailure(model, err?.response?.status)); }
     finally { setBusy(false); }
   };
 
@@ -117,6 +129,12 @@ export default function InferencePrivacyCard({ policy: shared = null, reloadPoli
         </div>
       )}
       {message && <div role="status" style={{ fontSize: 13 }}>{message}</div>}
+      {policy.privacy_mode == null && (
+        <div role="alert" style={{ fontSize: 13, display: 'flex', gap: 10, alignItems: 'center' }}>
+          The current privacy mode is <strong>unknown</strong> (it could not be re-read).
+          <button style={btn} onClick={load}>Retry</button>
+        </div>
+      )}
       {policy.allow_paid_effective == null ? (
         <div role="status" style={{ fontSize: 13, display: 'flex', gap: 10, alignItems: 'center' }}>
           Whether paid calls are allowed is <strong>unknown</strong> (the policy could not be read).

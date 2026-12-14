@@ -71,7 +71,8 @@ export default function RunDetail({ runId, onBack, onChanged }) {
       const [run, events, artifacts, caps, steps] = await Promise.all([
         api.getRun(runId), api.getRunEvents(runId, { limit: 200 }), api.getRunArtifacts(runId),
         api.getRunCapabilities().catch(() => ({ data: null })),
-        api.listRuns({ parent_run_id: runId, limit: 200 }).catch(() => ({ data: { runs: [] } })),
+        // 500 = the most children RUNS_MAX_CHILDREN allows one parent.
+        api.listRuns({ parent_run_id: runId, limit: 500 }).catch(() => ({ data: { runs: [] } })),
       ]);
       setState({ run: run.data, events: events.data.events || [],
                  artifacts: artifacts.data.artifacts || [], caps: caps.data,
