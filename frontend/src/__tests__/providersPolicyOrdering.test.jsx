@@ -60,3 +60,42 @@ test('a policy read overtaken by a paid-access write does not restore the old va
   await act(async () => { releaseStale(); });                                  // the old read lands last
   expect(screen.getByText('paid:true')).toBeInTheDocument();
 });
+
+test('the first read on load, overtaken by a paid-access write, does not restore the old value', async () => {
+  let releaseInitial;
+  api.getProviderPolicy.mockReset();
+  api.getProviderPolicy
+    .mockReturnValueOnce(new Promise((r) => { releaseInitial = () => r({ data: before }); })) // load, slow
+    .mockResolvedValueOnce({ data: before })                                    // the card's read
+    .mockResolvedValue({ data: after });                                        // after the write
+  api.updateProviderPolicy.mockResolvedValue({ data: { allow_paid: true, surfaces: {} } });
+
+  window.location.hash = '';
+  render(<MemoryRouter><ProvidersScreen /></MemoryRouter>);
+  await userEvent.click(screen.getByRole('tab', { name: 'Brain & Routing' }));  // the card's read lands first
+  await userEvent.click(screen.getByRole('tab', { name: 'Providers' }));
+  expect(await screen.findByText('paid:false')).toBeInTheDocument();
+  await userEvent.click(screen.getByText('allow paid'));
+  expect(await screen.findByText('paid:true')).toBeInTheDocument();
+  await act(async () => { releaseInitial(); });                                 // the load's read lands last
+  expect(screen.getByText('paid:true')).toBeInTheDocument();
+});
+
+test('a saved change whose re-read fails shows the effective state as unknown, with a retry', async () => {
+  api.getProviderPolicy.mockReset();
+  api.getProviderPolicy
+    .mockResolvedValueOnce({ data: { ...before, allow_paid_effective: false } })
+    .mockRejectedValue(new Error('offline'));
+  api.updateProviderPolicy.mockResolvedValue({ data: { allow_paid: true, surfaces: {} } });
+
+  window.location.hash = '';
+  render(<MemoryRouter><ProvidersScreen /></MemoryRouter>);
+  expect(await screen.findByText('paid:false')).toBeInTheDocument();
+  await userEvent.click(screen.getByText('allow paid'));
+  expect(await screen.findByText('paid:true')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('tab', { name: 'Brain & Routing' }));
+  expect(await screen.findByText('unknown')).toBeInTheDocument();
+  expect(screen.queryByText('blocked')).not.toBeInTheDocument();
+  expect(screen.getByText('Retry')).toBeInTheDocument();
+  expect(screen.getByText(/could not be re-read/)).toBeInTheDocument();
+});

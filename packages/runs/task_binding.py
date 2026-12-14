@@ -146,10 +146,12 @@ async def walk(store: RunStore, run_id: str, target: RunState, *, token: int | N
     if run is None:
         return None
     if run.state is target:
-        # Already there: still check the fence, as a hop would (a stale caller must not
-        # proceed just because someone else moved the run first).
-        if (expect or token is not None) and not await store.update(
-                run_id, {}, token=token, expect={**(expect or {}), "state": target.value}):
+        # Already there: a caller that passes *expect* (a child's result fence) is
+        # refused when it no longer holds, as a hop would refuse it, so a stale composer
+        # cannot start a child a newer one already started. Token-only callers keep
+        # checking their own admission afterwards (orchestrator queue), as before.
+        if expect and not await store.update(
+                run_id, {}, token=token, expect={**expect, "state": target.value}):
             raise FencedOut(f"run {run_id}: fence changed")
         return run
     for step in path_to(run.state.value, target.value):

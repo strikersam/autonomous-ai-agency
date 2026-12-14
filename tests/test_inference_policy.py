@@ -354,3 +354,35 @@ async def test_a_lowered_limit_also_holds_back_requests_queued_before_the_change
     for task in (queued, late):
         task.cancel()
     await asyncio.gather(a, b, queued, late, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_a_queued_request_rereads_a_lowered_limit_with_no_new_request(monkeypatch):
+    """Two hold capacity 2, one queues, the limit drops to 1, nothing else arrives."""
+    import asyncio
+
+    ip._slots.clear()
+    monkeypatch.setenv("LOCAL_MODEL_MAX_CONCURRENCY", "2")
+    url = "http://localhost:11434"
+    gates = {name: asyncio.Event() for name in ("a", "b", "queued")}
+    running: list[str] = []
+
+    async def hold(name):
+        async with ip.local_slot("ollama", url):
+            running.append(name)
+            await gates[name].wait()
+            running.remove(name)
+
+    tasks = [asyncio.create_task(hold("a")), asyncio.create_task(hold("b"))]
+    await asyncio.sleep(0.01)
+    tasks.append(asyncio.create_task(hold("queued")))
+    await asyncio.sleep(0.01)
+    monkeypatch.setenv("LOCAL_MODEL_MAX_CONCURRENCY", "1")
+    gates["a"].set()
+    await asyncio.sleep(0.01)
+    assert running == ["b"]  # the queued request read the new limit of 1 when it woke
+    gates["b"].set()
+    await asyncio.sleep(0.01)
+    assert running == ["queued"]
+    gates["queued"].set()
+    await asyncio.gather(*tasks)

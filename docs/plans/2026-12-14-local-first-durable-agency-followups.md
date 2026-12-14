@@ -167,14 +167,17 @@ Rules that apply to every task:
   `{"kind": "uncertain_operation", "op_id": ...}`. Add `POST /api/runs/{run_id}/operations/{op_id}/resolve`
   (admin, Pydantic body `{"happened": bool, "note": str}`) that commits the operation
   (`happened=true`) or fails it (`happened=false`, so the step may run again).
-  Refuse `happened=false` (409) until the operation's `op_deadline` has passed or
-  its lease is confirmed gone with a newer token (the old holder may still be inside the call
-  and finish the effect); `happened=true` may be accepted at any time. It records the
+  Refuse `happened=false` (409) until the operation's `op_deadline` has passed. A newer lease
+  token is not enough: it shows the old holder lost the lease, not that its call has stopped,
+  and the call can still finish the effect. Before the deadline, only a reconciler that reads
+  the remote side and reports the operation as terminated may allow it. `happened=true` may
+  be accepted at any time. It records the
   decision, and lets `runnable()` return `"approval_decided"` for this reason. Never resume
   on cancel or deadline.
 - Test: park via the existing `test_an_uncertain_side_effect_parks_the_root_for_a_person`,
   resolve both ways, assert the step runs again only for `happened=false`, and that
-  `happened=false` before `op_deadline` is refused with 409.
+  `happened=false` before `op_deadline` is refused with 409, also when a newer lease token
+  exists while the old call is still in flight (hold the old call open in the test).
 
 ### B10. Re-check an uncertain operation at its deadline (review of PR #2146)
 - Why: a worker can die after the side effect but before `ledger.commit`. If the takeover

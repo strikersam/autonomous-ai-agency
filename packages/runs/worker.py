@@ -316,12 +316,18 @@ class CompositionWorker:
         return token
 
     async def _still_due(self, run_id: str) -> bool:
-        """Re-read under the lease: a queued or retrying root must not be early."""
+        """Re-read under the lease: a queued or retrying root must not be early.
+
+        A cancel or a passed deadline is never held back by a retry time.
+        """
         run = await self.store.get(run_id)
         if run is None:
             return False
+        now = self._clock()
+        if run.cancel_requested or (run.deadline_at is not None and run.deadline_at <= now):
+            return True
         if run.state in (RunState.QUEUED, RunState.RETRYING) and run.not_before is not None:
-            return run.not_before <= self._clock()
+            return run.not_before <= now
         return True
 
     # ── one pass over one root ──────────────────────────────────────────────
@@ -385,7 +391,9 @@ class CompositionWorker:
             "operations": [o.outcome for o in reconciled.outcomes]}, actor=ACTOR)
         await walk(self.store, run_id, RunState.QUEUED, token=token, reason="recovered", actor=ACTOR)
         report.recovered.append(run_id)
-        return True
+        # The worker stopped after writing a retry time but before the root became
+        # RETRYING: leave it queued until then (the queued path honours not_before).
+        return run.not_before is None or run.not_before <= self._clock()
 
     async def _execute(self, run_id: str, token: int, report: TickReport) -> str | None:
         """Run the composition under a renewed lease; the state it rested in, or None if lost."""

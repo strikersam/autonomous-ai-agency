@@ -175,6 +175,7 @@ async def decided(store: RunStore, run: Any) -> bool:
     if not runs_settings.durable_approvals_enabled():
         return await store.latest_event(run.run_id, ("approval_granted", "approval_denied"),
                                         {"step": step}) is not None
+    await _deliver_announcements(store, run.run_id, step)
     decision = await bound_decision(store, run.run_id, step)
     if decision is not None:
         await _deliver(store, run.run_id, step, decision, ACTOR)
@@ -182,6 +183,17 @@ async def decided(store: RunStore, run: Any) -> bool:
     await _note_stale(store, run.run_id, step)
     await ensure_requested(store, run.run_id, step)
     return False
+
+
+async def _deliver_announcements(store: RunStore, run_id: str, step: str) -> None:
+    """Write any request event of *step* that was never delivered, decided or not. Never raises."""
+    try:
+        approvals = RunApprovals(store)
+        for doc in await store.table(RUN_APPROVALS).find({"run_id": run_id}):
+            if doc.get("target_digest") == target_digest(_target(step)):
+                await approvals.deliver_announcement(doc)
+    except Exception:
+        log.exception("composition approvals: announcing %s/%s failed", run_id, step)
 
 
 async def _note_stale(store: RunStore, run_id: str, step: str) -> None:

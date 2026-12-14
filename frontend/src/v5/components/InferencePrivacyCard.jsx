@@ -117,9 +117,16 @@ export default function InferencePrivacyCard({ policy: shared = null, reloadPoli
         </div>
       )}
       {message && <div role="status" style={{ fontSize: 13 }}>{message}</div>}
-      <div style={{ fontSize: 13 }}>
-        Paid calls are currently <strong>{policy.allow_paid_effective ? 'allowed' : 'blocked'}</strong>.
-      </div>
+      {policy.allow_paid_effective == null ? (
+        <div role="status" style={{ fontSize: 13, display: 'flex', gap: 10, alignItems: 'center' }}>
+          Whether paid calls are allowed is <strong>unknown</strong> (the policy could not be read).
+          <button style={btn} onClick={load}>Retry</button>
+        </div>
+      ) : (
+        <div style={{ fontSize: 13 }}>
+          Paid calls are currently <strong>{policy.allow_paid_effective ? 'allowed' : 'blocked'}</strong>.
+        </div>
+      )}
       <details>
         <summary style={{ cursor: 'pointer', fontSize: 13 }}>Billing class of each provider</summary>
         <dl style={{ margin: '8px 0 0', display: 'grid', gap: 6, fontSize: 13 }}>

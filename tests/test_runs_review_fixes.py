@@ -436,11 +436,11 @@ async def test_a_request_event_that_failed_to_write_is_written_on_a_later_scan(p
                                                   {"expires_at": time.time() - 1})
     real_append, fails = RunStore.append_event, [1]
 
-    async def append_fails_once(self, run_id, kind, data=None, actor=None):
+    async def append_fails_once(self, run_id, kind, data=None, actor=None, event_id=None):
         if kind == "approval_requested" and fails:
             fails.pop()
             raise RuntimeError("store unavailable")
-        return await real_append(self, run_id, kind, data, actor)
+        return await real_append(self, run_id, kind, data, actor, event_id=event_id)
 
     monkeypatch.setattr(RunStore, "append_event", append_fails_once)
     assert await composition_approvals.ensure_requested(s1, run.run_id, "approve") is None
@@ -556,3 +556,103 @@ async def test_an_early_plain_grant_is_kept_behind_a_thousand_later_events(pair,
     await w.tick()
     final = await s1.get(run.run_id)
     assert final.state is RunState.SUCCEEDED, (final.state, final.waiting_reason)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop,expected", [("cancel", "cancelled"), ("deadline", "timed_out")])
+async def test_a_retry_time_never_holds_back_a_cancel_or_deadline(pair, monkeypatch, stop, expected):
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    run = await w.submit("test.flow")
+    fields = {"state": "retrying", "not_before": clock.now + 600}
+    fields.update({"cancel_requested": True} if stop == "cancel" else {"deadline_at": clock.now - 1})
+    await s1.update(run.run_id, fields)
+    assert (await w.tick()).outcomes.get(run.run_id) == expected
+
+
+@pytest.mark.asyncio
+async def test_recovery_honours_a_retry_time_written_before_the_worker_stopped(pair, monkeypatch):
+    """The worker wrote not_before, then stopped before the root became RETRYING."""
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    _NOTIFY["down"] = True
+    run = await w.submit("review.post_gate")
+    await w.tick()
+    await base._approve(s1, run.run_id)
+    _NOTIFY["down"] = False
+    await s1.update(run.run_id, {"state": "running", "not_before": clock.now + 300})
+    base.CALLS.clear()
+    report = await base._worker(s1, d1, "w2", clock).tick()
+    assert run.run_id in report.recovered
+    assert "notify" not in base.CALLS
+    assert (await s1.get(run.run_id)).state is RunState.QUEUED
+    clock.now += 301
+    await base._worker(s1, d1, "w2", clock).tick()
+    assert (await s1.get(run.run_id)).state is RunState.SUCCEEDED
+
+
+async def _requested_events(store, run_id, approval_id):
+    return [e for e in await store.list_events(run_id, limit=1000)
+            if e.kind == "approval_requested" and e.data.get("approval_id") == approval_id]
+
+
+@pytest.mark.asyncio
+async def test_a_request_decided_before_its_event_was_written_still_gets_it(pair, monkeypatch):
+    from packages.runs import approvals as approvals_mod
+
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    real_append, fails = RunStore.append_event, [1]
+
+    async def append_fails_once(self, run_id, kind, data=None, actor=None, event_id=None):
+        if kind == "approval_requested" and (data or {}).get("approval_id") and fails:
+            fails.pop()
+            raise RuntimeError("store unavailable")
+        return await real_append(self, run_id, kind, data, actor, event_id=event_id)
+
+    monkeypatch.setattr(RunStore, "append_event", append_fails_once)
+    run = await w.submit("test.flow", {"approval": True})
+    await w.tick()
+    [doc] = await s1.table(RUN_APPROVALS).find({"run_id": run.run_id})
+    assert doc["announced"] == "pending"  # the write failed after the claim
+    await base._approve(s1, run.run_id)  # decided before any retry
+    monkeypatch.setattr(approvals_mod, "_ANNOUNCE_STALE_S", 0.0)
+    clock.now += 1
+    await w.tick()
+    assert len(await _requested_events(s1, run.run_id, doc["approval_id"])) == 1
+    assert (await s1.get(run.run_id)).state is RunState.SUCCEEDED
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_announcer_and_its_successor_write_one_event(pair, monkeypatch):
+    from packages.runs import approvals as approvals_mod
+
+    s1, _, _, _ = pair
+    run = await s1.create(RunRecord(state=RunState.WAITING_FOR_APPROVAL))
+    table = s1.table(RUN_APPROVALS)
+    await table.insert_if_absent("apr_x", {"approval_id": "apr_x", "run_id": run.run_id,
+                                           "action_hash": "h", "reason": "r", "state": "pending"})
+    approvals = approvals_mod.RunApprovals(s1)
+    real_append, entered, go_on = RunStore.append_event, asyncio.Event(), asyncio.Event()
+
+    async def first_stalls(self, run_id, kind, data=None, actor=None, event_id=None):
+        if not entered.is_set():
+            entered.set()
+            await go_on.wait()  # stalls past the stale limit
+        return await real_append(self, run_id, kind, data, actor, event_id=event_id)
+
+    monkeypatch.setattr(RunStore, "append_event", first_stalls)
+    first = asyncio.create_task(approvals.deliver_announcement(await table.get("apr_x")))
+    await asyncio.wait_for(entered.wait(), 10)
+    monkeypatch.setattr(approvals_mod, "_ANNOUNCE_STALE_S", 0.0)
+    await approvals.deliver_announcement(await table.get("apr_x"))  # takes the stale claim over
+    go_on.set()
+    await first
+    assert len(await _requested_events(s1, run.run_id, "apr_x")) == 1
+    assert (await table.get("apr_x"))["announced"] is True

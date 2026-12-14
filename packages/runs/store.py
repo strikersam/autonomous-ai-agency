@@ -168,12 +168,16 @@ class RunStore:
         return updated
 
     async def append_event(self, run_id: str, kind: str, data: dict[str, Any] | None = None,
-                           actor: str | None = None) -> RunEvent:
-        """Append one event with the run's next ``seq``. ``KeyError`` for an unknown run."""
+                           actor: str | None = None, event_id: str | None = None) -> RunEvent:
+        """Append one event with the run's next ``seq``. ``KeyError`` for an unknown run.
+
+        With *event_id* the write is idempotent: a second append with the same id inserts
+        nothing (it only leaves a gap in ``seq``).
+        """
         seq = await self.runs.increment(run_id, "event_seq")
         if seq is None:
             raise KeyError(run_id)
-        event = RunEvent(event_id=f"{run_id}:{seq}", run_id=run_id, seq=seq, kind=kind,
+        event = RunEvent(event_id=event_id or f"{run_id}:{seq}", run_id=run_id, seq=seq, kind=kind,
                          actor=actor, data=redact_value(dict(data or {})))
         await self.events.insert_if_absent(event.event_id, event.model_dump(mode="json"))
         return event

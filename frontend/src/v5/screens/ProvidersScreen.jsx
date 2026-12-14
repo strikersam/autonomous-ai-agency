@@ -639,16 +639,22 @@ function ProvidersScreen() {
     try { window.history.replaceState(null, '', `#${next}`); } catch { /* non-browser */ }
   };
 
+  // Every policy read checks this revision. A write bumps it, so a read that started
+  // before a newer write finished is discarded instead of restoring old values (which a
+  // later surface save would then write back). The first read on load included.
+  const policyRev = React.useRef(0);
+
   React.useEffect(() => {
     let cancelled = false;
+    const rev = policyRev.current;
     (async () => {
       try {
         const { data } = await api.getProviderPolicy();
-        if (cancelled) return;
+        if (cancelled || rev !== policyRev.current) return;
         setPolicy(data);
         setSurfaces(data.surfaces || {});
       } catch {
-        if (cancelled) return;
+        if (cancelled || rev !== policyRev.current) return;
         setPolicyErr('Could not load provider policy.');
         setPolicy({ allow_paid: false });  // failsafe default
         setSurfaces({});
@@ -657,10 +663,6 @@ function ProvidersScreen() {
     return () => { cancelled = true; };
   }, []);
 
-  // Every policy read goes through here. A write bumps the revision, so a read that
-  // started before a newer write finished is discarded instead of restoring old values
-  // (which a later surface save would then write back).
-  const policyRev = React.useRef(0);
   const reloadPolicy = React.useCallback(async () => {
     const rev = policyRev.current;
     const { data } = await api.getProviderPolicy();
@@ -682,7 +684,14 @@ function ProvidersScreen() {
       // them all (allow_paid_effective depends on the privacy mode too).
       setPolicy((prev) => ({ ...(prev || {}), ...data }));
       policyRev.current += 1;
-      await reloadPolicy().catch(() => null);
+      try {
+        await reloadPolicy();
+      } catch {
+        // Saved, but whether paid calls are now allowed also depends on the privacy
+        // mode: say it is unknown rather than show the value from before the change.
+        setPolicy((prev) => ({ ...(prev || {}), allow_paid_effective: null }));
+        setPolicyErr('Saved, but the policy could not be re-read; whether paid calls are allowed is unknown.');
+      }
     } catch (e) {
       setPolicyErr(api.fmtErr(e?.response?.data?.detail) || 'Failed to update policy.');
     } finally { setPolicyBusy(false); }

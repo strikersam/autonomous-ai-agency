@@ -264,15 +264,13 @@ class _Limiter:
 
     def __init__(self) -> None:
         self.active = 0
-        self.capacity = 1
         self.cond = asyncio.Condition()
 
-    async def acquire(self, capacity: int) -> None:
+    async def acquire(self, capacity: Callable[[], int]) -> None:
+        """Wait for a slot; *capacity* is read again every time this waiter wakes."""
         async with self.cond:
-            if capacity > self.capacity:
-                self.cond.notify_all()  # a raised limit may admit waiters now
-            self.capacity = capacity
-            await self.cond.wait_for(lambda: self.active < self.capacity)
+            self.cond.notify_all()  # a raised limit may admit other waiters now
+            await self.cond.wait_for(lambda: self.active < max(1, int(capacity())))
             self.active += 1
 
     async def release(self) -> None:
@@ -293,7 +291,7 @@ async def local_slot(provider_id: str, base_url: str) -> AsyncIterator[None]:
         return
     key = (id(asyncio.get_running_loop()), (base_url or "").rstrip("/").lower())
     limiter = _slots.setdefault(key, _Limiter())
-    await limiter.acquire(max(1, int(cfg.local_model_max_concurrency())))
+    await limiter.acquire(cfg.local_model_max_concurrency)
     try:
         yield
     finally:

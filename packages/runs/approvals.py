@@ -111,9 +111,10 @@ class RunApprovals:
         """Write the ``approval_requested`` event once, retryably.
 
         A caller claims the announcement (``announced="pending"``), writes the event, then
-        marks it done (``announced=True``). Racing callers lose the claim. A claim left
-        behind by a caller that stopped (older than ``_ANNOUNCE_STALE_S``) is taken over;
-        the event is written again only if it is not already in the run's recent events.
+        marks it done (``announced=True``). Racing callers lose the claim; a claim older
+        than ``_ANNOUNCE_STALE_S`` (its caller stopped or failed) is taken over. The event
+        has a fixed id per approval, so a stalled first writer and the one that took over
+        cannot both add it.
         """
         now = time.time()
         if not await self._table.compare_and_set(
@@ -126,12 +127,21 @@ class RunApprovals:
                     approval_id, {"announced": "pending", "announce_at": doc.get("announce_at")},
                     {"announce_at": now}):
                 return
-            if any(e.kind == "approval_requested" and e.data.get("approval_id") == approval_id
-                   for e in await self._runs.recent_events(run_id)):
-                await self._table.compare_and_set(approval_id, {}, {"announced": True})
-                return
-        await self._runs.append_event(run_id, "approval_requested", data)
+        await self._runs.append_event(run_id, "approval_requested", data,
+                                      event_id=f"{run_id}:approval_requested:{approval_id}")
         await self._table.compare_and_set(approval_id, {}, {"announced": True})
+
+    async def deliver_announcement(self, doc: dict[str, Any]) -> None:
+        """Announce *doc* (an approval record) if that never completed, whatever its state.
+
+        A request decided before its event was written still gets the event, so the run's
+        history shows what was asked.
+        """
+        if doc.get("announced") is True:
+            return
+        await self._announce(str(doc["approval_id"]), str(doc["run_id"]), {
+            "approval_id": doc["approval_id"], "action_hash": doc.get("action_hash"),
+            "reason": doc.get("reason")})
 
     async def get(self, approval_id: str) -> ApprovalRecord | None:
         """The approval, with an overdue pending one reported (and stored) as expired."""
