@@ -271,12 +271,11 @@ class Composer:
             from packages.runs import composition_approvals
 
             return await composition_approvals.consume_gate(self._store, run_id, key)
-        decision = None
-        for event in await self._store.recent_events(run_id, limit=_EVENTS):  # newest, like decided()
-            if event.data.get("step") == key and event.kind in ("approval_granted",
-                                                                "approval_denied"):
-                decision = event.kind == "approval_granted"
-        return decision
+        # The latest decision in the whole log, like decided(): neither an early grant
+        # nor a late one is hidden behind a window of unrelated events.
+        event = await self._store.latest_event(run_id, ("approval_granted", "approval_denied"),
+                                               {"step": key})
+        return None if event is None else event.kind == "approval_granted"
 
     # ── task steps (one child run each) ───────────────────────────────────────
 

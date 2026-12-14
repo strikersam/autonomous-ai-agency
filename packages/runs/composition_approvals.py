@@ -173,9 +173,8 @@ async def decided(store: RunStore, run: Any) -> bool:
     if step is None:
         return False
     if not runs_settings.durable_approvals_enabled():
-        events = await store.recent_events(run.run_id)
-        return any(e.data.get("step") == step and e.kind in ("approval_granted", "approval_denied")
-                   for e in events)
+        return await store.latest_event(run.run_id, ("approval_granted", "approval_denied"),
+                                        {"step": step}) is not None
     decision = await bound_decision(store, run.run_id, step)
     if decision is not None:
         await _deliver(store, run.run_id, step, decision, ACTOR)

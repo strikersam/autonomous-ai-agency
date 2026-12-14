@@ -9,6 +9,12 @@
 - Group A (operator, before merge): A1 set `PROVIDER_PRIVACY_MODE=local_first_free_cloud` on the cloud deploy; A2 decide CI autofix paid use; A3 review default changes; A4 fix the stale token in the `origin` URL and add the `workflow` scope to `gh`.
 - Group B (code): B1 Doctor run-durability check; B2 redact numeric secrets; B3/B4 Telegram sends through the ledger; B5 bounty GitHub writes through the ledger; B6 bind denials to the approval record; B7 verify recovery on a real MongoDB; B8 embedding model (operator).
 
+Review status (PR #2146): three CodeRabbit rounds addressed (commits f84ad379 … 35a9f2b3 and the
+follow-up). Threads deliberately left open: B9 (resolve an `uncertain_side_effect` park), B10
+(re-check an uncertain operation at its deadline) and B11 (demo kill inside a model request).
+Each has a reply pointing to its plan item. Before any done claim, an independent verifier must
+return PASS or PASS+NOTES on the PR head (rule 49), and the verdict comment is posted on the PR.
+
 The PR stays a draft until the operator says to continue.
 
 # NEXT_ACTION — updated 2026-12-08 (daily routine, branch `routine/daily-2026-12-08`)

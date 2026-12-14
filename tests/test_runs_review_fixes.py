@@ -514,3 +514,45 @@ async def test_a_refused_parallel_step_stops_its_siblings_before_propagating():
     with pytest.raises(FencedOut):
         await composer_mod._gather_all_or_none([refused(), sibling()])
     assert sibling_stopped.is_set()  # stopped and awaited, not left running
+
+
+@pytest.mark.asyncio
+async def test_a_takeover_of_a_running_child_refuses_the_stale_start(pair, monkeypatch):
+    """The child is already RUNNING (the newer composer started it): the old one stops."""
+    s1, _, _, _ = pair
+    parent = await s1.create(RunRecord(state=RunState.RUNNING))
+    child = await s1.create(RunRecord(parent_run_id=parent.run_id, state=RunState.QUEUED))
+    await composer_mod.walk(s1, child.run_id, RunState.RUNNING, token=None)
+    old, new = Composer(s1, fence_token=1), Composer(s1, fence_token=2)
+    real_walk = composer_mod.walk
+
+    async def takeover_lands_first(store, run_id, target, **kw):
+        await new._stamp_open_children(parent.run_id)
+        return await real_walk(store, run_id, target, **kw)
+
+    monkeypatch.setattr(composer_mod, "walk", takeover_lands_first)
+    with pytest.raises(FencedOut):
+        await old._run_child(__import__("types").SimpleNamespace(parent=None), None, child)
+    assert (await s1.runs.get(child.run_id))["result_fence"] == 2
+
+
+@pytest.mark.asyncio
+async def test_an_early_plain_grant_is_kept_behind_a_thousand_later_events(pair, monkeypatch):
+    """Durable approvals off: granted, the next step defers, then 1100 events: no re-ask."""
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    monkeypatch.setenv("RUNS_DURABLE_APPROVALS", "false")
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    _NOTIFY["down"] = True
+    run = await w.submit("review.post_gate")
+    await w.tick()
+    await Composer(s1).approve(run.run_id, "approve")
+    assert (await w.tick()).outcomes[run.run_id] == "retrying"  # notify deferred
+    for i in range(1100):
+        await s1.append_event(run.run_id, "note", {"i": i})
+    _NOTIFY["down"] = False
+    clock.now += 3600
+    await w.tick()
+    final = await s1.get(run.run_id)
+    assert final.state is RunState.SUCCEEDED, (final.state, final.waiting_reason)

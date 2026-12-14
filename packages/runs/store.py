@@ -189,6 +189,21 @@ class RunStore:
         newest = int(getattr(run, "event_seq", 0) or 0) if run else 0
         return await self.list_events(run_id, after_seq=max(0, newest - limit), limit=limit)
 
+    async def latest_event(self, run_id: str, kinds: tuple[str, ...],
+                           data: dict[str, Any] | None = None) -> RunEvent | None:
+        """The newest event of *run_id* whose kind is in *kinds* and whose data has *data*.
+
+        Searches the whole log, not a window: a decision stays visible however many
+        unrelated events follow it.
+        """
+        docs = await self.events.find({"run_id": run_id}, sort="seq")
+        want = data or {}
+        for doc in reversed(docs):
+            if doc.get("kind") in kinds and all(
+                    (doc.get("data") or {}).get(k) == v for k, v in want.items()):
+                return RunEvent.model_validate(doc)
+        return None
+
     async def list_events(self, run_id: str, after_seq: int = 0, limit: int = 100) -> list[RunEvent]:
         """Events with ``seq > after_seq``, oldest first."""
         docs = await self.events.find({"run_id": run_id}, sort="seq")

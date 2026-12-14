@@ -238,11 +238,22 @@ async def test_cancel_during_the_ledger_commit_still_commits_the_landed_report(p
         return await real_commit(self, op, **kw)
 
     monkeypatch.setattr(OperationLedger, "commit", slow_commit)
+    waiting_for_commit = asyncio.Event()
+
+    class _Asyncio:  # the module's asyncio, with a signal where the cancelled attempt waits
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def wait(self, *args, **kwargs):
+            waiting_for_commit.set()
+            return await asyncio.wait(*args, **kwargs)
+
+    monkeypatch.setattr(qa, "asyncio", _Asyncio())
     target = tmp_path / "out" / "report.json"
     task = asyncio.create_task(qa.publish_once(s1, run.run_id, target, "{}"))
     await asyncio.wait_for(entered.wait(), 10)
     task.cancel()
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(waiting_for_commit.wait(), 10)  # the cancellation reached the commit
     assert not task.done()  # waits for the commit instead of abandoning it
     go_on.set()
     await asyncio.gather(task, return_exceptions=True)
