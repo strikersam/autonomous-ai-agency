@@ -100,12 +100,14 @@ Rules that apply to every task:
   when `packages.runs.worker.current_lease()` is not `None`. Outside a run: no change.
 - Do:
   1. New module `packages/runs/notify_once.py` with
-     `async def send_once(kind: str, target: str, text: str, send: Callable[[], Awaitable[bool]]) -> bool`.
+     `SendOutcome = Literal["sent", "not_sent", "unknown"]` and
+     `async def send_once(kind: str, target: str, text: str, send: Callable[[], Awaitable[SendOutcome]]) -> SendOutcome`.
      If `current_lease()` is `None`: `return await send()`. Otherwise follow the pattern of
      `publish_once` in `packages/runs/reference_workflows/qa_regression_incident.py`:
-     digest = sha256 of `f"{kind}|{target}|{text}"`; skip (return True) if a committed op with
-     that digest exists for the run; else `OperationLedger.begin(...)` with the lease token,
-     call `send()`, then commit on True. `failed` is only for a confirmed non-delivery
+     digest = sha256 of `f"{kind}|{target}|{text}"`; skip if a committed op with
+     that digest exists for the run (return `"sent"`); else `OperationLedger.begin(...)` with the lease token,
+     call `send()`, then commit on `"sent"`, fail on `"not_sent"`, and leave the operation
+     `executing` on `"unknown"`. `failed` is only for a confirmed non-delivery
      (Telegram answered with an error before accepting). A timeout or dropped connection
      after the request was sent may have been delivered: leave the operation `executing`
      so the reconciler sees it (and parks the run) instead of marking it `failed`, which

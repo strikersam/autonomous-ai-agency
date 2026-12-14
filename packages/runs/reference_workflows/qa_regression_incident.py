@@ -24,6 +24,7 @@ import asyncio
 import hashlib
 import json
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -327,16 +328,18 @@ async def publish_once(store: RunStore, run_id: str, target: Path, payload: str)
     # replace that makes the report visible runs here, with no await between the
     # ownership check and it, so a cancelled or fenced-out attempt never publishes.
     tmp = target.with_name(f"{target.name}.{_digest(op.op_id)[:16]}.tmp")  # op ids hold ':'
+    abandoned = threading.Event()
     try:
-        await asyncio.to_thread(_prepare, tmp, payload)
+        await asyncio.to_thread(_prepare, tmp, payload, abandoned)
         if await lease.remaining_s() <= 0:
             raise FencedOut(f"run {run_id}: lease lost before the report was published")
         os.replace(tmp, target)  # atomic: a crash never leaves half a report
     except BaseException as exc:
+        abandoned.set()  # a thread still writing removes its own file (see _prepare)
         tmp.unlink(missing_ok=True)
         await asyncio.shield(ledger.fail(op, f"{type(exc).__name__}: {exc}"))
         raise
-    if not await ledger.commit(op, result_ref=str(target)):
+    if not await _record_commit(ledger, op, str(target)):
         # Settled meanwhile (a replacement worker reconciled it): success only if that
         # settlement says this same publish landed.
         now = next((o for o in await ledger.list(run_id) if o.op_id == op.op_id), None)
@@ -345,9 +348,30 @@ async def publish_once(store: RunStore, run_id: str, target: Path, payload: str)
     return op.op_id
 
 
-def _prepare(tmp: Path, payload: str) -> None:
+async def _record_commit(ledger: OperationLedger, op: Any, result_ref: str) -> bool:
+    """Commit a publish that already landed, even if this attempt is cancelled meanwhile.
+
+    The report is visible from ``os.replace`` on, so the commit must not be abandoned
+    halfway: a cancellation waits for the commit to finish, then propagates.
+    """
+    commit = asyncio.ensure_future(ledger.commit(op, result_ref=result_ref))
+    try:
+        return await asyncio.shield(commit)
+    except asyncio.CancelledError:
+        await asyncio.wait({commit})
+        raise
+
+
+def _prepare(tmp: Path, payload: str, abandoned: threading.Event) -> None:
+    """Write the temporary file; remove it again if the attempt was abandoned meanwhile.
+
+    The flag is checked after the write, so whichever of the two sides runs last (this
+    thread or the cancelled attempt's cleanup) removes the file.
+    """
     tmp.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_text(payload, encoding="utf-8")
+    if abandoned.is_set():
+        tmp.unlink(missing_ok=True)
 
 
 def factory(store: RunStore, data: dict[str, Any]) -> tuple[CompositionSpec, IncidentWorkflow]:

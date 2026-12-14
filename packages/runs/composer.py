@@ -136,6 +136,7 @@ class Composer:
             return CompositionResult(run_id=parent.run_id, state=parent.state.value)
         await walk(self._store, parent_run_id, RunState.RUNNING, token=self._fence, actor=ACTOR)
         self._parent_id = parent_run_id
+        await self._stamp_open_children(parent_run_id)
         parent = await self._store.get(parent_run_id) or parent
         ctx = _Ctx(parent=parent, sem=asyncio.Semaphore(runs_settings.max_parallel()))
         await self._init_reservation(ctx)
@@ -253,7 +254,7 @@ class Composer:
             # approval_granted event is not enough, the record must match this action.
             from packages.runs import composition_approvals
 
-            return await composition_approvals.bound_decision(self._store, run_id, key)
+            return await composition_approvals.consume_gate(self._store, run_id, key)
         decision = None
         for event in await self._store.list_events(run_id, limit=_EVENTS):
             if event.data.get("step") == key and event.kind in ("approval_granted",
@@ -448,15 +449,32 @@ class Composer:
     async def _stamp_child(self, run_id: str) -> None:
         """Claim a child for this composer's fence before running it (storage enforced).
 
-        The parent's lease token is written on the child only if no equal or newer one is
-        there, so once a replacement worker has stamped a child, the former holder's
-        result write (``_commit_result``) is refused by the store, not by a prior read.
+        The parent's lease token is written on the child only if no newer one is there,
+        so once a replacement worker has stamped a child, the former holder's result
+        write (``_commit_result``) and child moves are refused by the store, not by a
+        prior read. Re-stamping with the same token is a no-op.
         """
         if self._fence is None:
             return
         if not await self._store.update(run_id, {"result_fence": self._fence}, any_of=[
-                {"result_fence": None}, {"result_fence": ("lt", self._fence)}]):
+                {"result_fence": None}, {"result_fence": ("lt", self._fence)},
+                {"result_fence": self._fence}]):
             raise FencedOut(f"run {run_id}: a newer composer owns this child")
+
+    async def _stamp_open_children(self, parent_run_id: str) -> None:
+        """On taking a root over, fence out the former holder from every unfinished child.
+
+        Done before any step runs, so a former holder still inside a child cannot commit
+        its result or move the child once this pass has started. (With no multi-document
+        transaction the window between the parent claim and this stamp cannot be closed;
+        a result committed in it comes from the only execution of that child, since this
+        composer has not started it, so reusing it never repeats the work.)
+        """
+        if self._fence is None:
+            return
+        for child in await self._store.list(parent_run_id=parent_run_id, limit=1000):
+            if not child.is_terminal:
+                await self._stamp_child(child.run_id)
 
     async def _commit_result(self, run_id: str, data: dict[str, Any]) -> None:
         """Write the step result on the child, atomically fenced; then log it as an event."""
@@ -495,6 +513,8 @@ class Composer:
     async def _to_state(self, run_id: str, target: RunState, reason: str | None) -> None:
         token = self._fence if run_id == self._parent_id else None
         try:
+            if token is None:
+                await self._stamp_child(run_id)  # a newer composer owns it: FencedOut
             await walk(self._store, run_id, target, token=token, reason=reason, actor=ACTOR)
         except (IllegalTransition, FencedOut):
             log.warning("composer: run %s could not move to %s", run_id, target.value)

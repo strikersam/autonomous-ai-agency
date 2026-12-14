@@ -171,3 +171,79 @@ async def test_verify_rejects_an_application_defect_with_an_empty_cause(pair):
     outcome = await wf._verify(job(empty))
     assert not outcome.success
     assert any("no root cause" in d for d in outcome.output["defects_found"])
+
+
+async def _held(store, db, run_id, clock):
+    """Hold the run's lease and install it as the current pass's lease, like the worker."""
+    from packages.runs import worker as worker_mod
+
+    lease = RunLease(db)
+    got = await lease.acquire(run_lease_key(run_id), "w1", 30.0, run_id, now=clock.now)
+    await store.update(run_id, {"lease_token": got, "lease_owner": "w1"})  # as a claim does
+    held = worker_mod.HeldLease(run_id=run_id, token=got, lease=lease, holder="w1",
+                                clock=clock)
+    worker_mod._CURRENT.set(held)
+    return held
+
+
+@pytest.mark.asyncio
+async def test_cancel_while_preparing_publishes_nothing_and_leaves_no_temp_file(pair, tmp_path,
+                                                                             monkeypatch):
+    s1, _, d1, _ = pair
+    clock = Clock()
+    run = await _worker(s1, d1, "w1", clock).submit(qa.WORKFLOW, {"mode": "deterministic"})
+    await _held(s1, d1, run.run_id, clock)
+    started, release = asyncio.Event(), __import__("threading").Event()
+    loop = asyncio.get_running_loop()
+    real_prepare = qa._prepare
+
+    def slow_prepare(tmp, payload, abandoned):
+        loop.call_soon_threadsafe(started.set)
+        release.wait(10)  # still writing when the attempt is cancelled
+        real_prepare(tmp, payload, abandoned)
+
+    monkeypatch.setattr(qa, "_prepare", slow_prepare)
+    target = tmp_path / "out" / "report.json"
+    task = asyncio.create_task(qa.publish_once(s1, run.run_id, target, "{}"))
+    await asyncio.wait_for(started.wait(), 10)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    release.set()  # the thread now writes its file after the cleanup already ran
+    for _ in range(100):
+        await asyncio.sleep(0.02)
+        if target.parent.exists() and not list(target.parent.glob("*.tmp")):
+            break
+    assert not target.exists()
+    assert list(target.parent.glob("*.tmp")) == []
+    [op] = await OperationLedger(s1).list(run.run_id)
+    assert op.state.value == "failed"
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_the_ledger_commit_still_commits_the_landed_report(pair, tmp_path,
+                                                                            monkeypatch):
+    s1, _, d1, _ = pair
+    clock = Clock()
+    run = await _worker(s1, d1, "w1", clock).submit(qa.WORKFLOW, {"mode": "deterministic"})
+    await _held(s1, d1, run.run_id, clock)
+    entered, go_on = asyncio.Event(), asyncio.Event()
+    real_commit = OperationLedger.commit
+
+    async def slow_commit(self, op, **kw):
+        entered.set()
+        await go_on.wait()
+        return await real_commit(self, op, **kw)
+
+    monkeypatch.setattr(OperationLedger, "commit", slow_commit)
+    target = tmp_path / "out" / "report.json"
+    task = asyncio.create_task(qa.publish_once(s1, run.run_id, target, "{}"))
+    await asyncio.wait_for(entered.wait(), 10)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    assert not task.done()  # waits for the commit instead of abandoning it
+    go_on.set()
+    await asyncio.gather(task, return_exceptions=True)
+    assert task.cancelled()
+    assert target.read_text(encoding="utf-8") == "{}"
+    [op] = await OperationLedger(s1).list(run.run_id)
+    assert op.state.value == "committed"

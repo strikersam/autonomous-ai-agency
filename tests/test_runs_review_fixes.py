@@ -17,9 +17,11 @@ import pytest
 from packages.runs import composition_approvals
 from packages.runs.approvals import RUN_APPROVALS
 from packages.runs.composer import Composer
+from packages.runs.composition import ChildJob, ChildOutcome, CompositionSpec, RetryLater, Step
 from packages.runs.lease import RunLease, run_lease_key
 from packages.runs.models import RunRecord, RunState
 from packages.runs.store import FencedOut, RunStore
+from packages.runs.worker import register_workflow
 from tests import test_runs_worker as base  # registers test.flow
 from tests._runs_backends import open_pair
 
@@ -144,3 +146,131 @@ async def test_presence_names_the_run_being_executed(pair):
     run = await w.submit("test.flow")
     await w.tick()
     assert run.run_id in seen
+
+
+@pytest.mark.asyncio
+async def test_the_scan_reaches_old_roots_behind_any_number_of_parked_ones(pair, monkeypatch):
+    """Scaled down (2 rows a page, 1 page a tick) to stand for >5,000 parked records."""
+    from packages.runs import worker as worker_mod
+
+    s1, _, d1, _ = pair
+    monkeypatch.setattr(worker_mod, "_SCAN_LIMIT", 2)
+    monkeypatch.setattr(worker_mod, "_SCAN_PAGES", 1)
+    w = base._worker(s1, d1, "w1", base.Clock())
+    ids = []
+    for _ in range(7):
+        run = await w.submit("test.flow")
+        await s1.update(run.run_id, {"state": "waiting_for_approval",
+                                     "waiting_reason": "approval:approve"})
+        ids.append(run.run_id)
+    seen: set[str] = set()
+    for _ in range(4):  # ceil(7 / 2) ticks cover every record, the oldest included
+        seen |= {r.run_id for r in await w._candidates()}
+    assert ids[0] in seen and set(ids) <= seen
+
+
+@pytest.mark.asyncio
+async def test_a_takeover_fences_every_open_child_before_any_step_runs(pair):
+    """Worker B claims the root while A is still inside a child it never re-stamped."""
+    s1, _, _, _ = pair
+    parent = await s1.create(RunRecord(state=RunState.RUNNING))
+    child = await s1.create(RunRecord(parent_run_id=parent.run_id, state=RunState.RUNNING))
+    old, new = Composer(s1, fence_token=1), Composer(s1, fence_token=2)
+    await old._stamp_child(child.run_id)
+    await new._stamp_open_children(parent.run_id)  # B's pass starts: no step has run yet
+    with pytest.raises(FencedOut):
+        await old._commit_result(child.run_id, {"state": "succeeded", "output": "stale"})
+    await old._to_state(child.run_id, RunState.SUCCEEDED, None)  # refused, only logged
+    assert (await s1.get(child.run_id)).state is RunState.RUNNING
+    await new._stamp_child(child.run_id)  # the owner re-stamping itself is a no-op
+
+
+_NOTIFY = {"down": True}
+
+
+def _post_gate_flow(store, data):
+    steps = [Step(key="plan", title="plan"), Step(key="approve", title="approve", kind="approval"),
+             Step(key="publish", title="publish"), Step(key="notify", title="notify")]
+
+    async def execute(job: ChildJob) -> ChildOutcome:
+        base.CALLS.append(job.step.key)
+        if job.step.key == "notify" and _NOTIFY["down"]:
+            raise RetryLater("provider down", retry_after_s=5)
+        return ChildOutcome(success=True, output={"step": job.step.key})
+
+    return CompositionSpec(name="review.post_gate", steps=steps), execute
+
+
+register_workflow("review.post_gate", _post_gate_flow)
+
+
+@pytest.mark.asyncio
+async def test_a_passed_gate_is_not_reopened_by_steps_after_it(pair, monkeypatch):
+    """Publish ran after the approval, so the live digest changed: no second approval."""
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    base.CALLS.clear()
+    _NOTIFY["down"] = True
+    run = await w.submit("review.post_gate")
+    assert (await w.tick()).outcomes[run.run_id] == "waiting_for_approval"
+    await base._approve(s1, run.run_id)
+    assert (await w.tick()).outcomes[run.run_id] == "retrying"
+    _NOTIFY["down"] = False
+    clock.now += 3600
+    await w.tick()
+    final = await s1.get(run.run_id)
+    assert final.state is RunState.SUCCEEDED, (final.state, final.waiting_reason)
+    assert base.CALLS.count("publish") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_root_recovered_after_its_last_step_still_settles(pair, monkeypatch):
+    """The worker died after the publish result was committed, before the root settled."""
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    run = await w.submit("test.flow", {"approval": True})
+    await w.tick()
+    await base._approve(s1, run.run_id)
+    assert (await w.tick()).outcomes[run.run_id] == "succeeded"
+    await s1.update(run.run_id, {"state": "running", "completed_at": None})
+    clock.now += 3600
+    await base._worker(s1, d1, "w2", clock).tick()
+    final = await s1.get(run.run_id)
+    assert final.state is RunState.SUCCEEDED, (final.state, final.waiting_reason)
+
+
+@pytest.mark.asyncio
+async def test_two_workers_renewing_at_once_open_one_request(pair, monkeypatch):
+    """Both scan the parked run, both find no live request: one record, one event."""
+    monkeypatch.setenv("RUNS_RECOVERY_ENABLED", "true")
+    s1, s2, d1, _ = pair
+    w = base._worker(s1, d1, "w1", base.Clock())
+    run = await w.submit("test.flow", {"approval": True})
+    await w.tick()
+    [first] = await s1.table(RUN_APPROVALS).find({"run_id": run.run_id})
+    await s1.table(RUN_APPROVALS).compare_and_set(first["approval_id"], {},
+                                                  {"expires_at": time.time() - 1})
+    real_open, waiting = composition_approvals._open, []
+    both_looked = asyncio.Event()
+
+    async def open_then_wait(*args):
+        found = await real_open(*args)
+        waiting.append(1)
+        if len(waiting) == 2:
+            both_looked.set()
+        await asyncio.wait_for(both_looked.wait(), 5)  # neither inserts before both looked
+        return found
+
+    monkeypatch.setattr(composition_approvals, "_open", open_then_wait)
+    a, b = await asyncio.gather(composition_approvals.ensure_requested(s1, run.run_id, "approve"),
+                                composition_approvals.ensure_requested(s2, run.run_id, "approve"))
+    assert a == b and a != first["approval_id"]
+    docs = await s1.table(RUN_APPROVALS).find({"run_id": run.run_id})
+    assert len(docs) == 2  # the expired one and exactly one renewal
+    asked = [e for e in await s1.list_events(run.run_id, limit=1000)
+             if e.kind == "approval_requested" and e.data.get("approval_id") == a]
+    assert len(asked) == 1

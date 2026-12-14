@@ -88,8 +88,14 @@ async def ensure_requested(store: RunStore, run_id: str, step: str) -> str | Non
         existing = await _open(store, run_id, digest, step)
         if existing is not None:
             return str(existing.get("approval_id"))
+        # The id is derived from what is being approved and how many requests came
+        # before, so workers that renew at the same moment insert one record, not two.
+        generation = len(await _matching(store, run_id, digest, step))
+        key = f"{run_id}|{digest}|{step}|{generation}"
+        approval_id = "apr_" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
         return await RunApprovals(store).request(
-            run_id, digest, _target(step), f"approve step {step} of this composition")
+            run_id, digest, _target(step), f"approve step {step} of this composition",
+            approval_id=approval_id)
     except Exception:
         log.exception("composition approvals: request for %s/%s failed", run_id, step)
         return None
@@ -108,6 +114,28 @@ async def bound_decision(store: RunStore, run_id: str, step: str) -> bool | None
     if any(d.get("state") == "denied" for d in await _matching(store, run_id, digest, step)):
         return False
     return None
+
+
+GATE_PASSED = "approval_gate_passed"
+
+
+async def consume_gate(store: RunStore, run_id: str, step: str) -> bool | None:
+    """The gate decision for *step*, made once and then remembered.
+
+    The first time the gate opens under a record bound to the current action, an
+    ``approval_gate_passed`` event (with the digest it was approved for) is written.
+    Later passes trust that event: steps after the gate change the live digest, so
+    re-deriving the decision would ask again for an action that already ran.
+    """
+    for event in await store.list_events(run_id, limit=1000):
+        if event.kind == GATE_PASSED and event.data.get("step") == step:
+            return True
+    decision = await bound_decision(store, run_id, step)
+    if decision:
+        digest = await action_digest(store, run_id)
+        await store.append_event(run_id, GATE_PASSED, {"step": step, "action_hash": digest},
+                                 actor="composer")
+    return decision
 
 
 async def _deliver(store: RunStore, run_id: str, step: str, approved: bool, actor: str) -> None:

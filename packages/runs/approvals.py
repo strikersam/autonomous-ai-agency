@@ -83,21 +83,26 @@ class RunApprovals:
         self._table = runs.table(RUN_APPROVALS)
 
     async def request(self, run_id: str, action_hash: str, target: dict[str, Any], reason: str,
-                      ttl_s: float = DEFAULT_TTL_S) -> str:
-        """Open a pending approval and return its id. ``KeyError`` for an unknown run."""
+                      ttl_s: float = DEFAULT_TTL_S, approval_id: str | None = None) -> str:
+        """Open a pending approval and return its id. ``KeyError`` for an unknown run.
+
+        With *approval_id* given, callers that race to open the same request insert one
+        record: the second insert is a no-op that returns the same id (and adds no event).
+        """
         if not action_hash:
             raise ApprovalError("an approval needs an action hash")
         if await self._runs.get(run_id) is None:
             raise KeyError(run_id)
         now = time.time()
-        approval_id = f"apr_{uuid.uuid4().hex}"
+        approval_id = approval_id or f"apr_{uuid.uuid4().hex}"
         doc = {
             "approval_id": approval_id, "run_id": run_id, "action_hash": action_hash,
             "target": redact_value(dict(target)), "target_digest": target_digest(target),
             "reason": redact_text(reason)[:2000], "state": ApprovalState.PENDING.value,
             "requested_at": now, "expires_at": now + min(max(float(ttl_s), 1.0), MAX_TTL_S),
         }
-        await self._table.insert_if_absent(approval_id, doc)
+        if not await self._table.insert_if_absent(approval_id, doc):
+            return approval_id
         await self._runs.append_event(run_id, "approval_requested", {
             "approval_id": approval_id, "action_hash": action_hash, "reason": doc["reason"]})
         return approval_id

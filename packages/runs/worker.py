@@ -140,6 +140,7 @@ class CompositionWorker:
         self.fleet = WorkerFleet(store)
         self._started = time.time()  # presence is wall clock: other processes read it
         self._state = "active"
+        self._scan_from: dict[str, int] = {}  # per-state scan cursor across ticks
         self._current: str | None = None
 
     # ── submission ──────────────────────────────────────────────────────────
@@ -243,21 +244,28 @@ class CompositionWorker:
     async def _candidates(self) -> list[RunRecord]:
         """Composition roots worth checking, oldest first.
 
-        Each state is read a page at a time and walked to its end, so a long tail of
-        parked roots can never hide an older one that became runnable. Work per tick
-        is still bounded: at most ``_SCAN_PAGES`` pages per state.
+        Each state is read at most ``_SCAN_PAGES`` pages per tick, from a cursor that
+        advances across ticks and wraps at the end. Work per tick stays bounded, and
+        every record is inspected within a bounded number of ticks however many newer
+        roots are parked ahead of it.
         """
         runs: list[RunRecord] = []
         for state in _SCAN:
-            for page in range(_SCAN_PAGES):
-                rows = await self.store.list(state=state, limit=_SCAN_LIMIT,
-                                             skip=page * _SCAN_LIMIT)
+            start = self._scan_from.get(state.value, 0)
+            skip = start
+            for _ in range(_SCAN_PAGES):
+                rows = await self.store.list(state=state, limit=_SCAN_LIMIT, skip=skip)
                 runs.extend(r for r in rows if isinstance(r.dispatch, dict)
                             and r.dispatch.get("kind") == DISPATCH_KIND)
-                if len(rows) < _SCAN_LIMIT:
-                    break
-        runs.sort(key=lambda r: r.created_at)
-        return runs
+                skip += len(rows)
+                if len(rows) < _SCAN_LIMIT:  # reached the end: next tick starts over
+                    skip = 0
+                    if start == 0:
+                        break
+                    start = 0
+            self._scan_from[state.value] = skip
+        unique = {r.run_id: r for r in runs}
+        return sorted(unique.values(), key=lambda r: r.created_at)
 
     async def runnable(self, run: RunRecord) -> str | None:
         """Why *run* may be claimed now (queued, retry_due, approval_decided, abandoned), else None."""
@@ -433,11 +441,15 @@ class CompositionWorker:
             usage = dict(run.usage) if run else {}
             waits = int(usage.get("provider_waits") or 0) + 1
             usage["provider_waits"] = waits
-            # Never sooner than the step asked for (RetryLater.retry_after_s).
-            asked = [float(e.data.get("retry_after_s") or 0)
-                     for e in await self.store.list_events(run_id, limit=1000)
-                     if e.kind == "step_deferred"]
-            backoff = max(_provider_backoff(waits), asked[-1] if asked else 0.0)
+            # Never sooner than the longest wait a step asked for in this pass
+            # (RetryLater.retry_after_s); deferrals of earlier passes are ignored.
+            asked = 0.0
+            for e in await self.store.list_events(run_id, limit=1000):
+                if e.kind == "waiting_for_provider":
+                    asked = 0.0
+                elif e.kind == "step_deferred":
+                    asked = max(asked, float(e.data.get("retry_after_s") or 0))
+            backoff = max(_provider_backoff(waits), asked)
             await self.store.update(run_id, {"not_before": self._clock() + backoff, "usage": usage,
                                              "waiting_reason": "waiting_for_provider"}, token=token)
             await self.store.append_event(run_id, "waiting_for_provider", {
