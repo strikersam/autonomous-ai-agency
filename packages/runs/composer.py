@@ -24,6 +24,11 @@ decides order, concurrency and failure handling; the work itself runs through a
   ``budget_exhausted`` event and the composition ends failed, budget exhausted.
 * When the composer cancels a child's in-process work it also settles that child's
   non terminal descendants (cancelled, tasks ``wont_do``).
+* Fencing (``fence_token``): the durable worker (``packages/runs/worker.py``) passes the
+  lease token it holds on the parent. Every parent state move is then conditional on
+  ``lease_token == fence_token``, and a child result is recorded only while the parent
+  is still fenced to it, so a stale worker that lost its lease writes nothing more
+  (``FencedOut``). Without a token (direct callers, tests) nothing changes.
 """
 from __future__ import annotations
 
@@ -38,8 +43,8 @@ from packages.config.autonomy_limits import kill_switch_engaged
 from packages.lifecycle.machine import IllegalTransition
 from packages.runs import budget as run_budget
 from packages.runs.composition import (ChildExecutor, ChildJob, ChildOutcome, CompositionResult,
-                                       CompositionSpec, FailurePolicy, Step, StepResult,
-                                       child_run_id, child_task_id)
+                                       CompositionSpec, FailurePolicy, RetryLater, Step,
+                                       StepResult, child_run_id, child_task_id)
 from packages.runs.models import RunRecord, RunState
 from packages.runs.store import FencedOut, RunStore
 from packages.runs.task_binding import walk
@@ -82,6 +87,8 @@ class _Ctx:
     results: dict[str, StepResult] = field(default_factory=dict)
     spawn_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     stop: str | None = None
+    # Longest wait asked for by a step that raised RetryLater (no allowed provider).
+    retry_after: float | None = None
     # Budget reservation (root compositions with a cost cap only).
     reserving: bool = False
     cond: asyncio.Condition = field(default_factory=asyncio.Condition)
@@ -97,8 +104,11 @@ class Composer:
     def __init__(self, store: RunStore, executor: ChildExecutor | None = None, *,
                  task_store: Any = None, cancel_poll_s: float = 1.0,
                  approval_hook: ApprovalHook | None = None,
-                 clock: Callable[[], float] = time.time) -> None:
+                 clock: Callable[[], float] = time.time,
+                 fence_token: int | None = None) -> None:
         self._store, self._task_store = store, task_store
+        self._fence = fence_token
+        self._parent_id: str | None = None
         self._executor = executor
         self._poll_s, self._approval_hook, self._clock = cancel_poll_s, approval_hook, clock
 
@@ -122,7 +132,8 @@ class Composer:
             raise KeyError(parent_run_id)
         if parent.is_terminal:
             return CompositionResult(run_id=parent.run_id, state=parent.state.value)
-        await walk(self._store, parent_run_id, RunState.RUNNING, token=None, actor=ACTOR)
+        await walk(self._store, parent_run_id, RunState.RUNNING, token=self._fence, actor=ACTOR)
+        self._parent_id = parent_run_id
         parent = await self._store.get(parent_run_id) or parent
         ctx = _Ctx(parent=parent, sem=asyncio.Semaphore(runs_settings.max_parallel()))
         await self._init_reservation(ctx)
@@ -342,7 +353,10 @@ class Composer:
                        depth=child.depth, step=step, company_id=parent.company_id,
                        owner_id=parent.owner_id,
                        prior={k: r.output for k, r in ctx.results.items() if r.state == "succeeded"})
-        outcome = await self._execute(job)
+        try:
+            outcome = await self._execute(job)
+        except RetryLater as wait:
+            return await self._defer_child(ctx, child, step.key, wait)
         result = await self._settle_child(child, step.key, outcome)
         if outcome is not None:
             ctx.cost_seen = max(ctx.cost_seen, round(outcome.cost_usd * 1_000_000))
@@ -350,6 +364,16 @@ class Composer:
             await self._note_overspend(ctx, child, outcome, reserved)
             await self._charge(ctx, child.run_id, outcome)
         return result
+
+    async def _defer_child(self, ctx: _Ctx, child: RunRecord, key: str,
+                           wait: RetryLater) -> StepResult:
+        """The step cannot run yet: park the child in ``retrying``, record nothing as done."""
+        await self._require_fence(child.parent_run_id)
+        ctx.retry_after = max(ctx.retry_after or 0.0, wait.retry_after_s)
+        await self._store.append_event(ctx.parent.run_id, "step_deferred", {
+            "step": key, "reason": wait.reason, "retry_after_s": wait.retry_after_s}, actor=ACTOR)
+        await self._to_state(child.run_id, RunState.RETRYING, wait.reason)
+        return StepResult(key=key, state="waiting", error=wait.reason, run_id=child.run_id)
 
     async def _note_overspend(self, ctx: _Ctx, child: RunRecord, outcome: ChildOutcome,
                               reserved: int) -> None:
@@ -385,6 +409,8 @@ class Composer:
         if work.cancelled() or not work.done():
             return None
         exc = work.exception()
+        if isinstance(exc, RetryLater):
+            raise exc
         if exc is not None:
             log.warning("composer: child %s raised %s", job.run_id, type(exc).__name__)
             return ChildOutcome(success=False, error=f"{type(exc).__name__}: {exc}"[:500], steps=0)
@@ -413,6 +439,7 @@ class Composer:
     async def _settle_child(self, child: RunRecord, key: str,
                             outcome: ChildOutcome | None) -> StepResult:
         store = self._store
+        await self._require_fence(child.parent_run_id)
         if outcome is None:
             await store.append_event(child.run_id, "step_result", {"key": key, "state": "cancelled"})
             # the child's in-process work is gone, so nothing else will settle what it spawned
@@ -429,9 +456,17 @@ class Composer:
         return StepResult(key=key, state=state, output=outcome.output, error=outcome.error,
                           run_id=child.run_id)
 
+    async def _require_fence(self, parent_run_id: str | None) -> None:
+        """Raise ``FencedOut`` when a fenced composer no longer holds its parent's lease."""
+        if self._fence is None or not parent_run_id:
+            return
+        if not await self._store.update(parent_run_id, {}, token=self._fence):
+            raise FencedOut(f"run {parent_run_id}: lease token {self._fence} is no longer current")
+
     async def _to_state(self, run_id: str, target: RunState, reason: str | None) -> None:
+        token = self._fence if run_id == self._parent_id else None
         try:
-            await walk(self._store, run_id, target, token=None, reason=reason, actor=ACTOR)
+            await walk(self._store, run_id, target, token=token, reason=reason, actor=ACTOR)
         except (IllegalTransition, FencedOut):
             log.warning("composer: run %s could not move to %s", run_id, target.value)
 
@@ -513,6 +548,8 @@ class Composer:
             return RunState.CANCELLED, stop
         if ctx.starved:
             return RunState.FAILED, "budget_exhausted (max_cost_usd)"
+        if outcome == "waiting" and ctx.retry_after is not None:
+            return RunState.RETRYING, "waiting_for_provider"
         if outcome == "waiting":
             return RunState.WAITING_FOR_APPROVAL, None
         if outcome == "succeeded":

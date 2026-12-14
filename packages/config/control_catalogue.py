@@ -618,6 +618,43 @@ _BRAIN_ROUTING: tuple[ControlSpec, ...] = (
         "the task timeout; turn on only for quality over speed.",
         live=True,
     ),
+    ControlSpec(
+        key="PROVIDER_PRIVACY_MODE",
+        label="Inference privacy mode",
+        group="brain_routing",
+        kind=KIND_CHOICE,
+        default="local_only",
+        help=(
+            "Which model providers any LLM call may reach, for every surface "
+            "(chat, CEO, agents, scheduled loops, recovery). Local only: no model "
+            "request leaves your machines. Local first + free cloud: local models "
+            "first, then providers whose free tier is verified in "
+            "config/llm/billing.yaml. Explicit paid: every provider, still subject "
+            "to 'Allow paid brains'. An unknown value fails closed to local only. "
+            "A cloud deploy with no local model needs local first + free cloud."
+        ),
+        options=(
+            ControlOption("local_only", "Local only",
+                          "Default. Local inference only; nothing leaves the machine."),
+            ControlOption("local_first_free_cloud", "Local first + free cloud",
+                          "Local models first, then verified free cloud tiers. Never paid."),
+            ControlOption("explicit_paid", "Explicit paid",
+                          "Every provider; paid ones still need 'Allow paid brains'."),
+        ),
+        live=True,
+        risk=RISK_HIGH,
+    ),
+    _number(
+        "LOCAL_MODEL_MAX_CONCURRENCY",
+        "Local model concurrency",
+        "brain_routing",
+        "2",
+        "Requests in flight to one local inference server (Ollama, llama-server, "
+        "LM Studio, vLLM). Extra requests wait their turn instead of timing out.",
+        live=True,
+        minimum=1,
+        maximum=64,
+    ),
     _toggle(
         "ALLOW_PAID_BRAIN",
         "Allow paid brains",

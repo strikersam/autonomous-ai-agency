@@ -105,6 +105,10 @@ class RunRecord(BaseModel):
     failure_reason: str | None = None
     recovery_history: list[dict[str, Any]] = Field(default_factory=list)
     lease_token: int | None = None
+    # The worker holding the lease and its last renewal (packages/runs/worker.py), for the
+    # dashboard; the lease document stays the source of truth for ownership.
+    lease_owner: str | None = None
+    heartbeat_at: float | None = None
     op_seq: int = 0
     event_seq: int = 0
     idempotency_key: str | None = None
@@ -131,7 +135,8 @@ class RunRecord(BaseModel):
         ts = _epoch(v)
         return ts if ts is not None else time.time()
 
-    @field_validator("started_at", "completed_at", "deadline_at", "not_before", mode="before")
+    @field_validator("started_at", "completed_at", "deadline_at", "not_before", "heartbeat_at",
+                     mode="before")
     @classmethod
     def _optional_ts(cls, v: Any) -> float | None:
         return _epoch(v)

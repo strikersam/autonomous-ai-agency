@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+from packages.ai import inference_policy
 from packages.ai.agent_budget import current_agent, ensure_agent_can_spend, record_agent_spend
 from packages.ai.model_policy import drop_denied
 from packages.ai.user_token_quota import ensure_user_within_quota, record_user_tokens
@@ -413,6 +414,21 @@ class ProviderFallbackError(RuntimeError):
             or "no providers attempted"
         )
         super().__init__(f"All configured LLM providers failed ({summary})")
+
+
+class InferencePolicyBlockedError(ProviderFallbackError):
+    """Every configured provider is outside PROVIDER_PRIVACY_MODE; nothing was called.
+
+    A subclass of ``ProviderFallbackError`` so every existing handler treats it as
+    "no provider available" — a durable run parks and retries rather than failing.
+    """
+
+    def __init__(self, mode: str, blocked: list[tuple[str, str]]) -> None:
+        self.mode = mode
+        self.blocked = blocked
+        super().__init__([ProviderAttempt(provider_id=pid, model="", status_code=None,
+                                          error=f"blocked by inference policy: {why}")
+                          for pid, why in blocked])
 
 
 class CommercialFallbackRequiredError(RuntimeError):
@@ -1417,9 +1433,12 @@ class ProviderRouter:
                         await _get_rl_tracker().pre_flight_check(provider.provider_id)
                     except Exception:
                         pass
-                    response = await self._post_chat(
-                        provider, provider_payload, provider_timeout_sec
-                    )
+                    async with inference_policy.local_slot(
+                        provider.provider_id, provider.base_url
+                    ):
+                        response = await self._post_chat(
+                            provider, provider_payload, provider_timeout_sec
+                        )
                     _status_for_director = response.status_code
                     latency_ms = int((time.perf_counter() - started) * 1000)
                     attempts.append(ProviderAttempt(
@@ -1707,6 +1726,12 @@ class ProviderRouter:
             except Exception as exc:  # pragma: no cover - defensive
                 log.debug("provider_router: traffic ordering failed: %s", exc)
                 candidates = list(self.providers)
+        # ── Inference privacy policy (local first, free second, paid by choice) ──
+        # Applied before any request leaves the process; see
+        # packages/ai/inference_policy.py. Nothing allowed: raise without calling.
+        candidates, _blocked = inference_policy.filter_providers(candidates)
+        if not candidates:
+            raise InferencePolicyBlockedError(inference_policy.cfg.privacy_mode(), _blocked)
         # Skipping an over-budget provider only makes sense when there is
         # somewhere else to send the request. With a single provider the right
         # tool is rate_limiter.pace(), which paces instead of skipping.

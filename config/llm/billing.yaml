@@ -1,0 +1,101 @@
+# config/llm/billing.yaml — what using each inference provider costs, and how we know.
+#
+# Read by packages/ai/inference_policy.py, which enforces PROVIDER_PRIVACY_MODE on every
+# LLM call made through packages/ai/router.py and packages/llm/router.py.
+#
+# billing is one of:
+#   local_free          inference on hardware the operator runs; no provider charge
+#   cloud_free_tier     a standing free tier with no payment method required
+#   promotional_credit  a one-off or expiring credit; NOT a free tier
+#   paid                pay as you go or subscription
+#   unknown_billing     terms not verified here; treated as possibly paid
+#
+# Under local_first_free_cloud only local_free and cloud_free_tier are allowed.
+# promotional_credit, paid and unknown_billing need explicit_paid.
+#
+# A provider id missing from this file is classified by its endpoint: a loopback or
+# private address is local_free, anything else unknown_billing (fail closed).
+#
+# verified_on / source: when the terms were last checked and where. Free tiers change
+# (Groq announced tighter limits for 2026-12-14; Cerebras replaced its free tier with an
+# expiring credit). Re-verify before relying on a row and update the date.
+# The numbers in `limits` are informational only — the router honours the provider's own
+# 429 / Retry-After / rate-limit headers, never these values.
+
+providers:
+  # ── Local inference (hardware the operator owns) ───────────────────────────
+  ollama:        {billing: local_free, notes: "Local Ollama daemon."}
+  lmstudio:      {billing: local_free, notes: "LM Studio local server."}
+  vllm:          {billing: local_free, notes: "Self-hosted vLLM."}
+  localai:       {billing: local_free, notes: "LocalAI server."}
+  local-brain:   {billing: local_free, notes: "llama-server owned by scripts/local_controller.py."}
+  llama-server:  {billing: local_free, notes: "llama.cpp server."}
+  colibri:       {billing: local_free, notes: "Local colibri GLM server."}
+  # A LiteLLM proxy on localhost can forward to any upstream, paid ones included, so its
+  # bill is whatever it forwards to. Never assume it is free.
+  litellm:       {billing: unknown_billing, notes: "Local proxy; upstream billing unknown."}
+
+  # ── Free cloud tiers (verified 2026-12-13 from third-party summaries; re-check) ──
+  nvidia:
+    billing: cloud_free_tier
+    aliases: [nvidia-nim]
+    verified_on: "2026-12-13"
+    source: "https://build.nvidia.com (FAQ, as reported by klymentiev.com/blog/nvidia-nim-free-credits)"
+    limits: "~40 requests/minute per model; credits replaced by rate limits in 2025"
+    data_use: "Trial terms: prototyping only, not production; prompts and outputs may be used to improve NVIDIA products."
+  groq:
+    billing: cloud_free_tier
+    aliases: [groq-cloud]
+    verified_on: "2026-12-13"
+    source: "https://console.groq.com/docs/rate-limits (as reported by klymentiev.com/blog/groq-pricing)"
+    limits: "Per organisation; ~30 RPM / 1,000 RPD on main models; tighter limits announced for 2026-12-14"
+    data_use: "No payment method needed on the free plan."
+  google-gemini:
+    billing: cloud_free_tier
+    aliases: [google, google-gemini-free, gemini]
+    verified_on: "2026-12-13"
+    source: "https://ai.google.dev/gemini-api/docs/pricing"
+    limits: "Per project; shown in Google AI Studio; some newer models are paid only"
+    data_use: "Free-tier prompts and responses are used to improve Google products and may be read by human reviewers."
+  huggingface:
+    billing: unknown_billing
+    aliases: [huggingface-serverless]
+    notes: "Monthly included credit on HF Inference Providers; not verified here."
+
+  # ── Promotional credit (not a free tier) ────────────────────────────────────
+  cerebras:
+    billing: promotional_credit
+    verified_on: "2026-12-13"
+    source: "https://cloud.cerebras.ai (as reported by benchlm.ai/free-tier/cerebras, agentdeals.dev/vendor/cerebras)"
+    notes: "Reported as a $5 credit that expires after 30 days and requires a payment method."
+
+  # ── Paid ───────────────────────────────────────────────────────────────────
+  anthropic:     {billing: paid, aliases: [anthropic-universal]}
+  bedrock:       {billing: paid}
+  openai:        {billing: paid}
+  altare:        {billing: paid, notes: "Paid since free inference ended 2026-11-13."}
+  aerolink:      {billing: paid}
+  minimax:       {billing: paid}
+  # OpenRouter bills by model: models whose id ends in ':free' are free (50 requests/day
+  # without a 10-credit lifetime purchase, 1,000/day with); every other model is paid.
+  openrouter:
+    billing: paid
+    free_model_suffix: ":free"
+    verified_on: "2026-12-13"
+    source: "https://openrouter.ai/docs/faq"
+
+  # ── Not verified here: possibly paid, blocked until explicit_paid ───────────
+  tokenin:       {billing: unknown_billing}
+  omniroute:     {billing: unknown_billing, notes: "Gateway; bill depends on what it fronts."}
+  mistral:       {billing: unknown_billing}
+  siliconflow:   {billing: unknown_billing}
+  deepseek:      {billing: unknown_billing}
+  zhipu:         {billing: unknown_billing}
+  zai:           {billing: unknown_billing}
+  together:      {billing: unknown_billing, aliases: [together-free, together-ai]}
+  dashscope:     {billing: unknown_billing, aliases: [qwen-dashscope]}
+  moonshot:      {billing: unknown_billing}
+  sambanova:     {billing: unknown_billing}
+  cloudflare-ai: {billing: unknown_billing}
+  opencode-zen:  {billing: unknown_billing}
+  kimi-web-bridge: {billing: unknown_billing}

@@ -126,12 +126,28 @@ class RecoveryService:
         for run in await self._scan(_ACTIVE):
             if not run.task_id or run.updated_at > now - ttl:
                 continue
+            if await self._composition_owned(run):
+                continue  # packages/runs/worker.py recovers the whole composition
             if await self._lease_live(run.task_id, now):
                 continue
             try:
                 await self._recover_one(run, now, report)
             except Exception:
                 log.warning("run recovery: could not recover run %s", run.run_id, exc_info=True)
+
+    async def _composition_owned(self, run: RunRecord) -> bool:
+        """True for a child of a root the durable composition worker owns.
+
+        Composer children carry a derived task id with no task behind it; treating one as
+        an abandoned task run would fail it as "task deleted" in the middle of a
+        composition the worker is about to resume.
+        """
+        root_id = run.root_run_id or run.parent_run_id
+        if not root_id:
+            return False
+        root = await self._runs.get(root_id)
+        return bool(root and isinstance(root.dispatch, dict)
+                    and root.dispatch.get("kind") == "composition")
 
     async def _recover_one(self, run: RunRecord, now: float, report: RecoveryReport) -> None:
         task_id = str(run.task_id)

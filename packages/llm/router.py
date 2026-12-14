@@ -32,6 +32,7 @@ from typing import Any
 
 import httpx
 
+from packages.ai import inference_policy
 from packages.llm.budget import get_budget
 from packages.llm.cache import get_cache, payload_key
 from packages.llm.config import (
@@ -415,6 +416,10 @@ class LLMRouter:
 
             for model in self._models_for(config, pinned, request, allow_paid):
                 if not model.supports_chat:
+                    continue
+                # PROVIDER_PRIVACY_MODE (packages/ai/inference_policy.py): the same
+                # rule set as ProviderRouter, checked per model (OpenRouter ':free').
+                if not inference_policy.permits(provider_id, config.base_url, model.id):
                     continue
                 if self._model_is_dead(provider_id, model.id):
                     continue

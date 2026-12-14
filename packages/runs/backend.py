@@ -114,7 +114,13 @@ class SqliteTable:
         self._col = collection
 
     async def get(self, doc_id: str) -> dict[str, Any] | None:
-        return await self._col.find_one({"_id": doc_id})
+        # Read through the writer connection. Every run layer read feeds a decision that a
+        # conditional write then acts on (state check, then transition). A pooled reader
+        # could return the row as it was before this process's last commit, so a run moved
+        # to verifying read back as running and the move on to succeeded was refused as
+        # illegal; composer children were left in verifying and re-ran after a restart.
+        docs = await self._col._matching({"_id": doc_id}, write_conn=True)
+        return docs[0] if docs else None
 
     async def insert_if_absent(self, doc_id: str, doc: dict[str, Any]) -> bool:
         return await sqlite_atomic.insert_if_absent(self._col, doc_id, doc)

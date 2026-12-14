@@ -1,0 +1,216 @@
+"""tests/test_inference_policy.py — PROVIDER_PRIVACY_MODE: local first, free second, paid by choice.
+
+Proves at the classifier, at ``ProviderRouter`` (no HTTP request reaches a blocked
+provider) and at the gateway candidate builder that:
+  * local_only never selects a remote or paid provider;
+  * local_first_free_cloud never selects paid, promotional or unknown billing;
+  * an invalid mode fails closed to local_only;
+  * the default is local_only.
+"""
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from packages.ai import inference_policy as ip
+from packages.ai.router import (InferencePolicyBlockedError, ProviderConfig,
+                                ProviderRouter, clear_cooldowns)
+from packages.config import inference_settings as cfg
+
+LOCAL = ProviderConfig(provider_id="ollama", type="ollama", base_url="http://127.0.0.1:11434",
+                       default_model="qwen3.6:35b-a3b")
+GROQ = ProviderConfig(provider_id="groq", type="openai", base_url="https://api.groq.com/openai/v1",
+                      api_key="test-key", default_model="llama")
+ANTHROPIC = ProviderConfig(provider_id="anthropic", type="openai", base_url="https://api.anthropic.com",
+                           api_key="test-key", default_model="claude")
+CEREBRAS = ProviderConfig(provider_id="cerebras", type="openai", base_url="https://api.cerebras.ai/v1",
+                          api_key="test-key", default_model="gpt-oss")
+TUNNEL = ProviderConfig(provider_id="home-pc", type="openai",
+                        base_url="https://example.ngrok-free.dev/v1", api_key="test-key")
+MYSTERY = ProviderConfig(provider_id="brand-new", type="openai", base_url="https://api.example.com/v1",
+                         api_key="test-key")
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    ip.reset_cache()
+    yield
+    ip.reset_cache()
+
+
+def _mode(monkeypatch, mode: str | None) -> None:
+    if mode is None:
+        monkeypatch.delenv("PROVIDER_PRIVACY_MODE", raising=False)
+    else:
+        monkeypatch.setenv("PROVIDER_PRIVACY_MODE", mode)
+
+
+# ── classification ─────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("host,local", [
+    ("localhost", True), ("127.0.0.1", True), ("::1", True), ("10.0.0.5", True),
+    ("192.168.1.20", True), ("host.docker.internal", True), ("ollama", True),
+    ("gpu-box.local", True), ("api.groq.com", False), ("example.ngrok-free.dev", False),
+    ("8.8.8.8", False), ("", False),
+])
+def test_locality_is_decided_by_the_host(host, local):
+    assert ip.is_local_host(host) is local
+
+
+def test_billing_comes_from_the_registry_and_aliases():
+    assert ip.classify("groq", GROQ.base_url).billing == ip.CLOUD_FREE_TIER
+    assert ip.classify("nvidia-nim", "https://integrate.api.nvidia.com/v1").billing == ip.CLOUD_FREE_TIER
+    assert ip.classify("cerebras", CEREBRAS.base_url).billing == ip.PROMOTIONAL_CREDIT
+    assert ip.classify("anthropic", ANTHROPIC.base_url).billing == ip.PAID
+    assert ip.classify("litellm", "http://localhost:4000").billing == ip.UNKNOWN_BILLING
+
+
+def test_unregistered_provider_is_classified_by_endpoint():
+    assert ip.classify("brand-new", MYSTERY.base_url).billing == ip.UNKNOWN_BILLING
+    assert ip.classify("my-box", "http://192.168.1.9:8080/v1").billing == ip.LOCAL_FREE
+
+
+def test_openrouter_is_billed_per_model():
+    url = "https://openrouter.ai/api/v1"
+    assert ip.classify("openrouter", url, "qwen/qwen3-coder:free").billing == ip.CLOUD_FREE_TIER
+    assert ip.classify("openrouter", url, "anthropic/claude-opus").billing == ip.PAID
+
+
+def test_local_registry_id_on_a_remote_host_is_not_local():
+    c = ip.classify("ollama", "https://example.ngrok-free.dev")
+    assert c.billing == ip.LOCAL_FREE and c.local is False
+
+
+# ── modes ───────────────────────────────────────────────────────────────────────
+
+def test_default_mode_is_local_only(monkeypatch):
+    _mode(monkeypatch, None)
+    assert cfg.privacy_mode() == cfg.LOCAL_ONLY
+
+
+@pytest.mark.parametrize("raw", ["paid", "LOCAL", "yes", "explicit"])
+def test_invalid_mode_fails_closed(monkeypatch, raw):
+    _mode(monkeypatch, raw)
+    assert cfg.privacy_mode() == cfg.LOCAL_ONLY
+    assert cfg.privacy_mode_is_valid() is False
+    allowed, _ = ip.filter_providers([GROQ, ANTHROPIC, LOCAL])
+    assert allowed == [LOCAL]
+
+
+def test_local_only_blocks_every_remote_provider(monkeypatch):
+    _mode(monkeypatch, "local_only")
+    allowed, blocked = ip.filter_providers([GROQ, ANTHROPIC, CEREBRAS, TUNNEL, MYSTERY, LOCAL])
+    assert allowed == [LOCAL]
+    assert {pid for pid, _ in blocked} == {"groq", "anthropic", "cerebras", "home-pc", "brand-new"}
+
+
+def test_free_cloud_mode_allows_only_verified_free_and_puts_local_first(monkeypatch):
+    _mode(monkeypatch, "local_first_free_cloud")
+    allowed, blocked = ip.filter_providers([GROQ, ANTHROPIC, CEREBRAS, MYSTERY, LOCAL])
+    assert allowed == [LOCAL, GROQ]
+    assert {pid for pid, _ in blocked} == {"anthropic", "cerebras", "brand-new"}
+
+
+def test_explicit_paid_filters_nothing(monkeypatch):
+    _mode(monkeypatch, "explicit_paid")
+    providers = [ANTHROPIC, GROQ, LOCAL]
+    assert ip.filter_providers(providers) == (providers, [])
+
+
+def test_unreadable_billing_file_treats_remote_as_unknown(monkeypatch, tmp_path):
+    monkeypatch.setattr(ip, "_BILLING_FILE", tmp_path / "missing.yaml")
+    ip.reset_cache()
+    _mode(monkeypatch, "local_first_free_cloud")
+    allowed, _ = ip.filter_providers([GROQ, LOCAL])
+    assert allowed == [LOCAL]  # groq can no longer be shown to be free
+
+
+# ── ProviderRouter: blocked providers are never contacted ───────────────────────
+
+def _router(providers, seen: list[str]) -> ProviderRouter:
+    """A router whose only network exit records the host it would have contacted."""
+    router = ProviderRouter(providers, keep_order=True)
+
+    async def fake_post(provider, payload, timeout_sec=300.0):
+        seen.append(httpx.URL(provider.base_url).host)
+        return httpx.Response(200, json={"model": "m", "choices": [
+            {"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]})
+
+    router._post_chat = fake_post  # type: ignore[method-assign]
+    return router
+
+
+@pytest.mark.asyncio
+async def test_router_never_calls_a_paid_or_remote_provider_in_local_only(monkeypatch):
+    _mode(monkeypatch, "local_only")
+    await clear_cooldowns()
+    seen: list[str] = []
+    router = _router([ANTHROPIC, GROQ, LOCAL], seen)
+    result = await router.chat_completion({"model": "", "messages": [{"role": "user", "content": "hi"}]})
+    assert result.provider.provider_id == "ollama"
+    assert seen and set(seen) == {"127.0.0.1"}
+
+
+@pytest.mark.asyncio
+async def test_router_raises_without_calling_when_nothing_is_allowed(monkeypatch):
+    _mode(monkeypatch, "local_only")
+    seen: list[str] = []
+    router = _router([ANTHROPIC, GROQ], seen)
+    with pytest.raises(InferencePolicyBlockedError) as info:
+        await router.chat_completion({"model": "x", "messages": [{"role": "user", "content": "hi"}]})
+    assert seen == []
+    assert info.value.mode == "local_only"
+    assert {pid for pid, _ in info.value.blocked} == {"anthropic", "groq"}
+
+
+@pytest.mark.asyncio
+async def test_router_never_selects_paid_in_free_cloud_mode(monkeypatch):
+    _mode(monkeypatch, "local_first_free_cloud")
+    await clear_cooldowns()
+    seen: list[str] = []
+    router = _router([ANTHROPIC, CEREBRAS, GROQ], seen)
+    result = await router.chat_completion({"model": "", "messages": [{"role": "user", "content": "hi"}]})
+    assert result.provider.provider_id == "groq"
+    assert "api.anthropic.com" not in seen and "api.cerebras.ai" not in seen
+
+
+# ── the gateway (packages/llm) applies the same rule ────────────────────────────
+
+def test_gateway_permits_uses_the_same_rules(monkeypatch):
+    _mode(monkeypatch, "local_only")
+    assert ip.permits("ollama", "http://localhost:11434", "qwen3.6:35b-a3b")
+    assert not ip.permits("groq", GROQ.base_url, "llama")
+    _mode(monkeypatch, "local_first_free_cloud")
+    assert ip.permits("openrouter", "https://openrouter.ai/api/v1", "x/y:free")
+    assert not ip.permits("openrouter", "https://openrouter.ai/api/v1", "x/y")
+
+
+def test_describe_reports_the_mode_and_derived_switches(monkeypatch):
+    _mode(monkeypatch, "local_first_free_cloud")
+    d = ip.describe()
+    assert d["privacy_mode"] == "local_first_free_cloud"
+    assert d["allow_free_cloud"] is True and d["allow_paid_by_mode"] is False
+    assert any(r["id"] == "groq" for r in d["billing"])
+
+
+@pytest.mark.asyncio
+async def test_local_slot_bounds_concurrency_per_local_endpoint(monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv("LOCAL_MODEL_MAX_CONCURRENCY", "2")
+    ip._slots.clear()
+    active = peak = 0
+
+    async def call(url):
+        nonlocal active, peak
+        async with ip.local_slot("ollama", url):
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+
+    await asyncio.gather(*(call("http://localhost:11434") for _ in range(8)))
+    assert peak == 2
+    active = peak = 0
+    await asyncio.gather(*(call("https://api.groq.com/v1") for _ in range(8)))
+    assert peak == 8  # remote endpoints are not throttled here

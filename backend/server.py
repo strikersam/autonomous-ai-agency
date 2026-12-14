@@ -6701,7 +6701,14 @@ class ProviderRenderSync(BaseModel):
 @app.get("/api/providers/policy")
 async def get_provider_policy_route(user: dict = Depends(get_current_user)):
     """Return the provider policy (paid-provider kill switch state)."""
-    return await _get_provider_policy()
+    policy = await _get_provider_policy()
+    # PROVIDER_PRIVACY_MODE (packages/ai/inference_policy.py) sits above allow_paid:
+    # CI scripts read both, and a paid call needs allow_paid AND explicit_paid.
+    from packages.ai import inference_policy as _ip
+    mode = _ip.describe()
+    return {**policy, "privacy_mode": mode["privacy_mode"],
+            "allow_free_cloud": mode["allow_free_cloud"],
+            "allow_paid_effective": bool(policy.get("allow_paid")) and mode["allow_paid_by_mode"]}
 
 
 @app.put("/api/providers/policy")

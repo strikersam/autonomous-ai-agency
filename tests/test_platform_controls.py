@@ -809,3 +809,23 @@ def test_free_plan_defaults_match_their_code_readers(monkeypatch):
 
     src = open("services/background.py", encoding="utf-8").read()
     assert '_env_float("TREND_WATCH_POLL_SEC", 86400.0)' in src, "trend scans run once a day by default"
+
+
+def test_privacy_mode_override_takes_effect(clean_overrides):
+    from packages.ai import inference_policy
+    from packages.config import inference_settings
+
+    control_overrides.apply_overrides({"PROVIDER_PRIVACY_MODE": "local_only"})
+    assert inference_settings.privacy_mode() == "local_only"
+    assert not inference_policy.permits("groq", "https://api.groq.com/openai/v1")
+
+    control_overrides.apply_overrides({"PROVIDER_PRIVACY_MODE": "local_first_free_cloud"})
+    assert inference_policy.permits("groq", "https://api.groq.com/openai/v1")
+    assert not inference_policy.permits("anthropic", "https://api.anthropic.com")
+
+
+def test_local_model_concurrency_override_takes_effect(clean_overrides):
+    from packages.config import inference_settings
+
+    control_overrides.apply_overrides({"LOCAL_MODEL_MAX_CONCURRENCY": "5"})
+    assert inference_settings.local_model_max_concurrency() == 5
