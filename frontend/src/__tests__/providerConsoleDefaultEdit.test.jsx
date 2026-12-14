@@ -15,6 +15,7 @@ import userEvent from '@testing-library/user-event';
 vi.mock('../api', () => ({
   getLlmStatus: vi.fn(),
   getLlmProviders: vi.fn(),
+  getBrainFailoverStatus: vi.fn(),
   fmtErr: (d) => String(d || ''),
 }));
 
@@ -33,6 +34,46 @@ const routed = [
 beforeEach(() => {
   api.getLlmStatus.mockResolvedValue({ data: {} });
   api.getLlmProviders.mockResolvedValue({ data: { providers: routed } });
+  api.getBrainFailoverStatus.mockResolvedValue({ data: {} });
+});
+
+// The operator's home PC is served before the router, which never lists it, so it
+// showed "Idle" while answering every task call (2026-12-14).
+const homePc = {
+  provider_id: 'ollama-local', name: 'Home PC (Qwen3.6 via tunnel)', type: 'ollama',
+  base_url: 'https://pc.example.test', is_default: true, default_model: 'qwen3.6:35b-a3b',
+};
+
+test('a serving home PC carries SERVING instead of the router pick', () => {
+  const rows = mergeProviders({
+    routed, stored: [...stored, homePc], catalogue: [],
+    operator: { provider_id: 'ollama-local', serving: true },
+  });
+  expect(rows[0].id).toBe('ollama-local');
+  expect(rows[0].state).toBe('serving');
+  expect(rows[0].tier).toBe('local');
+  expect(rows[0].models).toEqual(['qwen3.6:35b-a3b']);
+  expect(rows.filter(r => r.state === 'serving')).toHaveLength(1);
+  expect(rows.find(r => r.id === 'nvidia').state).toBe('healthy');
+});
+
+test('a home PC that is not answering stays idle and the router pick serves', () => {
+  const rows = mergeProviders({
+    routed, stored: [...stored, homePc], catalogue: [],
+    operator: { provider_id: 'ollama-local', serving: false },
+  });
+  expect(rows.find(r => r.id === 'ollama-local').state).toBe('configured');
+  expect(rows[0].id).toBe('nvidia');
+  expect(rows[0].state).toBe('serving');
+});
+
+test('the serving bar names the home PC when it is answering', async () => {
+  api.getBrainFailoverStatus.mockResolvedValue({
+    data: { providers: [], operator_brain: { provider_id: 'ollama-local', serving: true } },
+  });
+  render(<ProviderConsole storedProviders={[...stored, homePc]} onSetDefault={() => {}} onEditProvider={() => {}} onDeleteProvider={() => {}} onTestProvider={vi.fn()} />);
+  expect(await screen.findByText(/Your own brain, tried before any cloud provider/)).toBeTruthy();
+  expect(screen.getAllByText('Home PC (Qwen3.6 via tunnel)').length).toBeGreaterThanOrEqual(2);
 });
 
 test('the default provider sits directly under the serving one', () => {
