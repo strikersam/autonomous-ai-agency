@@ -297,6 +297,10 @@ async def _heal_stuck_tasks() -> dict[str, int]:
         if not started_ts:
             continue
         if now - started_ts > _STUCK_TASK_TIMEOUT_SEC:
+            if await store._run_lease_live(t.task_id):
+                # Still running: its heartbeat renews the lease. A slow local brain
+                # keeps a healthy task in progress well past the stuck timeout.
+                continue
             t.status = TaskStatus.TODO
             t.pending_agent_run = True
             t.add_log(

@@ -119,7 +119,9 @@ FAMILY_RUNTIME_MAP: dict[SpecialistFamily, list[str]] = {
 COMPANY_SCHEDULES = [
     {
         "name_suffix": "website-health-scan",
-        "cron": "*/30 * * * *",                # Every 30 minutes
+        # Every 4 hours: at every 30 minutes one self-hosted brain fell behind
+        # (74 tasks created in a day, 1 finished; 2026-12-14).
+        "cron": "0 */4 * * *",
         "instruction": (
             "Run a health scan on all registered websites for this company.\n\n"
             "Steps:\n"
@@ -239,7 +241,7 @@ COMPANY_SCHEDULES = [
     },
     {
         "name_suffix": "company-graph-sync",
-        "cron": "*/30 * * * *",                # Every 30 minutes
+        "cron": "0 */4 * * *",                 # Every 4 hours (see website-health-scan)
         "instruction": (
             "Sync the Company Graph and verify platform health.\n\n"
             "Steps:\n"
@@ -495,8 +497,11 @@ class CompanyAgencyService:
                         # Name taken by another company: keep ours distinct.
                         schedule_name = f"company:{_co_label}-{company_id[-6:]}:{schedule_def['name_suffix']}"
                     instruction = schedule_instruction(company, schedule_def)
-                    if existing_jobs and existing_jobs[0].instruction != instruction:
-                        # Priorities or the task text changed: replace the job
+                    if existing_jobs and (
+                        existing_jobs[0].instruction != instruction
+                        or existing_jobs[0].cron != schedule_def["cron"]
+                    ):
+                        # Priorities, the task text or the cadence changed: replace the job
                         # under its own name so runs use what the company wants now.
                         schedule_name = existing_jobs[0].name
                         for stale in existing_jobs:
