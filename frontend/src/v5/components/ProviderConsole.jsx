@@ -231,7 +231,7 @@ marginBottom: 5,
  * derived from the strongest evidence available (live health beats a database
  * record, which beats a catalogue entry).
  */
-export function mergeProviders({ routed = [], stored = [], catalogue = CATALOGUE }) {
+export function mergeProviders({ routed = [], stored = [], catalogue = CATALOGUE, operator = null }) {
   const rows = new Map();
 
   const ensure = (id) => {
@@ -313,6 +313,19 @@ export function mergeProviders({ routed = [], stored = [], catalogue = CATALOGUE
     .find(id => rows.get(id)?.state === 'healthy');
   const serving = servingId ? rows.get(servingId) : undefined;
   if (serving) serving.state = 'serving';
+
+  // The operator's own brain (their home PC) is served ahead of the router, which
+  // never lists it, so the router's pick would otherwise wear SERVING while the
+  // PC that actually answers showed "Idle".
+  const own = operator?.serving && operator.provider_id
+    ? rows.get(canonicalId(operator.provider_id)) : undefined;
+  if (own && own !== serving) {
+    if (serving) serving.state = 'healthy';
+    own.state = 'serving';
+    own.tier = 'local';
+    own.operatorBrain = true;
+    if (!own.models.length && own.stored?.default_model) own.models = [own.stored.default_model];
+  }
 
   list.sort((a, b) => {
     const rank = (STATE[a.state]?.rank ?? 9) - (STATE[b.state]?.rank ?? 9);
@@ -678,6 +691,7 @@ export default function ProviderConsole({
 }) {
   const [status, setStatus]   = React.useState(null);
   const [routed, setRouted]   = React.useState([]);
+  const [operator, setOperator] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError]     = React.useState(null);
   const [filter, setFilter]   = React.useState('all');
@@ -687,9 +701,10 @@ export default function ProviderConsole({
 
   const load = React.useCallback(async () => {
     try {
-      const [statusRes, providersRes] = await Promise.allSettled([
-        api.getLlmStatus(), api.getLlmProviders(),
+      const [statusRes, providersRes, brainRes] = await Promise.allSettled([
+        api.getLlmStatus(), api.getLlmProviders(), api.getBrainFailoverStatus(),
       ]);
+      setOperator(brainRes.status === 'fulfilled' ? brainRes.value.data?.operator_brain || null : null);
       if (statusRes.status === 'fulfilled') setStatus(statusRes.value.data);
       if (providersRes.status === 'fulfilled') setRouted(providersRes.value.data?.providers || []);
       if (statusRes.status === 'rejected' && providersRes.status === 'rejected') {
@@ -718,8 +733,8 @@ export default function ProviderConsole({
   }, [load]);
 
   const rows = React.useMemo(
-    () => mergeProviders({ routed, stored: storedProviders }),
-    [routed, storedProviders],
+    () => mergeProviders({ routed, stored: storedProviders, operator }),
+    [routed, storedProviders, operator],
   );
 
   const visible = React.useMemo(() => rows.filter(row => {
@@ -781,12 +796,19 @@ marginBottom: 5,
                   </span>
                   <TierChip tier={serving.tier} />
                 </div>
+                {serving.operatorBrain ? (
+                <div style={{ fontSize:13, color: 'var(--text-tertiary)', marginTop: 5, lineHeight: 1.5 }}>
+                  Your own brain, tried before any cloud provider
+                  {' '}· {liveCount} provider{liveCount === 1 ? '' : 's'} behind it as fallback.
+                </div>
+                ) : (
                 <div style={{ fontSize:13, color: 'var(--text-tertiary)', marginTop: 5, lineHeight: 1.5 }}>
                   Chosen by <strong style={{ color: 'var(--text-secondary)' }}>{strategy.replace(/_/g, ' ')}</strong>
                   {serving.successRate !== null && <> · {(serving.successRate * 100).toFixed(0)}% success</>}
                   {serving.p95 ? <> · {Math.round(serving.p95)}ms p95</> : null}
                   {' '}· {liveCount} provider{liveCount === 1 ? '' : 's'} in rotation behind it.
                 </div>
+                )}
               </>
             ) : routerOn ? (
               <div style={{ fontSize:14, color: 'var(--warning)', lineHeight: 1.5 }}>

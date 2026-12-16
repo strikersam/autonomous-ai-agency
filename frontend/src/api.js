@@ -556,6 +556,9 @@ export const cancelWorkflow       = (runId)             => API.post(`/api/workfl
 export const getBrainProviders    = ()                  => API.get('/api/brain/providers');
 export const setBrainProviderEnabled = (providerId, enabled) =>
   API.put(`/api/brain/providers/${providerId}/enabled`, { enabled });
+// Brain chain health plus `operator_brain` ({provider_id, serving}): which stored
+// provider is the operator's own brain and whether it is answering right now.
+export const getBrainFailoverStatus = ()                => API.get('/api/brain/failover/status');
 
 // ── LLM routing layer (ADR-008) ───────────────────────────────────────────
 // The single gateway every agent routes through. These endpoints back the
