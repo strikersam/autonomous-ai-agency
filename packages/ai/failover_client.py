@@ -41,6 +41,11 @@ _MAX_MODELS_PER_PROVIDER = 3
 
 _DEFAULT_TIMEOUT_SEC = 120.0
 _CONNECT_TIMEOUT_SEC = 10.0
+# The operator's home PC answers one request at a time and reads ~20k-token
+# prompts at ~470 tokens/s, so a call that waits behind another passed the 120 s
+# default and the cloud hung up (2026-12-14). Matches the local proxy's own
+# 300 s upstream limit to Ollama.
+_LOCAL_BRAIN_TIMEOUT_SEC = 300.0
 
 
 def _env_int(name: str, default: int) -> int:
@@ -230,9 +235,21 @@ class _Budget:
         self._used = 0
         self._started = time.monotonic()
         self._deadline = deadline_sec
+        self._granted = 0.0
 
     def charge(self) -> None:
         self._used += 1
+
+    def grant(self, seconds: float) -> None:
+        """Give back time a local call took, so the cloud keeps its full budget.
+
+        Capped at one local call's timeout per walk: several slow local attempts
+        must not stretch the walk without bound.
+        """
+        give = min(max(seconds, 0.0), _LOCAL_BRAIN_TIMEOUT_SEC - self._granted)
+        if give > 0:
+            self._granted += give
+            self._deadline += give
 
     def spent(self) -> bool:
         if self._used >= self._max:
@@ -622,18 +639,29 @@ async def _try_provider(
             post_payload = ProviderRouter._anthropic_payload(post_payload)
 
         attempts.append(f"{provider.id}/{try_model}")
+        local = bool(getattr(provider, "preferred", False))
+        # Only callers on the default timeout are lengthened; one that asked for
+        # less on purpose (the 20 s direct chat) keeps its own limit.
+        call_timeout = (
+            max(timeout_sec, _LOCAL_BRAIN_TIMEOUT_SEC)
+            if local and timeout_sec >= _DEFAULT_TIMEOUT_SEC else timeout_sec
+        )
         call_start = time.perf_counter()
         try:
             async with httpx.AsyncClient(
-                timeout=httpx.Timeout(timeout_sec, connect=_CONNECT_TIMEOUT_SEC)
+                timeout=httpx.Timeout(call_timeout, connect=_CONNECT_TIMEOUT_SEC)
             ) as client:
                 resp = await client.post(chat_url, json=post_payload, headers=headers)
         except Exception as exc:  # noqa: BLE001 — network errors fail over
+            if local:
+                budget.grant(time.perf_counter() - call_start)
             log.warning("brain_failover: %s network error: %s", provider.id, exc)
             fm.record_failure(provider.id, "network_error")
             return None, f"{provider.id} network error: {exc}"
 
         call_ms = int((time.perf_counter() - call_start) * 1000)
+        if local:
+            budget.grant(call_ms / 1000)
 
         if _tunnel_offline(resp):
             # The PC behind an ngrok tunnel is off: a connection failure, not a
