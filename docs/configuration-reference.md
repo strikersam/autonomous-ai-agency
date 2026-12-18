@@ -147,6 +147,9 @@ and on a per-model `429` the failover chain rotates to the next model in
 | `TOKENIN_KEY_ROTATION` | `false` | Opt-in per-key rotation across `TOKENIN_API_KEY`, `_2`, `_3`… (see `<PROVIDER>_KEY_ROTATION` below). |
 | `ALTARE_API_KEY` | (unset) | **Secret, env-only.** `alt_inf_…` key for the Altare AI Platform (inference.altare.global). Makes the `altare` brain provider selectable (paid tier: it joins automatic failover only when paid providers are allowed). Billed by Token Plan or API credit. |
 | `ALTARE_BASE_URL` | `https://inference.altare.global/v1` | Base URL override for the Altare provider. |
+| `SUBQ_API_KEY` | (unset) | **Secret, env-only.** Key from console.subq.ai. Makes the `subq` brain provider (SubQ Savant 1.4, 4M-token context) selectable, and adds it last in the free failover block. Free on the $0 Start tier (250 RPM); buying credits raises limits. |
+| `SUBQ_BASE_URL` | `https://api.subq.ai/v1` | Base URL override for the SubQ provider. |
+| `SUBQ_DEFAULT_MODEL` | `subq-savant-1.4` | SubQ's `default_model` in the LLM gateway (`config/llm/providers.yaml`). |
 | `ALTARE_DEFAULT_MODEL` | `qwen3.8-27b` | Altare's `default_model` in the LLM gateway (`config/llm/providers.yaml`). The router uses it only when the model registry lists no Altare models; otherwise a request that names no model chooses among the registered Altare models. |
 | `SILICONFLOW_API_KEY` | (unset) | **Secret, env-only.** SiliconFlow key. Adds SiliconFlow (free tier, gateway priority 52) with its two zero-cost chat models, `Qwen/Qwen3-8B` and `deepseek-ai/DeepSeek-R1-Distill-Qwen-7B`. |
 | `SILICONFLOW_BASE_URL` | `https://api.siliconflow.com/v1` | International endpoint. A key issued at `cloud.siliconflow.cn` needs `https://api.siliconflow.cn/v1`; the wrong one answers HTTP 401. |

@@ -58,6 +58,7 @@ const PROVIDER_LABEL_FALLBACK = {
   anthropic: 'Anthropic',
   aerolink:  'Aerolink',
   altare:    'Altare',
+  subq:      'SubQ',
   google:    'Google Gemini',
 };
 
