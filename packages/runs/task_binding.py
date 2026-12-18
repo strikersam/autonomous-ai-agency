@@ -136,16 +136,27 @@ def path_to(source: str, target: str) -> list[str]:
 
 
 async def walk(store: RunStore, run_id: str, target: RunState, *, token: int | None,
-               reason: str | None = None, actor: str | None = None) -> RunRecord | None:
-    """Move the run to *target* through legal intermediate states; ``None`` if no path."""
+               reason: str | None = None, actor: str | None = None,
+               expect: dict[str, Any] | None = None) -> RunRecord | None:
+    """Move the run to *target* through legal intermediate states; ``None`` if no path.
+
+    *expect* is checked atomically with every hop (see ``RunStore.transition``).
+    """
     run = await store.get(run_id)
     if run is None:
         return None
     if run.state is target:
+        # Already there: a caller that passes *expect* (a child's result fence) is
+        # refused when it no longer holds, as a hop would refuse it, so a stale composer
+        # cannot start a child a newer one already started. Token-only callers keep
+        # checking their own admission afterwards (orchestrator queue), as before.
+        if expect and not await store.update(
+                run_id, {}, token=token, expect={**expect, "state": target.value}):
+            raise FencedOut(f"run {run_id}: fence changed")
         return run
     for step in path_to(run.state.value, target.value):
         run = await store.transition(run_id, RunState(step), token=token, reason=reason,
-                                     actor=actor)
+                                     actor=actor, expect=expect)
     return run if run.state is target else None
 
 

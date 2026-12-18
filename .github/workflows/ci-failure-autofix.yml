@@ -149,6 +149,10 @@ jobs:
         id: policy
         env:
           MASTER_EXIT: ${{ steps.reproduce.outputs.master_exit }}
+          # Repository variables (Settings -> Secrets and variables -> Variables). Unset
+          # means paid off and local_only, so the auto-fix is skipped.
+          PROVIDER_POLICY_ALLOW_PAID: ${{ vars.PROVIDER_POLICY_ALLOW_PAID }}
+          PROVIDER_PRIVACY_MODE: ${{ vars.PROVIDER_PRIVACY_MODE }}
         run: |
           # `skip` gates every later step. The step above only logs that master
           # is broken; without this, the run went on to patch on a red base.
@@ -157,8 +161,10 @@ jobs:
             exit 0
           fi
           # Respect the provider policy — skip Anthropic calls when allow_paid=false.
-          # Default: do not call Anthropic (safe). Override with PROVIDER_POLICY_ALLOW_PAID=true.
-          if [ "${PROVIDER_POLICY_ALLOW_PAID:-false}" = "true" ]; then
+          # Default: do not call Anthropic (safe). A paid call needs BOTH
+          # PROVIDER_POLICY_ALLOW_PAID=true and PROVIDER_PRIVACY_MODE=explicit_paid.
+          if [ "${PROVIDER_POLICY_ALLOW_PAID:-false}" = "true" ] && \
+             [ "${PROVIDER_PRIVACY_MODE:-local_only}" = "explicit_paid" ]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
           else
             echo "skip=true" >> "$GITHUB_OUTPUT"

@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+from packages.ai import inference_policy
 from packages.ai.agent_budget import current_agent, ensure_agent_can_spend, record_agent_spend
 from packages.ai.model_policy import drop_denied
 from packages.ai.user_token_quota import ensure_user_within_quota, record_user_tokens
@@ -402,6 +403,10 @@ _CACHE_PROVIDER = ProviderConfig(
 )
 
 
+class _RefusedByPolicy(Exception):
+    """The privacy mode forbids this model now (checked again right before sending)."""
+
+
 class ProviderFallbackError(RuntimeError):
     def __init__(self, attempts: list[ProviderAttempt]) -> None:
         self.attempts = attempts
@@ -413,6 +418,21 @@ class ProviderFallbackError(RuntimeError):
             or "no providers attempted"
         )
         super().__init__(f"All configured LLM providers failed ({summary})")
+
+
+class InferencePolicyBlockedError(ProviderFallbackError):
+    """Every configured provider is outside PROVIDER_PRIVACY_MODE; nothing was called.
+
+    A subclass of ``ProviderFallbackError`` so every existing handler treats it as
+    "no provider available" — a durable run parks and retries rather than failing.
+    """
+
+    def __init__(self, mode: str, blocked: list[tuple[str, str]]) -> None:
+        self.mode = mode
+        self.blocked = blocked
+        super().__init__([ProviderAttempt(provider_id=pid, model="", status_code=None,
+                                          error=f"blocked by inference policy: {why}")
+                          for pid, why in blocked])
 
 
 class CommercialFallbackRequiredError(RuntimeError):
@@ -1399,12 +1419,22 @@ class ProviderRouter:
         last_was_conn_error = False
         last_was_419 = False
         rate_limited = False
+        dispatched = False  # a request reached the provider (or failed on the way)
         retry_after_sec: float | None = None
         candidates = self._candidate_models(provider, original_model, model_fallbacks, is_primary)
         if candidates and provider.type == "ollama":
             # Preset/default Ollama model names 404 when not pulled; use what is installed.
             from packages.ai.ollama_models import reconcile_with_installed
             candidates = await reconcile_with_installed(provider.normalized_base_url, candidates)
+        if candidates and not any(
+            inference_policy.permits(provider.provider_id, provider.base_url, m)
+            for m in candidates
+        ):
+            # Every model is outside PROVIDER_PRIVACY_MODE: nothing is sent, and it is
+            # not a provider failure (no cooldown, no watchdog strike).
+            log.info("Skipping provider %s: inference policy blocks every candidate model",
+                     provider.provider_id)
+            return None
         if not candidates:
             # Every model this provider would try is on the operator deny-list.
             # Not a provider failure: no cooldown, no watchdog strike.
@@ -1413,6 +1443,12 @@ class ProviderRouter:
         # Iterated as a live list: a 410 below can append the catalogue's live
         # models, so the same request continues on this provider.
         for model in candidates:
+            # The provider passed the policy on some model; this one may still be
+            # forbidden (a paid model on a free-tier provider). Never send it.
+            if not inference_policy.permits(provider.provider_id, provider.base_url, model):
+                attempts.append(ProviderAttempt(provider.provider_id, model, None,
+                                                error="blocked by inference policy"))
+                continue
             provider_payload = {**payload, "model": model, "stream": False}
             for attempt_number in range(max_retries + 1):
                 # Proactive pacing — no-op unless the operator has set
@@ -1429,17 +1465,13 @@ class ProviderRouter:
                 # Traffic-distribution accounting. record_start must be paired
                 # with exactly one record_end (the finally below) or in-flight
                 # counts leak and pin the provider at its concurrency ceiling.
-                _director = _get_director()
+                # It is called only once the request is really sent (after the
+                # privacy re-check), so a refused request uses no RPM budget;
+                # _director stays None until then and the finally skips record_end.
+                _director_obj = _get_director()
+                _director = None
                 _status_for_director: int | None = None
                 _tokens_for_director = 0
-                if _director is not None:
-                    try:
-                        _director.record_start(provider.provider_id)
-                    except Exception:  # nosec B110 - accounting must not block
-                        # A failed record_start means no in-flight increment,
-                        # so record_end's max(0, …) floor keeps the pair
-                        # balanced rather than driving the count negative.
-                        _director = None
                 # Latency reported to the director is the value measured
                 # immediately after the response arrives (or the exception is
                 # caught), never re-measured in the finally — re-measuring
@@ -1455,9 +1487,24 @@ class ProviderRouter:
                         await _get_rl_tracker().pre_flight_check(provider.provider_id)
                     except Exception:
                         pass
-                    response = await self._post_chat(
-                        provider, provider_payload, provider_timeout_sec
-                    )
+                    async with inference_policy.local_slot(
+                        provider.provider_id, provider.base_url
+                    ):
+                        # PROVIDER_PRIVACY_MODE is live: pacing, quota and slot waits
+                        # above can outlast a mode change, so check again before sending.
+                        if not inference_policy.permits(provider.provider_id,
+                                                        provider.base_url, model):
+                            raise _RefusedByPolicy(model)
+                        dispatched = True
+                        if _director_obj is not None:
+                            try:
+                                _director_obj.record_start(provider.provider_id)
+                                _director = _director_obj
+                            except Exception:  # nosec B110 - accounting must not block
+                                pass  # no in-flight increment, so no record_end either
+                        response = await self._post_chat(
+                            provider, provider_payload, provider_timeout_sec
+                        )
                     _status_for_director = response.status_code
                     latency_ms = int((time.perf_counter() - started) * 1000)
                     attempts.append(ProviderAttempt(
@@ -1584,7 +1631,13 @@ class ProviderRouter:
                         break  # skip this model, try next candidate
                     if not self._should_retry_status(response.status_code):
                         break
+                except _RefusedByPolicy:
+                    # Not a provider failure: no error flag, no retry, next model.
+                    attempts.append(ProviderAttempt(provider.provider_id, model, None,
+                                                    error="blocked by inference policy"))
+                    break
                 except Exception as exc:
+                    dispatched = True
                     latency_ms = int((time.perf_counter() - started) * 1000)
                     attempts.append(ProviderAttempt(
                         provider.provider_id, model, None, error=str(exc), latency_ms=latency_ms,
@@ -1617,6 +1670,12 @@ class ProviderRouter:
                 # move to the next provider. Per-model limits (419) already
                 # advanced to the next candidate above.
                 break
+        if not dispatched:
+            # Every attempt was refused by the privacy mode before it was sent: not a
+            # provider failure, so no cooldown and no watchdog strike.
+            log.info("Provider %s: nothing sent, inference policy refused every model",
+                     provider.provider_id)
+            return None
         # Apply failure-type-aware cooldown: auth errors last longer than transient failures.
         if last_status in (404, 410) and _live_models(provider, candidates):
             # Only the model is gone and it is already marked dead; the provider
@@ -1745,6 +1804,14 @@ class ProviderRouter:
             except Exception as exc:  # pragma: no cover - defensive
                 log.debug("provider_router: traffic ordering failed: %s", exc)
                 candidates = list(self.providers)
+        # ── Inference privacy policy (local first, free second, paid by choice) ──
+        # Applied before any request leaves the process; see
+        # packages/ai/inference_policy.py. Nothing allowed: raise without calling.
+        candidates, _blocked = inference_policy.filter_providers(
+            candidates, model=str(payload.get("model") or "") or None
+        )
+        if not candidates:
+            raise InferencePolicyBlockedError(inference_policy.cfg.privacy_mode(), _blocked)
         # Skipping an over-budget provider only makes sense when there is
         # somewhere else to send the request. With a single provider the right
         # tool is rate_limiter.pace(), which paces instead of skipping.

@@ -6,6 +6,7 @@ import { useSafeData } from '../hooks/useSafeData';
 import * as api from '../../api';
 import McpCard from '../components/McpCard';
 import BrainCard from '../components/BrainCard';
+import InferencePrivacyCard from '../components/InferencePrivacyCard';
 import LocalBrainToggleCard from '../components/LocalBrainToggleCard';
 import ProviderHealthToggleCard from '../components/ProviderHealthToggleCard';
 import ProviderConsole from '../components/ProviderConsole';
@@ -609,16 +610,22 @@ function ProvidersScreen() {
     try { window.history.replaceState(null, '', `#${next}`); } catch { /* non-browser */ }
   };
 
+  // Every policy read checks this revision. A write bumps it, so a read that started
+  // before a newer write finished is discarded instead of restoring old values (which a
+  // later surface save would then write back). The first read on load included.
+  const policyRev = React.useRef(0);
+
   React.useEffect(() => {
     let cancelled = false;
+    const rev = policyRev.current;
     (async () => {
       try {
         const { data } = await api.getProviderPolicy();
-        if (cancelled) return;
+        if (cancelled || rev !== policyRev.current) return;
         setPolicy(data);
         setSurfaces(data.surfaces || {});
       } catch {
-        if (cancelled) return;
+        if (cancelled || rev !== policyRev.current) return;
         setPolicyErr('Could not load provider policy.');
         setPolicy({ allow_paid: false });  // failsafe default
         setSurfaces({});
@@ -627,15 +634,54 @@ function ProvidersScreen() {
     return () => { cancelled = true; };
   }, []);
 
+  // Re-reads until a read is not overtaken by a write. If none succeeds, the mode and the
+  // paid state become unknown (null) rather than stay at old values, which would make the
+  // card treat an old mode as current and skip the next write. Never throws.
+  const reloadPolicy = React.useCallback(async () => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const rev = policyRev.current;
+      let data;
+      try { data = (await api.getProviderPolicy()).data; } catch { break; }
+      if (rev === policyRev.current) {
+        setPolicy(data);
+        // The mount read may have been dropped (a write overtook it): the surfaces then
+        // never loaded. Fill them from this accepted read, never over loaded ones.
+        setSurfaces((prev) => (prev === null ? (data.surfaces || {}) : prev));
+        return data;
+      }
+    }
+    setPolicy((prev) => ({ ...(prev || {}), privacy_mode: null, allow_paid_effective: null }));
+    return null;
+  }, []);
+
+  // The card's privacy-mode write, ordered like the paid-access one: a read that started
+  // before it is discarded, and the policy is re-read once it lands.
+  const savePrivacyMode = React.useCallback(async (mode) => {
+    policyRev.current += 1;
+    try {
+      await api.setPlatformControls({ PROVIDER_PRIVACY_MODE: mode });
+    } finally { policyRev.current += 1; }
+    return reloadPolicy();
+  }, [reloadPolicy]);
+
   // The segmented control names the state it wants rather than flipping
   // whatever is current, so a double-click cannot race itself into the
   // opposite of what the operator clicked.
   const setPaidAccess = async (next) => {
     if (policyBusy || !policy || next === policy.allow_paid) return;
     setPolicyBusy(true); setPolicyErr(null);
+    policyRev.current += 1;
     try {
       const { data } = await api.updateProviderPolicy({ allow_paid: next });
-      setPolicy(data);
+      // PUT answers only allow_paid and surfaces: keep the other fields, then re-read
+      // them all (allow_paid_effective depends on the privacy mode too).
+      setPolicy((prev) => ({ ...(prev || {}), ...data }));
+      policyRev.current += 1;
+      // Saved, but whether paid calls are now allowed also depends on the privacy mode:
+      // a failed re-read leaves it unknown rather than the value from before the change.
+      if (!(await reloadPolicy())) {
+        setPolicyErr('Saved, but the policy could not be re-read; whether paid calls are allowed is unknown.');
+      }
     } catch (e) {
       setPolicyErr(api.fmtErr(e?.response?.data?.detail) || 'Failed to update policy.');
     } finally { setPolicyBusy(false); }
@@ -647,6 +693,7 @@ function ProvidersScreen() {
     const next = {...surfaces, [surface]: providerId};
     setSurfaces(next);
     setSurfaceBusy(surface);
+    policyRev.current += 1;
     try {
       const { data } = await api.updateProviderPolicy({
         allow_paid: policy?.allow_paid ?? false,
@@ -743,6 +790,7 @@ function ProvidersScreen() {
           <ProviderConsole {...consoleProps} section="routing" />
           {policyErr && <div style={errBox}>{policyErr}</div>}
 
+          <InferencePrivacyCard policy={policy} reloadPolicy={reloadPolicy} savePrivacyMode={savePrivacyMode} />
           <BrainCard />
           <LocalBrainToggleCard />
 

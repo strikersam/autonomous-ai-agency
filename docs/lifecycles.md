@@ -476,6 +476,7 @@ A durable run of a task or orchestrator workflow: queued, started under a lease,
 - **Notes:**
   - Every non-terminal state may move to recovering (its lease expired), cancelled, timed_out or failed.
   - recovering resumes as queued, or parks in waiting_for_approval when a side effect's outcome is unknown (reason uncertain_side_effect).
+  - A composition root taken over before an operation's deadline stays recovering (not_before = the deadline) and reconciles again; one parked with uncertain_side_effect resumes after an admin resolves its operations (POST /api/runs/{run_id}/operations/{op_id}/resolve).
   - waiting_for_agent moves to queued when the recovery tick sees every child terminal (level triggered wake of a parked parent).
   - A retry of a terminal run is a new run linked by retry_of, not a move out of a resting state; failed and timed_out may only move on to dead_letter.
 
