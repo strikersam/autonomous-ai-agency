@@ -156,6 +156,21 @@ def test_unreadable_billing_file_keeps_every_shipped_local_daemon(monkeypatch, t
         ip.reset_cache()
 
 
+@pytest.mark.parametrize("pid", ["ollama-local", "ollama-windows-server"])
+@pytest.mark.parametrize("readable", [True, False])
+def test_a_router_ollama_on_a_remote_host_is_never_free(monkeypatch, tmp_path, pid, readable):
+    """No billing row for these ids: judged by host, and an unreadable file is not looser."""
+    if not readable:
+        monkeypatch.setattr(ip, "_BILLING_FILE", tmp_path / "missing.yaml")
+    ip.reset_cache()
+    _mode(monkeypatch, "local_first_free_cloud")
+    try:
+        assert not ip.permits(pid, "https://remote.example.com", "qwen3:8b")
+        assert ip.permits(pid, "http://192.168.1.50:11434", "qwen3:8b")
+    finally:
+        ip.reset_cache()
+
+
 @pytest.mark.parametrize("model", ["gpt-oss:120b-cloud", "deepseek-v3.1:671b-cloud", "qwen3-coder:cloud"])
 def test_an_ollama_cloud_model_is_not_local_inference(monkeypatch, model):
     """Ollama runs these on ollama.com through the local daemon: the prompt leaves the host."""

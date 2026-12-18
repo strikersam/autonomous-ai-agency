@@ -87,9 +87,13 @@ class Decision:
 # prompt elsewhere by themselves. Anything else on a local host (a LiteLLM or other
 # proxy, which can forward to paid clouds) is then unknown_billing, not local_free.
 # Trusted by provider id: an operator who points one of these at a proxy is trusted too.
-# The ids are billing.yaml's local rows plus the two ProviderRouter.from_env creates.
+# The ids are billing.yaml's local rows.
 _BUILTIN_LOCAL_DAEMONS = ("ollama", "lmstudio", "vllm", "localai", "local-brain",
-                          "llama-server", "colibri", "ollama-local", "ollama-windows-server")
+                          "llama-server", "colibri")
+# The ids ProviderRouter.from_env creates. billing.yaml has no row for them, so a readable
+# file judges them by host (local_free only on a local host); an unreadable file must not
+# be more permissive than that, so they keep the host check rather than a trusted row.
+_HOST_CHECKED_DAEMONS = ("ollama-local", "ollama-windows-server")
 
 # Ollama serves "cloud" models (names ending in -cloud or :cloud) through the same local
 # daemon, but runs them on ollama.com: the prompt leaves the machine. Their billing terms
@@ -171,7 +175,8 @@ def classify(provider_id: str, base_url: str = "", model: str | None = None) -> 
     row = registry.get(pid)
     if row is None:
         unreadable = "__unreadable__" in registry
-        billing = LOCAL_FREE if local and not unreadable else UNKNOWN_BILLING
+        trusted = not unreadable or pid in _HOST_CHECKED_DAEMONS
+        billing = LOCAL_FREE if local and trusted else UNKNOWN_BILLING
         return Classification(pid, billing, local, host, "endpoint")
     suffix = row.get("free_model_suffix")
     if suffix and model and str(model).endswith(str(suffix)):
