@@ -329,7 +329,7 @@ def test_a_factory_without_source_is_identified_by_its_constants_too():
                f"        return {literal!r}\n"
                "    return 'spec', execute\n")
         scope: dict = {"__name__": "no_such_module"}
-        exec(compile(src, "<generated>", "exec"), scope)
+        exec(compile(src, "<generated>", "exec"), scope)  # nosec B102 — fixed test source
         return scope["factory"]
 
     a, b, a_again = build("x"), build("y"), build("x")
@@ -384,6 +384,7 @@ def test_a_callable_instance_without_source_has_the_same_identity_in_every_proce
         workflow_identity.remember("probe", "1", scope["Flow"]())
         print(workflow_identity.identity_of("probe"))
     ''')
-    ids = {subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
-                          check=True).stdout.strip() for _ in range(2)}
+    ids = {subprocess.run([sys.executable, "-c", probe],  # nosec B603 — fixed argv, no shell
+                          capture_output=True, text=True, check=True).stdout.strip()
+           for _ in range(2)}
     assert len(ids) == 1 and next(iter(ids))
