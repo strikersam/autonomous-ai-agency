@@ -231,14 +231,10 @@ function EditProviderForm({ provider, onUpdate, onClose }) {
   );
   const [busy, setBusy]   = React.useState(false);
   const [error, setError] = React.useState(null);
-  // When set, also push the key/base_url into the Render env so the runtime
-  // brain (which reads keys from the environment, not Mongo) picks them up.
-  const [pushRender, setPushRender] = React.useState(false);
-  const [renderNote, setRenderNote] = React.useState('');
 
   const submit = async () => {
     if (busy) return;
-    setBusy(true); setError(null); setRenderNote('');
+    setBusy(true); setError(null);
     const payload = {
       name: name.trim(),
       base_url: baseUrl.trim(),
@@ -258,23 +254,6 @@ function EditProviderForm({ provider, onUpdate, onClose }) {
       setBusy(false);
       return;
     }
-    // Optional: push key/base_url to Render env (runtime). Kept separate from
-    // the Mongo save so a Render-side failure doesn't lose the saved config.
-    if (pushRender && (apiKey.trim() || baseUrl.trim())) {
-      const rp = {};
-      if (apiKey.trim())  rp.api_key = apiKey.trim();
-      if (baseUrl.trim()) rp.base_url = baseUrl.trim();
-      try {
-        const { data } = await api.syncProviderToRender(provider.provider_id, rp);
-        setRenderNote(data?.note || 'Saved to Render.');
-        setBusy(false);
-        return;  // keep the form open so the operator sees the Render note
-      } catch (e) {
-        setError(errText(e, 'Saved to config, but Render env update failed.'));
-        setBusy(false);
-        return;
-      }
-    }
     onClose();
   };
 
@@ -292,14 +271,6 @@ function EditProviderForm({ provider, onUpdate, onClose }) {
         <input type="password" value={apiKey} onChange={e=>setApiKey(e.target.value)} placeholder={provider.api_key_masked ? `Leave blank to keep (${provider.api_key_masked})` : 'API key (optional)'} style={{ ...fld, fontVariantNumeric:'tabular-nums' }}/>
         <input value={model} onChange={e=>setModel(e.target.value)} placeholder="Default model" style={{ ...fld, fontVariantNumeric:'tabular-nums' }}/>
       </div>
-      {/* Runtime persistence: the brain reads provider keys from Render env, not
-          Mongo, so this pushes the key/base_url there. Off by default — it's a
-          production env write and requires RENDER_MCP_ALLOW_WRITES on the backend. */}
-      <label style={{ display:'flex', alignItems:'flex-start', gap:8, marginBottom:12, cursor:'pointer', fontSize:13, color:'var(--text-secondary)', lineHeight:1.45 }}>
-        <input type="checkbox" checked={pushRender} onChange={e=>setPushRender(e.target.checked)} style={{ marginTop:2 }}/>
-        <span>Also save the key / base URL to <strong>Render</strong> (runtime). The live brain reads keys from the environment — without this, the edit only updates the dashboard record. Takes effect on the next deploy.</span>
-      </label>
-      {renderNote && <div style={{ marginBottom:10, padding:'8px 12px', borderRadius:10, background:'color-mix(in oklab, var(--success) 10%, transparent)', border:'1px solid color-mix(in oklab, var(--success) 25%, transparent)', color:'var(--success)', fontSize:13 }}>{renderNote}</div>}
       {error && <div style={{ marginBottom:10, padding:'8px 12px', borderRadius:10, background:'color-mix(in oklab, var(--danger) 10%, transparent)', border:'1px solid color-mix(in oklab, var(--danger) 25%, transparent)', color:'var(--danger)', fontSize:13 }}>{error}</div>}
       <div style={{ display:'flex', gap:8 }}>
         <button onClick={submit} disabled={busy} style={{ flex:1, padding:'10px', borderRadius:12, background:'linear-gradient(135deg,var(--violet),#a78bfa)', color:'var(--on-accent)', fontSize:14, fontWeight:700, border:'none', cursor:busy?'wait':'pointer', opacity:busy?0.7:1 }}>{busy ? 'Saving…' : 'Save changes'}</button>
@@ -721,7 +692,6 @@ function ProvidersScreen() {
     onEditProvider: (prov) => { setEditingId(prov.provider_id); setShowAdd(false); },
     onDeleteProvider: handleDelete,
     onTestProvider: api.testProvider,
-    onSetRenderKey: api.syncProviderToRender,
     onSetDefault: handleSetDefault,
     editingId,
     renderEditor: (prov) => (

@@ -871,6 +871,11 @@ def provider_api_keys(provider: str, base_env: str) -> list[str]:
     return keys
 
 
+def env_key_present(env_name: str | None) -> bool:
+    """True when the environment variable *env_name* holds a non-blank value."""
+    return bool(env_name) and bool((os.environ.get(str(env_name)) or "").strip())
+
+
 def provider_key_present(provider: str) -> bool:
     """True when the env var for *provider*'s key is set (or it's Ollama)."""
     if provider == "ollama":

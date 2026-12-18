@@ -52,9 +52,13 @@ const STATE = {
   // Saved but not in the live router: it never gets traffic, so "Idle" (which
   // reads as "ready, waiting") was the wrong word. Run "Live check" to see
   // whether its key actually works.
-  configured:   { label: 'Not routing',  color: 'var(--text-muted)', dot: 'var(--text-muted)', rank: 5,
+  // Key is set on the backend, but the provider is paid and paid access is off,
+  // so the router leaves it out. Turning on "Allow paid" brings it in.
+  paid_off:     { label: 'Key set · paid off', color: 'var(--warning)', dot: 'var(--warning)', rank: 5,
+                  hint: 'The key is set. Turn on Allow paid to let the router use it.' },
+  configured:   { label: 'Not routing',  color: 'var(--text-muted)', dot: 'var(--text-muted)', rank: 6,
                   hint: 'Saved, but the live router does not send it traffic.' },
-  unconfigured: { label: 'Not set up',   color: 'var(--text-muted)', dot: '#3a4152', rank: 6 },
+  unconfigured: { label: 'Not set up',   color: 'var(--text-muted)', dot: '#3a4152', rank: 7 },
 };
 
 const STRATEGY_HINT = {
@@ -266,7 +270,7 @@ marginBottom: 5,
  * derived from the strongest evidence available (live health beats a database
  * record, which beats a catalogue entry).
  */
-export function mergeProviders({ routed = [], stored = [], catalogue = CATALOGUE, operator = null }) {
+export function mergeProviders({ routed = [], stored = [], catalogue = CATALOGUE, operator = null, keys = null }) {
   const rows = new Map();
 
   const ensure = (id) => {
@@ -335,6 +339,18 @@ export function mergeProviders({ routed = [], stored = [], catalogue = CATALOGUE
     else row.state = 'healthy';
   });
 
+  // Backend key presence (GET /api/brain/provider-keys). The routing layer hides
+  // paid providers while paid access is off, so without this a provider whose key
+  // is set on the backend read "Not set up".
+  (keys?.providers || []).forEach(entry => {
+    if (!entry.key_present) return;
+    const row = rows.get(canonicalId(entry.id));
+    if (!row || row.sources.includes('routed')) return;
+    row.keySet = true;
+    if (entry.tier === 'paid' && !keys.paid_allowed) row.state = 'paid_off';
+    else if (row.state === 'unconfigured') row.state = 'configured';
+  });
+
   const list = [...rows.values()];
 
   // Exactly one row carries SERVING: the provider the router would pick next.
@@ -386,37 +402,11 @@ export function mergeProviders({ routed = [], stored = [], catalogue = CATALOGUE
 
 /* ── Row ────────────────────────────────────────────────────────────────── */
 
-function ProviderRow({ row, live, expanded, onToggle, onDisable, onProbe, onEdit, onDelete, onTest, onSetRenderKey, onSetDefault, editor, busy }) {
+function ProviderRow({ row, live, expanded, onToggle, onDisable, onProbe, onEdit, onDelete, onTest, onSetDefault, editor, busy }) {
   const cfg = STATE[row.state] || STATE.unconfigured;
   const isLive = row.sources.includes('routed');
   const healthyKeys = row.keys.filter(k => k.healthy).length;
   const [testMsg, setTestMsg] = React.useState('');
-
-  // Inline key editor: writes the provider's key/base_url straight to the
-  // runtime environment (Render env) via /api/providers/{id}/render-env, so an
-  // operator can rotate a key from any row — not only DB-stored custom
-  // providers. The live brain reads keys from env, so this is what actually
-  // brings a provider online / swaps a spent key.
-  const [keyOpen, setKeyOpen] = React.useState(false);
-  const [keyVal, setKeyVal]   = React.useState('');
-  const [urlVal, setUrlVal]   = React.useState('');
-  const [keyBusy, setKeyBusy] = React.useState(false);
-  const [keyMsg, setKeyMsg]   = React.useState('');
-
-  const saveKey = async () => {
-    if (!keyVal.trim() && !urlVal.trim()) { setKeyMsg('Enter a key or a base URL.'); return; }
-    setKeyBusy(true); setKeyMsg('');
-    const payload = {};
-    if (keyVal.trim()) payload.api_key = keyVal.trim();
-    if (urlVal.trim()) payload.base_url = urlVal.trim();
-    try {
-      const { data } = await onSetRenderKey(row.stored?.provider_id || row.id, payload);
-      setKeyMsg(data?.note || 'Saved to Render.');
-      setKeyVal('');
-    } catch (e) {
-      setKeyMsg(api.fmtErr(e?.response?.data?.detail) || e?.message || 'Save failed.');
-    } finally { setKeyBusy(false); }
-  };
 
   const runTest = async () => {
     setTestMsg('testing…');
@@ -603,11 +593,6 @@ function ProviderRow({ row, live, expanded, onToggle, onDisable, onProbe, onEdit
                 <RowButton onClick={() => onDelete(row.stored)} disabled={busy} tone="#ff6b7d">Delete</RowButton>
               </>
             )}
-            {row.keyEnv && onSetRenderKey && (
-              <RowButton onClick={() => setKeyOpen(o => !o)} disabled={busy || keyBusy}>
-                {keyOpen ? 'Cancel' : (isLive ? 'Update key' : 'Set key')}
-              </RowButton>
-            )}
             {testMsg && (
               <span style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color: 'var(--text-muted)' }}>{testMsg}</span>
             )}
@@ -618,38 +603,6 @@ function ProviderRow({ row, live, expanded, onToggle, onDisable, onProbe, onEdit
               like it did nothing. */}
           {editor}
 
-          {/* Inline key/base-URL editor → runtime (Render env). */}
-          {keyOpen && row.keyEnv && (
-            <div style={{
-              display: 'flex', flexDirection: 'column', gap: 8, padding: '11px 12px',
-              borderRadius: 10, border: '1px solid color-mix(in oklab, var(--violet) 22%, transparent)', background: 'color-mix(in oklab, var(--violet) 5%, transparent)',
-            }}>
-              <div style={{ fontSize:13, color: 'var(--text-tertiary)', lineHeight: 1.45 }}>
-                Writes <code style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>{row.keyEnv}</code> to the
-                server environment (Render), where the live brain reads it. Takes effect on the next deploy. Admin only.
-              </div>
-              <input
-                type="password" value={keyVal} onChange={e => setKeyVal(e.target.value)}
-                placeholder={`New value for ${row.keyEnv}`}
-                style={{ padding: '9px 11px', borderRadius: 9, background: 'color-mix(in oklab, var(--ink) 5%, transparent)', border: '1px solid color-mix(in oklab, var(--ink) 12%, transparent)', color:'var(--text-primary)', fontSize:14, fontVariantNumeric:'tabular-nums', outline: 'none' }}
-              />
-              <input
-                value={urlVal} onChange={e => setUrlVal(e.target.value)}
-                placeholder="Base URL (optional)"
-                style={{ padding: '9px 11px', borderRadius: 9, background: 'color-mix(in oklab, var(--ink) 5%, transparent)', border: '1px solid color-mix(in oklab, var(--ink) 12%, transparent)', color:'var(--text-primary)', fontSize:14, fontFamily: 'var(--font-mono)', outline: 'none' }}
-              />
-              <div style={{ display: 'flex', gap: 7, alignItems: 'center', flexWrap: 'wrap' }}>
-                <RowButton onClick={saveKey} disabled={keyBusy} tone="#c4b5fd">
-                  {keyBusy ? 'Saving…' : 'Save to Render'}
-                </RowButton>
-                {keyMsg && (
-                  <span style={{ fontSize:13, color: /fail|error|enter|unknown|disabled|not config/i.test(keyMsg) ? 'var(--danger)' : 'var(--success)' }}>
-                    {keyMsg}
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
         </div>
       )}
     </div>
@@ -713,7 +666,6 @@ export default function ProviderConsole({
   onEditProvider,
   onDeleteProvider,
   onTestProvider,
-  onSetRenderKey,
   onSetDefault,
   editingId,
   renderEditor,
@@ -728,6 +680,7 @@ export default function ProviderConsole({
   const [status, setStatus]   = React.useState(null);
   const [routed, setRouted]   = React.useState([]);
   const [operator, setOperator] = React.useState(null);
+  const [keys, setKeys]         = React.useState(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError]     = React.useState(null);
   const [filter, setFilter]   = React.useState('all');
@@ -738,9 +691,12 @@ export default function ProviderConsole({
 
   const load = React.useCallback(async () => {
     try {
-      const [statusRes, providersRes, brainRes] = await Promise.allSettled([
+      const [statusRes, providersRes, brainRes, keysRes] = await Promise.allSettled([
         api.getLlmStatus(), api.getLlmProviders(), api.getBrainFailoverStatus(),
+        // Deferred so a missing endpoint or export degrades to "no key info".
+        Promise.resolve().then(() => api.getBrainProviderKeys()),
       ]);
+      if (keysRes.status === 'fulfilled') setKeys(keysRes.value.data || null);
       setOperator(brainRes.status === 'fulfilled' ? brainRes.value.data?.operator_brain || null : null);
       if (statusRes.status === 'fulfilled') setStatus(statusRes.value.data);
       if (providersRes.status === 'fulfilled') setRouted(providersRes.value.data?.providers || []);
@@ -770,15 +726,15 @@ export default function ProviderConsole({
   }, [load]);
 
   const rows = React.useMemo(
-    () => mergeProviders({ routed, stored: storedProviders, operator }),
-    [routed, storedProviders, operator],
+    () => mergeProviders({ routed, stored: storedProviders, operator, keys }),
+    [routed, storedProviders, operator, keys],
   );
 
   const visible = React.useMemo(() => rows.filter(row => {
     if (filter === 'all') return true;
     if (filter === 'live') return row.sources.includes('routed') && row.available;
     if (filter === 'problem') return ['tripped', 'probing', 'degraded'].includes(row.state) || row.rateLimits > 0;
-    if (filter === 'idle') return row.state === 'configured';
+    if (filter === 'idle') return row.state === 'configured' || row.state === 'paid_off';
     if (filter === 'catalog') return row.state === 'unconfigured';
     return true;
   }), [rows, filter]);
@@ -957,7 +913,7 @@ marginBottom: 5,
               if (f.id === 'all') return true;
               if (f.id === 'live') return r.sources.includes('routed') && r.available;
               if (f.id === 'problem') return ['tripped', 'probing', 'degraded'].includes(r.state) || r.rateLimits > 0;
-              if (f.id === 'idle') return r.state === 'configured';
+              if (f.id === 'idle') return r.state === 'configured' || r.state === 'paid_off';
               return r.state === 'unconfigured';
             }).length;
             return (
@@ -1013,7 +969,6 @@ marginBottom: 5,
               onEdit={onEditProvider}
               onDelete={onDeleteProvider}
               onTest={onTestProvider}
-              onSetRenderKey={onSetRenderKey}
               onSetDefault={onSetDefault}
               editor={row.stored && row.stored.provider_id === editingId && renderEditor
                 ? renderEditor(row.stored) : null}

@@ -157,12 +157,14 @@ async def build_live_report(
 
 
 def _default_sources() -> tuple[list[dict[str, Any]], list[Any], Callable[[str], bool], Any]:
-    from packages.ai.brain_config import provider_key_present
+    from backend.provider_keys import spec_key_present
     from services.brain_failover import _PROVIDER_REGISTRY, get_failover_manager
     from services.brain_liveness import probe_model_liveness
 
-    return (list(_PROVIDER_REGISTRY), get_failover_manager().get_providers(),
-            provider_key_present, probe_model_liveness)
+    specs = list(_PROVIDER_REGISTRY)
+    by_id = {str(s["id"]): s for s in specs}
+    return (specs, get_failover_manager().get_providers(),
+            lambda pid: spec_key_present(by_id.get(pid, {"id": pid})), probe_model_liveness)
 
 
 def build_doctor_live_router(
