@@ -2,6 +2,7 @@ import React from 'react';
 import * as api from '../../api';
 import Spinner from '../components/ui/Spinner';
 import RunDetail from './RunDetail';
+import WorkersPanel from './WorkersPanel';
 import { age, costText, doingText, stateLabel, stateTone, whereText } from './runsModel';
 
 const STATES = ['', 'running', 'queued', 'waiting_for_approval', 'retrying', 'recovering', 'failed', 'succeeded', 'cancelled'];
@@ -49,6 +50,7 @@ export default function RunsScreen() {
           background: 'var(--bg-elevated)', color: 'var(--text-primary)', cursor: 'pointer' }}>Refresh</button>
       </div>
       {error && <div role="alert">{error}</div>}
+      <WorkersPanel />
       {runs === null ? <Spinner center /> : runs.length === 0 ? (
         <div style={{ color: 'var(--text-muted)' }}>No runs yet.</div>
       ) : (

@@ -573,6 +573,8 @@ export const getLlmModels       = ()            => API.get('/api/llm/models');
 export const discoverLlmModels  = ()            => API.post('/api/llm/models/discover');
 export const getLlmUsage        = ()            => API.get('/api/llm/usage');
 export const getLlmCacheStats   = ()            => API.get('/api/llm/cache');
+// Live doctor: one real tiny completion per configured brain provider (admin).
+export const runLiveDoctor      = ()            => API.post('/api/doctor/live');
 export const clearLlmCache      = ()            => API.delete('/api/llm/cache');
 export const getLlmConfig       = ()            => API.get('/api/llm/config');
 export const reloadLlmConfig    = ()            => API.post('/api/llm/config/reload');
@@ -656,3 +658,14 @@ export const getRunArtifacts     = (runId)        => API.get(`/api/runs/${encode
 export const getRunCapabilities  = ()             => API.get('/api/runs/capabilities');
 export const cancelRun           = (runId)        => API.post(`/api/runs/${encodeURIComponent(runId)}/cancel`);
 export const retryRun            = (runId)        => API.post(`/api/runs/${encodeURIComponent(runId)}/retry`);
+// Composition workers and step approvals (packages/runs/control_api.py; admin for control).
+export const getRunWorkers       = ()             => API.get('/api/runs/workers');
+export const sendWorkerCommand   = (command, workerId = null) =>
+  API.post('/api/runs/workers/command', { command, worker_id: workerId });
+export const getRunApprovals     = (runId)        => API.get(`/api/runs/${encodeURIComponent(runId)}/approvals`);
+export const decideRunApproval   = (runId, approvalId, approve, note) =>
+  API.post(`/api/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`, { approve, note });
+// Local inference status (packages/ai/local_inference_api.py; admin). Never downloads.
+export const getLocalInferenceStatus = () => API.get('/api/providers/local-status');
+export const warmLocalModel      = (providerId, model) =>
+  API.post('/api/providers/local-warm', { provider_id: providerId, model });

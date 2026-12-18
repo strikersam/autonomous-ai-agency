@@ -618,6 +618,43 @@ _BRAIN_ROUTING: tuple[ControlSpec, ...] = (
         "the task timeout; turn on only for quality over speed.",
         live=True,
     ),
+    ControlSpec(
+        key="PROVIDER_PRIVACY_MODE",
+        label="Inference privacy mode",
+        group="brain_routing",
+        kind=KIND_CHOICE,
+        default="local_only",
+        help=(
+            "Which model providers any LLM call may reach, for every surface "
+            "(chat, CEO, agents, scheduled loops, recovery). Local only: no model "
+            "request leaves your machines. Local first + free cloud: local models "
+            "first, then providers whose free tier is verified in "
+            "config/llm/billing.yaml. Explicit paid: every provider, still subject "
+            "to 'Allow paid brains'. An unknown value fails closed to local only. "
+            "A cloud deploy with no local model needs local first + free cloud."
+        ),
+        options=(
+            ControlOption("local_only", "Local only",
+                          "Default. Local inference only; nothing leaves the machine."),
+            ControlOption("local_first_free_cloud", "Local first + free cloud",
+                          "Local models first, then verified free cloud tiers. Never paid."),
+            ControlOption("explicit_paid", "Explicit paid",
+                          "Every provider; paid ones still need 'Allow paid brains'."),
+        ),
+        live=True,
+        risk=RISK_HIGH,
+    ),
+    _number(
+        "LOCAL_MODEL_MAX_CONCURRENCY",
+        "Local model concurrency",
+        "brain_routing",
+        "2",
+        "Requests in flight to one local inference server (Ollama, llama-server, "
+        "LM Studio, vLLM). Extra requests wait their turn instead of timing out.",
+        live=True,
+        minimum=1,
+        maximum=64,
+    ),
     _toggle(
         "ALLOW_PAID_BRAIN",
         "Allow paid brains",
@@ -1634,6 +1671,29 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         live=True,
     ),
     _toggle(
+        "RUNS_COMPOSITION_WORKER_ENABLED",
+        "Run multi-step compositions in this process",
+        "platform_ops",
+        "false",
+        "Start a composition worker with the background services: it claims queued "
+        "multi-step workflow runs from the run store under a lease, runs them, parks "
+        "them for approvals and provider waits without holding a worker, and (with "
+        "'Resume runs after a crash' on) takes over runs whose worker died. Takes "
+        "effect on restart.",
+        live=False,
+        risk=RISK_HIGH,
+    ),
+    _number(
+        "RUNS_COMPOSITION_WORKER_POLL_SEC",
+        "Composition worker scan interval (seconds)",
+        "platform_ops",
+        "5",
+        "How often the composition worker looks for runnable runs. Takes effect on restart.",
+        minimum=1,
+        maximum=300,
+        live=False,
+    ),
+    _toggle(
         "RUNS_RECOVERY_ENABLED",
         "Resume runs after a crash",
         "platform_ops",
@@ -1759,13 +1819,13 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         "ORCHESTRATOR_QUEUE_DURABLE",
         "Durable orchestrator queue",
         "platform_ops",
-        "false",
+        "true",
         "Record each queued orchestrator run in the database and start it again after "
         "a restart, instead of losing it with the process. An entry that cannot be "
         "described as data is marked failed (lost_on_restart) so the loss is visible. "
-        "Off (the default until the open review findings in issue #2036 are fixed): no "
-        "queue records, leases or restart re-dispatch; the queue's duplicate and stall "
-        "requeue fixes still apply.",
+        "On by default since the issue #2036 findings were fixed and verified. Off: no "
+        "queue records, leases or restart re-dispatch (the in-memory queue); the "
+        "queue's duplicate and stall requeue fixes still apply.",
         live=True,
     ),
     _toggle(

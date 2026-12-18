@@ -64,8 +64,8 @@ def runs_ledger_enabled() -> bool:
 
 
 def orchestrator_queue_durable() -> bool:
-    """``ORCHESTRATOR_QUEUE_DURABLE``: persist queued orchestrator work (default off)."""
-    return _flag("ORCHESTRATOR_QUEUE_DURABLE", False)
+    """``ORCHESTRATOR_QUEUE_DURABLE``: persist queued orchestrator work (default on since #2036)."""
+    return _flag("ORCHESTRATOR_QUEUE_DURABLE", True)
 
 
 def runs_recovery_enabled() -> bool:
@@ -76,6 +76,16 @@ def runs_recovery_enabled() -> bool:
 def replay_guard_enabled() -> bool:
     """``AGENT_REPLAY_GUARD_ENABLED``: skip a tool call a resumed run already committed (default off)."""
     return _flag("AGENT_REPLAY_GUARD_ENABLED", False)
+
+
+def composition_worker_enabled() -> bool:
+    """``RUNS_COMPOSITION_WORKER_ENABLED``: run a composition worker in the web process (default off)."""
+    return _flag("RUNS_COMPOSITION_WORKER_ENABLED", False)
+
+
+def composition_worker_poll_s() -> int:
+    """``RUNS_COMPOSITION_WORKER_POLL_SEC``: seconds between worker scans, 1 to 300."""
+    return _seconds("RUNS_COMPOSITION_WORKER_POLL_SEC", 5, 1, 300)
 
 
 def lease_ttl_s() -> int:

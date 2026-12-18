@@ -101,6 +101,16 @@ The `backend/` app powers the separate React control plane and includes routes f
   per provider `provider_id`, `type`, `priority`, `reachable` and `latency_ms`, with no base URLs
   or keys. It runs none of the storage, GitHub or agency checks of `/api/doctor`.
 
+### Live doctor (`/api/doctor/live`, `backend/doctor_live.py`, admin)
+
+- `POST /api/doctor/live`: sends one tiny real completion to every brain provider whose key is
+  set or that is in the failover chain (`services/brain_failover`), using the BrainCard liveness
+  probe, at most 6 at a time. Admin-only because each run spends tokens. Returns `ready` (a
+  provider in the chain answered), `ok`, `probed`, `in_chain`, `run_at`, and per provider
+  `provider_id`, `name`, `tier`, `model`, `key_present`, `in_chain`, `verdict` (`ok`,
+  `rate_limited`, `key_rejected`, `model_missing`, `failed`, `not_configured`), `status_code`,
+  `latency_ms` and `detail`. No keys, base URLs or raw upstream error text.
+
 ### SAM (`/agent/sam/*`, authenticated)
 
 - `GET /agent/sam/status` — SAM session count and uptime
@@ -223,6 +233,15 @@ This backend is typically used with:
 
 ---
 
+### Local inference (`/api/providers/local-*`, `packages/ai/local_inference_api.py`, admin)
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/providers/local-status` | Hardware (RAM, CPU), every `tier: local` provider of `config/llm/providers.yaml` with `reachable`, a classified `failure` (`unreachable`, `timeout`, `unauthorized`, `not_found`, `http_error`, `bad_response`), installed and loaded models with capabilities (Ollama `/api/show`) and context length, per role recommendations among installed models, the privacy mode, and `never_downloads: true`. |
+| `POST /api/providers/local-warm` | Body `{provider_id, model}`. Loads one INSTALLED model on a local Ollama endpoint, only if it fits in free memory (`409` otherwise, or when not installed); unknown provider `404`. Never pulls a model. |
+
+`GET /api/providers/policy` also returns `privacy_mode`, `privacy_modes`, `allow_free_cloud`, `allow_paid_effective` and `billing` (the rows of `config/llm/billing.yaml`).
+
 ### Durable runs (`/api/runs/*`, `packages/runs/api.py`, authenticated)
 
 A run is the durable record of one unit of work; creating one queues a task and returns at once (the dispatcher executes it). Every route needs the normal bearer token; a run of another owner is a `404`, never a `403` (admins see all). Responses never contain the lease token. Event data is redacted when it is written.
@@ -237,6 +256,11 @@ A run is the durable record of one unit of work; creating one queues a task and 
 | `GET /api/runs/{run_id}/artifacts` | `{run_id, artifacts: [artifact_id], items: [metadata]}`: the run's stored artifacts (id, name, mime type, producing agent, size, sha256, owner, company, retention, `redacted`). |
 | `GET /api/runs/{run_id}/artifacts/{artifact_id}` | `{ref, content, integrity_ok}`. Text is returned redacted; binary as base64 (`ref.encoding`). Owner scoped (another owner gets `404`); `409` when the stored content fails its sha256. |
 | `POST /api/runs/{run_id}/cancel` | Sets `cancel_requested`. A queued or waiting run is cancelled at once (and its task set to `wont_do`); a running run stops at the worker's next heartbeat (up to `RUNS_LEASE_RENEW_SEC`). A finished run returns `409`. |
+| `GET /api/runs/workers` | Admin. Composition workers (`packages/runs/fleet.py`): `{paused, draining, updated_by, updated_at, workers: [{worker_id, host, pid, started_at, last_seen, state, command, current_run, alive}]}`; workers seen in the last day. Non-admin `403`. |
+| `POST /api/runs/workers/command` | Admin. Body `{command: "pause"\|"resume"\|"drain", worker_id?}`; without `worker_id` it sets the fleet switch every worker reads at the start of each tick. Pause stops new claims; drain also ends the worker's loop once it holds no run. Any other word is `422`; an unknown worker `404`. No command is ever executed as a process. |
+| `GET /api/runs/{run_id}/approvals` | Pending step approvals of a composition (`ApprovalRecord`: `approval_id, action_hash, target {kind, step}, reason, state, expires_at`). Tenant checked like every run route. |
+| `POST /api/runs/{run_id}/operations/{op_id}/resolve` | Admin. Body `{happened: bool, note?}`. For a composition root parked with `uncertain_side_effect` (`packages/runs/operation_resolution.py`): `happened: true` commits the operation; `happened: false` fails it so its step may run again, and only after a reconciler reported the remote effect did not happen. Returns the `OperationRecord`. Unknown run or operation `404`; run not parked on an uncertain operation, operation already settled, or `happened: false` without a reconciler's report `409`. The worker resumes the root once no operation is left executing. |
+| `POST /api/runs/{run_id}/approvals/{approval_id}` | Admin. Body `{approve: bool, note?}`. Decides through `RunApprovals.decide` (named resolver, expiry) and records the decision the composer reads. The worker resumes the run only while the approval's `action_hash` still matches the outputs it was opened for. Approval of another run `404`; already decided or expired `409`. |
 | `POST /api/runs/{run_id}/retry` | Finished runs only (`failed`, `timed_out`, `dead_letter`, `cancelled`): a NEW run with `retry_of` set, task re-queued. Otherwise `409`. |
 
 ```bash
@@ -249,7 +273,7 @@ curl -X POST "$BASE/api/runs/$RUN_ID/cancel" -H "Authorization: Bearer $TOKEN"
 
 Example responses (captured from the test client, memory backend): the first `POST` returns `201 {"run_id": "run_e86a...", "task_id": "task_521e...", "state": "queued", "created": true}`; repeating it with the same `Idempotency-Key` returns `200` with the same ids and `"created": false`; `POST /api/runs/{run_id}/cancel` on a queued run returns `{"run_id": "...", "state": "cancelled", "cancel_requested": true, "settled": true}`; another owner's run id returns `404`.
 
-Not exposed over HTTP yet: starting a composition (`packages/runs/composer.py`) and deciding an approval (`packages/runs/approvals.py`) are Python level. Operating guide: `docs/runbooks/durable-runs.md`.
+Not exposed over HTTP yet: starting a composition (`packages/runs/composer.py`) is Python level. Composition step approvals are decided over HTTP with `POST /api/runs/{run_id}/approvals/{approval_id}` (above). Operating guide: `docs/runbooks/durable-runs.md`.
 
 ### Scheduled tasks (`/api/admin/scheduled-tasks/*`, `backend/scheduled_tasks_router.py`, admin-only)
 

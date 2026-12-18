@@ -105,6 +105,7 @@ _COLLECTIONS = [
     # Durable runs (packages/runs): the run lease, run records and their ledgers.
     "task_run_leases", "runs", "run_events", "run_operations", "run_artifacts",
     "run_approvals", "run_idempotency", "run_checkpoints",
+    "run_workers",  # packages/runs/fleet.py: worker presence and pause/drain
     # Deliberately NOT "agent_schedules": agent/schedule_store.py shares this DB
     # file and creates its own (job_id, doc, updated_at) table of that name;
     # whichever initialises first wins CREATE TABLE IF NOT EXISTS, so listing it
@@ -450,9 +451,11 @@ class _Collection:
         if write_conn:
             # Read-modify-write callers read through the writer connection so they
             # observe their own connection's latest committed view.
+            # One call (execute + fetchall on aiosqlite's thread), so no other
+            # coroutine can commit on this connection while the cursor is open
+            # ("cannot commit transaction - SQL statements in progress").
             conn = await self._conn()
-            async with conn.execute(sql, params) as cur:
-                rows = await cur.fetchall()
+            rows = await conn.execute_fetchall(sql, params)
         else:
             # Pure reads use a pooled read connection so they run concurrently
             # with the writer (and each other) instead of serializing on it.

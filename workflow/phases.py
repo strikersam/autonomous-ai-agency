@@ -48,6 +48,10 @@ from workflow.models import (
 
 log = logging.getLogger("crispy-phase-runner")
 
+# Always run by slice verification. Model-suggested commands only add checks;
+# they can never replace this one (a reply of ["true"] must not pass a slice).
+_MANDATORY_VERIFY_COMMAND = "pytest -x"
+
 # ── Default per-role model env vars ──────────────────────────────────────────
 
 _ROLE_MODEL_ENV: dict[AgentRole, str] = {
@@ -266,6 +270,7 @@ class PhaseRunner:
         import asyncio
         import hashlib
         import secrets
+        import shlex
         import subprocess
 
         role: AgentRole = "verifier"
@@ -284,14 +289,14 @@ class PhaseRunner:
         commands_raw = await self._call_model(model, role, user_message)
 
         # Parse the commands list from the LLM response
-        commands: list[str] = ["pytest -x"]  # safe default
+        commands: list[str] = [_MANDATORY_VERIFY_COMMAND]
         try:
             import re
             m = re.search(r"\[.*\]", commands_raw, re.S)
             if m:
                 parsed = json.loads(m.group(0))
                 if isinstance(parsed, list) and all(isinstance(c, str) for c in parsed):
-                    commands = parsed
+                    commands += [c for c in parsed if c.strip() and c not in commands]
         except Exception as exc:
             log.warning("Verifier command parse failed (%s), using default", exc)
 
@@ -303,7 +308,8 @@ class PhaseRunner:
 
         for cmd in commands:
             try:
-                proc = subprocess.run(
+                proc = await asyncio.to_thread(
+                    subprocess.run,
                     shlex.split(cmd),
                     shell=False,
                     cwd=str(ws),

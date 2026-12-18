@@ -6701,7 +6701,15 @@ class ProviderRenderSync(BaseModel):
 @app.get("/api/providers/policy")
 async def get_provider_policy_route(user: dict = Depends(get_current_user)):
     """Return the provider policy (paid-provider kill switch state)."""
-    return await _get_provider_policy()
+    policy = await _get_provider_policy()
+    # PROVIDER_PRIVACY_MODE (packages/ai/inference_policy.py) sits above allow_paid:
+    # CI scripts read both, and a paid call needs allow_paid AND explicit_paid.
+    from packages.ai import inference_policy as _ip
+    mode = _ip.describe()
+    return {**policy, "privacy_mode": mode["privacy_mode"],
+            "allow_free_cloud": mode["allow_free_cloud"],
+            "allow_paid_effective": bool(policy.get("allow_paid")) and mode["allow_paid_by_mode"],
+            "privacy_modes": mode["modes"], "billing": mode["billing"]}
 
 
 @app.put("/api/providers/policy")
@@ -10830,6 +10838,30 @@ async def _langfuse_doctor_check() -> _DoctorCheck:
     return _check("pass", f"Keys accepted; {counts}.")
 
 
+async def _run_durability_doctor_check() -> _DoctorCheck:
+    """Whether runs survive a restart, from the run capabilities. Never raises."""
+    from packages.runs import api as runs_api
+
+    def _check(status: str, detail: str) -> _DoctorCheck:
+        return _DoctorCheck(id="run_durability", category="Durable runs",
+                            label="Runs survive a restart", status=status, detail=detail)
+
+    try:
+        caps = await runs_api.run_capabilities()
+    except Exception as exc:  # noqa: BLE001 — a diagnostic must never 500
+        log.exception("Doctor run durability check failed")
+        return _check("warn", f"Could not read run capabilities ({type(exc).__name__}); see server logs.")
+    durable = caps.recovery != "none" and caps.checkpoint_durable
+    if durable:
+        detail = f"backend={caps.backend}: runs and checkpoints are stored durably"
+    else:
+        detail = (f"backend={caps.backend}: runs are lost on restart; "
+                  "set STORAGE_BACKEND=sqlite or mongo")
+    if not caps.recovery_enabled:
+        detail += "; automatic recovery is off (RUNS_RECOVERY_ENABLED)"
+    return _check("pass" if durable else "warn", detail)
+
+
 @app.get("/api/doctor", response_model=_DoctorReport)
 async def get_doctor_report(user: Optional[dict] = Depends(get_optional_user)) -> _DoctorReport:
     """Consolidated system health report: preflight checks + runtime health.
@@ -10929,6 +10961,8 @@ async def get_doctor_report(user: Optional[dict] = Depends(get_optional_user)) -
 
     # ── 3. Langfuse: keys accepted and exports landing, not merely keys set ──
     checks.append(await _langfuse_doctor_check())
+    # ── 3b. Durable runs: do runs survive a restart on this deploy ──
+    checks.append(await _run_durability_doctor_check())
 
     # ── 4. Ollama reachability (quick probe via RuntimeManager health cache) ──
     try:
@@ -11555,6 +11589,8 @@ app.include_router(runtime_router, dependencies=[Depends(get_current_user)])
 app.include_router(task_router)
 import packages.runs.api as runs_api_module  # noqa: E402
 app.include_router(runs_api_module.build_runs_router(get_current_user))
+from packages.ai.local_inference_api import build_local_inference_router  # noqa: E402
+app.include_router(build_local_inference_router(get_current_user, _require_admin))
 app.include_router(schedules_router, dependencies=[Depends(get_current_user)])
 app.include_router(setup_router)
 app.include_router(activation_router)
@@ -11613,6 +11649,12 @@ async def _require_admin_user(user: dict = Depends(get_current_user)) -> dict:
     """FastAPI dependency: resolve the caller and 403 unless they are admin."""
     _require_admin(user)
     return user
+
+
+# Live doctor: one real tiny completion per configured brain provider (admin-only,
+# it spends tokens). See backend/doctor_live.py.
+import backend.doctor_live as doctor_live_module  # noqa: E402
+app.include_router(doctor_live_module.build_doctor_live_router(_require_admin_user))
 
 
 try:

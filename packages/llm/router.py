@@ -32,6 +32,7 @@ from typing import Any
 
 import httpx
 
+from packages.ai import inference_policy
 from packages.llm.budget import get_budget
 from packages.llm.cache import get_cache, payload_key
 from packages.llm.config import (
@@ -142,9 +143,16 @@ class LLMRouter:
                         limits=httpx.Limits(
                             max_connections=100, max_keepalive_connections=20
                         ),
-                        follow_redirects=True,
+                        # Never follow a redirect: the privacy mode was checked for the
+                        # provider's own endpoint, and a 307 would resend the prompt to a
+                        # host nobody checked (a local endpoint redirecting to a cloud).
+                        follow_redirects=False,
                     )
         return self._client
+
+    def _embedder_base_url(self, spec: Any) -> str:
+        provider = self._providers.get(spec.provider)
+        return str(provider.config.base_url or "") if provider is not None else ""
 
     @property
     def config(self) -> LLMConfig:
@@ -226,6 +234,11 @@ class LLMRouter:
                         continue
                     if bedrock_blocked(candidate.provider):  # the switch may have flipped while waiting
                         continue
+                    # The privacy mode may have changed while this waited for its slot.
+                    if not inference_policy.permits(candidate.provider.id,
+                                                    candidate.provider.base_url,
+                                                    candidate.model.id):
+                        continue
                     # Charged only once the candidate will really be called, as in _dispatch: a
                     # candidate skipped above must not use up the attempt budget, or with a
                     # one-attempt budget it would stop the fallback provider from being tried.
@@ -285,6 +298,10 @@ class LLMRouter:
             return results
 
         candidates = self._registry.candidates(require_embeddings=True, require_chat=False)
+        # Under local_first_free_cloud a local embedder goes before any cloud one (the
+        # registry order is kept inside each group, and cloud stays as the fallback).
+        # An explicitly requested model is still tried first.
+        candidates = inference_policy.local_first(candidates, self._embedder_base_url)
         if model:
             spec = self._registry.get(model)
             if spec is not None:
@@ -297,6 +314,9 @@ class LLMRouter:
                 provider is None
                 or bedrock_blocked(provider.config)
                 or not self._health.is_available(spec.provider)
+                # PROVIDER_PRIVACY_MODE covers embeddings too: no text leaves for a
+                # provider the mode forbids.
+                or not inference_policy.permits(spec.provider, provider.config.base_url, spec.id)
             ):
                 continue
             keys = resolve_keys(provider.config.key_env)
@@ -416,6 +436,10 @@ class LLMRouter:
             for model in self._models_for(config, pinned, request, allow_paid):
                 if not model.supports_chat:
                     continue
+                # PROVIDER_PRIVACY_MODE (packages/ai/inference_policy.py): the same
+                # rule set as ProviderRouter, checked per model (OpenRouter ':free').
+                if not inference_policy.permits(provider_id, config.base_url, model.id):
+                    continue
                 if self._model_is_dead(provider_id, model.id):
                     continue
                 if request.requires_tools() and not (
@@ -456,7 +480,14 @@ class LLMRouter:
             # has somewhere to go rather than failing outright.
             ordered = ordered + [c for c in pool if c not in fitting]
 
-        return self._limit(self._ready_first(ordered), routing.max_providers_per_request,
+        # local_first_free_cloud: every local endpoint before any cloud one, ahead of
+        # the breadth limit, so a faster free cloud model never pre-empts Ollama. Readiness
+        # is applied last, so a local endpoint whose breaker is open cannot take the only
+        # slot from a ready cloud fallback; ready local ones still lead.
+        ordered = self._ready_first(
+            inference_policy.local_first(ordered, lambda c: c.provider.base_url)
+        )
+        return self._limit(ordered, routing.max_providers_per_request,
                            routing.max_models_per_provider)
 
     def _ready_first(self, ordered: list[Candidate]) -> list[Candidate]:
@@ -706,6 +737,11 @@ class LLMRouter:
                     # that never reached any provider at all.
                     return None, None, None
                 if bedrock_blocked(config):  # the switch may have flipped while waiting
+                    return None, None, None
+                # Re-checked right before sending: PROVIDER_PRIVACY_MODE is live, and a
+                # request queued for this slot was admitted under the mode of its start.
+                # Skipped, not attempted: no charge, no penalty.
+                if not inference_policy.permits(config.id, config.base_url, candidate.model.id):
                     return None, None, None
                 budget.charge()
                 started = time.monotonic()
