@@ -523,6 +523,30 @@ def with_nemotron_thinking_off(payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "chat_template_kwargs": {"enable_thinking": False}}
 
 
+def with_fixed_sampling(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return *payload* without sampling fields SubQ Savant rejects.
+
+    Savant always samples at temperature 1 and always reasons: Chat Completions
+    answers 400 ``unsupported_value`` for any other ``temperature`` and for
+    ``reasoning_effort: "none"``. Dropping both lets the provider defaults
+    apply. Scoped by model id. No-op — the SAME object is returned — for other
+    models or when neither field needs removing.
+    """
+    model = str(payload.get("model") or "").lower()
+    if not model.startswith("subq-savant"):
+        return payload
+    drop_temp = "temperature" in payload and payload.get("temperature") != 1
+    drop_effort = str(payload.get("reasoning_effort") or "").lower() == "none"
+    if not (drop_temp or drop_effort):
+        return payload
+    out = dict(payload)
+    if drop_temp:
+        out.pop("temperature")
+    if drop_effort:
+        out.pop("reasoning_effort")
+    return out
+
+
 def extract_openai_text(data: Any) -> str:
     if not isinstance(data, dict):
         return ""
@@ -569,6 +593,8 @@ _FREE_CLOUD_PROVIDER_IDS = {
     "sambanova",
     "mistral",
     "siliconflow",
+    # SubQ — Savant is free on the $0 Start tier; credits only raise limits.
+    "subq",
     "google-gemini-free",
     # The seeded Gemini record: the operator's Google key is on the free tier.
     "google-gemini",
@@ -613,6 +639,7 @@ _KNOWN_FREE_HOSTS = (
     "api.cerebras.ai",
     "api.sambanova.ai",
     "api.mistral.ai",
+    "api.subq.ai",
     "api.siliconflow.com",
     "api.siliconflow.cn",
     "generativelanguage.googleapis.com",
@@ -1930,9 +1957,9 @@ class ProviderRouter:
                     response, str(payload.get("model") or "")
                 )
             url = _openai_url(provider.normalized_base_url, "/chat/completions")
-            post_payload = with_nemotron_thinking_off(with_ollama_reasoning_effort(
+            post_payload = with_fixed_sampling(with_nemotron_thinking_off(with_ollama_reasoning_effort(
                 payload, is_ollama=(provider.type == "ollama")
-            ))
+            )))
             response = await client.post(url, json=post_payload, headers=headers)
             if response.status_code == 404 and provider.type == "ollama":
                 native = await client.post(
