@@ -32,6 +32,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 
 | Date | Change |
 |------|--------|
+| 2026-12-18 | **Failed LLM calls show as failed in traces** — when tracing is on, a routed LLM call that fails now marks its `llm.chat` span as an error with the error type, so dashboards can count failures. |
 | 2026-12-14 | **Workflow verification works again** — CRISPY workflow slices are now checked by actually running their verify commands; a missing import had made every slice fail verification. |
 | 2026-12-08 | **Per-folder review policies** — the agent's PR judge now also reads `REVIEW.md` files in the folders above each changed file, not just the repository root, so per-package review rules apply. |
 | 2026-12-05 | **Honest Telegram approvals** — if a workflow approval tapped in Telegram cannot be saved, the message now says so and brings the Approve/Reject buttons back instead of claiming "Approved". |

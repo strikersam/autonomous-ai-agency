@@ -6,6 +6,15 @@
 
 1. `ruff --select F821` still reports other undefined names, not fixed today (one fix per run): `agent/hermes_prompt.py:132` (`re` in `parse_tool_call_from_chatml`, no callers found), `voice/memory_kernel.py:66` and `telegram_bot.py:821` (string/deferred annotations only), `agents/seo_portfolio_bridge.py:228`, `backend/admin_local_brain_router.py:51`, `scripts/local/start_tunnel.py:45,85`, `agent/loop.py:63`. Triage each for runtime reachability.
 2. The session container had no Python deps installed; `pip install -r requirements.txt` was needed before pytest could import conftest.
+# NEXT_ACTION — updated 2026-12-18 (daily routine, branch `routine/daily-2026-12-18`)
+
+**What shipped (PR open):** backlog #2144 item 1, error half: a raising routed call now marks its `llm.chat` span with status ERROR and `error.type` (the class name only, never the message). Tests are in `tests/test_llm_tracing.py`, and 3 of them fail on master. Verifier: PASS+NOTES.
+
+## Open items
+
+1. The rest of #2144 item 1 (`llm.cost_usd` and `gen_ai.request.model` on successful spans) is not done. `traced_chat_completion` gets no payload, so the request model needs a signature change at `packages/ai/router.py:1631`.
+2. #2144 items 2–4 are open. Item 5 needs operator approval (risky auth modules).
+3. #2147 (slice-verify `shlex` fix) is open and `blocked`. Check its CI and review state.
 
 # NEXT_ACTION — updated 2026-12-08 (daily routine, branch `routine/daily-2026-12-08`)
 
