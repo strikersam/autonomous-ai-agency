@@ -671,7 +671,13 @@ function ProvidersScreen() {
       const rev = policyRev.current;
       let data;
       try { data = (await api.getProviderPolicy()).data; } catch { break; }
-      if (rev === policyRev.current) { setPolicy(data); return data; }
+      if (rev === policyRev.current) {
+        setPolicy(data);
+        // The mount read may have been dropped (a write overtook it): the surfaces then
+        // never loaded. Fill them from this accepted read, never over loaded ones.
+        setSurfaces((prev) => (prev === null ? (data.surfaces || {}) : prev));
+        return data;
+      }
     }
     setPolicy((prev) => ({ ...(prev || {}), privacy_mode: null, allow_paid_effective: null }));
     return null;

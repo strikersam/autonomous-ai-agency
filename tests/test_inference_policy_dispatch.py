@@ -177,6 +177,43 @@ async def test_provider_router_checks_again_after_pacing(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_request_refused_at_send_costs_no_budget_and_no_cooldown(monkeypatch):
+    """Refused after pacing: no RPM accounting, no provider cooldown, no watchdog strike."""
+    from packages.ai import rate_limiter
+    from packages.ai import router as router_mod
+    from packages.ai.router import ProviderConfig, ProviderRouter
+
+    monkeypatch.setenv("PROVIDER_PRIVACY_MODE", "local_first_free_cloud")
+    ip.reset_cache()
+    calls: list[str] = []
+
+    class Director:
+        def record_start(self, pid):
+            calls.append("start:" + pid)
+
+        def record_end(self, pid, **kw):
+            calls.append("end:" + pid)
+
+    async def cooled(pid, secs=None):
+        calls.append("cooldown:" + pid)
+
+    async def pace(provider_id):
+        monkeypatch.setenv("PROVIDER_PRIVACY_MODE", "local_only")
+
+    monkeypatch.setattr(router_mod, "_get_director", lambda: Director())
+    monkeypatch.setattr(router_mod, "mark_provider_failed", cooled)
+    monkeypatch.setattr(router_mod, "_notify_watchdog",
+                        lambda pid, **kw: calls.append("watchdog:" + pid))
+    monkeypatch.setattr(rate_limiter, "pace", pace)
+    groq = ProviderConfig(provider_id="groq", type="openai", base_url="https://api.groq.com/openai/v1",
+                          api_key="test-key", default_model="llama")
+    router = ProviderRouter([groq], keep_order=True)
+    with pytest.raises(Exception):
+        await router.chat_completion({"model": "", "messages": [{"role": "user", "content": "hi"}]})
+    assert calls == []
+
+
+@pytest.mark.asyncio
 async def test_the_failover_chain_checks_each_model_before_it_sends(monkeypatch):
     """The legacy chain: the mode changes while the first model's call is in flight."""
     from types import SimpleNamespace

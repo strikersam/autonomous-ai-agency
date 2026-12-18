@@ -86,7 +86,10 @@ class Decision:
 # Used only when billing.yaml cannot be read: inference daemons that never forward a
 # prompt elsewhere by themselves. Anything else on a local host (a LiteLLM or other
 # proxy, which can forward to paid clouds) is then unknown_billing, not local_free.
-_BUILTIN_LOCAL_DAEMONS = ("ollama", "lmstudio", "vllm", "localai", "local-brain")
+# Trusted by provider id: an operator who points one of these at a proxy is trusted too.
+# The ids are billing.yaml's local rows plus the two ProviderRouter.from_env creates.
+_BUILTIN_LOCAL_DAEMONS = ("ollama", "lmstudio", "vllm", "localai", "local-brain",
+                          "llama-server", "colibri", "ollama-local", "ollama-windows-server")
 
 # Ollama serves "cloud" models (names ending in -cloud or :cloud) through the same local
 # daemon, but runs them on ollama.com: the prompt leaves the machine. Their billing terms

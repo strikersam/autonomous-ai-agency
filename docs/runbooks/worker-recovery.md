@@ -5,10 +5,15 @@
 Settings → Platform controls:
 - "Run multi-step compositions in this process" (`RUNS_COMPOSITION_WORKER_ENABLED`), restart;
 - "Resume runs after a crash" (`RUNS_RECOVERY_ENABLED`): without it a dead worker's run is
-  left as it is (visible in Runs). A task-bound run can then be retried by hand from Runs;
-  a composition cannot (the retry endpoint answers 409 for it). Turn recovery on and an
-  enabled composition worker resumes it, or, once it is terminal, submit a new
-  composition, knowing a new run can repeat side effects the old one completed.
+  left as it is (visible in Runs). The retry button accepts only a task-bound run that is
+  already `failed`, `timed_out`, `dead_letter` or `cancelled`; anything else, a crashed run
+  still shown `running` included, answers 409, and a composition always does. For a
+  crashed run still `running`, turn recovery on: `packages/runs/recovery.py` claims a task
+  run once its lease has expired and the record has not changed for a whole lease TTL,
+  reconciles its side effects, then queues it again (or dead letters it past
+  `RUNS_MAX_ATTEMPTS`); an enabled composition worker does the same for a composition.
+  Alternatively cancel it and retry the cancelled run. A terminal composition needs a new
+  submission, which can repeat side effects the old one completed.
 
 Use SQLite (one host) or MongoDB (several hosts). The memory backend recovers nothing.
 

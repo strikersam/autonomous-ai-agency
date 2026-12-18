@@ -167,17 +167,20 @@ Rules that apply to every task:
   `{"kind": "uncertain_operation", "op_id": ...}`. Add `POST /api/runs/{run_id}/operations/{op_id}/resolve`
   (admin, Pydantic body `{"happened": bool, "note": str}`) that commits the operation
   (`happened=true`) or fails it (`happened=false`, so the step may run again).
-  Refuse `happened=false` (409) until the operation's `op_deadline` has passed. A newer lease
-  token is not enough: it shows the old holder lost the lease, not that its call has stopped,
-  and the call can still finish the effect. Before the deadline, only a reconciler that reads
-  the remote side and reports the operation as terminated may allow it. `happened=true` may
-  be accepted at any time. It records the
+  Refuse `happened=false` (409) unless a reconciler that reads the remote side has reported
+  the operation as terminated (did not and will not happen). Neither signal alone is proof:
+  a newer lease token shows the old holder lost the lease, not that its call stopped, and a
+  passed `op_deadline` is only the local timeout, while the remote service can still
+  complete the request after it. Without a reconciler for the operation's kind the only
+  choices are `happened=true` or cancelling the run. `happened=true` may be accepted at any
+  time. It records the
   decision, and lets `runnable()` return `"approval_decided"` for this reason. Never resume
   on cancel or deadline.
 - Test: park via the existing `test_an_uncertain_side_effect_parks_the_root_for_a_person`,
   resolve both ways, assert the step runs again only for `happened=false`, and that
-  `happened=false` before `op_deadline` is refused with 409, also when a newer lease token
-  exists while the old call is still in flight (hold the old call open in the test).
+  `happened=false` without a reconciler's terminated report is refused with 409: before
+  `op_deadline`, after it, and when a newer lease token exists while the old call is still
+  in flight (hold the old call open in the test).
 
 ### B10. Re-check an uncertain operation at its deadline (review of PR #2146)
 - Why: a worker can die after the side effect but before `ledger.commit`. If the takeover
@@ -204,19 +207,30 @@ Rules that apply to every task:
   kills the process, or (b) narrow the printed claim to "killed during the root_cause step"
   and synchronize on the step's child run being `running`. Prefer (b) unless (a) is cheap.
 
-### B12. Bind plain approvals to the workflow too (review of PR #2146)
-- Why: with `RUNS_DURABLE_APPROVALS=true` (the default) an approval is bound to an action
-  digest that includes the workflow's identity (`packages/runs/workflow_identity.py`:
-  registered version plus a hash of the defining module's source), so after a deploy that
-  changed the workflow a parked run asks again. With durable approvals turned off, the
-  decision is a plain `approval_granted` event matched by step name only
-  (`composition_approvals.decided`, `Composer._recorded_decision`), so it still carries over.
-- Do: write `workflow_identity` into the `approval_granted` / `approval_denied` event data
-  in `Composer.approve` / `deny`, and in both readers accept only a decision whose identity
-  equals `identity_of(root.dispatch["workflow"])`. A decision event without the field
-  (written before this change) must count as stale, not as granted.
-- Test: the `test_a_grant_does_not_carry_over_to_a_changed_workflow` case in
-  `tests/test_runs_review_round5.py`, run with `RUNS_DURABLE_APPROVALS=false`.
+### B12. Bind plain approvals to the workflow too: DONE in PR #2146
+- Decision events carry `workflow_identity`; `composition_approvals.plain_decision` (used by
+  `Composer._recorded_decision` and `decided()`) accepts only the current identity, and a
+  stale one opens a new `approval_requested` once. The passed-gate marker and delivered
+  decisions are bound too (`gate_identity`, `action_hash`). Tests:
+  `tests/test_runs_review_round5.py`.
+
+### B13. Make a finished child's usage charge recoverable (review of PR #2146)
+- Why: `Composer._run_child` charges a child's usage to the root (`_charge`) only after the
+  child reached `SUCCEEDED`. A worker that stops between the two loses that usage for good:
+  recovery finds the child terminal, returns `_recorded_result`, and never charges it. A
+  root can then finish with `spent_tokens` below what its children used, and a
+  `max_tokens` cap can be passed without failing the run.
+- Do: store the child's usage on its record together with `step_result` (one fenced
+  write), and give the charge an idempotency key (the child's `run_id`): record
+  `charged_children` on the root with a conditional update, or add usage through
+  `store.runs.increment` with `expect` on a "not yet charged" marker. Then, in
+  `_exec_task` when `child.is_terminal` and the root has not charged it, apply the stored
+  usage before returning the recorded result. Never charge before the dedupe key is
+  written, or a retry double charges.
+- Test: a child returns 10 tokens under `max_tokens=5`; stop the worker after the child's
+  terminal write and before the charge (monkeypatch `_charge` to raise once); recover;
+  assert the root's `spent_tokens == 10` and the run fails on the cap, and that a second
+  recovery pass does not charge again.
 
 ### B8. Embedding model recommendation
 - `GET /api/providers/local-status` suggests `ollama pull nomic-embed-text` for the embedding

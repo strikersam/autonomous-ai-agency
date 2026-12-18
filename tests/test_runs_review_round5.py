@@ -222,3 +222,149 @@ async def test_a_composer_whose_token_is_stale_does_not_start_on_a_running_root(
 def _REG_TEST_FLOW():
     from packages.runs.worker import _REGISTRY
     return _REGISTRY["test.flow"][1](None, {})
+
+
+# ── sixth round: identity on every approval path ──────────────────────────────
+
+async def _events(store, run_id, kind):
+    return [e for e in await store.list_events(run_id, limit=1000) if e.kind == kind]
+
+
+@pytest.mark.asyncio
+async def test_a_plain_grant_does_not_carry_over_to_a_changed_workflow(pair, monkeypatch):
+    """Durable approvals off: the old grant is stale, the run asks again once, a new grant runs."""
+    from packages.runs.composer import Composer
+    from packages.runs.models import RunState
+    from packages.runs.worker import _REGISTRY
+
+    monkeypatch.setenv("RUNS_DURABLE_APPROVALS", "false")
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    run = await w.submit("test.flow", {"approval": True})
+    await w.tick()
+    assert (await s1.get(run.run_id)).state is RunState.WAITING_FOR_APPROVAL
+    await Composer(s1).approve(run.run_id, "approve")  # given for version 1
+    version, factory = _REGISTRY["test.flow"]
+    try:
+        register_workflow("test.flow", factory, version="2")  # the deploy
+        base.CALLS.clear()
+        for _ in range(2):
+            clock.now += 1
+            await w.tick()
+        assert "publish" not in base.CALLS
+        assert (await s1.get(run.run_id)).state is RunState.WAITING_FOR_APPROVAL
+        assert len(await _events(s1, run.run_id, "approval_stale")) == 1  # asked once
+        asked = await _events(s1, run.run_id, "approval_requested")
+        assert asked[-1].data["workflow_identity"] is not None
+        await Composer(s1).approve(run.run_id, "approve")  # for version 2
+        clock.now += 1
+        await w.tick()
+        assert "publish" in base.CALLS
+    finally:
+        register_workflow("test.flow", factory, version=version)
+
+
+RETRY_ONCE = {"publish": False}
+
+
+def _retrying_flow(store, data):
+    spec = CompositionSpec(name="round6.retry", steps=[
+        Step(key="plan", title="plan"),
+        Step(key="approve", title="approve", kind="approval"),
+        Step(key="publish", title="publish")])
+
+    async def execute(job):
+        base.CALLS.append(job.step.key)
+        if job.step.key == "publish" and RETRY_ONCE["publish"]:
+            RETRY_ONCE["publish"] = False
+            from packages.runs.composition import RetryLater
+            raise RetryLater("provider busy", retry_after_s=5)
+        return ChildOutcome(success=True, output={"step": job.step.key})
+
+    return spec, execute
+
+
+@pytest.mark.asyncio
+async def test_a_passed_gate_does_not_carry_over_to_a_changed_workflow(pair):
+    """The gate passed under v1, the next step retries, a deploy lands: approve again.
+
+    The second grant is for a new action, so it is delivered as its own decision event
+    even though a grant for the same step is already in the log.
+    """
+    from packages.runs.models import RunState
+
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    register_workflow("round6.retry", _retrying_flow, version="1")
+    RETRY_ONCE["publish"] = True
+    run = await w.submit("round6.retry", {})
+    await w.tick()
+    await base._approve(s1, run.run_id)
+    await w.tick()  # gate passes, publish asks to retry later
+    assert base.CALLS.count("publish") == 1
+    assert (await s1.get(run.run_id)).state is not RunState.SUCCEEDED
+    register_workflow("round6.retry", _retrying_flow, version="2")  # the deploy
+    clock.now += 60
+    await w.tick()
+    assert base.CALLS.count("publish") == 1  # not run on the v1 approval
+    assert (await s1.get(run.run_id)).state is RunState.WAITING_FOR_APPROVAL
+    await base._approve(s1, run.run_id)
+    clock.now += 1
+    await w.tick()
+    assert base.CALLS.count("publish") == 2
+    assert (await s1.get(run.run_id)).state is RunState.SUCCEEDED
+    grants = await _events(s1, run.run_id, "approval_granted")
+    assert len({g.data["action_hash"] for g in grants}) == 2
+
+
+def test_a_factory_without_source_is_identified_by_its_constants_too():
+    """Same bytecode, different literal (also inside a nested function): different identity."""
+    from packages.runs import workflow_identity
+
+    def build(literal: str):
+        src = ("def factory(store, data):\n"
+               "    async def execute(job):\n"
+               f"        return {literal!r}\n"
+               "    return 'spec', execute\n")
+        scope: dict = {"__name__": "no_such_module"}
+        exec(compile(src, "<generated>", "exec"), scope)
+        return scope["factory"]
+
+    a, b, a_again = build("x"), build("y"), build("x")
+    ids = {}
+    for name, f in (("a", a), ("b", b), ("a2", a_again)):
+        workflow_identity.remember(f"round6.{name}", "1", f)
+        ids[name] = workflow_identity.identity_of(f"round6.{name}")
+    assert a.__code__.co_code == b.__code__.co_code
+    assert ids["a"] != ids["b"]
+    assert ids["a"] == ids["a2"]
+
+
+def _deferring_flow(store, data):
+    spec = CompositionSpec(name="round6.defer", steps=[Step(key="sync", title="sync")])
+
+    async def execute(job):
+        from packages.runs.composition import RetryLater
+        raise RetryLater("remote side asks for an hour", retry_after_s=3600)
+
+    return spec, execute
+
+
+@pytest.mark.asyncio
+async def test_a_step_retry_time_is_kept_when_the_event_window_misses_it(pair, monkeypatch):
+    """The deferral fell out of the recent-events window: backoff must not shorten the wait."""
+    s1, _, d1, _ = pair
+    clock = base.Clock()
+    w = base._worker(s1, d1, "w1", clock)
+    register_workflow("round6.defer", _deferring_flow)
+    run = await w.submit("round6.defer", {})
+
+    async def no_window(self, run_id, limit=1000):
+        return []  # as if >1000 later events pushed step_deferred out
+
+    monkeypatch.setattr(RunStore, "recent_events", no_window)
+    await w.tick()
+    root = await s1.get(run.run_id)
+    assert root.not_before is not None and root.not_before >= clock.now + 3600 - 1

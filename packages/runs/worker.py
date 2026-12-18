@@ -495,7 +495,10 @@ class CompositionWorker:
                 elif e.kind == "step_deferred":
                     asked = max(asked, float(e.data.get("retry_after_s") or 0))
             backoff = max(_provider_backoff(waits), asked)
-            await self.store.update(run_id, {"not_before": self._clock() + backoff, "usage": usage,
+            # The composer already stored the step's own retry time; the event window above
+            # can miss it (many later events), so never move it earlier.
+            not_before = max(self._clock() + backoff, float(run.not_before or 0) if run else 0.0)
+            await self.store.update(run_id, {"not_before": not_before, "usage": usage,
                                              "waiting_reason": "waiting_for_provider"}, token=token)
             await self.store.append_event(run_id, "waiting_for_provider", {
                 "retry_in_s": round(backoff, 1)}, actor=ACTOR)

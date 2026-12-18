@@ -166,3 +166,16 @@ test('a read sent before a mode write cannot replace the saved mode', async () =
   await act(async () => { release(); });              // the old local_only answer lands last
   expect(screen.getByText(/Local first, then free cloud \(current\)/)).toBeInTheDocument();
 });
+
+test('the per-surface controls load from an accepted re-read when the first read was overtaken', async () => {
+  const server = fakeServer(localOnly);
+  const mount = server.holdNext();                    // the screen's own first read is slow
+  window.location.hash = '';
+  render(<MemoryRouter><ProvidersScreen /></MemoryRouter>);
+  const releaseMount = await mount;
+  await userEvent.click(await screen.findByRole('tab', { name: 'Brain & Routing' }));
+  await userEvent.click(await screen.findByRole('radio', { name: /Local first, then free cloud/ }));
+  expect(await screen.findByText(/Local first, then free cloud \(current\)/)).toBeInTheDocument();
+  await act(async () => { releaseMount(); });         // dropped: a write overtook it
+  expect(await screen.findByRole('combobox')).toBeInTheDocument();
+});

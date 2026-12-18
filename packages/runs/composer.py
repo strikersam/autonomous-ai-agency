@@ -170,10 +170,20 @@ class Composer:
         return await self._settle_parent(ctx, spec, outcome, results)
 
     async def approve(self, parent_run_id: str, step_key: str, *, approved: bool = True,
-                      actor: str = "operator") -> None:
-        """Record the decision on an approval step; call ``run`` again to resume."""
+                      actor: str = "operator", action_hash: str | None = None) -> None:
+        """Record the decision on an approval step; call ``run`` again to resume.
+
+        The decision names the workflow identity it was given for, so it does not carry
+        over to a workflow a later deploy changed (``_recorded_decision``).
+        """
+        from packages.runs.workflow_identity import identity_of_run
+
         kind = "approval_granted" if approved else "approval_denied"
-        await self._store.append_event(parent_run_id, kind, {"step": step_key}, actor=actor)
+        data: dict[str, Any] = {"step": step_key,
+                                "workflow_identity": await identity_of_run(self._store, parent_run_id)}
+        if action_hash:
+            data["action_hash"] = action_hash
+        await self._store.append_event(parent_run_id, kind, data, actor=actor)
 
     # ── group execution ───────────────────────────────────────────────────────
 
@@ -260,8 +270,12 @@ class Composer:
             if decision is not None:
                 await self.approve(ctx.parent.run_id, step.key, approved=decision, actor="hook")
         if decision is None:
-            await self._store.append_event(ctx.parent.run_id, "approval_requested",
-                                           {"step": step.key}, actor=ACTOR)
+            from packages.runs.workflow_identity import identity_of_run
+
+            await self._store.append_event(ctx.parent.run_id, "approval_requested", {
+                "step": step.key,
+                "workflow_identity": await identity_of_run(self._store, ctx.parent.run_id)},
+                actor=ACTOR)
             return StepResult(key=step.key, state="waiting")
         if decision:
             return StepResult(key=step.key, state="succeeded")
@@ -274,11 +288,9 @@ class Composer:
             from packages.runs import composition_approvals
 
             return await composition_approvals.consume_gate(self._store, run_id, key)
-        # The latest decision in the whole log, like decided(): neither an early grant
-        # nor a late one is hidden behind a window of unrelated events.
-        event = await self._store.latest_event(run_id, ("approval_granted", "approval_denied"),
-                                               {"step": key})
-        return None if event is None else event.kind == "approval_granted"
+        from packages.runs.composition_approvals import plain_decision
+
+        return await plain_decision(self._store, run_id, key)
 
     # ── task steps (one child run each) ───────────────────────────────────────
 

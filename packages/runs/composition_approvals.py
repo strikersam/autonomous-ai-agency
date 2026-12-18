@@ -144,9 +144,15 @@ async def consume_gate(store: RunStore, run_id: str, step: str) -> bool | None:
     (not from the event log, which can outgrow any read window): steps after the gate
     change the live digest, so re-deriving would ask again for an action that already ran.
     """
+    from packages.runs.workflow_identity import identity_of_run
+
     want = target_digest(_target(step))
     table = store.table(RUN_APPROVALS)
+    # The mark holds only for the workflow that passed the gate: a step after it that is
+    # retried after a deploy changed the workflow must not run on the old approval.
+    identity = await identity_of_run(store, run_id)
     if any(d.get("gate_passed") and d.get("target_digest") == want
+           and d.get("gate_identity") == identity
            for d in await table.find({"run_id": run_id})):
         return True
     decision = await bound_decision(store, run_id, step)
@@ -155,20 +161,64 @@ async def consume_gate(store: RunStore, run_id: str, step: str) -> bool | None:
         for doc in await _matching(store, run_id, digest, step):
             if doc.get("state") == "approved":
                 await table.compare_and_set(str(doc["approval_id"]), {"state": "approved"},
-                                            {"gate_passed": True})
+                                            {"gate_passed": True, "gate_identity": identity})
         await store.append_event(run_id, GATE_PASSED, {"step": step, "action_hash": digest},
                                  actor="composer")
     return decision
 
 
-async def _deliver(store: RunStore, run_id: str, step: str, approved: bool, actor: str) -> None:
-    """Record the decision where the composer reads it, once (idempotent)."""
+async def _deliver(store: RunStore, run_id: str, step: str, approved: bool, actor: str,
+                   action_hash: str) -> None:
+    """Record the decision where the composer reads it, once per action (idempotent).
+
+    Keyed by the action it approves, not only the step: a replacement request (the old
+    grant went stale) is a new action, so its decision is written although an older
+    decision for the same step exists.
+    """
     from packages.runs.composer import Composer
 
     kind = "approval_granted" if approved else "approval_denied"
-    events = await store.recent_events(run_id)
-    if not any(e.kind == kind and e.data.get("step") == step for e in events):
-        await Composer(store).approve(run_id, step, approved=approved, actor=actor)
+    if await store.latest_event(run_id, (kind,), {"step": step, "action_hash": action_hash}) is None:
+        await Composer(store).approve(run_id, step, approved=approved, actor=actor,
+                                      action_hash=action_hash)
+
+
+async def plain_decision(store: RunStore, run_id: str, step: str) -> bool | None:
+    """The latest plain decision event for *step*, if given for the current workflow.
+
+    Searched over the whole log. A decision recorded for another workflow identity (a
+    deploy changed the workflow since, or it predates identities) is stale: None.
+    """
+    from packages.runs.workflow_identity import identity_of_run
+
+    event = await store.latest_event(run_id, ("approval_granted", "approval_denied"),
+                                     {"step": step})
+    if event is None or event.data.get("workflow_identity") != await identity_of_run(store, run_id):
+        return None
+    return event.kind == "approval_granted"
+
+
+async def _plain_decided(store: RunStore, run_id: str, step: str) -> bool:
+    """``decided`` without durable approvals: a current decision, else ask again once."""
+    from packages.runs.workflow_identity import identity_of_run
+
+    if await plain_decision(store, run_id, step) is not None:
+        return True
+    stale = await store.latest_event(run_id, ("approval_granted", "approval_denied"),
+                                     {"step": step})
+    if stale is None:
+        return False  # never decided: the composer's own request stands
+    identity = await identity_of_run(store, run_id)
+    asked = await store.latest_event(run_id, ("approval_requested",),
+                                     {"step": step, "workflow_identity": identity})
+    if asked is None or asked.seq < stale.seq:
+        await store.append_event(run_id, "approval_stale", {
+            "step": step, "workflow_identity": identity,
+            "detail": "the decision was given for a workflow that has changed; a new one is needed"},
+            actor=ACTOR)
+        await store.append_event(run_id, "approval_requested",
+                                 {"step": step, "workflow_identity": identity}, actor=ACTOR)
+    return False
 
 
 async def decided(store: RunStore, run: Any) -> bool:
@@ -182,13 +232,13 @@ async def decided(store: RunStore, run: Any) -> bool:
     if step is None:
         return False
     if not runs_settings.durable_approvals_enabled():
-        return await store.latest_event(run.run_id, ("approval_granted", "approval_denied"),
-                                        {"step": step}) is not None
+        return await _plain_decided(store, run.run_id, step)
     if not await _deliver_announcements(store, run.run_id, step):
         return False  # retried on the next scan, before the run may resume
     decision = await bound_decision(store, run.run_id, step)
     if decision is not None:
-        await _deliver(store, run.run_id, step, decision, ACTOR)
+        await _deliver(store, run.run_id, step, decision, ACTOR,
+                       await action_digest(store, run.run_id))
         return True
     await _note_stale(store, run.run_id, step)
     await ensure_requested(store, run.run_id, step)
@@ -246,7 +296,7 @@ async def decide(store: RunStore, run_id: str, approval_id: str, approve: bool,
     else:
         decided_record = await approvals.decide(approval_id, approve, resolver, note)
     await _deliver(store, run_id, str(record.target.get("step")), approve,
-                   decided_record.resolver or resolver)
+                   decided_record.resolver or resolver, record.action_hash)
     return decided_record
 
 

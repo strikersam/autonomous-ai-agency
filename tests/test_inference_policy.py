@@ -138,6 +138,24 @@ def test_unreadable_billing_file_does_not_make_a_local_proxy_free(monkeypatch, t
     ip.reset_cache()
 
 
+@pytest.mark.parametrize("pid,url", [
+    ("ollama-local", "http://localhost:11434"),
+    ("ollama-windows-server", "http://192.168.1.50:11434"),
+    ("llama-server", "http://127.0.0.1:8080"),
+    ("colibri", "http://127.0.0.1:8090"),
+])
+def test_unreadable_billing_file_keeps_every_shipped_local_daemon(monkeypatch, tmp_path, pid, url):
+    """The ids the routers create and billing.yaml lists as local stay usable under local_only."""
+    monkeypatch.setattr(ip, "_BILLING_FILE", tmp_path / "missing.yaml")
+    ip.reset_cache()
+    _mode(monkeypatch, "local_only")
+    try:
+        assert ip.permits(pid, url, "qwen3:8b")
+        assert not ip.permits(pid, url, "gpt-oss:120b-cloud")  # the hosted-model check stays
+    finally:
+        ip.reset_cache()
+
+
 @pytest.mark.parametrize("model", ["gpt-oss:120b-cloud", "deepseek-v3.1:671b-cloud", "qwen3-coder:cloud"])
 def test_an_ollama_cloud_model_is_not_local_inference(monkeypatch, model):
     """Ollama runs these on ollama.com through the local daemon: the prompt leaves the host."""
