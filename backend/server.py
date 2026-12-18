@@ -11651,6 +11651,12 @@ async def _require_admin_user(user: dict = Depends(get_current_user)) -> dict:
     return user
 
 
+# Live doctor: one real tiny completion per configured brain provider (admin-only,
+# it spends tokens). See backend/doctor_live.py.
+import backend.doctor_live as doctor_live_module  # noqa: E402
+app.include_router(doctor_live_module.build_doctor_live_router(_require_admin_user))
+
+
 try:
     from workflow.api import workflow_router
     app.include_router(

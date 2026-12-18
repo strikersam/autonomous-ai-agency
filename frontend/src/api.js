@@ -573,6 +573,8 @@ export const getLlmModels       = ()            => API.get('/api/llm/models');
 export const discoverLlmModels  = ()            => API.post('/api/llm/models/discover');
 export const getLlmUsage        = ()            => API.get('/api/llm/usage');
 export const getLlmCacheStats   = ()            => API.get('/api/llm/cache');
+// Live doctor: one real tiny completion per configured brain provider (admin).
+export const runLiveDoctor      = ()            => API.post('/api/doctor/live');
 export const clearLlmCache      = ()            => API.delete('/api/llm/cache');
 export const getLlmConfig       = ()            => API.get('/api/llm/config');
 export const reloadLlmConfig    = ()            => API.post('/api/llm/config/reload');

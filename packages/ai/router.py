@@ -543,13 +543,18 @@ def with_nemotron_thinking_off(payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "chat_template_kwargs": {"enable_thinking": False}}
 
 
+# Output-token floor for SubQ Savant, which always reasons before answering.
+SAVANT_MIN_OUTPUT_TOKENS = 8192
+
+
 def with_fixed_sampling(payload: dict[str, Any]) -> dict[str, Any]:
     """Return *payload* without sampling fields SubQ Savant rejects.
 
     Savant always samples at temperature 1 and always reasons: Chat Completions
     answers 400 ``unsupported_value`` for any other ``temperature`` and for
     ``reasoning_effort: "none"``. Dropping both lets the provider defaults
-    apply. Scoped by model id. No-op — the SAME object is returned — for other
+    apply. An output cap below ``SAVANT_MIN_OUTPUT_TOKENS`` is raised to it.
+    Scoped by model id. No-op — the SAME object is returned — for other
     models or when neither field needs removing.
     """
     model = str(payload.get("model") or "").lower()
@@ -557,13 +562,19 @@ def with_fixed_sampling(payload: dict[str, Any]) -> dict[str, Any]:
         return payload
     drop_temp = "temperature" in payload and payload.get("temperature") != 1
     drop_effort = str(payload.get("reasoning_effort") or "").lower() == "none"
-    if not (drop_temp or drop_effort):
+    # Reasoning tokens count against the output cap: a small cap is spent on
+    # reasoning and the answer comes back with ``content: null``.
+    low_caps = [k for k in ("max_tokens", "max_completion_tokens")
+                if isinstance(payload.get(k), int) and payload[k] < SAVANT_MIN_OUTPUT_TOKENS]
+    if not (drop_temp or drop_effort or low_caps):
         return payload
     out = dict(payload)
     if drop_temp:
         out.pop("temperature")
     if drop_effort:
         out.pop("reasoning_effort")
+    for key in low_caps:
+        out[key] = SAVANT_MIN_OUTPUT_TOKENS
     return out
 
 
