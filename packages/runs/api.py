@@ -448,6 +448,11 @@ async def _checkpoint_durable() -> bool:
 
 async def capabilities(caller: Caller = Depends(_caller)) -> RunCapabilities:
     """What this deployment guarantees for runs, by storage backend."""
+    return await run_capabilities()
+
+
+async def run_capabilities() -> RunCapabilities:
+    """The run guarantees of this deployment, for any caller (the Doctor uses it too)."""
     from packages.runs.task_binding import has_durable_lease
 
     backend = get_run_store().backend

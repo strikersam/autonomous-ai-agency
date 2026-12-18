@@ -53,7 +53,7 @@ Rules that apply to every task:
 
 ## Group B — code tasks (any agent)
 
-### B1. Show run storage durability in the Doctor
+### B1. Show run storage durability in the Doctor — DONE in PR #2146
 - Why: the brief asks health reports to say whether runs survive a restart. The data exists
   (`GET /api/runs/capabilities`, function `capabilities` in `packages/runs/api.py`) but the
   Doctor page does not show it.
@@ -78,7 +78,7 @@ Rules that apply to every task:
   `recovery="same_host", checkpoint_durable=True, recovery_enabled=True` and expect `pass`.
 - Done when: both tests pass and `tests/test_runs_api.py` still passes.
 
-### B2. Redact numeric secrets in composition dispatch payloads
+### B2. Redact numeric secrets in composition dispatch payloads — DONE in PR #2146
 - Why: `packages/runs/redaction.py::_secret_shaped` skips numbers and booleans under
   sensitive keys (to keep `lease_token`, `max_tokens`), so `{"password": 12345}` is stored.
 - Files: `packages/runs/redaction.py` only.

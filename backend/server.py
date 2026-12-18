@@ -10838,6 +10838,30 @@ async def _langfuse_doctor_check() -> _DoctorCheck:
     return _check("pass", f"Keys accepted; {counts}.")
 
 
+async def _run_durability_doctor_check() -> _DoctorCheck:
+    """Whether runs survive a restart, from the run capabilities. Never raises."""
+    from packages.runs import api as runs_api
+
+    def _check(status: str, detail: str) -> _DoctorCheck:
+        return _DoctorCheck(id="run_durability", category="Durable runs",
+                            label="Runs survive a restart", status=status, detail=detail)
+
+    try:
+        caps = await runs_api.run_capabilities()
+    except Exception as exc:  # noqa: BLE001 — a diagnostic must never 500
+        log.exception("Doctor run durability check failed")
+        return _check("warn", f"Could not read run capabilities ({type(exc).__name__}); see server logs.")
+    durable = caps.recovery != "none" and caps.checkpoint_durable
+    if durable:
+        detail = f"backend={caps.backend}: runs and checkpoints are stored durably"
+    else:
+        detail = (f"backend={caps.backend}: runs are lost on restart; "
+                  "set STORAGE_BACKEND=sqlite or mongo")
+    if not caps.recovery_enabled:
+        detail += "; automatic recovery is off (RUNS_RECOVERY_ENABLED)"
+    return _check("pass" if durable else "warn", detail)
+
+
 @app.get("/api/doctor", response_model=_DoctorReport)
 async def get_doctor_report(user: Optional[dict] = Depends(get_optional_user)) -> _DoctorReport:
     """Consolidated system health report: preflight checks + runtime health.
@@ -10937,6 +10961,8 @@ async def get_doctor_report(user: Optional[dict] = Depends(get_optional_user)) -
 
     # ── 3. Langfuse: keys accepted and exports landing, not merely keys set ──
     checks.append(await _langfuse_doctor_check())
+    # ── 3b. Durable runs: do runs survive a restart on this deploy ──
+    checks.append(await _run_durability_doctor_check())
 
     # ── 4. Ollama reachability (quick probe via RuntimeManager health cache) ──
     try:
