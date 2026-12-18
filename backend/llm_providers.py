@@ -154,6 +154,8 @@ async def chat_completion_text(
         "temperature": float(temperature),
         "stream": False,
     }
+    from packages.ai.router import with_fixed_sampling
+    payload = with_fixed_sampling(payload)
     ptype = provider_type(provider)
     url = (
         f"{normalize_base_url(provider.base_url)}/v1/messages"

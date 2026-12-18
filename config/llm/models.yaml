@@ -2115,3 +2115,24 @@ models:
     input_cost_per_1m: 0.30
     output_cost_per_1m: 1.20
     priority: 99                    # explicit-only until probed on this account
+
+
+  # ── SubQ (free tier, api.subq.ai) ──────────────────────────────────────────
+  # Added 2026-12-18 from docs.subq.ai (Models page). Not yet probed from this
+  # repo, so explicit-only (priority 99). Temperature is fixed at 1 and
+  # reasoning is always on; packages.ai.router.with_fixed_sampling strips both.
+  subq-savant-1.4:
+    provider: subq
+    display_name: SubQ Savant 1.4 (preview)
+    context_window: 4194304
+    max_output_tokens: 131072       # 4M window is shared in/out; cap is ours
+    supports_tools: true            # per SubQ docs, not probed here
+    supports_function_calling: true
+    supports_json: true
+    supports_images: true
+    supports_streaming: true
+    input_cost_per_1m: 0.0
+    output_cost_per_1m: 0.0
+    priority: 99                    # explicit-only until probed on this account
+    aliases:
+      - subq-savant-latest

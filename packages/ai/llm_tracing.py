@@ -3,8 +3,10 @@
 ``traced_chat_completion`` wraps one routed call in an ``llm.chat`` span
 (``services.otel_tracing``; a no-op span when tracing is off) and, once a
 provider has answered, sets ``gen_ai.operation.name``, ``gen_ai.response.model``,
-``gen_ai.system`` and the ``gen_ai.usage.*`` token counts. Prompt and response
-text are never recorded. Tracing never fails or alters a call.
+``gen_ai.system`` and the ``gen_ai.usage.*`` token counts. A call that raises
+gets status ERROR and ``error.type`` (the exception class name, never its
+message). Prompt and response text are never recorded. Tracing never fails or
+alters a call.
 """
 from __future__ import annotations
 
@@ -59,7 +61,8 @@ async def traced_chat_completion(call: Callable[[], Awaitable[Any]]) -> Any:
         return await call()
     try:
         result = await call()
-    except BaseException:
+    except BaseException as exc:
+        _mark_error(span, exc)
         _end(span)
         raise
     try:
@@ -69,6 +72,26 @@ async def traced_chat_completion(call: Callable[[], Awaitable[Any]]) -> Any:
         log.debug("llm tracing: could not tag the span", exc_info=True)
     _end(span)
     return result
+
+
+def _mark_error(span: Any, exc: BaseException) -> None:
+    """Tag *span* as failed with the exception class only; the message may hold secrets."""
+    error_type = type(exc).__name__
+    try:
+        span.set_attribute("error.type", error_type)
+    except Exception:
+        log.debug("llm tracing: could not set error.type", exc_info=True)
+    set_status = getattr(span, "set_status", None)
+    if set_status is None:
+        return
+    try:
+        from services.otel_tracing import otel_status_error
+
+        status = otel_status_error(error_type)
+        if status is not None:
+            set_status(status)
+    except Exception:
+        log.debug("llm tracing: could not set the error status", exc_info=True)
 
 
 def _end(span: Any) -> None:

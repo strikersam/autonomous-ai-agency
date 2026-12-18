@@ -262,6 +262,10 @@ async def _probe_openai_compat(
         "max_tokens": _PROBE_MAX_TOKENS,
         "temperature": 0,
     }
+    # SubQ Savant answers 400 to any temperature but 1; a probe must not
+    # report a live model dead because of its own sampling field.
+    from packages.ai.router import with_fixed_sampling
+    payload = with_fixed_sampling(payload)
 
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(url, json=payload, headers=headers)
