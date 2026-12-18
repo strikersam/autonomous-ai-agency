@@ -441,6 +441,10 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     "gemma-4-26b": (0.10, 0.30),
     "glm-4.7-flash": (0.0605, 0.40),
     "gpt-oss-20b": (0.20, 0.30),
+    # --- SubQ (api.subq.ai, added 2026-12-18) ---
+    # Savant 1.4 lists Free for input, cached input and output on its models
+    # page. Its earlier list price was $0.10 / $0.50 per 1M; update if billed.
+    "subq-savant-1.4": (0.0, 0.0),
 }
 
 

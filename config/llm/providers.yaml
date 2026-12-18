@@ -240,6 +240,18 @@ providers:
     max_concurrency: 4
     timeout_sec: 60
 
+  # SubQ: OpenAI-compatible Chat Completions for Savant (4M-token context).
+  # Free on the $0 Start tier. Savant always reasons, so calls are slow.
+  subq:
+    kind: openai
+    base_url: ${SUBQ_BASE_URL:-https://api.subq.ai/v1}
+    key_env: [SUBQ_API_KEY]
+    tier: free
+    priority: 54
+    max_concurrency: 4
+    timeout_sec: 180
+    default_model: ${SUBQ_DEFAULT_MODEL:-subq-savant-1.4}
+
   # ── Premium cloud (tier: premium) ──────────────────────────────────────
   # Last resort. ALLOW_PAID_BRAIN must be explicitly true (packages/ai/brain.py).
 

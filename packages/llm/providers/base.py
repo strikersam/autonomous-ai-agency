@@ -328,8 +328,10 @@ class OpenAICompatible(LLMProvider):
         # The agent loop's calls reach NVIDIA through this gateway, so the
         # Nemotron thinking switch has to be applied here too — applying it only
         # in packages/ai left production planning at 105-120s per call.
-        from packages.ai.router import with_nemotron_thinking_off
-        return with_nemotron_thinking_off(self._qwen3_thinking_off(payload, model))
+        from packages.ai.router import with_fixed_sampling, with_nemotron_thinking_off
+        return with_fixed_sampling(
+            with_nemotron_thinking_off(self._qwen3_thinking_off(payload, model))
+        )
 
     def _qwen3_thinking_off(self, payload: dict[str, Any], model: str) -> dict[str, Any]:
         """Turn off Qwen3's default thinking on SiliconFlow.

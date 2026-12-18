@@ -566,6 +566,7 @@ _ENV_PROVIDERS: tuple[tuple[str, str, str, str, str, str, int, str, str], ...] =
     ("deepinfra", "openai",    "DEEPINFRA_BASE_URL", "https://api.deepinfra.com/v1/openai", "DEEPINFRA_API_KEY", "cheap", 46, "DEEPINFRA_DEFAULT_MODEL", ""),
     ("mistral",   "openai",    "MISTRAL_BASE_URL",   "https://api.mistral.ai/v1", "MISTRAL_API_KEY", "cheap", 48, "MISTRAL_DEFAULT_MODEL", ""),
     ("altare",    "openai",    "ALTARE_BASE_URL",    "https://inference.altare.global/v1", "ALTARE_API_KEY", "cheap", 50, "ALTARE_DEFAULT_MODEL", "qwen3.8-27b"),
+    ("subq",      "openai",    "SUBQ_BASE_URL",      "https://api.subq.ai/v1", "SUBQ_API_KEY", "free", 54, "SUBQ_DEFAULT_MODEL", "subq-savant-1.4"),
     ("openai",    "openai",    "OPENAI_BASE_URL",    "https://api.openai.com/v1", "OPENAI_API_KEY", "premium", 60, "OPENAI_DEFAULT_MODEL", "gpt-4o-mini"),
     ("azure",     "openai",    "AZURE_OPENAI_BASE_URL", "",                    "AZURE_OPENAI_API_KEY", "premium", 62, "AZURE_OPENAI_DEPLOYMENT", ""),
     ("anthropic", "anthropic", "ANTHROPIC_BASE_URL", "https://api.anthropic.com", "ANTHROPIC_API_KEY", "premium", 64, "ANTHROPIC_DEFAULT_MODEL", "claude-sonnet-5"),

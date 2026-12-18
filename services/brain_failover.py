@@ -918,6 +918,19 @@ _PROVIDER_REGISTRY: list[dict[str, Any]] = [
         "models": ["Qwen/Qwen3-8B", "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B"],
         "cooldown": 30.0,
     },
+    {
+        # SubQ Savant: free on the $0 Start tier (250 RPM). Last in the free
+        # block: it always reasons, so it is slow, and it is not yet probed.
+        "id": "subq",
+        "name": "SubQ Savant",
+        "tier": "free",
+        "key_env": "SUBQ_API_KEY",
+        "base_url_env": "SUBQ_BASE_URL",
+        "default_base_url": "https://api.subq.ai/v1",
+        "default_model": "subq-savant-1.4",
+        "models": ["subq-savant-1.4"],
+        "cooldown": 60.0,
+    },
     # ── Paid tier (tried last, only if ALLOW_PAID_BRAIN=true) ──
     {
         "id": "aerolink",
