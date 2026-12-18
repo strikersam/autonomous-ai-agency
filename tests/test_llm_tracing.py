@@ -12,6 +12,10 @@ class _Span:
     def __init__(self) -> None:
         self.attrs: dict = {}
         self.ended = 0
+        self.status = None
+
+    def set_status(self, status) -> None:
+        self.status = status
 
     def set_attribute(self, k, v) -> None:
         self.attrs[k] = v
@@ -128,3 +132,75 @@ async def test_router_chat_completion_goes_through_the_span(tracer, monkeypatch)
     router = ProviderRouter.__new__(ProviderRouter)
     assert await router.chat_completion({"model": "x"}) is res
     assert tracer.span.attrs["gen_ai.usage.output_tokens"] == 3
+
+
+@pytest.mark.asyncio
+async def test_failed_call_marks_span_error_without_message(tracer, monkeypatch):
+    # opentelemetry is optional (not in requirements.txt): stub the status factory.
+    monkeypatch.setattr(
+        "services.otel_tracing.otel_status_error", lambda desc: ("ERROR", desc)
+    )
+
+    async def call():
+        raise RuntimeError("secret detail")
+
+    with pytest.raises(RuntimeError, match="secret detail"):
+        await llm_tracing.traced_chat_completion(call)
+    span = tracer.span
+    assert span.attrs["error.type"] == "RuntimeError"
+    assert span.status == ("ERROR", "RuntimeError")
+    assert "secret detail" not in repr(span.attrs)
+    assert span.ended == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_call_uses_real_otel_error_status(tracer):
+    trace = pytest.importorskip("opentelemetry.trace")
+
+    async def call():
+        raise RuntimeError("secret detail")
+
+    with pytest.raises(RuntimeError):
+        await llm_tracing.traced_chat_completion(call)
+    assert tracer.span.status.status_code == trace.StatusCode.ERROR
+    assert tracer.span.status.description == "RuntimeError"
+
+
+@pytest.mark.asyncio
+async def test_successful_call_does_not_set_error(tracer):
+    async def call():
+        return _result({"usage": {"prompt_tokens": 1}})
+
+    await llm_tracing.traced_chat_completion(call)
+    assert "error.type" not in tracer.span.attrs
+    assert tracer.span.status is None
+
+
+@pytest.mark.asyncio
+async def test_span_without_set_status_still_reraises(monkeypatch):
+    class _Bare:
+        def __init__(self) -> None:
+            self.attrs: dict = {}
+            self.ended = 0
+
+        def set_attribute(self, k, v) -> None:
+            self.attrs[k] = v
+
+        def end(self) -> None:
+            self.ended += 1
+
+    bare = _Bare()
+
+    class _T:
+        def start_span(self, name, **kw):
+            return bare
+
+    monkeypatch.setattr("services.otel_tracing.get_tracer", lambda name=None: _T())
+
+    async def call():
+        raise ValueError("x")
+
+    with pytest.raises(ValueError):
+        await llm_tracing.traced_chat_completion(call)
+    assert bare.attrs["error.type"] == "ValueError"
+    assert bare.ended == 1
