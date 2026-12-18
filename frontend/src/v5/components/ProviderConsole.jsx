@@ -49,7 +49,11 @@ const STATE = {
   probing:      { label: 'Probing',      color: 'var(--warning)', dot: 'var(--warning)', rank: 2 },
   degraded:     { label: 'Degraded',     color: 'var(--warning)', dot: 'var(--warning)', rank: 3 },
   tripped:      { label: 'Tripped',      color: 'var(--danger)', dot: 'var(--danger)', rank: 4 },
-  configured:   { label: 'Idle',         color: 'var(--text-muted)', dot: 'var(--text-muted)', rank: 5 },
+  // Saved but not in the live router: it never gets traffic, so "Idle" (which
+  // reads as "ready, waiting") was the wrong word. Run "Live check" to see
+  // whether its key actually works.
+  configured:   { label: 'Not routing',  color: 'var(--text-muted)', dot: 'var(--text-muted)', rank: 5,
+                  hint: 'Saved, but the live router does not send it traffic.' },
   unconfigured: { label: 'Not set up',   color: 'var(--text-muted)', dot: '#3a4152', rank: 6 },
 };
 
@@ -122,7 +126,7 @@ export function canonicalId(raw) {
 function StatePill({ state }) {
   const cfg = STATE[state] || STATE.unconfigured;
   return (
-    <span style={{
+    <span title={cfg.hint} style={{
       display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0,
       fontSize:13, fontVariantNumeric:'tabular-nums',
 padding: '3px 8px', borderRadius: 999,
@@ -131,6 +135,35 @@ padding: '3px 8px', borderRadius: 999,
       <span style={{ width: 6, height: 6, borderRadius: '50%', background: cfg.dot, flexShrink: 0 }} />
       {cfg.label}
     </span>
+  );
+}
+
+// Verdicts from POST /api/doctor/live: one real completion per provider.
+const LIVE = {
+  ok:             { label: 'Works',        color: 'var(--success)' },
+  rate_limited:   { label: 'Rate-limited', color: 'var(--warning)' },
+  key_rejected:   { label: 'Key rejected', color: 'var(--danger)' },
+  model_missing:  { label: 'Model gone',   color: 'var(--danger)' },
+  failed:         { label: 'Failed',       color: 'var(--danger)' },
+  not_configured: { label: 'No key',       color: 'var(--text-muted)' },
+};
+
+/** Index live-check probes by canonical provider id. */
+export function liveByProvider(report) {
+  const out = new Map();
+  for (const p of report?.providers || []) out.set(canonicalId(p.provider_id), p);
+  return out;
+}
+
+function LiveChip({ probe }) {
+  if (!probe) return null;
+  const cfg = LIVE[probe.verdict] || LIVE.failed;
+  const ms = probe.latency_ms != null ? ` · ${probe.latency_ms} ms` : '';
+  return (
+    <span data-testid="live-chip" title={`${probe.model || ''}${ms}${probe.detail ? ` — ${probe.detail}` : ''}`} style={{
+      fontSize:13, fontVariantNumeric:'tabular-nums', padding: '2px 7px', borderRadius: 999, flexShrink: 0,
+      color: cfg.color, border: `1px solid color-mix(in oklab, ${cfg.color} 30%, transparent)`,
+    }}>{cfg.label}</span>
   );
 }
 
@@ -353,7 +386,7 @@ export function mergeProviders({ routed = [], stored = [], catalogue = CATALOGUE
 
 /* ── Row ────────────────────────────────────────────────────────────────── */
 
-function ProviderRow({ row, expanded, onToggle, onDisable, onProbe, onEdit, onDelete, onTest, onSetRenderKey, onSetDefault, editor, busy }) {
+function ProviderRow({ row, live, expanded, onToggle, onDisable, onProbe, onEdit, onDelete, onTest, onSetRenderKey, onSetDefault, editor, busy }) {
   const cfg = STATE[row.state] || STATE.unconfigured;
   const isLive = row.sources.includes('routed');
   const healthyKeys = row.keys.filter(k => k.healthy).length;
@@ -481,6 +514,7 @@ function ProviderRow({ row, expanded, onToggle, onDisable, onProbe, onEdit, onDe
           {row.keyCount ? `${row.keys.length ? healthyKeys : row.keyCount}/${row.keyCount} 🔑` : '—'}
         </span>
 
+        <LiveChip probe={live} />
         <StatePill state={row.state} />
       </button>
 
@@ -670,7 +704,7 @@ const FILTERS = [
   { id: 'all',      label: 'All' },
   { id: 'live',     label: 'Routing' },
   { id: 'problem',  label: 'Needs attention' },
-  { id: 'idle',     label: 'Idle' },
+  { id: 'idle',     label: 'Not routing' },
   { id: 'catalog',  label: 'Not set up' },
 ];
 
@@ -700,6 +734,7 @@ export default function ProviderConsole({
   const [openId, setOpenId]   = React.useState(null);
   const [busy, setBusy]       = React.useState(false);
   const [notice, setNotice]   = React.useState('');
+  const [live, setLive]       = React.useState(null);
 
   const load = React.useCallback(async () => {
     try {
@@ -762,10 +797,18 @@ export default function ProviderConsole({
 
   const act = async (fn, message) => {
     setBusy(true); setNotice('');
-    try { await fn(); setNotice(message); await load(); }
+    try { const msg = await fn(); setNotice(message || (typeof msg === 'string' ? msg : '')); await load(); }
     catch (e) { setNotice(api.fmtErr(e?.response?.data?.detail) || e?.message || 'Action failed.'); }
     finally { setBusy(false); }
   };
+
+  const liveMap = React.useMemo(() => liveByProvider(live), [live]);
+  const runLiveCheck = () => act(async () => {
+    const { data } = await api.runLiveDoctor();
+    setLive(data);
+    return `Live check: ${data.ok}/${data.probed} providers answered`
+      + (data.ready ? '.' : ' — none of the failover chain works.');
+  }, '');
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -929,6 +972,10 @@ marginBottom: 5,
               </button>
             );
           })}
+          <span style={{ flex: 1 }} />
+          <RowButton onClick={runLiveCheck} disabled={busy}>
+            {busy && !live ? 'Checking…' : 'Live check'}
+          </RowButton>
         </div>
 
         {/* Column header — the legend for the numbers in every row. */}
@@ -954,6 +1001,7 @@ marginBottom: 5,
             <ProviderRow
               key={row.id}
               row={row}
+              live={liveMap.get(canonicalId(row.id))}
               busy={busy}
               expanded={openId === row.id || (!!editingId && row.stored?.provider_id === editingId)}
               onToggle={() => setOpenId(openId === row.id ? null : row.id)}

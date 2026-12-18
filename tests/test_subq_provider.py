@@ -137,8 +137,17 @@ class TestFixedSampling:
         assert out["reasoning_effort"] == "low"
         assert "temperature" not in out
 
+    def test_raises_small_output_cap_for_savant(self):
+        # Regression: a 1k cap was spent on reasoning and Savant answered content=null.
+        from packages.ai.router import SAVANT_MIN_OUTPUT_TOKENS
+
+        out = with_fixed_sampling({"model": "subq-savant-1.4", "max_tokens": 1024, "temperature": 1})
+        assert out["max_tokens"] == SAVANT_MIN_OUTPUT_TOKENS
+        big = {"model": "subq-savant-1.4", "max_tokens": 50000}
+        assert with_fixed_sampling(big) is big
+
     def test_other_models_untouched(self):
-        payload = {"model": "qwen3.8-27b", "temperature": 0.2, "reasoning_effort": "none"}
+        payload = {"model": "qwen3.8-27b", "temperature": 0.2, "reasoning_effort": "none", "max_tokens": 16}
         assert with_fixed_sampling(payload) is payload
 
     def test_gateway_payload_applies_guard(self):
@@ -188,6 +197,8 @@ async def test_liveness_probe_sends_no_temperature_to_savant(monkeypatch):
     result = await bl._probe_openai_compat("subq", "subq-savant-1.4", BASE_URL, "k", 5.0, 0.0)
     assert result.live
     assert "temperature" not in _Capture.sent[0]
+    # The probe reads only the status code: it must stay tiny, not take Savant's floor.
+    assert _Capture.sent[0]["max_tokens"] == bl._PROBE_MAX_TOKENS
 
 
 async def test_db_provider_chat_sends_no_temperature_to_savant():

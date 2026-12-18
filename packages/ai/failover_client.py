@@ -553,9 +553,11 @@ def _parse_success(resp: httpx.Response) -> tuple[str, int, int]:
     data = resp.json()
     usage = data.get("usage") if isinstance(data, dict) else {}
     usage = usage if isinstance(usage, dict) else {}
-    text = data["choices"][0]["message"]["content"]
+    choice = data["choices"][0]
+    text = choice["message"]["content"]
     if text is None:
-        raise ValueError("provider returned a null message content")
+        finish = choice.get("finish_reason") if isinstance(choice, dict) else None
+        raise ValueError(f"provider returned a null message content (finish_reason={finish})")
     return (
         text,
         int(usage.get("prompt_tokens") or 0),
