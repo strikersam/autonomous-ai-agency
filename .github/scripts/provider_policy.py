@@ -45,9 +45,11 @@ def _fetch_policy() -> dict:
 
     url = f"{BACKEND_URL}/api/providers/policy"
     try:
+        if not url.startswith(("https://", "http://")):  # never file:// or a custom scheme
+            raise ValueError("BACKEND_URL is not http(s)")  # -> the env fallback below
         req = urllib.request.Request(url, method="GET")
         req.add_header("Accept", "application/json")
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 — scheme checked above
             data = json.loads(resp.read().decode())
             mode = _valid_mode(data.get("privacy_mode"))
             if "allow_paid_effective" in data:

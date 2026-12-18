@@ -62,3 +62,13 @@ def test_env_fallback_needs_both(pp, monkeypatch, mode, expected):
     monkeypatch.setenv("PROVIDER_PRIVACY_MODE", mode)
     with patch("urllib.request.urlopen", side_effect=OSError("down")):
         assert pp.allow_paid() is expected
+
+
+def test_a_non_http_backend_url_is_never_opened(pp, monkeypatch):
+    """BACKEND_URL with file:// or a custom scheme falls back to env; urlopen is not called."""
+    monkeypatch.setattr(pp, "BACKEND_URL", "file:///etc")
+    monkeypatch.setenv("PROVIDER_POLICY_ALLOW_PAID", "true")
+    monkeypatch.setenv("PROVIDER_PRIVACY_MODE", "explicit_paid")
+    with _serve({"allow_paid_effective": False}) as opened:
+        assert pp.allow_paid() is True  # the env fallback, not the served policy
+        assert not opened.called

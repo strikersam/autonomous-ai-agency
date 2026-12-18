@@ -316,7 +316,8 @@ class CompositionWorker:
         fenced = await self.store.update(run.run_id, {
             "lease_token": token, "lease_owner": self.worker_id, "heartbeat_at": self._clock()},
             expect={"state": run.state.value},
-            any_of=[{"lease_token": None}, {"lease_token": ("lt", token)}])
+            any_of=[{"lease_token": None},  # nosec B105 — a fencing-token field, not a password
+                    {"lease_token": ("lt", token)}])
         if not fenced:  # the state moved between the scan and the claim
             await self.lease.release(key, self.worker_id, token)
             return None
