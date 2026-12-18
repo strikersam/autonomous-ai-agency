@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `629ff890`
+- Built from commit: `c8c66fdb`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -5646,16 +5646,16 @@ Nodes (15): run_command(), _safe_allowlist(), validate_command(), _atomic_write_
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `AgentRunner` connect `AgentRunner` to `backend/server.py`, `Agent Governance Guide`, `WorkflowOrchestrator`, `Issue #656: Bugs`, `proxy.py`, `RepoConnection`, `internal_agent.py`, `WorkspaceTools`, `agent/code_mode_connectors.py`, `CEODispatcher`, `Competitor Analysis — Autonomous AI Agency`, `loop.py`, `code_mode_mcp_router.py`, `1. Capability-by-capability`, `e2b_sandbox.py`, `ContextPruner`, `direct_chat.py`, `failover_client.py`, `TokenBudget`, `AgentSessionStore`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `AgentJobRequest`, `ReactScratchpad`, `RepowiseIntelligence`, `GitHubTools`, `build_governance_router`, `LocalWorkspace`, `policy.py`, `ceo_micromanager.py`, `enforcement.py`, `Autonomous SDLC Loop (Agency Core, repo-agnostic)`, `judge_brief.py`, `empirical_verify.py`, `EvidenceReport`, `workflow_orchestrator.py`, `write_gate.py`, `pr_gate.py`, `harness_spec.py`, `ContextManager`, `call_llm`, `Agency Core — Progress & Resume Log`?**
-  _High betweenness centrality (0.038) - this node is a cross-community bridge._
+  _High betweenness centrality (0.024) - this node is a cross-community bridge._
 - **What connects `ADR-0008`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.02126511226252159 - nodes in this community are weakly interconnected._
 - **Why does `Completed Task Archive — October 2026` connect `get_webhook_info` to `Completed Task Archive — October 2026`, `Active Task Tracker`, `NotificationDispatcher`, `services/self_heal.py`, `AdminScreen.jsx`, `seo_api.py`, `_env_int`, `telegram_bot.py`, `ai/router.py`, `WorkspaceTools`, `MCPClient`, `tasks/service.py`, `_process_callback`, `loop.py`, `DetectedSystem`, `cost_tracker.py`, `KnowledgeScreen.jsx`, `portfolio_intelligence.py`?**
-  _High betweenness centrality (0.025) - this node is a cross-community bridge._
+  _High betweenness centrality (0.023) - this node is a cross-community bridge._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.010307749351130886 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `AdminScreen.jsx` to `api.js`, `Glyph`, `WorkspaceTools`, `KnowledgeScreen.jsx`, `get_webhook_info`?**
+- **Why does `profiles` connect `review` to `browser`, `node`, `docker`, `security`, `development`, `documentation`, `python`?**
   _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.046504559270516714 - nodes in this community are weakly interconnected._
