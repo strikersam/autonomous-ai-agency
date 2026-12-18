@@ -1,17 +1,17 @@
 # Graph Report - qwen-server  (2026-12-18)
 
 ## Corpus Check
-- 1406 files · ~1,896,293 words
+- 1406 files · ~1,896,341 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 133 file(s) not represented in the graph (top: (none) 99, .bat 5, .toml 4)
 
 ## Summary
-- 28719 nodes · 55721 edges · 1361 communities (1137 shown, 224 thin omitted)
+- 28719 nodes · 55726 edges · 1361 communities (1137 shown, 224 thin omitted)
 - Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3107 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0fb84200`
+- Built from commit: `e77a0965`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -32,7 +32,7 @@
 - model_retirement.py
 - TaskSpec
 - RuntimeAdapter
-- runs_settings.py
+- replay_guard.py
 - LLMRouter
 - AgentRunner
 - company_api.py
@@ -201,7 +201,7 @@
 - Part A — CodeRabbit review fixes for this PR (do first, small)
 - ImprovementLoop
 - WorkflowEngine
-- notify_once.py
+- require_release_approval
 - env
 - LogWatcher
 - SeoFixer
@@ -1319,16 +1319,16 @@
 10. `Glyph()` - 71 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Phase 2 — Review-comment resolution (Codex / CodeRabbit)` --references--> `GitHubClient`  [INFERRED]
-  docs/architecture/autonomous-sdlc-loop.md → packages/bounty/github_client.py
-- `When things fail` --references--> `FencedOut`  [INFERRED]
-  docs/architecture/long-running-agents.md → packages/runs/store.py
+- `B4. Wire `send_once` into the Telegram call sites (after B3, with human OK) — DONE in PR #2146 (approved by the owner 2026-12-18)` --references--> `send_once()`  [INFERRED]
+  docs/plans/2026-12-14-local-first-durable-agency-followups.md → packages/runs/notify_once.py
 - `Transport notes` --references--> `RenderMCPClient`  [INFERRED]
   docs/render-mcp.md → packages/integrations/render_mcp.py
 - `TD-009 [LOW] — 50+ Env Vars with Inconsistent Defaults` --references--> `Settings`  [INFERRED]
   audit/technical-debt.md → packages/config/settings.py
 - `Step 1.2: Centralize configuration` --references--> `Settings`  [INFERRED]
   REWRITE_PLAN.md → packages/config/settings.py
+- `Step 2 — Poll progress` --references--> `OnboardingProgress`  [INFERRED]
+  .claude/skills/client-onboarding/SKILL.md → models/company_graph.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -1340,8 +1340,8 @@ Cohesion: 0.01
 Nodes (105): _now(), checkpoint_agent_state(), _checkpointing_enabled(), cleanup_checkpoints(), executed_action_hashes(), _get_checkpoint_store(), restore_agent_state(), side_effecting_calls() (+97 more)
 
 ### Community 1 - "DurableLedger"
-Cohesion: 0.04
-Nodes (5): build_job(), Claimed, DurableLedger, one(), RecordOutcome
+Cohesion: 0.03
+Nodes (25): 1.12 Cost Governance, Cost and runaway governance, artifact_max_bytes(), composition_worker_enabled(), composition_worker_poll_s(), _flag(), lease_renew_s(), lease_ttl_s() (+17 more)
 
 ### Community 2 - "WorkflowEngine"
 Cohesion: 0.08
@@ -1353,7 +1353,7 @@ Nodes (19): Configuration reference, _coerce_subtasks(), decompose(), _env_flag(
 
 ### Community 4 - "RunStore"
 Cohesion: 0.02
-Nodes (86): _active_runs(), build_scheduled_tasks_router(), admin_user(), list_scheduled_tasks(), stop_run(), _in_flight(), InFlightRun, _loops() (+78 more)
+Nodes (91): _active_runs(), build_scheduled_tasks_router(), admin_user(), list_scheduled_tasks(), stop_run(), _in_flight(), InFlightRun, _loops() (+83 more)
 
 ### Community 5 - "run_audit"
 Cohesion: 0.15
@@ -1377,7 +1377,7 @@ Nodes (23): 1. Mission & operating principles, 3. The Gate Matrix (core artifact
 
 ### Community 10 - "worker.py"
 Cohesion: 0.02
-Nodes (61): action_hash(), already_executed(), _unguarded(), 2.4 Verifier rounds 1 and 2 and how the plan absorbs them, 1. Audit and gap matrix status, 2. Architecture (text), 3. Changed files (phase 7), 5. APIs and example requests (+53 more)
+Nodes (75): action_hash(), already_executed(), _unguarded(), Consequences, A composition, step by step, Limits that bound every run, Long-running agents, Two entry points, one run layer (+67 more)
 
 ### Community 11 - "api.js"
 Cohesion: 0.02
@@ -1399,9 +1399,9 @@ Nodes (30): bedrock_safe_env(), kimi_bridge_runtime_config(), AiderAdapter, Clau
 Cohesion: 0.03
 Nodes (15): Runtime Selection Policy, Feature maturity — what's stable vs. beta, collect_run_artifacts(), RuntimePreflightError, CircuitState, RuntimeHealthService, RuntimeManager, RuntimeCapabilityRegistry (+7 more)
 
-### Community 16 - "runs_settings.py"
-Cohesion: 0.04
-Nodes (36): _CallFailed, _failed(), is_side_effecting(), _op_timeout(), _restored(), run_recorded(), _stored(), Agent governance — identity, policy, approvals, audit, sandboxes (+28 more)
+### Community 16 - "replay_guard.py"
+Cohesion: 0.18
+Nodes (7): _CallFailed, _failed(), is_side_effecting(), _op_timeout(), _restored(), run_recorded(), _stored()
 
 ### Community 17 - "LLMRouter"
 Cohesion: 0.02
@@ -2051,9 +2051,9 @@ Nodes (14): DetectedIssue, ImprovementLoop, ImprovementLoopState, _now(), _test_
 Cohesion: 0.09
 Nodes (5): _append_transition(), classify_domain(), WorkflowEngine, WorkflowPhase, WorkflowTransition
 
-### Community 185 - "notify_once.py"
-Cohesion: 0.10
-Nodes (15): B4. Wire `send_once` into the Telegram call sites (after B3, with human OK) — DONE in PR #2146 (approved by the owner 2026-12-18), _ensure_reconciler(), enter_step(), find_op(), held_lease(), leave_step(), message_digest(), _never_queryable() (+7 more)
+### Community 185 - "require_release_approval"
+Cohesion: 0.12
+Nodes (13): Agent governance — identity, policy, approvals, audit, sandboxes, Durable runs (`packages/runs/`), Sandbox isolation in production, 2. Architecture (text), 3. Changed files (phase 7), 5. APIs and example requests, 6. Test results (real output), 7. Failure injection evidence (+5 more)
 
 ### Community 186 - "env"
 Cohesion: 0.05
@@ -2508,8 +2508,8 @@ Cohesion: 0.11
 Nodes (17): 1. Render (production backend + worker), BrainResolution, provider_api_key(), provider_base_url(), get_active_brain_sync(), get_brain_preference(), get_provider_role_tags(), _host_is_openai_compatible() (+9 more)
 
 ### Community 304 - "CompositionWorker"
-Cohesion: 0.03
-Nodes (43): ADR: Durable execution engine for long-running agent work, Consequences, Context, Decision, Options, A composition, step by step, Limits that bound every run, Long-running agents (+35 more)
+Cohesion: 0.04
+Nodes (28): ADR: Durable execution engine for long-running agent work, Context, Decision, Options, B10. Re-check an uncertain operation at its deadline (review of PR #2146) — DONE in PR #2146, B9. A resolution path for runs parked with `uncertain_side_effect` (review of PR #2146) — DONE in PR #2146, 11. Canonical long-running execution path, 1. What is already durable? (+20 more)
 
 ### Community 306 - "CommandDispatcher"
 Cohesion: 0.09
@@ -3292,8 +3292,8 @@ Cohesion: 0.06
 Nodes (29): Architecture Audit — local-llm-server, Architecture Diagram, Component Map, Layer 10 — WebUI (`webui/`), Layer 11 — Infrastructure, Layer 1 — API Proxy (`proxy.py`, 1719 lines), Layer 3 — Model Router (`router/`), Layer 4 — Agent System (`agent/`) (+21 more)
 
 ### Community 512 - "Group A — operator actions before merge (a person must do these)"
-Cohesion: 0.25
-Nodes (7): A1. Choose the privacy mode on the cloud deploy, A2. Decide CI autofix paid use, A3. Review default changes, A4. Git credentials on the operator's PC, Follow-ups: local-first durable agency (branch `feat/local-first-durable-agency`), Group A — operator actions before merge (a person must do these), Not planned (decided)
+Cohesion: 0.13
+Nodes (14): A1. Choose the privacy mode on the cloud deploy, A2. Decide CI autofix paid use, A3. Review default changes, A4. Git credentials on the operator's PC, B11. Make the demo's kill land inside a model request (review of PR #2146) — DONE in PR #2146 (option b), B13. Make a finished child's usage charge recoverable (review of PR #2146) — DONE in PR #2146, B2. Redact numeric secrets in composition dispatch payloads — DONE in PR #2146, B4. Wire `send_once` into the Telegram call sites (after B3, with human OK) — DONE in PR #2146 (approved by the owner 2026-12-18) (+6 more)
 
 ### Community 513 - "doctor_network.py"
 Cohesion: 0.19
@@ -5891,17 +5891,17 @@ Nodes (3): Configuration reference, Provider priority chain, Running the brain o
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `services` connect `services` to `ollama`, `dashboard-backend`, `jcode`, `mcp-server`, `ngrok`, `task-harness`, `goose`, `hermes`, `cloudflared`, `mongo`, `ollama`, `opencode`?**
-  _High betweenness centrality (0.029) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `AgentSessionStore`, `HarnessEnrichment`, `typing`, `e2b.py`, `proxy.py`, `TaskSpec`, `Competitor Analysis — Autonomous AI Agency`, `Issue #1427: quick-note:https://github.com/bingreeky/JIT`, `failover_client.py`, `backend/server.py`, `.execute`, `verification_contract.py`, `WorkflowOrchestrator`, `WorkspaceTools`, `ContextPruner`, `loop.py`, `_list_configured_provider_records`, `enforcement.py`, `CEODispatcher`, `TokenBudget`, `RepoConnection`, `Section-by-Section Acceptance Criteria`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `GitHubTools`, `record_event`, `RepowiseIntelligence`, `AgentJobResult`, `Agency Core — Progress & Resume Log`, `workflow_orchestrator.py`, `coordinator.py`, `empirical_verify.py`, `MCPUnavailableError`, `GitHubTools`, `Issue #656: Bugs`, `UserMemoryStore`, `_do_handle_agent_mode`, `pr_gate.py`, `json`, `Agent Governance Guide`, `redact_secrets`, `run_code`, `ContextManager`, `routing.py`, `judge_brief.py`, `ReactScratchpad`?**
+  _High betweenness centrality (0.024) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.009756848879335167 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `Completed Task Archive — October 2026` to `Glyph`, `api.js`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
-- **Should `DurableLedger` be split into smaller, more focused modules?**
-  _Cohesion score 0.04335443037974684 - nodes in this community are weakly interconnected._
 - **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `seo_api.py`, `json`, `_process_callback`, `ProviderRouter`, `probe_catalogues.py`, `run_bot`, `tasks/service.py`, `Settings`, `telegram_bot.py`, `get_task_store`, `seo_portfolio_bridge.py`, `NotificationDispatcher`, `portfolio_intelligence.py`, `company_api.py`, `MCPClient`, `review_autopilot.py`, `loop.py`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+  _High betweenness centrality (0.023) - this node is a cross-community bridge._
+- **Should `DurableLedger` be split into smaller, more focused modules?**
+  _Cohesion score 0.02837465564738292 - nodes in this community are weakly interconnected._
+- **Why does `listCompanies()` connect `Completed Task Archive — October 2026` to `Glyph`, `api.js`?**
+  _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `WorkflowEngine` be split into smaller, more focused modules?**
   _Cohesion score 0.07832080200501253 - nodes in this community are weakly interconnected._
