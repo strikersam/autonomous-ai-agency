@@ -32,6 +32,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 
 | Date | Change |
 |------|--------|
+| 2026-12-18 | **Failed LLM calls show as failed in traces** — when tracing is on, a routed LLM call that fails now marks its `llm.chat` span as an error with the error type, so dashboards can count failures. |
 | 2026-12-14 | **Local-first, crash-proof agency** — model calls stay on your machine by default (`PROVIDER_PRIVACY_MODE=local_only`; free cloud and paid are explicit choices, see [docs/local-first-autonomy.md](docs/local-first-autonomy.md)). Multi-step workflows run under a lease and can continue on another worker after a crash (automatic takeover is off by default: set `RUNS_RECOVERY_ENABLED=true`); `python scripts/demo_durable_qa.py run` kills a real worker mid-run and shows the run finish without repeating its side effect. **Cloud deploys without a local model must set `PROVIDER_PRIVACY_MODE=local_first_free_cloud`.** |
 | 2026-12-08 | **Per-folder review policies** — the agent's PR judge now also reads `REVIEW.md` files in the folders above each changed file, not just the repository root, so per-package review rules apply. |
 | 2026-12-05 | **Honest Telegram approvals** — if a workflow approval tapped in Telegram cannot be saved, the message now says so and brings the Approve/Reject buttons back instead of claiming "Approved". |

@@ -16,6 +16,15 @@ Each has a reply pointing to its plan item. Before any done claim, an independen
 return PASS or PASS+NOTES on the PR head (rule 49), and the verdict comment is posted on the PR.
 
 The PR stays a draft until the operator says to continue.
+# NEXT_ACTION — updated 2026-12-18 (daily routine, branch `routine/daily-2026-12-18`)
+
+**What shipped (PR open):** backlog #2144 item 1, error half: a raising routed call now marks its `llm.chat` span with status ERROR and `error.type` (the class name only, never the message). Tests are in `tests/test_llm_tracing.py`, and 3 of them fail on master. Verifier: PASS+NOTES.
+
+## Open items
+
+1. The rest of #2144 item 1 (`llm.cost_usd` and `gen_ai.request.model` on successful spans) is not done. `traced_chat_completion` gets no payload, so the request model needs a signature change at `packages/ai/router.py:1631`.
+2. #2144 items 2–4 are open. Item 5 needs operator approval (risky auth modules).
+3. #2147 (slice-verify `shlex` fix) is open and `blocked`. Check its CI and review state.
 
 # NEXT_ACTION — updated 2026-12-08 (daily routine, branch `routine/daily-2026-12-08`)
 
