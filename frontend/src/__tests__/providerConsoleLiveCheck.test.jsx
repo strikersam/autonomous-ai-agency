@@ -95,3 +95,10 @@ test('no row offers a Render "Set key" any more', async () => {
   await userEvent.click(screen.getByText('Altare AI'));
   expect(screen.queryByText(/Set key|Save to Render|Update key/)).toBeNull();
 });
+
+// Review on #2155: a slow key-status call held back the routing state.
+test('routing state renders while the key request is still pending', async () => {
+  api.getBrainProviderKeys.mockReturnValue(new Promise(() => {}));
+  render(<ProviderConsole storedProviders={stored} onSetDefault={() => {}} onEditProvider={() => {}} onDeleteProvider={() => {}} onTestProvider={vi.fn()} />);
+  expect((await screen.findAllByText('Serving')).length).toBeGreaterThanOrEqual(1);
+});

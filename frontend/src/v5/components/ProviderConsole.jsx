@@ -150,6 +150,7 @@ const LIVE = {
   model_missing:  { label: 'Model gone',   color: 'var(--danger)' },
   failed:         { label: 'Failed',       color: 'var(--danger)' },
   not_configured: { label: 'No key',       color: 'var(--text-muted)' },
+  policy_blocked: { label: 'Blocked by privacy', color: 'var(--text-muted)' },
 };
 
 /** Index live-check probes by canonical provider id. */
@@ -691,12 +692,13 @@ export default function ProviderConsole({
 
   const load = React.useCallback(async () => {
     try {
-      const [statusRes, providersRes, brainRes, keysRes] = await Promise.allSettled([
+      // Key info only enriches rows: fetched on its own so a slow or failing
+      // call never holds back routing state. Deferred so a missing export degrades too.
+      Promise.resolve().then(() => api.getBrainProviderKeys())
+        .then(res => setKeys(res?.data || null), () => {});
+      const [statusRes, providersRes, brainRes] = await Promise.allSettled([
         api.getLlmStatus(), api.getLlmProviders(), api.getBrainFailoverStatus(),
-        // Deferred so a missing endpoint or export degrades to "no key info".
-        Promise.resolve().then(() => api.getBrainProviderKeys()),
       ]);
-      if (keysRes.status === 'fulfilled') setKeys(keysRes.value.data || null);
       setOperator(brainRes.status === 'fulfilled' ? brainRes.value.data?.operator_brain || null : null);
       if (statusRes.status === 'fulfilled') setStatus(statusRes.value.data);
       if (providersRes.status === 'fulfilled') setRouted(providersRes.value.data?.providers || []);

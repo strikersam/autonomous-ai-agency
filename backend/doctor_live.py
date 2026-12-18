@@ -33,6 +33,7 @@ _MAX_CONCURRENT = 6
 
 Verdict = Literal[
     "ok", "rate_limited", "key_rejected", "model_missing", "failed", "not_configured",
+    "policy_blocked",
 ]
 
 _ADVICE: dict[str, str] = {
@@ -42,7 +43,9 @@ _ADVICE: dict[str, str] = {
     "model_missing": "The provider no longer serves this model (HTTP 404/410).",
     "failed": "No usable answer (error, timeout or unreachable).",
     "not_configured": "No API key set for this provider.",
+    "policy_blocked": "Not sent: the inference privacy mode does not allow this provider.",
 }
+_UNPROBED = ("not_configured", "policy_blocked")
 
 
 class LiveProbe(BaseModel):
@@ -110,7 +113,13 @@ async def _probe_one(
     )
     if not key_present and info is None:
         return LiveProbe(**base, verdict="not_configured", detail=_ADVICE["not_configured"])
-    kwargs = {"base_url": info.base_url} if info is not None and getattr(info, "base_url", "") else {}
+    # A probe is a real request: it obeys the same privacy mode as agency traffic.
+    if spec.get("policy_allowed") is False:
+        return LiveProbe(**base, verdict="policy_blocked", detail=_ADVICE["policy_blocked"])
+    # The chain's URL when it has one, else the registry's configured URL, so an
+    # off-chain provider is probed at the endpoint the operator set.
+    url = (getattr(info, "base_url", "") if info is not None else "") or spec.get("resolved_base_url", "")
+    kwargs = {"base_url": url} if url else {}
     try:
         async with gate:
             result = await probe(pid, model, **kwargs)
@@ -142,10 +151,10 @@ async def build_live_report(
         _probe_one(s, chain, key_present(str(s["id"])) or str(s["id"]) in chain, probe, gate)
         for s in specs
     ))
-    probed = [r for r in results if r.verdict != "not_configured"]
+    probed = [r for r in results if r.verdict not in _UNPROBED]
     ok_in_chain = sum(1 for r in probed if r.verdict == "ok" and r.in_chain)
     order = {"ok": 0, "rate_limited": 1, "key_rejected": 2, "model_missing": 3, "failed": 4,
-             "not_configured": 5}
+             "policy_blocked": 5, "not_configured": 6}
     return LiveDoctorReport(
         ready=ok_in_chain > 0,
         ok=sum(1 for r in probed if r.verdict == "ok"),
@@ -161,10 +170,29 @@ def _default_sources() -> tuple[list[dict[str, Any]], list[Any], Callable[[str],
     from services.brain_failover import _PROVIDER_REGISTRY, get_failover_manager
     from services.brain_liveness import probe_model_liveness
 
-    specs = list(_PROVIDER_REGISTRY)
+    chain = get_failover_manager().get_providers()
+    specs = [_resolve_spec(s, {str(p.id): p for p in chain}) for s in _PROVIDER_REGISTRY]
     by_id = {str(s["id"]): s for s in specs}
-    return (specs, get_failover_manager().get_providers(),
-            lambda pid: spec_key_present(by_id.get(pid, {"id": pid})), probe_model_liveness)
+    return (specs, chain, lambda pid: spec_key_present(by_id.get(pid, {"id": pid})),
+            probe_model_liveness)
+
+
+def _resolve_spec(spec: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
+    """Copy *spec* with its configured URL and the privacy-mode verdict for a probe."""
+    from packages.ai import inference_policy
+    from packages.ai.brain_config import env_value
+
+    pid = str(spec["id"])
+    info = chain.get(pid)
+    url = (getattr(info, "base_url", "") if info is not None else "") or (
+        env_value(spec.get("base_url_env")) or str(spec.get("default_base_url") or ""))
+    model = str(getattr(info, "default_model", "") or spec.get("default_model") or "")
+    try:
+        allowed = inference_policy.permits(pid, url, model)
+    except Exception:  # an unreadable policy fails closed, as dispatch does
+        log.exception("Live doctor: privacy policy check failed for %s", pid)
+        allowed = False
+    return {**spec, "resolved_base_url": url, "policy_allowed": allowed}
 
 
 def build_doctor_live_router(
