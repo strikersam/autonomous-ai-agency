@@ -11,9 +11,18 @@ import sys
 
 import pytest
 
+from workflow import phases
 from workflow.artifact_store import ArtifactStore
 from workflow.models import ModelRoutingConfig, Slice
 from workflow.phases import PhaseRunner
+
+
+@pytest.fixture(autouse=True)
+def _passing_mandatory_check(monkeypatch):
+    """The tmp workspace has no test suite, so stand in a passing mandatory check."""
+    monkeypatch.setattr(
+        phases, "_MANDATORY_VERIFY_COMMAND", f'"{sys.executable}" -c "print(\'mandatory-ok\')"',
+    )
 
 
 def _runner(tmp_path) -> PhaseRunner:
@@ -79,3 +88,25 @@ async def test_command_does_not_block_the_event_loop(tmp_path, monkeypatch):
 
     assert check.passed is True
     assert ticks >= 3
+
+
+@pytest.mark.asyncio
+async def test_model_commands_cannot_replace_the_mandatory_check(tmp_path, monkeypatch):
+    """A verifier reply of ["true"] must not skip the mandatory check and pass the slice."""
+    monkeypatch.setattr(
+        phases, "_MANDATORY_VERIFY_COMMAND", f'"{sys.executable}" -c "import sys; sys.exit(4)"',
+    )
+    check = await _verify(tmp_path, monkeypatch, ["true"])
+
+    assert check.exit_code == 4
+    assert check.passed is False
+
+
+@pytest.mark.asyncio
+async def test_mandatory_check_runs_alongside_model_commands(tmp_path, monkeypatch):
+    cmd = f'"{sys.executable}" -c "print(\'extra-ok\')"'
+    check = await _verify(tmp_path, monkeypatch, [cmd])
+
+    assert check.passed is True
+    assert "mandatory-ok" in check.stdout
+    assert "extra-ok" in check.stdout
