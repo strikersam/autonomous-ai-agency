@@ -112,3 +112,26 @@ async def test_the_create_issue_reconciler_finds_an_issue_opened_after_the_opera
     iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started + 5))
     gh.issues = [{"title": "Bounty: x", "created_at": iso}]
     assert await ghc._reconcile_create_issue(op) == DONE
+
+
+async def test_a_github_5xx_is_not_treated_as_nothing_written(held):
+    """Verifier note 3: a 502 can arrive after the issue was opened; never write it again."""
+    from packages.runs.write_once import UncertainWrite
+
+    store, run_id = held
+    gh = GitHub(status=502)
+    client = gh.client()
+    with pytest.raises(ghc.GitHubError):
+        await _step(store, lambda: client.create_issue("o/r", "t", "b", []))
+    [op] = await OperationLedger(store).list(run_id)
+    assert op.state.value == "executing"
+    gh.status = 201
+    with pytest.raises(UncertainWrite):
+        await _step(store, lambda: client.create_issue("o/r", "t", "b", []))
+    assert len(gh.posts) == 1
+
+
+async def test_a_github_4xx_is_still_a_refusal():
+    gh = GitHub(status=422)
+    with pytest.raises(ghc.GitHubRefused):
+        await gh.client().comment("o/r", 1, "x")

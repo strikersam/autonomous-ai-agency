@@ -26,10 +26,15 @@ class GitHubError(RuntimeError):
     """A GitHub call failed in a way the caller should handle."""
 
 
+class GitHubRefused(GitHubError):
+    """GitHub answered 4xx: the request was rejected, so nothing was written."""
+
+
 CREATE_ISSUE_TOOL = "github_create_issue"
 COMMENT_TOOL = "github_comment"
-# GitHub answered with an error, or the connection was never made: nothing was written.
-_REFUSED: tuple[type[BaseException], ...] = (GitHubError, httpx.ConnectError,
+# GitHub rejected the request (4xx), or the connection was never made: nothing was written.
+# A 5xx can arrive after the write landed, so it is not in this list.
+_REFUSED: tuple[type[BaseException], ...] = (GitHubRefused, httpx.ConnectError,
                                              httpx.ConnectTimeout)
 
 
@@ -63,7 +68,9 @@ class GitHubClient:
         resp = await self._http.request(method, path, **kwargs)
         if resp.status_code == 404:
             return None
-        if resp.status_code >= 400:
+        if 400 <= resp.status_code < 500:
+            raise GitHubRefused(f"{method} {path} -> HTTP {resp.status_code}")
+        if resp.status_code >= 500:
             raise GitHubError(f"{method} {path} -> HTTP {resp.status_code}")
         return resp.json() if resp.content else {}
 

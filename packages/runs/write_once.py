@@ -12,6 +12,10 @@ Outside a run ``write`` is just called. Inside one:
 * it raised anything else (a timeout after the request left): the operation stays
   ``executing`` for recovery to reconcile, and the error propagates;
 * it returned: the operation is committed with the kept fields.
+
+A write whose earlier attempt is still open (outcome unknown) is not repeated: it raises
+``UncertainWrite`` and recovery reconciles it. Under a short run lease the operation is
+recorded with a shorter timeout; under 2 s left it is written without the guard.
 """
 from __future__ import annotations
 
@@ -26,6 +30,10 @@ from packages.runs.operations import OperationLedger
 log = logging.getLogger("qwen-proxy")
 
 WRITE_TIMEOUT_S = 60.0
+
+
+class UncertainWrite(RuntimeError):
+    """The same write is already in flight or its outcome is unknown: not repeated."""
 
 
 def _digest(tool: str, action: dict[str, Any], occurrence: str) -> str:
@@ -51,12 +59,20 @@ async def write_once(tool: str, action: dict[str, Any],
     store = (scope.store if scope is not None else None) or notify_once.get_run_store()
     digest = _digest(tool, action, notify_once.next_occurrence())
     ledger = OperationLedger(store)
-    for op in await ledger.list(lease.run_id):
-        if op.tool == tool and op.state.value == "committed" and op.target.get("digest") == digest:
-            log.info("write_once: %s already done by an earlier attempt; not repeated", tool)
-            return {**json.loads(op.result_ref or "{}"), "replayed": True}
+    prior = notify_once.find_op(await ledger.list(lease.run_id), tool, digest)
+    if prior is not None and prior.state.value == "committed":
+        log.info("write_once: %s already done by an earlier attempt; not repeated", tool)
+        return {**json.loads(prior.result_ref or "{}"), "replayed": True}
+    if prior is not None:
+        raise UncertainWrite(f"{tool}: an earlier attempt's outcome is unknown; recovery "
+                             "reconciles it before it is written again")
+    timeout = notify_once.op_timeout(WRITE_TIMEOUT_S, await lease.remaining_s())
+    if timeout is None:
+        log.warning("write_once: run lease too short to record %s; written without the "
+                    "once-only guard", tool)
+        return await write()
     op = await ledger.begin(lease.run_id, tool, {"digest": digest},
-                            {**(target or {}), "digest": digest}, lease.token, WRITE_TIMEOUT_S,
+                            {**(target or {}), "digest": digest}, lease.token, timeout,
                             lease_remaining_s=await lease.remaining_s())
     try:
         result = await write()

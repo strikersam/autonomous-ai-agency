@@ -52,24 +52,38 @@ async def post_once(bot_token: str, chat_id: Any, payload: dict[str, Any], *,
                     occurrence: str | None = None) -> httpx.Response | None:
     """Send *payload* once per step occurrence; the response, or None when none was received.
 
-    None also when the ledger shows the message already delivered (a replayed step).
+    When the ledger shows the message already delivered (a replayed step), a stand-in 200
+    response carrying the stored message id, so callers count it as delivered.
     """
     response: dict[str, httpx.Response] = {}
 
-    async def send() -> notify_once.SendOutcome:
+    async def send() -> tuple[notify_once.SendOutcome, str]:
         try:
             async with _client_factory(timeout=timeout) as client:
                 r = await client.post(_API.format(token=bot_token), json=payload)
         except Exception as exc:  # noqa: BLE001 — classified, never re-raised to the bot
             outcome = classify_error(exc)
             log.warning("telegram send in a run failed (%s): %s", outcome, type(exc).__name__)
-            return outcome
+            return outcome, ""
         response["r"] = r
-        return "sent" if r.status_code == 200 else "not_sent"
+        return ("sent" if r.status_code == 200 else "not_sent"), _message_id(r)
 
-    await notify_once.send_once("telegram", str(chat_id), _identity(payload), send,
-                                occurrence=occurrence)
-    return response.get("r")
+    outcome, receipt = await notify_once.send_once_receipt(
+        "telegram", str(chat_id), _identity(payload), send, occurrence=occurrence)
+    if "r" in response:
+        return response["r"]
+    if outcome == "sent":  # delivered by an earlier attempt: report it as delivered
+        result = {"message_id": int(receipt)} if (receipt or "").isdigit() else {}
+        return httpx.Response(200, json={"ok": True, "result": result},
+                              request=httpx.Request("POST", "https://api.telegram.org/"))
+    return None
+
+
+def _message_id(r: httpx.Response) -> str:
+    try:
+        return str(((r.json() or {}).get("result") or {}).get("message_id") or "")
+    except ValueError:
+        return ""
 
 
 def schedule_once(bot_token: str, chat_id: Any, payload: dict[str, Any], *,

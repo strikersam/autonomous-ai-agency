@@ -13,8 +13,12 @@ their exact behaviour there.
   is failed, so a later attempt may send it.
 * ``"unknown"``: a timeout or dropped connection after the request left. It may have been
   delivered, so the operation stays ``executing``: a later recovery reconciles it, and
-  notification services cannot be queried, so the run parks for a person instead of
-  sending again.
+  notification services cannot be queried, so the run parks for a person. Until then a
+  retry of the same step (without a crash) does not send it again either.
+
+When the run lease has less time left than ``SEND_TIMEOUT_S``, the operation is recorded
+with a shorter timeout (half the time left); under 2 s left the message is sent without
+the guard, with a warning, rather than dropped.
 
 Two messages the step means to send (the same text twice on purpose) are told apart by
 their occurrence: by default ``<step key>#<n>``, where ``n`` counts this step
@@ -101,14 +105,47 @@ def message_digest(kind: str, target: str, occurrence: str, text: str) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def op_timeout(default_s: float, lease_remaining_s: float) -> float | None:
+    """The timeout to record a side effect with: *default_s*, shortened to half the lease
+    time left so ``OperationLedger.begin`` accepts it under a short ``RUNS_LEASE_TTL_SEC``.
+
+    None when the lease is too short to record anything (under 2 s left).
+    """
+    budget = lease_remaining_s / 2
+    if budget < 1.0:
+        return None
+    return min(default_s, budget)
+
+
+def find_op(ops: list, tool: str, digest: str):
+    """The latest ``committed`` or still-open op for this digest, or None."""
+    live = [op for op in ops if op.tool == tool and op.target.get("digest") == digest
+            and op.state.value in ("committed", "executing", "pending")]
+    return live[-1] if live else None
+
+
 async def send_once(kind: str, target: str, text: str,
-                    send: Callable[[], Awaitable[SendOutcome]], *,
+                    send: Callable[[], Awaitable[SendOutcome | tuple[SendOutcome, str]]], *,
                     occurrence: str | None = None,
                     store: RunStore | None = None) -> SendOutcome:
     """Call *send* unless this step already delivered the same message; see the module doc."""
+    outcome, _ = await send_once_receipt(kind, target, text, send, occurrence=occurrence,
+                                         store=store)
+    return outcome
+
+
+async def send_once_receipt(kind: str, target: str, text: str,
+                            send: Callable[[], Awaitable[SendOutcome | tuple[SendOutcome, str]]],
+                            *, occurrence: str | None = None,
+                            store: RunStore | None = None) -> tuple[SendOutcome, str | None]:
+    """``send_once`` that also returns the receipt *send* gave (or the stored one on replay).
+
+    *send* may return ``(outcome, receipt)``; the receipt (a message id: never the text or
+    a secret) is kept on the committed operation.
+    """
     lease = held_lease()
     if lease is None:
-        return await send()
+        return _split(await send())
     _ensure_reconciler(kind)
     scope = _STEP.get()
     store = store or (scope.store if scope is not None else None) or get_run_store()
@@ -116,20 +153,33 @@ async def send_once(kind: str, target: str, text: str,
     digest = message_digest(kind, str(target), occurrence, text)
     ledger = OperationLedger(store)
     tool = tool_for(kind)
-    for op in await ledger.list(lease.run_id):
-        if op.tool == tool and op.state.value == "committed" and op.target.get("digest") == digest:
-            log.info("notify_once: %s message %s already delivered; not sent again", kind,
-                     occurrence)
-            return "sent"
+    prior = find_op(await ledger.list(lease.run_id), tool, digest)
+    if prior is not None and prior.state.value == "committed":
+        log.info("notify_once: %s message %s already delivered; not sent again", kind, occurrence)
+        return "sent", prior.result_ref
+    if prior is not None:  # an earlier attempt's outcome is unknown: recovery decides
+        log.warning("notify_once: %s message %s may already have been delivered; not sent "
+                    "again", kind, occurrence)
+        return "unknown", None
+    timeout = op_timeout(SEND_TIMEOUT_S, await lease.remaining_s())
+    if timeout is None:
+        log.warning("notify_once: run lease too short to record %s message %s; sent "
+                    "without the once-only guard", kind, occurrence)
+        return _split(await send())
     op = await ledger.begin(lease.run_id, tool, {"digest": digest}, {"digest": digest},
-                            lease.token, SEND_TIMEOUT_S,
-                            lease_remaining_s=await lease.remaining_s())
-    outcome = await send()
+                            lease.token, timeout, lease_remaining_s=await lease.remaining_s())
+    outcome, receipt = _split(await send())
     if outcome == "sent":
-        await ledger.commit(op, "delivered")
+        await ledger.commit(op, receipt or "delivered")
     elif outcome == "not_sent":
         await ledger.fail(op, "the service refused the message")
     else:
         log.warning("notify_once: %s message %s may or may not have been delivered; "
                     "left for reconciliation", kind, occurrence)
-    return outcome
+    return outcome, receipt
+
+
+def _split(result: SendOutcome | tuple[SendOutcome, str]) -> tuple[SendOutcome, str | None]:
+    if isinstance(result, tuple):
+        return result[0], result[1]
+    return result, None

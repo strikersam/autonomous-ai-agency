@@ -197,3 +197,93 @@ async def test_pr_card_inside_a_run_is_sent_once(held, fake_telegram, monkeypatc
         finally:
             notify_once.leave_step(scope)
     assert len(fake_telegram) == 1 and results[0] is True
+
+
+@pytest.fixture
+async def short_lease(tmp_path: Path):
+    """A held run lease with only *ttl* seconds left (RUNS_LEASE_TTL_SEC set low)."""
+    async with open_pair("sqlite", tmp_path) as (a, _):
+        store = RunStore(a)
+
+        async def hold(ttl: float):
+            """Binds the lease in the test's own context (gone when the test ends)."""
+            run = await store.create(RunRecord())
+            clock = Clock()
+            lease = RunLease(a)
+            token = await lease.acquire(run_lease_key(run.run_id), "w1", ttl, run.run_id,
+                                        now=clock.now)
+            await store.update(run.run_id, {"lease_token": token, "lease_owner": "w1"})
+            worker_mod._CURRENT.set(worker_mod.HeldLease(
+                run_id=run.run_id, token=token, lease=lease, holder="w1", clock=clock))
+            return run.run_id
+
+        yield store, hold
+
+
+@pytest.mark.parametrize("ttl", [10.0, 20.0, 45.0])
+async def test_a_short_run_lease_still_sends_once(short_lease, fake_telegram, ttl):
+    """Verifier FAIL on 4e623d02: a lease shorter than SEND_TIMEOUT_S dropped the send."""
+    import telegram_bot
+
+    store, hold = short_lease
+    run_id = await hold(ttl)
+    for _ in range(2):
+        scope = notify_once.enter_step("notify", store)
+        try:
+            assert await telegram_bot._send_message_with_id("tok", 42, "done") == 7
+            await telegram_bot._send_keyboard("tok", 42, "approve?", [[{"text": "y"}]])
+        finally:
+            notify_once.leave_step(scope)
+    assert [p["text"] for p in fake_telegram] == ["done", "approve?"]
+    ops = await OperationLedger(store).list(run_id)
+    assert [op.state.value for op in ops] == ["committed", "committed"]
+
+
+async def test_a_lease_too_short_to_record_sends_without_the_guard(short_lease, fake_telegram):
+    import telegram_bot
+
+    store, hold = short_lease
+    run_id = await hold(1.5)
+    scope = notify_once.enter_step("notify", store)
+    try:
+        assert await telegram_bot._send_message_with_id("tok", 42, "done") == 7
+    finally:
+        notify_once.leave_step(scope)
+    assert len(fake_telegram) == 1 and await OperationLedger(store).list(run_id) == []
+
+
+async def test_a_replayed_delivery_reports_success(held, fake_telegram, monkeypatch):
+    """Verifier note 2: the replay returned None/False, so the PR gate would resend."""
+    import telegram_bot
+    from services import pr_approval_gate
+
+    store, _ = held
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "tok")
+    monkeypatch.setattr(pr_approval_gate, "_telegram_chat_id", lambda: "42")
+    pr = {"number": 5, "title": "t", "html_url": "https://github.com/o/r/pull/5",
+          "user": {"login": "u"}, "head": {"ref": "b"}}
+    ids, cards = [], []
+    for _ in range(2):
+        scope = notify_once.enter_step("s", store)
+        try:
+            ids.append(await telegram_bot._send_message_with_id("tok", 42, "hi"))
+            cards.append(await pr_approval_gate._real_send_card(pr))
+        finally:
+            notify_once.leave_step(scope)
+    assert ids == [7, 7] and cards == [True, True] and len(fake_telegram) == 2
+
+
+async def test_an_unknown_send_is_not_repeated_by_a_retry_of_the_step(held):
+    """Verifier note 1: a retry without a crash re-sent a message whose outcome was unknown."""
+    store, run_id = held
+    sender = Sender("unknown")
+    outcomes = []
+    for _ in range(2):
+        scope = notify_once.enter_step("s", store)
+        try:
+            outcomes.append(await notify_once.send_once("telegram", "42", "hi", sender))
+        finally:
+            notify_once.leave_step(scope)
+    assert sender.calls == 1 and outcomes == ["unknown", "unknown"]
+    [op] = await OperationLedger(store).list(run_id)
+    assert op.state.value == "executing"
