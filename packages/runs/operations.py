@@ -17,9 +17,11 @@ Executing a side effect (plan section 2.3):
 
 Recovering a run (``reconcile_run``): ``pending`` records never started and are
 marked failed; ``executing`` records before their deadline are ``unknown`` (the
-old holder may still be inside the call); after it, the tool's registered
-reconciler decides. ``not_done`` is honoured only from a reconciler declared
-``repeat_safe``. Any ``unknown`` means the run must park for a person.
+old holder may still be inside the call: ``too_early``, with the deadline to
+check again at); after it, the tool's registered reconciler decides. ``not_done``
+is honoured only from a reconciler declared ``repeat_safe``. Any ``unknown`` means
+the run must park for a person; when the only open outcomes are ``too_early``, a
+caller may instead wait for the deadline and reconcile again (``recheck_at``).
 """
 from __future__ import annotations
 
@@ -38,6 +40,7 @@ from packages.runs.store import FencedOut, RunStore
 log = logging.getLogger("qwen-proxy")
 
 DONE, NOT_DONE, UNKNOWN, NOT_STARTED = "done", "not_done", "unknown", "not_started"
+TOO_EARLY = "too_early"  # executing and before its deadline: ask again at op_deadline
 _OUTCOMES = frozenset({DONE, NOT_DONE, UNKNOWN})
 
 ReconcileFn = Callable[[OperationRecord], Union[str, Awaitable[str]]]
@@ -76,6 +79,7 @@ class OpOutcome:
     op_id: str
     tool: str
     outcome: str
+    recheck_at: float | None = None  # set with TOO_EARLY: the operation's deadline
 
 
 @dataclass
@@ -86,8 +90,21 @@ class ReconcileResult:
 
     @property
     def must_park(self) -> bool:
-        """True when the run must wait for a person (reason ``uncertain_side_effect``)."""
-        return any(o.outcome == UNKNOWN for o in self.outcomes)
+        """True unless every operation is settled (``too_early`` counts as not settled)."""
+        return any(o.outcome in (UNKNOWN, TOO_EARLY) for o in self.outcomes)
+
+    @property
+    def recheck_at(self) -> float | None:
+        """When the only open outcomes are ``too_early``: the latest of their deadlines.
+
+        ``None`` when a reconciler answered ``unknown`` (only a person can decide) or
+        when nothing is open.
+        """
+        if any(o.outcome == UNKNOWN for o in self.outcomes):
+            return None
+        times = [o.recheck_at for o in self.outcomes
+                 if o.outcome == TOO_EARLY and o.recheck_at is not None]
+        return max(times) if times else None
 
 
 class OperationLedger:
@@ -166,13 +183,18 @@ class OperationLedger:
                 result.outcomes.append(OpOutcome(op.op_id, op.tool, NOT_STARTED))
             elif op.state is OperationState.EXECUTING:
                 outcome = await self._reconcile_executing(op, now)
-                result.outcomes.append(OpOutcome(op.op_id, op.tool, outcome))
+                recheck = op.op_deadline if outcome == TOO_EARLY else None
+                result.outcomes.append(OpOutcome(op.op_id, op.tool, outcome, recheck))
         return result
 
     async def _reconcile_executing(self, op: OperationRecord, now: float) -> str:
-        if op.op_deadline is None or now < op.op_deadline:
-            return UNKNOWN  # the old holder may still be inside the call
-        outcome = await _ask(op)
+        if op.op_deadline is None:
+            return UNKNOWN  # no deadline: nothing to wait for
+        if now < op.op_deadline:
+            return TOO_EARLY  # the old holder may still be inside the call
+        outcome, raw = await _ask(op)
+        if raw == NOT_DONE and outcome == UNKNOWN:  # remembered for a person's resolution
+            await self._ops.compare_and_set(op.op_id, {}, {"remote_not_done_at": now})
         if outcome == DONE:
             await self.commit(op, op.result_ref or "reconciled")
             return DONE
@@ -182,11 +204,11 @@ class OperationLedger:
         return UNKNOWN
 
 
-async def _ask(op: OperationRecord) -> str:
-    """The registered reconciler's answer, coerced to ``unknown`` when it cannot be trusted."""
+async def _ask(op: OperationRecord) -> tuple[str, str]:
+    """The reconciler's answer, coerced to ``unknown`` when it cannot be trusted; and its raw answer."""
     reconciler = _RECONCILERS.get(op.tool)
     if reconciler is None:
-        return UNKNOWN
+        return UNKNOWN, UNKNOWN
     try:
         answer = reconciler.fn(op)
         if inspect.isawaitable(answer):
@@ -194,9 +216,9 @@ async def _ask(op: OperationRecord) -> str:
     except Exception:
         log.warning("reconciler for %s failed on %s; treating as unknown", op.tool, op.op_id,
                     exc_info=True)
-        return UNKNOWN
+        return UNKNOWN, UNKNOWN
     if answer not in _OUTCOMES:
-        return UNKNOWN
+        return UNKNOWN, UNKNOWN
     if answer == NOT_DONE and not reconciler.repeat_safe:
-        return UNKNOWN
-    return answer
+        return UNKNOWN, NOT_DONE
+    return answer, answer

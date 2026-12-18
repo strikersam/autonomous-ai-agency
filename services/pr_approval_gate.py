@@ -262,6 +262,11 @@ async def _real_send_card(pr: dict[str, Any]) -> bool:
         "disable_web_page_preview": True,
         "reply_markup": _card_keyboard(pr["number"]),
     }
+    from packages.runs import notify_telegram
+
+    if notify_telegram.in_run():  # inside a run step: sent at most once per step (ledger)
+        r = await notify_telegram.post_once(token, chat_id, payload, timeout=20)
+        return r is not None and r.status_code == 200
 
     def _post() -> bool:
         req = _r.Request(

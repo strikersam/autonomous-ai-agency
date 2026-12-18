@@ -50,10 +50,20 @@ Capabilities by backend (`GET /api/runs/capabilities`, decision D5):
 | SQLite file | across processes on one host | yes (tested with two connections on one file) |
 | memory | none | no (a restart loses the runs) |
 
+## 3b. Compositions (multi-step workflows)
+
+`packages/runs/worker.py` (`CompositionWorker`) runs `Composer` compositions: it claims a root
+under the run lease, fences the composer with the token, renews the lease, recovers an
+abandoned root (with `RUNS_RECOVERY_ENABLED`), and parks approval and provider waits without
+holding a worker. Turn it on per host with `RUNS_COMPOSITION_WORKER_ENABLED`; control it with
+`GET/POST /api/runs/workers[/command]`; decide step approvals with
+`POST /api/runs/{id}/approvals/{approval_id}`. Details and the kill-and-recover demo:
+`docs/runbooks/worker-recovery.md`, `docs/architecture/long-running-agents.md`.
+
 ## 3a. Durable orchestrator queue
 
 `services/orchestrator_queue.py` keeps pending work in memory because it holds
-callables. With `ORCHESTRATOR_QUEUE_DURABLE` on (live control; off by default until the open review findings in issue #2036 are fixed) it also stores
+callables. With `ORCHESTRATOR_QUEUE_DURABLE` on (live control; on by default since the issue #2036 findings were fixed and verified in PR #2075) it also stores
 the intent, in `services/orchestrator_queue_durable.py`:
 
 - **Enqueue** writes a `RunRecord` (same `run_id`, `initiated_by = system:orchestrator-queue`,

@@ -49,3 +49,15 @@ async def test_memory_table_compare_and_set_survives_a_bad_value():
     table = MemoryTable()
     await table.insert_if_absent("r1", {"_id": "r1", "expires_at": "garbage"})
     assert await table.compare_and_set("r1", {"expires_at": ("lt", 10.0)}, {"x": 1}) is False
+
+
+def test_a_numeric_password_or_pin_is_redacted_but_counters_are_kept():
+    """A number under a credential key that is never a counter is still a secret."""
+    from packages.runs.redaction import redact_value
+
+    assert redact_value({"password": 12345}) == {"password": "***"}
+    assert redact_value({"user_pin": 4321, "api_key": 99.5}) == {"user_pin": "***",
+                                                                "api_key": "***"}
+    counters = {"max_tokens": 900, "lease_token": 7, "token": 3, "fence_token": 2,
+                "spinner": 5, "pinned": 1, "password_set": True}
+    assert redact_value(counters) == counters

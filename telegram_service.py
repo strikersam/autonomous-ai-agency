@@ -336,6 +336,8 @@ class NotificationDispatcher:
         if _telegram_sends_suppressed():
             log.debug("Telegram send suppressed under pytest (set ALLOW_TEST_TELEGRAM=1 to override)")
             return
+        if self._notify_in_run(message):
+            return
         import httpx
 
         def _send():
@@ -350,6 +352,25 @@ class NotificationDispatcher:
                     log.warning("Telegram notify failed for chat %d: %s", chat_id, exc)
 
         threading.Thread(target=_send, daemon=True).start()
+
+    def _notify_in_run(self, message: str) -> bool:
+        """Inside a run step, send through the run's ledger (at most once per step).
+
+        False outside a run, or with no event loop on this thread: the caller then sends
+        the way it always has.
+        """
+        from packages.runs import notify_telegram
+
+        if not notify_telegram.in_run():
+            return False
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        for chat_id in self.telegram_chat_ids:
+            notify_telegram.schedule_once(self.telegram_token, chat_id, {
+                "chat_id": chat_id, "text": message, "parse_mode": "Markdown"})
+        return True
 
     def send_approval_gate(
         self,

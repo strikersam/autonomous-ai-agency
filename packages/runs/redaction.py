@@ -22,6 +22,12 @@ _SENSITIVE_KEY_RE = re.compile(
     r"|credential|cookie)"
 )
 
+# A key naming a credential that is never a counter: even a number under it is redacted
+# (a numeric password or PIN). ``token`` keys are left out on purpose, see _secret_shaped.
+_ALWAYS_SECRET_KEY_RE = re.compile(
+    r"(?i)(password|passwd|pwd|secret|api[_-]?key|private[_-]?key|(?:^|[_-])pin(?:$|[_-]))"
+)
+
 # Shapes the shared redactor misses. Group 1, when present, is the secret part.
 _RUN_PATTERNS: tuple[re.Pattern[str], ...] = (
     # PEM private key blocks (RSA, EC, OPENSSH, PKCS#8, encrypted).
@@ -61,10 +67,15 @@ def is_sensitive_key(key: Any) -> bool:
     return isinstance(key, str) and _SENSITIVE_KEY_RE.search(key) is not None
 
 
-def _secret_shaped(value: Any) -> bool:
-    # Numbers and booleans under such a key are counters and fencing tokens
-    # (``token``, ``lease_token``, ``max_tokens``), not credentials.
-    return value not in (None, "") and not isinstance(value, (bool, int, float))
+def _secret_shaped(key: str, value: Any) -> bool:
+    # Numbers and booleans under such a key are usually counters and fencing tokens
+    # (``token``, ``lease_token``, ``max_tokens``), not credentials. A number under a
+    # key like ``password`` or ``pin`` is a credential all the same.
+    if value in (None, "") or isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return _ALWAYS_SECRET_KEY_RE.search(key) is not None
+    return True
 
 
 def _key_text(key: Any) -> Any:
@@ -85,7 +96,10 @@ def _redact_dict(value: dict[Any, Any], depth: int) -> dict[Any, Any]:
         key, n = _redact_key(k), 2
         while key in out:  # never let one entry silently replace another
             key, n = f"{_redact_key(k)}~{n}", n + 1
-        out[key] = (_REDACTED if is_sensitive_key(_key_text(k)) and _secret_shaped(v)
+        text_key = _key_text(k)
+        sensitive = is_sensitive_key(text_key) or (
+            isinstance(text_key, str) and _ALWAYS_SECRET_KEY_RE.search(text_key) is not None)
+        out[key] = (_REDACTED if sensitive and _secret_shaped(text_key, v)
                     else redact_value(v, depth + 1))
     return out
 
@@ -95,8 +109,11 @@ def redact_value(value: Any, _depth: int = 0) -> Any:
 
     Dict keys are redacted like text (ordinary keys are unchanged) and bytes are
     decoded and redacted; a value under a sensitive key (password,
-    secret, token, api_key, authorization, credential) is replaced whatever its
-    type. Non string scalars elsewhere pass through. Nesting beyond a sane depth
+    secret, token, api_key, authorization, credential) is replaced, except a
+    number or boolean, which is kept unless the key is one that is never a counter
+    (password, secret, api_key, private_key, pin): ``max_tokens`` and
+    ``lease_token`` stay readable, ``{"password": 12345}`` does not. Non string
+    scalars elsewhere pass through. Nesting beyond a sane depth
     is replaced rather than walked, so a cyclic or hostile structure cannot
     recurse without bound.
     """
