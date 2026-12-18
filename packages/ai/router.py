@@ -1390,9 +1390,9 @@ class ProviderRouter:
         rate_limited = False
         retry_after_sec: float | None = None
         candidates = self._candidate_models(provider, original_model, model_fallbacks, is_primary)
-        if candidates and provider.type == "ollama":
+        from packages.ai.ollama_models import lists_installed_models, reconcile_with_installed
+        if candidates and lists_installed_models(provider.type, provider.provider_id):
             # Preset/default Ollama model names 404 when not pulled; use what is installed.
-            from packages.ai.ollama_models import reconcile_with_installed
             candidates = await reconcile_with_installed(provider.normalized_base_url, candidates)
         if not candidates:
             # Every model this provider would try is on the operator deny-list.

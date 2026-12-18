@@ -83,6 +83,26 @@ def pick_installed(candidates: list[str], installed: list[tuple[str, int]]) -> l
     return [best]
 
 
+def lists_installed_models(provider_type: str, provider_id: str) -> bool:
+    """Whether *provider* is an Ollama server whose ``/api/tags`` is worth reading.
+
+    True for an Ollama record, and for the operator's self-hosted brain: the home
+    PC is registered as an openai-compatible record (its tunnel URL ends in
+    ``/v1``), so without this its calls tried preset models it never pulled, a
+    404 round trip each, before its own default. Never raises; a self-hosted
+    server that is not Ollama just fails the lookup and keeps its candidates.
+    """
+    if provider_type == "ollama":
+        return True
+    try:
+        from services.operator_brain_provider import operator_local_brain
+
+        operator = operator_local_brain()
+    except Exception:  # noqa: BLE001 - the check is advisory, never fatal
+        return False
+    return bool(operator and operator.get("provider_id") == provider_id)
+
+
 async def reconcile_with_installed(base_url: str, candidates: list[str]) -> list[str]:
     """Restrict *candidates* to installed Ollama models; unchanged if Ollama can't be listed."""
     if not lookup_enabled:

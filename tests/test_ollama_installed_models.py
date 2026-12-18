@@ -107,3 +107,78 @@ async def test_unreachable_tags_keeps_original_candidates(monkeypatch):
 def test_bare_name_matches_latest_tag():
     installed = [("llama3.2:latest", 2_000_000_000)]
     assert ollama_models.pick_installed(["llama3.2"], installed) == ["llama3.2"]
+
+
+# ── The operator's home PC behind a tunnel (2026-12-18) ──────────────────────
+# The home PC is registered as an *openai-compatible* record (its tunnel URL
+# ends in /v1), not as type "ollama", so the check above never ran for it. Every
+# agent step then sent the preset ``deepseek-r1:32b`` and its ``-16k`` sibling
+# first, each one a 404 round trip through the tunnel, before reaching the
+# record's own default model.
+
+_PC_TAGS = {"models": [{"name": "qwen4:35b-a3b-q4_K_M", "size": 36_000_000_000}]}
+
+
+def _home_pc() -> ProviderConfig:
+    return ProviderConfig(
+        "home-pc", "openai-compatible", "https://pc.ngrok-free.dev/v1",
+        default_model="qwen4:35b-a3b-q4_K_M", priority=0,
+    )
+
+
+def _operator_brain(monkeypatch, provider_id: str | None) -> None:
+    from services import operator_brain_provider
+
+    details = None if provider_id is None else {
+        "provider_id": provider_id, "name": "PC", "base_url": "https://pc.ngrok-free.dev/v1",
+        "api_key": "", "default_model": "qwen4:35b-a3b-q4_K_M",
+    }
+    monkeypatch.setattr(operator_brain_provider, "operator_local_brain", lambda: details)
+
+
+@pytest.mark.anyio
+async def test_operator_home_pc_skips_models_it_has_not_installed(monkeypatch):
+    _operator_brain(monkeypatch, "home-pc")
+    _patch_tags(monkeypatch, lambda req: httpx.Response(200, json=_PC_TAGS))
+    tried = _record_post_chat(monkeypatch)
+
+    result = await ProviderRouter([_home_pc()]).chat_completion(
+        {"model": "deepseek-r1:32b", "messages": [{"role": "user", "content": "hi"}]},
+        model_fallbacks=["deepseek-r1:32b-16k"],
+        max_retries=0,
+    )
+
+    assert tried == ["qwen4:35b-a3b-q4_K_M"]
+    assert result.model == "qwen4:35b-a3b-q4_K_M"
+
+
+@pytest.mark.anyio
+async def test_openai_compatible_record_that_is_not_the_operator_brain_is_untouched(monkeypatch):
+    _operator_brain(monkeypatch, "someone-else")
+    lookups: list[str] = []
+
+    def tags(req):
+        lookups.append(str(req.url))
+        return httpx.Response(200, json=_PC_TAGS)
+
+    _patch_tags(monkeypatch, tags)
+    tried = _record_post_chat(monkeypatch)
+
+    await ProviderRouter([_home_pc()]).chat_completion(
+        {"model": "deepseek-r1:32b", "messages": [{"role": "user", "content": "hi"}]},
+        max_retries=0,
+    )
+
+    assert lookups == []
+    assert tried == ["deepseek-r1:32b"]
+
+
+def test_lists_installed_models_survives_a_broken_operator_lookup(monkeypatch):
+    from services import operator_brain_provider
+
+    def boom():
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(operator_brain_provider, "operator_local_brain", boom)
+    assert ollama_models.lists_installed_models("openai-compatible", "home-pc") is False
+    assert ollama_models.lists_installed_models("ollama", "anything") is True
