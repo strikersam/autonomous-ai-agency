@@ -9,6 +9,9 @@ Routes added to the ``/api/runs`` router (so every one is behind its authenticat
 * ``GET  /api/runs/{run_id}/approvals``             pending step approvals (tenant checked)
 * ``POST /api/runs/{run_id}/approvals/{approval_id}`` admin: approve or deny; the decision
                                        is bound to the action hash the approval was opened for
+* ``POST /api/runs/{run_id}/operations/{op_id}/resolve`` admin: say whether an operation
+                                       recovery could not settle happened (see
+                                       ``packages/runs/operation_resolution.py``)
 
 Cancel and retry already exist on the runs router.
 """
@@ -23,6 +26,8 @@ from pydantic import BaseModel, Field
 from packages.runs import composition_approvals
 from packages.runs.approvals import ApprovalError, ApprovalRecord
 from packages.runs.fleet import FleetView, WorkerFleet
+from packages.runs.models import OperationRecord
+from packages.runs.operation_resolution import ResolveRefused, resolve_operation
 from packages.runs.store import get_run_store
 
 log = logging.getLogger("qwen-proxy")
@@ -50,6 +55,13 @@ class ApprovalDecision(BaseModel):
 
 class ApprovalList(BaseModel):
     approvals: list[ApprovalRecord]
+
+
+class OperationResolution(BaseModel):
+    """A person's answer for an operation whose outcome recovery could not know."""
+
+    happened: bool
+    note: str = Field(default="", max_length=1000)
 
 
 def _admin(caller) -> None:
@@ -92,3 +104,22 @@ def build_routes(caller_dep, owned_run):
             raise HTTPException(status_code=409, detail="Approval is no longer open") from exc
 
     return fleet_view, fleet_command, list_approvals, decide_approval
+
+
+def build_resolve_route(caller_dep, owned_run):
+    """``POST /{run_id}/operations/{op_id}/resolve`` (admin; tenant checked)."""
+
+    async def resolve(run_id: str, op_id: str, body: OperationResolution,
+                      caller=Depends(caller_dep)) -> OperationRecord:
+        _admin(caller)
+        store = get_run_store()
+        await owned_run(store, run_id, caller)
+        try:
+            return await resolve_operation(store, run_id, op_id, body.happened, caller.actor,
+                                           body.note)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Operation not found") from exc
+        except ResolveRefused as exc:  # authored messages only, no internal detail
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    return resolve

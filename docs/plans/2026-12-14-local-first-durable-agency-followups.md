@@ -92,7 +92,9 @@ Rules that apply to every task:
   `{"max_tokens": 900, "lease_token": 7}` unchanged.
 - Done when: those pass and `tests/test_runs_*.py` all pass.
 
-### B3. Put Telegram sends in the operation ledger when they run inside a run
+### B3. Put Telegram sends in the operation ledger when they run inside a run — DONE in PR #2146
+- Done: `packages/runs/notify_once.py` (`send_once`, step scope set by the composer for each step execution). Tests: `tests/test_notify_once.py`.
+- Original task:
 - Why: a recovered run can send the same Telegram message twice. Sends happen in
   `services/pr_approval_gate.py::_real_send_card`, `telegram_service.py` (`_notify_telegram`),
   and `telegram_bot.py` (`_send_message_with_id`, `_send_keyboard`).
@@ -128,12 +130,16 @@ Rules that apply to every task:
   Build the lease like `tests/test_qa_regression_incident.py` does.
 - Done when: tests pass. Ask a human before B4 (it touches `telegram_bot.py` call paths).
 
-### B4. Wire `send_once` into the Telegram call sites (after B3, with human OK)
+### B4. Wire `send_once` into the Telegram call sites (after B3, with human OK) — DONE in PR #2146 (approved by the owner 2026-12-18)
+- Done through `packages/runs/notify_telegram.py`; each site branches only inside a run. `pytest tests/ -k telegram --ignore=tests/test_langfuse_otel_export.py` (the ignored file needs `opentelemetry`, not installed locally): 172 passed before and 172 after.
+- Original task:
 - Wrap each send in B3's list with `send_once("telegram", chat_id, text, _post)`. Behaviour
   outside runs must be byte-for-byte unchanged (CLAUDE.md rule 1): run
   `python -m pytest -q tests/ -k telegram` before and after and paste both.
 
-### B5. Bounty GitHub writes in the ledger
+### B5. Bounty GitHub writes in the ledger — DONE in PR #2146
+- Done: `packages/runs/write_once.py`, `GitHubClient.create_issue` / `comment` branch inside a run; reconcilers registered on import. Tests: `tests/test_bounty_github_write_once.py`. Note: the hunter runs from `.github/scripts/bounty_hunt.py`, outside any run, so this path is not used yet.
+- Original task:
 - Same pattern as B3 for `packages/bounty/github_client.py` methods `create_issue` and
   `comment` (only inside a held lease). The reconciler for `create_issue` can search the repo
   for an issue with the same title created after the op's `started_at` and return
@@ -158,7 +164,9 @@ Rules that apply to every task:
 - Done when: results are written into `docs/runbooks/worker-recovery.md`. Only then propose
   turning `RUNS_RECOVERY_ENABLED` on by default, in its own PR.
 
-### B9. A resolution path for runs parked with `uncertain_side_effect` (review of PR #2146)
+### B9. A resolution path for runs parked with `uncertain_side_effect` (review of PR #2146) — DONE in PR #2146
+- Done as `POST /api/runs/{run_id}/operations/{op_id}/resolve` and `packages/runs/operation_resolution.py`. Deviation: no `RunApprovals` record is opened for the park. An approval record expires and the generic approve route would read it as a step approval; the operation ledger is the record instead (`resolver`, `remote_not_done_at`, event `operation_resolved`). The "terminated" report is a reconciler's raw `not_done` answer from one not declared `repeat_safe`. Tests: `tests/test_runs_worker.py`, `tests/test_runs_control_api.py`.
+- Original task:
 - Why: recovery parks a root whose operation may or may not have happened
   (`waiting_reason=uncertain_side_effect`). Nothing can resume it: `waiting_step()` only
   accepts `approval:` reasons and composition roots have no task for `/retry`. Today the
@@ -182,7 +190,9 @@ Rules that apply to every task:
   `op_deadline`, after it, and when a newer lease token exists while the old call is still
   in flight (hold the old call open in the test).
 
-### B10. Re-check an uncertain operation at its deadline (review of PR #2146)
+### B10. Re-check an uncertain operation at its deadline (review of PR #2146) — DONE in PR #2146
+- Done: `ReconcileResult.recheck_at`, `CompositionWorker._defer_recovery` (event `recovery_deferred`). The test uses a registered reconciler rather than the QA publish reconciler. The task-bound `RecoveryService` still parks on `too_early`, as before.
+- Original task:
 - Why: a worker can die after the side effect but before `ledger.commit`. If the takeover
   happens before the operation deadline, `_reconcile_executing` returns `unknown` ("the old
   holder may still be inside the call") and the run is parked for a person, although the
@@ -197,7 +207,9 @@ Rules that apply to every task:
   `_recover`, so the operation would never be reconciled. Test with the QA publish reconciler: file present with the
   right digest after the deadline → committed, not republished.
 
-### B11. Make the demo's kill land inside a model request (review of PR #2146)
+### B11. Make the demo's kill land inside a model request (review of PR #2146) — DONE in PR #2146 (option b)
+- Done: the demo waits for the root cause child to be running, then prints whether a model request was in flight at the kill (measured), instead of claiming it.
+- Original task:
 - Why: `scripts/demo_durable_qa.py` kills the worker after it sees a
   `model_request_started` event. That event is written just before the call and stays
   after it, so the kill can land before the request was sent or between requests, while the
@@ -217,7 +229,9 @@ Rules that apply to every task:
   without one still matches. There is no workflow behind it to change; such callers bind
   their own approvals.
 
-### B13. Make a finished child's usage charge recoverable (review of PR #2146)
+### B13. Make a finished child's usage charge recoverable (review of PR #2146) — DONE in PR #2146
+- Done: usage stored with the child's result; every counter increment carries its own once-only marker (`increment(..., set_=)`). Test: `tests/test_runs_child_charge_recovery.py`.
+- Original task:
 - Why: `Composer._run_child` charges a child's usage to the root (`_charge`) only after the
   child reached `SUCCEEDED`. A worker that stops between the two loses that usage for good:
   recovery finds the child terminal, returns `_recorded_result`, and never charges it. A

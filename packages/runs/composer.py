@@ -46,6 +46,7 @@ from packages.runs.composition import (ChildExecutor, ChildJob, ChildOutcome, Co
                                        CompositionSpec, FailurePolicy, RetryLater, Step,
                                        StepResult, child_run_id, child_task_id)
 from packages.runs.models import RunRecord, RunState
+from packages.runs import notify_once
 from packages.runs.store import FencedOut, RunStore
 from packages.runs.task_binding import walk
 from packages.runs.tree import cancel_run, cancel_task, cancel_tree, settle_descendants
@@ -451,7 +452,12 @@ class Composer:
 
     async def _execute(self, job: ChildJob) -> ChildOutcome | None:
         """Run the executor beside a watcher; ``None`` means the child was cancelled."""
-        work = asyncio.create_task(self._executor_for()(job))
+        # The task copies the context now: its sends count occurrences per step execution.
+        scope = notify_once.enter_step(job.step.key, self._store)
+        try:
+            work = asyncio.create_task(self._executor_for()(job))
+        finally:
+            notify_once.leave_step(scope)
         watch = asyncio.create_task(self._watch_child(job.run_id))
         try:
             await asyncio.wait({work, watch}, return_when=asyncio.FIRST_COMPLETED)

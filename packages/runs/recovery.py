@@ -38,7 +38,7 @@ from typing import Any, Callable
 from packages.config import runs_settings
 from packages.runs.lease import RunLease, remaining_s
 from packages.runs.models import TERMINAL_STATES, RunRecord, RunState
-from packages.runs.operations import UNKNOWN, OperationLedger, ReconcileResult
+from packages.runs.operations import TOO_EARLY, UNKNOWN, OperationLedger, ReconcileResult
 from packages.runs.store import RunStore
 from packages.runs.task_binding import final_state, run_store_for, walk
 
@@ -193,7 +193,7 @@ class RecoveryService:
                     report: RecoveryReport) -> None:
         await self._runs.transition(run.run_id, RunState.WAITING_FOR_APPROVAL, token=token,
                                     reason="uncertain_side_effect", actor=ACTOR)
-        unknown = [o.op_id for o in result.outcomes if o.outcome == UNKNOWN]
+        unknown = [o.op_id for o in result.outcomes if o.outcome in (UNKNOWN, TOO_EARLY)]
         await self._runs.append_event(run.run_id, "parked", {
             "reason": "uncertain_side_effect", "operations": unknown}, actor=ACTOR)
         # The execution approval gate: no dispatcher or reconciler picks it up

@@ -8,9 +8,11 @@ storefront data, no credentials, no network beyond the local model server.
 
 What ``run`` does, with real processes:
   1. submits ``reference.qa_regression_incident`` to the run store;
-  2. starts worker process w1 and waits until it is inside the root cause step
-     (in local mode: inside a model call);
-  3. kills w1 (``Popen.kill``: no cleanup runs, its lease is not released);
+  2. starts worker process w1 and waits until the root cause step's child run is
+     ``running`` (in local mode: and it has started its first model request);
+  3. kills w1 (``Popen.kill``: no cleanup runs, its lease is not released). The kill
+     lands during the root cause step; whether a model request was in flight at that
+     moment is measured (started versus completed requests) and printed, not assumed;
   4. starts worker process w2, which waits out w1's lease, reconciles side effects,
      takes the run over and resumes it, reusing every finished step;
   5. approves the publish step as an operator (``--auto-approve``, or answers a prompt);
@@ -104,6 +106,15 @@ async def _in_root_cause(store: Any, root: str, mode: str) -> bool:
     return any(e.kind == "model_request_started" for e in events)
 
 
+async def _requests_in_flight(store: Any, root: str) -> int | None:
+    """Model requests started but not completed in the root cause step (None: no child)."""
+    child = await _child(store, root, "root_cause")
+    if child is None:
+        return None
+    kinds = [e.kind for e in await store.list_events(child.run_id, limit=1000)]
+    return kinds.count("model_request_started") - kinds.count("model_request_completed")
+
+
 async def _executions(store: Any, root: str) -> dict[str, list[int]]:
     out: dict[str, list[int]] = {}
     for c in await store.list(parent_run_id=root, limit=100):
@@ -145,7 +156,12 @@ async def _kill_and_take_over(store: Any, db_path: Path, root: str, args: argpar
     w1.kill()  # a hard kill: no finally blocks, no lease release
     w1.wait(10)
     before = await store.get(root)
-    print(f"[demo] killed w1 (pid {w1.pid}) inside root_cause; run state "
+    in_flight = await _requests_in_flight(store, root)
+    where = ("no model request in flight" if not in_flight
+             else f"{in_flight} model request(s) in flight")
+    if args.mode == "deterministic":
+        where = "deterministic mode, no model"
+    print(f"[demo] killed w1 (pid {w1.pid}) during the root_cause step ({where}); run state "
           f"{before.state.value}, lease owner {before.lease_owner}")
     w2 = _spawn(db_path, "w2", args.ttl, args.privacy_mode, workdir)
     procs.append(w2)

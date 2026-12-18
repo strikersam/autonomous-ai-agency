@@ -50,8 +50,10 @@ python scripts/demo_durable_qa.py run --mode local --auto-approve          # Oll
 python scripts/demo_durable_qa.py run --mode deterministic --auto-approve  # no model, labelled
 ```
 
-The script submits the QA regression investigation, starts worker w1, waits until it is inside
-the root cause step (in local mode, inside the model call), kills it with `Popen.kill()`,
+The script submits the QA regression investigation, starts worker w1, waits until the root cause
+step's child run is running (in local mode, until it has started a model request), kills it
+with `Popen.kill()` and prints whether a model request was in flight at that moment (the kill
+can land between requests: it is measured, not assumed),
 starts w2, which waits out w1's lease and takes over, approves, and checks that steps finished
 before the kill ran once and the report was published exactly once. Output and `summary.json`
 go to `.data/demo-durable-qa/<timestamp>/`; the report to `.data/qa-outbox/<run_id>.json`.
@@ -67,5 +69,5 @@ the killed worker, once after takeover), every other step once; one committed pu
 | Run stays `running` after a crash | `RUNS_RECOVERY_ENABLED`; lease TTL not yet passed; a worker alive in the Workers panel |
 | Nothing is claimed | fleet paused/draining, kill switch, worker not started (`RUNS_COMPOSITION_WORKER_ENABLED`) |
 | Run `retrying` with `waiting_for_provider` | `PROVIDER_PRIVACY_MODE` allows no reachable provider; see local status |
-| Parked with `uncertain_side_effect` | read the run's operations and events and check the remote effect by hand. There is no resume for this park yet (tracked in `docs/plans/2026-12-14-local-first-durable-agency-followups.md`, B9); cancel the run (`POST /api/runs/{id}/cancel`) and start a new one once you know whether the effect happened. A new run has its own operation ledger and does not see the old run's: if the effect did happen, the new run does it again (the QA workflow, for example, publishes another report under the new run id). Restart only once a repeat is harmless or you have undone or reconciled the first effect by hand |
+| Parked with `uncertain_side_effect` | a composition worker parks a root only after the operation's deadline has passed (before it, recovery waits in `recovering` with `not_before` set and reconciles again; event `recovery_deferred`) and no reconciler could tell the outcome. Read the run's operations and events and check the remote effect by hand, then answer with `POST /api/runs/{id}/operations/{op_id}/resolve` (admin, body `{happened, note}`). `happened: true` commits the operation: the step resumes and its replay check skips the effect. `happened: false` fails it so the step may run it again, and is accepted only when a reconciler that reads the remote side answered "not done" (`remote_not_done_at` on the operation); otherwise it answers 409, because a passed deadline or a newer lease does not prove the old call stopped. The root resumes once no operation is left `executing`. Or cancel the run (`POST /api/runs/{id}/cancel`); a new run has its own ledger and repeats an effect that did happen |
 | `dead_letter` | read events; fix the cause. A task-bound run: `POST /api/runs/{id}/retry`. A composition root has no task, so retry does not apply: start a new composition |

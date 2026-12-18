@@ -243,11 +243,55 @@ async def test_an_uncertain_side_effect_parks_the_root_for_a_person(pair):
     await s1.update(run.run_id, {"state": "running", "lease_token": dead})
     await OperationLedger(s1).begin(run.run_id, "send_email", {"to": "x"}, {}, dead, 600,
                                     lease_remaining_s=900, now=clock.now)
+    # Before the operation's deadline the dead holder may still be inside the call:
+    # recovery waits for the deadline instead of asking a person (B10).
+    report = await w.tick()
+    assert report.parked == []
+    waiting = await s1.get(run.run_id)
+    assert waiting.state is RunState.RECOVERING and waiting.not_before > clock.now
+    assert (await w.tick()).parked == []  # nothing is claimed before not_before
+    # After it, no reconciler can tell whether the email went out: park for a person.
+    clock.now = waiting.not_before + 1
     report = await w.tick()
     assert report.parked == [run.run_id]
     parked = await s1.get(run.run_id)
     assert parked.state is RunState.WAITING_FOR_APPROVAL
     assert parked.waiting_reason == "uncertain_side_effect"
+
+
+@pytest.mark.asyncio
+async def test_an_operation_confirmed_after_its_deadline_is_committed_not_repeated(pair):
+    """B10: the deferred recovery reconciles again at the deadline and resumes the run."""
+    from packages.runs.operations import DONE, register_reconciler, unregister_reconciler
+
+    s1, _, d1, _ = pair
+    clock = Clock()
+    w = _worker(s1, d1, "w2", clock)
+    run = await w.submit("test.flow")
+    dead = await w.lease.acquire(run_lease_key(run.run_id), "dead-worker", 1.0, run.run_id,
+                                 now=clock.now - 3600)
+    await s1.update(run.run_id, {"state": "running", "lease_token": dead})
+    op = await OperationLedger(s1).begin(run.run_id, "publish_probe", {"to": "x"}, {}, dead, 600,
+                                         lease_remaining_s=900, now=clock.now)
+    asked: list[str] = []
+
+    def landed(record):
+        asked.append(record.op_id)
+        return DONE
+
+    register_reconciler("publish_probe", landed)
+    try:
+        assert (await w.tick()).parked == []
+        assert asked == []  # too early: the reconciler is not asked yet
+        clock.now = (await s1.get(run.run_id)).not_before + 1
+        report = await w.tick()
+        assert asked == [op.op_id] and report.parked == [] and run.run_id in report.recovered
+        [settled] = await OperationLedger(s1).list(run.run_id)
+        assert settled.state.value == "committed"
+        events = [e.kind for e in await s1.list_events(run.run_id, limit=1000)]
+        assert "recovery_deferred" in events and "run_recovered" in events
+    finally:
+        unregister_reconciler("publish_probe")
 
 
 @pytest.mark.asyncio
@@ -284,3 +328,80 @@ async def test_with_recovery_off_an_abandoned_root_is_left_as_it_is(pair, monkey
     assert await w2.runnable(await s2.get(run.run_id)) is None
     assert (await w2.tick()).ran == []
     assert (await s2.get(run.run_id)).state.value == "running"
+
+
+async def _park_on_unknown_op(pair, tool: str):
+    """A dead holder left *tool* executing; the worker defers, then parks after its deadline."""
+    s1, _, d1, _ = pair
+    clock = Clock()
+    w = _worker(s1, d1, "w2", clock)
+    run = await w.submit("test.flow")
+    dead = await w.lease.acquire(run_lease_key(run.run_id), "dead-worker", 1.0, run.run_id,
+                                 now=clock.now - 3600)
+    await s1.update(run.run_id, {"state": "running", "lease_token": dead})
+    op = await OperationLedger(s1).begin(run.run_id, tool, {"to": "x"}, {}, dead, 600,
+                                         lease_remaining_s=900, now=clock.now)
+    await w.tick()
+    clock.now = (await s1.get(run.run_id)).not_before + 1
+    assert (await w.tick()).parked == [run.run_id]
+    return s1, w, clock, run, op
+
+
+@pytest.mark.asyncio
+async def test_a_parked_run_resumes_only_after_a_person_resolves_its_operation(pair):
+    """B9: happened=True commits the operation and the root runs on; nothing else resumes it."""
+    from packages.runs.operation_resolution import ResolveRefused, resolve_operation
+
+    s1, w, clock, run, op = await _park_on_unknown_op(pair, "send_email")
+    assert (await w.tick()).ran == []  # still parked: nobody has answered
+    # No reconciler reported "not done", so "did not happen" is refused (the old call
+    # may still complete remotely, even though its deadline and lease have passed).
+    with pytest.raises(ResolveRefused):
+        await resolve_operation(s1, run.run_id, op.op_id, False, "operator")
+    await resolve_operation(s1, run.run_id, op.op_id, True, "operator", "saw it in the outbox")
+    [settled] = await OperationLedger(s1).list(run.run_id)
+    assert settled.state.value == "committed" and settled.resolver == "operator"
+    report = await w.tick()
+    assert report.ran == [run.run_id]
+    assert (await s1.get(run.run_id)).state is RunState.SUCCEEDED
+    with pytest.raises(ResolveRefused):  # settled operations cannot be resolved again
+        await resolve_operation(s1, run.run_id, op.op_id, True, "operator")
+
+
+@pytest.mark.asyncio
+async def test_not_happened_is_accepted_only_after_a_reconciler_read_the_remote_side(pair):
+    """B9: a non repeat-safe reconciler's "not done" parks the run but allows happened=False."""
+    from packages.runs.operation_resolution import resolve_operation
+    from packages.runs.operations import NOT_DONE, register_reconciler, unregister_reconciler
+
+    register_reconciler("probe_mail", lambda record: NOT_DONE)  # not declared repeat_safe
+    try:
+        s1, w, clock, run, op = await _park_on_unknown_op(pair, "probe_mail")
+    finally:
+        unregister_reconciler("probe_mail")
+    [parked_op] = await OperationLedger(s1).list(run.run_id)
+    assert parked_op.remote_not_done_at is not None
+    await resolve_operation(s1, run.run_id, op.op_id, False, "operator")
+    [settled] = await OperationLedger(s1).list(run.run_id)
+    assert settled.state.value == "failed"  # so the step that ran it may run it again
+    assert (await w.tick()).ran == [run.run_id]
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_is_not_parked_cannot_have_its_operation_resolved(pair):
+    """B9: before the deadline recovery is only deferred; nothing can be resolved yet."""
+    from packages.runs.operation_resolution import ResolveRefused, resolve_operation
+
+    s1, _, d1, _ = pair
+    clock = Clock()
+    w = _worker(s1, d1, "w2", clock)
+    run = await w.submit("test.flow")
+    dead = await w.lease.acquire(run_lease_key(run.run_id), "dead-worker", 1.0, run.run_id,
+                                 now=clock.now - 3600)
+    await s1.update(run.run_id, {"state": "running", "lease_token": dead})
+    op = await OperationLedger(s1).begin(run.run_id, "send_email", {"to": "x"}, {}, dead, 600,
+                                         lease_remaining_s=900, now=clock.now)
+    await w.tick()  # deferred to the deadline, still recovering
+    for happened in (True, False):
+        with pytest.raises(ResolveRefused):
+            await resolve_operation(s1, run.run_id, op.op_id, happened, "operator")

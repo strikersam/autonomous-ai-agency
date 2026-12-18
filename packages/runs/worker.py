@@ -44,6 +44,7 @@ from packages.runs.fleet import SYNC_EVERY_S, WorkerFleet, sync_platform_control
 from packages.runs.composition import ChildExecutor, CompositionResult, CompositionSpec
 from packages.runs.lease import LeaseHeartbeat, RunLease, remaining_s, run_lease_key
 from packages.runs.models import RunRecord, RunState
+from packages.runs.operation_resolution import UNCERTAIN_SIDE_EFFECT, operations_resolved
 from packages.runs.operations import OperationLedger
 from packages.runs.redaction import redact_value
 from packages.runs.store import FencedOut, RunStore
@@ -287,9 +288,17 @@ class CompositionWorker:
             return "queued"
         if run.state is RunState.RETRYING:
             return "retry_due" if run.not_before is None or run.not_before <= now else None
+        if run.state is RunState.WAITING_FOR_APPROVAL \
+                and run.waiting_reason == UNCERTAIN_SIDE_EFFECT:
+            # Parked by recovery: it resumes once a person resolved every open operation.
+            return "approval_decided" if await operations_resolved(self.store, run.run_id) \
+                else None
         if run.state is RunState.WAITING_FOR_APPROVAL:
             return "approval_decided" if await composition_approvals.decided(self.store, run) \
                 else None
+        if run.state is RunState.RECOVERING and run.not_before is not None \
+                and run.not_before > now:
+            return None  # recovery waits for an operation's deadline before reconciling again
         if run.state in _IN_FLIGHT:
             # Taking over a dead worker's run obeys the same switch as task bound runs.
             return None if live or not runs_settings.runs_recovery_enabled() else "abandoned"
@@ -330,7 +339,8 @@ class CompositionWorker:
         now = self._clock()
         if run.cancel_requested or (run.deadline_at is not None and run.deadline_at <= now):
             return True
-        if run.state in (RunState.QUEUED, RunState.RETRYING) and run.not_before is not None:
+        if run.state in (RunState.QUEUED, RunState.RETRYING, RunState.RECOVERING) \
+                and run.not_before is not None:
             return run.not_before <= now
         return True
 
@@ -392,9 +402,11 @@ class CompositionWorker:
             return False
         await walk(self.store, run_id, RunState.RECOVERING, token=token,
                    reason="lease_expired", actor=ACTOR)
-        reconciled = await OperationLedger(self.store).reconcile_run(run_id)
+        reconciled = await OperationLedger(self.store).reconcile_run(run_id, now=self._clock())
         history = [*run.recovery_history, {"at": self._clock(), "from_worker": previous,
                                            "by_worker": self.worker_id, "attempt": run.attempt}]
+        if reconciled.recheck_at is not None:
+            return await self._defer_recovery(run_id, token, history, reconciled.recheck_at)
         if reconciled.must_park:
             await self.store.update(run_id, {"recovery_history": history}, token=token)
             await walk(self.store, run_id, RunState.WAITING_FOR_APPROVAL, token=token,
@@ -418,6 +430,20 @@ class CompositionWorker:
         # The worker stopped after writing a retry time but before the root became
         # RETRYING: leave it queued until then (the queued path honours not_before).
         return run.not_before is None or run.not_before <= self._clock()
+
+    async def _defer_recovery(self, run_id: str, token: int, history: list[dict[str, Any]],
+                              recheck_at: float) -> bool:
+        """Stay ``recovering`` until an operation's deadline, then reconcile it again.
+
+        Before the deadline the former holder may still be inside the call, so neither
+        outcome can be known; after it the tool's reconciler can decide. Only a
+        reconciler's ``unknown`` parks the run for a person. Always returns False.
+        """
+        await self.store.update(run_id, {"recovery_history": history, "not_before": recheck_at},
+                                token=token)
+        await self.store.append_event(run_id, "recovery_deferred", {
+            "until": recheck_at, "by_worker": self.worker_id}, actor=ACTOR)
+        return False
 
     async def _execute(self, run_id: str, token: int, report: TickReport) -> str | None:
         """Run the composition under a renewed lease; the state it rested in, or None if lost."""

@@ -26,6 +26,19 @@ class GitHubError(RuntimeError):
     """A GitHub call failed in a way the caller should handle."""
 
 
+CREATE_ISSUE_TOOL = "github_create_issue"
+COMMENT_TOOL = "github_comment"
+# GitHub answered with an error, or the connection was never made: nothing was written.
+_REFUSED: tuple[type[BaseException], ...] = (GitHubError, httpx.ConnectError,
+                                             httpx.ConnectTimeout)
+
+
+def _in_run() -> bool:
+    from packages.runs.notify_once import held_lease
+
+    return held_lease() is not None
+
+
 def _repo(full_name: str) -> str:
     if not valid_repo(full_name):
         raise GitHubError(f"refusing invalid repository slug {full_name!r}")
@@ -102,18 +115,35 @@ class GitHubClient:
         return out
 
     async def create_issue(self, repo: str, title: str, body: str, labels: list[str]) -> dict[str, Any]:
-        """Open an issue."""
-        return await self._call("POST", f"/repos/{_repo(repo)}/issues",
-                                json={"title": title, "body": body, "labels": labels})
+        """Open an issue (inside a run step: at most once per step, through the run ledger)."""
+        async def write() -> dict[str, Any]:
+            return await self._call("POST", f"/repos/{_repo(repo)}/issues",
+                                    json={"title": title, "body": body, "labels": labels})
+
+        if not _in_run():
+            return await write()
+        from packages.runs.write_once import write_once
+
+        return await write_once(CREATE_ISSUE_TOOL, {"repo": repo, "title": title, "body": body,
+                                                    "labels": labels}, write,
+                                refused=_REFUSED, target={"repo": repo, "title": title})
 
     async def update_issue(self, repo: str, number: int, **fields: Any) -> dict[str, Any]:
         """Patch title/body/labels/state on an issue."""
         return await self._call("PATCH", f"/repos/{_repo(repo)}/issues/{int(number)}", json=fields)
 
     async def comment(self, repo: str, number: int, body: str) -> dict[str, Any]:
-        """Comment on an issue or PR."""
-        return await self._call("POST", f"/repos/{_repo(repo)}/issues/{int(number)}/comments",
-                                json={"body": body})
+        """Comment on an issue or PR (inside a run step: at most once per step)."""
+        async def write() -> dict[str, Any]:
+            return await self._call("POST", f"/repos/{_repo(repo)}/issues/{int(number)}/comments",
+                                    json={"body": body})
+
+        if not _in_run():
+            return await write()
+        from packages.runs.write_once import write_once
+
+        return await write_once(COMMENT_TOOL, {"repo": repo, "number": int(number), "body": body},
+                                write, refused=_REFUSED, target={"repo": repo, "number": int(number)})
 
     async def ensure_fork(self, full_name: str, login: str) -> str:
         """Fork *full_name* into *login*'s account (idempotent); return the fork slug."""
@@ -139,3 +169,51 @@ class GitHubClient:
     async def get_pull(self, full_name: str, number: int) -> dict[str, Any] | None:
         """One pull request."""
         return await self._call("GET", f"/repos/{_repo(full_name)}/pulls/{int(number)}")
+
+
+async def _reconcile_create_issue(op: Any) -> str:
+    """After a crash: committed when the tracking repo has an issue with this title opened
+    since the operation started; otherwise unknown (search can lag, so never "not done")."""
+    from datetime import datetime, timezone
+
+    from packages.config.github_token import github_token
+    from packages.runs.operations import DONE, UNKNOWN
+
+    repo, title = op.target.get("repo"), op.target.get("title")
+    if not repo or not title:
+        return UNKNOWN
+    since = datetime.fromtimestamp(op.created_at - 60, tz=timezone.utc).isoformat()
+    gh = _reconcile_client(github_token())
+    try:
+        data = await gh._call("GET", f"/repos/{_repo(repo)}/issues", params={
+            "state": "all", "since": since, "per_page": 100})
+    finally:
+        await gh.aclose()
+    # "since" filters on update time: also require the issue to have been created then.
+    found = any(i.get("title") == title and "pull_request" not in i
+                and _created_ts(i) >= op.created_at - 60 for i in (data or []))
+    return DONE if found else UNKNOWN
+
+
+def _reconcile_client(token: str) -> "GitHubClient":
+    """The client recovery uses (a seam for tests)."""
+    return GitHubClient(token)
+
+
+def _created_ts(issue: dict[str, Any]) -> float:
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(str(issue.get("created_at")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _register_reconcilers() -> None:
+    from packages.runs.operations import UNKNOWN, register_reconciler
+
+    register_reconciler(CREATE_ISSUE_TOOL, _reconcile_create_issue)
+    register_reconciler(COMMENT_TOOL, lambda op: UNKNOWN)  # a comment cannot be matched safely
+
+
+_register_reconcilers()

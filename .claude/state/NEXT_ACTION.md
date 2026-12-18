@@ -14,9 +14,10 @@ Review status (PR #2146, 2026-12-18): seven CodeRabbit rounds addressed (last co
 Independent verifier: FAIL on 6cd84a2e (router Ollama ids free on any host when billing.yaml is
 unreadable), fixed in 0d3300e5, then **PASS+NOTES on 74125a09**; ab993c02 is a changelog-only
 wording fix from its notes. The verdict comment is on the PR. B12 (plain approvals bound to the
-workflow) is done. Still open: B9 (resolve an `uncertain_side_effect` park), B10 (re-check an
-uncertain operation at its deadline), B11 (demo kill inside a model request), B13 (recoverable
-child usage charge). Local-test caveats: run suites with `SQLITE_DB_PATH` on a temp file (the
+workflow) is done. Follow-ups B1-B5, B9-B11 and B13 were done in the same PR on 2026-12-18 (B4
+approved by the owner). Still open: B7 (crash recovery on a real MongoDB: Docker Desktop was not
+running on the operator's PC), B8 (operator decides on an embedding model), and group A operator
+actions, chiefly A1 (`PROVIDER_PRIVACY_MODE=local_first_free_cloud` on the cloud deploy). Local-test caveats: run suites with `SQLITE_DB_PATH` on a temp file (the
 shared `.data/agency.db` hangs task API tests), and `test_from_env_includes_windows_server` fails
 in this checkout only because `.env` sets `INCLUDE_LOCAL_FALLBACK`.
 

@@ -110,3 +110,43 @@ def test_an_approval_of_another_run_is_not_found(env):
     run_b, _ = _parked(env)
     r = env.post(f"/api/runs/{run_b}/approvals/{approval_a}", json={"approve": True})
     assert r.status_code == 404
+
+
+def _parked_on_op(c) -> tuple[str, str]:
+    from packages.runs.operations import OperationLedger
+
+    run = RunRecord(owner_id="alice", state=RunState.WAITING_FOR_APPROVAL,
+                    waiting_reason="uncertain_side_effect", lease_token=1)
+
+    async def go():
+        await c.runs.create(run)
+        op = await OperationLedger(c.runs).begin(run.run_id, "send_email", {"to": "x"}, {}, 1,
+                                                 60, lease_remaining_s=120)
+        return op.op_id
+
+    return run.run_id, asyncio.run(go())
+
+
+def test_resolving_an_operation_needs_an_admin(env):
+    run_id, op_id = _parked_on_op(env)
+    url = f"/api/runs/{run_id}/operations/{op_id}/resolve"
+    env.holder["user"] = None
+    assert env.post(url, json={"happened": True}).status_code == 401
+    env.holder["user"] = ALICE
+    assert env.post(url, json={"happened": True}).status_code == 403
+
+
+def test_admin_resolves_an_operation_as_happened(env):
+    run_id, op_id = _parked_on_op(env)
+    url = f"/api/runs/{run_id}/operations/{op_id}/resolve"
+    r = env.post(url, json={"happened": True, "note": "checked the mailbox"})
+    assert r.status_code == 200 and r.json()["state"] == "committed"
+    assert env.post(url, json={"happened": True}).status_code == 409  # already settled
+    assert env.post(f"/api/runs/{run_id}/operations/nope/resolve",
+                    json={"happened": True}).status_code == 404
+
+
+def test_not_happened_without_a_reconciler_report_is_refused(env):
+    run_id, op_id = _parked_on_op(env)
+    r = env.post(f"/api/runs/{run_id}/operations/{op_id}/resolve", json={"happened": False})
+    assert r.status_code == 409 and "reconciler" in r.json()["detail"]

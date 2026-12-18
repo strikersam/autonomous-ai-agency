@@ -200,6 +200,11 @@ class OperationRecord(BaseModel):
     updated_at: float = Field(default_factory=time.time)
     result_ref: str | None = None
     error: str | None = None
+    # A reconciler that reads the remote side answered "not done", but was not declared
+    # repeat_safe, so recovery parked the run: only then may a person resolve it as
+    # "did not happen" (packages/runs/operation_resolution.py).
+    remote_not_done_at: float | None = None
+    resolver: str | None = None
 
     @field_validator("created_at", "updated_at", mode="before")
     @classmethod
