@@ -1,7 +1,7 @@
 # Graph Report - qwen-server  (2026-12-18)
 
 ## Corpus Check
-- 1406 files · ~1,895,580 words
+- 1406 files · ~1,895,708 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 133 file(s) not represented in the graph (top: (none) 99, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `3d3165e8`
+- Built from commit: `4e623d02`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1300,16 +1300,16 @@
 10. `Glyph()` - 71 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Phase 3 — Persistence hardening (issues #537, #524)` --references--> `seed_default_providers()`  [INFERRED]
-  docs/context/free-brain-provider-policy.md → backend/server.py
-- `Phase 3 — Persistence hardening (#537, #524) ⏳` --references--> `seed_default_providers()`  [INFERRED]
-  docs/context/pr-634-implementation-tracker.md → backend/server.py
-- `Auth flows` --references--> `_user_or_service_token()`  [INFERRED]
-  docs/reference/repo-reference.md → backend/server.py
-- `Phase 2 — Review-comment resolution (Codex / CodeRabbit)` --references--> `GitHubClient`  [INFERRED]
-  docs/architecture/autonomous-sdlc-loop.md → packages/bounty/github_client.py
-- `Context` --references--> `Composer`  [INFERRED]
-  docs/adr/durable-execution-engine.md → packages/runs/composer.py
+- `When things fail` --references--> `FencedOut`  [INFERRED]
+  docs/architecture/long-running-agents.md → packages/runs/store.py
+- `Rationale` --references--> `MongoStore`  [INFERRED]
+  docs/adr/007-storage-duck-typing.md → packages/storage/mongo.py
+- `Transport notes` --references--> `RenderMCPClient`  [INFERRED]
+  docs/render-mcp.md → packages/integrations/render_mcp.py
+- `TD-009 [LOW] — 50+ Env Vars with Inconsistent Defaults` --references--> `Settings`  [INFERRED]
+  audit/technical-debt.md → packages/config/settings.py
+- `Step 1.2: Centralize configuration` --references--> `Settings`  [INFERRED]
+  REWRITE_PLAN.md → packages/config/settings.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5708,17 +5708,17 @@ Nodes (11): get_mcp_client(), F2 (fixed): `notify()` logged the raw exception, F
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `WorkspaceTools` to `seo_api.py`, `TokenBudget`, `json`, `_process_callback`, `ProviderRouter`, `._dispatch_tool`, `probe_catalogues.py`, `tasks/service.py`, `telegram_bot.py`, `services/self_heal.py`, `Task`, `NotificationDispatcher`, `company_api.py`, `portfolio_intelligence.py`, `get_webhook_info`, `MCPClient`, `_env_int`?**
-  _High betweenness centrality (0.022) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `AgentSessionStore`, `typing`, `ceo_dispatcher.py`, `e2b.py`, `AgentJobRequest`, `proxy.py`, `Session Log`, `Competitor Analysis — Autonomous AI Agency`, `internal_agent.py`, `failover_client.py`, `backend/server.py`, `WorkflowOrchestrator`, `WorkspaceTools`, `ContextPruner`, `loop.py`, `CEODispatcher`, `TokenBudget`, `RepoConnection`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `record_event`, `RepowiseIntelligence`, `Agency Core — Progress & Resume Log`, `coordinator.py`, `empirical_verify.py`, `MCPUnavailableError`, `StuckDetector`, `Evidence-driven verification`, `GitHubTools`, `race`, `FreeBuffAgent`, `direct_chat.py`, `Universality: case-coverage matrix`, `model_router.py`, `pr_gate.py`, `json`, `._dispatch_tool`, `run_code`, `routing.py`, `judge_brief.py`, `ReactScratchpad`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.010965429023462484 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `WorkspaceTools` to `SkillsScreen.jsx`, `Glyph`, `api.js`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `Platform Guide — the full tour` connect `Platform Guide — the full tour` to `TokenBudget`, `README.md`, `AgentJobRequest`, `RuntimeAdapter`, `company_cleanup.py`?**
+  _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `DurableLedger` be split into smaller, more focused modules?**
   _Cohesion score 0.03445544554455446 - nodes in this community are weakly interconnected._
-- **Why does `WorkspaceTools` connect `WorkspaceTools` to `typing`, `AgentSessionStore`, `Docker AI Governance Audit — Final Report`, `Conflicts and Stale Facts`, `json`, `._dispatch_tool`, `_register_builtin_tools`, `bounty/sandbox.py`, `WorkspaceManager`, `AgentRunner`, `FreeBuffAgent`, `MCPClient`, `RepowiseIntelligence`, `TOOLS.md — Available Tools for AI Agents`, `ContextPruner`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+- **Why does `Roadmap` connect `AgentJobRequest` to `useSafeData`, `Platform Guide — the full tour`?**
+  _High betweenness centrality (0.014) - this node is a cross-community bridge._
 - **Should `WorkflowEngine` be split into smaller, more focused modules?**
   _Cohesion score 0.083710407239819 - nodes in this community are weakly interconnected._
