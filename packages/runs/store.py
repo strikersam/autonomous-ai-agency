@@ -125,6 +125,8 @@ class RunStore:
         values = {k: _plain(v) for k, v in fields.items() if k not in _IMMUTABLE}
         if "failure_reason" in values and values["failure_reason"]:
             values["failure_reason"] = redact_value(values["failure_reason"])
+        if values.get("step_result") is not None:  # a step's output, kept like its event
+            values["step_result"] = redact_value(values["step_result"])
         values["updated_at"] = time.time()
         conditions = dict(expect or {})
         if token is not None:
@@ -132,11 +134,13 @@ class RunStore:
         return await self.runs.compare_and_set(run_id, conditions, values, any_of=any_of)
 
     async def transition(self, run_id: str, to_state: RunState, *, token: int | None = None,
-                         reason: str | None = None, actor: str | None = None) -> RunRecord:
+                         reason: str | None = None, actor: str | None = None,
+                         expect: dict[str, Any] | None = None) -> RunRecord:
         """Move the run to *to_state* if the ``run`` lifecycle allows it.
 
+        *expect* adds field conditions checked in the same atomic write as the state.
         Raises ``IllegalTransition`` for an undeclared move, ``KeyError`` for an
-        unknown run and ``FencedOut`` when the token or the state changed under us.
+        unknown run and ``FencedOut`` when the token, the state or *expect* changed.
         """
         run = await self.get(run_id)
         if run is None:
@@ -152,7 +156,8 @@ class RunStore:
             fields["failure_reason"] = reason
         if to_state in (RunState.WAITING_FOR_AGENT, RunState.WAITING_FOR_APPROVAL):
             fields["waiting_reason"] = reason
-        if not await self.update(run_id, fields, token=token, expect={"state": run.state.value}):
+        if not await self.update(run_id, fields, token=token,
+                                 expect={**(expect or {}), "state": run.state.value}):
             raise FencedOut(f"run {run_id}: state or lease changed; transition refused")
         await self.append_event(run_id, "state_changed", {
             "from": run.state.value, "to": to_state.value, "reason": reason,
@@ -163,15 +168,45 @@ class RunStore:
         return updated
 
     async def append_event(self, run_id: str, kind: str, data: dict[str, Any] | None = None,
-                           actor: str | None = None) -> RunEvent:
-        """Append one event with the run's next ``seq``. ``KeyError`` for an unknown run."""
+                           actor: str | None = None, event_id: str | None = None) -> RunEvent:
+        """Append one event with the run's next ``seq``. ``KeyError`` for an unknown run.
+
+        With *event_id* the write is idempotent: a second append with the same id inserts
+        nothing (it only leaves a gap in ``seq``).
+        """
         seq = await self.runs.increment(run_id, "event_seq")
         if seq is None:
             raise KeyError(run_id)
-        event = RunEvent(event_id=f"{run_id}:{seq}", run_id=run_id, seq=seq, kind=kind,
+        event = RunEvent(event_id=event_id or f"{run_id}:{seq}", run_id=run_id, seq=seq, kind=kind,
                          actor=actor, data=redact_value(dict(data or {})))
         await self.events.insert_if_absent(event.event_id, event.model_dump(mode="json"))
         return event
+
+    async def recent_events(self, run_id: str, limit: int = 1000) -> list[RunEvent]:
+        """The run's newest *limit* events (at most 1000), oldest first.
+
+        The window is taken by sequence number, so a gap in ``seq`` (an append that
+        never landed) can return fewer than *limit*; never older events.
+        """
+        limit = max(1, min(int(limit), 1000))
+        run = await self.get(run_id)
+        newest = int(getattr(run, "event_seq", 0) or 0) if run else 0
+        return await self.list_events(run_id, after_seq=max(0, newest - limit), limit=limit)
+
+    async def latest_event(self, run_id: str, kinds: tuple[str, ...],
+                           data: dict[str, Any] | None = None) -> RunEvent | None:
+        """The newest event of *run_id* whose kind is in *kinds* and whose data has *data*.
+
+        Searches the whole log, not a window: a decision stays visible however many
+        unrelated events follow it.
+        """
+        docs = await self.events.find({"run_id": run_id}, sort="seq")
+        want = data or {}
+        for doc in reversed(docs):
+            if doc.get("kind") in kinds and all(
+                    (doc.get("data") or {}).get(k) == v for k, v in want.items()):
+                return RunEvent.model_validate(doc)
+        return None
 
     async def list_events(self, run_id: str, after_seq: int = 0, limit: int = 100) -> list[RunEvent]:
         """Events with ``seq > after_seq``, oldest first."""

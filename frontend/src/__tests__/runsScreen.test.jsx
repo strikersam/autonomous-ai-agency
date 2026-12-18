@@ -14,6 +14,10 @@ vi.mock('../api', () => ({
   getRunCapabilities: vi.fn(),
   cancelRun: vi.fn(),
   retryRun: vi.fn(),
+  getRunWorkers: vi.fn(),
+  sendWorkerCommand: vi.fn(),
+  getRunApprovals: vi.fn(),
+  decideRunApproval: vi.fn(),
 }));
 
 import * as api from '../api';
@@ -28,7 +32,10 @@ const run = (over = {}) => ({
 });
 
 function mockApi(r) {
-  api.listRuns.mockResolvedValue({ data: { runs: [r] } });
+  api.listRuns.mockImplementation((params = {}) => Promise.resolve(
+    { data: { runs: params.parent_run_id ? [] : [r] } }));
+  api.getRunWorkers.mockRejectedValue({ response: { status: 403 } });  // not an admin
+  api.getRunApprovals.mockResolvedValue({ data: { approvals: [] } });
   api.getRun.mockResolvedValue({ data: r });
   api.getRunEvents.mockResolvedValue({ data: { run_id: r.run_id, events: [
     { event_id: 'e1', seq: 1, kind: 'created', data: {} },

@@ -622,16 +622,34 @@ async def _try_provider(
         return None, (
             f"{provider.id} all {len(pool_keys)} key(s) rate-limited"
         )
-    chat_url, headers, is_anthropic = _build_request(provider, api_key=active_key)
-    provider_model = fm.resolve_model(provider, requested_model)
+    # PROVIDER_PRIVACY_MODE (packages/ai/inference_policy.py) applies here too: this
+    # chain is the fallback call_llm reaches after the primary router refuses, so it
+    # must refuse the same models. Checked before anything is built or sent (the key
+    # check above only reads the pool, and must still win when every key is resting).
+    from packages.ai import inference_policy
+
+    base_url = str(getattr(provider, "base_url", "") or "")
     # Bind the capped list once: the disable gate must be told exactly what was
     # sent, and slicing it in two places is how the two drift apart.
-    models_to_try = _models_to_try(provider, provider_model)[:_MAX_MODELS_PER_PROVIDER]
+    # Filter first, then cap: capping first could fill all three slots with forbidden
+    # models and never reach a permitted one further down the list.
+    models_to_try = [
+        m for m in _models_to_try(provider, fm.resolve_model(provider, requested_model))
+        if inference_policy.permits(str(provider.id), base_url, m)
+    ][:_MAX_MODELS_PER_PROVIDER]
+    if not models_to_try:
+        return None, f"{provider.id} blocked by inference policy"
+    chat_url, headers, is_anthropic = _build_request(provider, api_key=active_key)
     last_error = ""
 
     for try_model in models_to_try:
         if budget.spent():
             return None, last_error or f"{provider.id} skipped (budget spent)"
+        # The live privacy mode may have changed during an earlier model's attempt:
+        # check again before each send; a refused model is skipped, not charged.
+        if not inference_policy.permits(str(provider.id), base_url, try_model):
+            last_error = f"{provider.id}/{try_model} blocked by inference policy"
+            continue
         budget.charge()
         call_payload = {**payload, "model": try_model}
         post_payload = with_fixed_sampling(with_nemotron_thinking_off(with_ollama_reasoning_effort(

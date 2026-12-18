@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from packages.config import runs_settings
 from packages.lifecycle.machine import IllegalTransition
 from packages.runs.artifacts import ArtifactContent, ArtifactIntegrityError, ArtifactRef, ArtifactStore
-from packages.runs.models import RunEvent, RunRecord, RunState
+from packages.runs.models import OperationRecord, RunEvent, RunRecord, RunState
 from packages.runs.store import FencedOut, RunStore, get_run_store
 from packages.runs.tree import cancel_tree
 from tasks.api import _invalidate_task_caches, _is_admin, _user_id
@@ -448,6 +448,11 @@ async def _checkpoint_durable() -> bool:
 
 async def capabilities(caller: Caller = Depends(_caller)) -> RunCapabilities:
     """What this deployment guarantees for runs, by storage backend."""
+    return await run_capabilities()
+
+
+async def run_capabilities() -> RunCapabilities:
+    """The run guarantees of this deployment, for any caller (the Doctor uses it too)."""
     from packages.runs.task_binding import has_durable_lease
 
     backend = get_run_store().backend
@@ -469,6 +474,17 @@ def build_runs_router(get_current_user: Callable[..., Any]) -> APIRouter:
     router = APIRouter(prefix="/api/runs", tags=["runs"], dependencies=[Depends(authenticate)])
     # /capabilities is declared before /{run_id} so the path parameter does not capture it.
     router.add_api_route("/capabilities", capabilities, methods=["GET"], response_model=RunCapabilities)
+    from packages.runs import control_api
+
+    fleet_view, fleet_command, list_approvals, decide_approval = control_api.build_routes(
+        _caller, _owned_run)
+    router.add_api_route("/workers", fleet_view, methods=["GET"],
+                         response_model=control_api.FleetView)
+    router.add_api_route("/workers/command", fleet_command, methods=["POST"],
+                         response_model=control_api.CommandResult)
+    router.add_api_route("/{run_id}/operations/{op_id}/resolve",
+                         control_api.build_resolve_route(_caller, _owned_run), methods=["POST"],
+                         response_model=OperationRecord)
     router.add_api_route("", create_run, methods=["POST"], response_model=RunCreated, status_code=201)
     router.add_api_route("", list_runs, methods=["GET"], response_model=RunList)
     router.add_api_route("/{run_id}", get_run, methods=["GET"], response_model=RunView)
@@ -477,6 +493,10 @@ def build_runs_router(get_current_user: Callable[..., Any]) -> APIRouter:
                          response_model=RunArtifacts)
     router.add_api_route("/{run_id}/artifacts/{artifact_id}", run_artifact, methods=["GET"],
                          response_model=ArtifactContent)
+    router.add_api_route("/{run_id}/approvals", list_approvals, methods=["GET"],
+                         response_model=control_api.ApprovalList)
+    router.add_api_route("/{run_id}/approvals/{approval_id}", decide_approval, methods=["POST"],
+                         response_model=control_api.ApprovalRecord)
     router.add_api_route("/{run_id}/cancel", cancel_run, methods=["POST"], response_model=CancelResult)
     router.add_api_route("/{run_id}/retry", retry_run, methods=["POST"], response_model=RunCreated,
                          status_code=201)

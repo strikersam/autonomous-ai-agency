@@ -98,6 +98,8 @@ if ! grep -qiE '^(NVIDIA_API_KEY|TOKENIN_API_KEY|GROQ_API_KEY|CEREBRAS_API_KEY|A
   warn "No LLM provider key set in .env. The agency boots and the UI works, but"
   warn "  agent output is degraded until you add one (a free NVIDIA NIM key is the"
   warn "  quickest: https://build.nvidia.com → NVIDIA_API_KEY=nvapi-... in .env)."
+  warn "  Model calls stay on this machine by default (PROVIDER_PRIVACY_MODE=local_only):"
+  warn "  run Ollama locally, or also set PROVIDER_PRIVACY_MODE=local_first_free_cloud."
 fi
 
 # ── 3. Python virtualenv + backend dependencies ──────────────────────────────

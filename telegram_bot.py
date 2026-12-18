@@ -845,11 +845,18 @@ async def _send_message_with_id(
     """
     payload = {"chat_id": chat_id, "text": text, "parse_mode": parse_mode}
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            r = await client.post(
-                f"https://api.telegram.org/bot{bot_token}/sendMessage",
-                json=payload,
-            )
+        from packages.runs import notify_telegram
+
+        if notify_telegram.in_run():  # inside a run step: sent at most once per step
+            r = await notify_telegram.post_once(bot_token, chat_id, payload, timeout=10.0)
+            if r is None:
+                return None
+        else:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                r = await client.post(
+                    f"https://api.telegram.org/bot{bot_token}/sendMessage",
+                    json=payload,
+                )
         if r.status_code != 200:
             log.warning(
                 "_send_message_with_id non-200 chat_id=%s status=%s",
@@ -877,6 +884,11 @@ async def _send_keyboard(
         "parse_mode": parse_mode,
         "reply_markup": {"inline_keyboard": keyboard},
     }
+    from packages.runs import notify_telegram
+
+    if notify_telegram.in_run():  # inside a run step: sent at most once per step
+        await notify_telegram.post_once(bot_token, chat_id, payload, timeout=10.0)
+        return
     async with httpx.AsyncClient(timeout=10.0) as client:
         await client.post(
             f"https://api.telegram.org/bot{bot_token}/sendMessage",
