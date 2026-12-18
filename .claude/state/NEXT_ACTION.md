@@ -1,4 +1,4 @@
-# NEXT_ACTION — updated 2026-12-14 (branch `feat/local-first-durable-agency`, draft PR)
+# NEXT_ACTION — updated 2026-12-18 (branch `feat/local-first-durable-agency`, draft PR)
 
 **What shipped (draft, not merged):** local-first privacy modes and billing classes; composition worker with lease, fencing, crash recovery, approval and provider waits; fleet pause/resume/drain; bound composition approvals; local inference status and warm-up; QA incident workflow with a real kill-and-recover demo; durable orchestrator queue on by default. Audit, ADRs, runbooks in `docs/`.
 
@@ -9,11 +9,16 @@
 - Group A (operator, before merge): A1 set `PROVIDER_PRIVACY_MODE=local_first_free_cloud` on the cloud deploy; A2 decide CI autofix paid use; A3 review default changes; A4 fix the stale token in the `origin` URL and add the `workflow` scope to `gh`.
 - Group B (code): B1 Doctor run-durability check; B2 redact numeric secrets; B3/B4 Telegram sends through the ledger; B5 bounty GitHub writes through the ledger; B6 bind denials to the approval record; B7 verify recovery on a real MongoDB; B8 embedding model (operator).
 
-Review status (PR #2146): three CodeRabbit rounds addressed (commits f84ad379 … 35a9f2b3 and the
-follow-up). Threads deliberately left open: B9 (resolve an `uncertain_side_effect` park), B10
-(re-check an uncertain operation at its deadline) and B11 (demo kill inside a model request).
-Each has a reply pointing to its plan item. Before any done claim, an independent verifier must
-return PASS or PASS+NOTES on the PR head (rule 49), and the verdict comment is posted on the PR.
+Review status (PR #2146, 2026-12-18): seven CodeRabbit rounds addressed (last commits 38596e8a,
+6cd84a2e, 26d29b85, 0d3300e5, 74125a09, ab993c02; master merged at 8a17d22d and 80eca203).
+Independent verifier: FAIL on 6cd84a2e (router Ollama ids free on any host when billing.yaml is
+unreadable), fixed in 0d3300e5, then **PASS+NOTES on 74125a09**; ab993c02 is a changelog-only
+wording fix from its notes. The verdict comment is on the PR. B12 (plain approvals bound to the
+workflow) is done. Still open: B9 (resolve an `uncertain_side_effect` park), B10 (re-check an
+uncertain operation at its deadline), B11 (demo kill inside a model request), B13 (recoverable
+child usage charge). Local-test caveats: run suites with `SQLITE_DB_PATH` on a temp file (the
+shared `.data/agency.db` hangs task API tests), and `test_from_env_includes_windows_server` fails
+in this checkout only because `.env` sets `INCLUDE_LOCAL_FALLBACK`.
 
 The PR stays a draft until the operator says to continue.
 # NEXT_ACTION — updated 2026-12-18 (daily routine, branch `routine/daily-2026-12-18`)
