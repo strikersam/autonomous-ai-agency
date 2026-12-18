@@ -143,7 +143,7 @@ async def _cmd_chat(msg: dict[str, Any]) -> dict[str, Any]:
         return {"type": "error", "error": "message is required"}
 
     from services.brain_failover import get_failover_manager
-    from packages.ai.router import _openai_url
+    from packages.ai.router import _openai_url, with_fixed_sampling
     import httpx
 
     fm = get_failover_manager()
@@ -175,12 +175,12 @@ async def _cmd_chat(msg: dict[str, Any]) -> dict[str, Any]:
             async with httpx.AsyncClient(timeout=120.0) as client:
                 resp = await client.post(
                     chat_url,
-                    json={
+                    json=with_fixed_sampling({
                         "model": provider_model,
                         "messages": [{"role": "user", "content": message}],
                         "max_tokens": 2048,
                         "temperature": 0.3,
-                    },
+                    }),
                     headers=headers,
                 )
         except Exception as exc:
