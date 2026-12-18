@@ -368,3 +368,22 @@ async def test_a_step_retry_time_is_kept_when_the_event_window_misses_it(pair, m
     await w.tick()
     root = await s1.get(run.run_id)
     assert root.not_before is not None and root.not_before >= clock.now + 3600 - 1
+
+
+def test_a_callable_instance_without_source_has_the_same_identity_in_every_process():
+    """No __qualname__ on an instance: its repr holds an address, so it must not be used."""
+    import subprocess
+    import sys
+    import textwrap
+
+    probe = textwrap.dedent('''
+        from packages.runs import workflow_identity
+        scope = {"__name__": "no_such_module"}
+        exec(compile("class Flow:\\n    def __call__(self, store, data):\\n        return 'v1'\\n",
+                     "<generated>", "exec"), scope)
+        workflow_identity.remember("probe", "1", scope["Flow"]())
+        print(workflow_identity.identity_of("probe"))
+    ''')
+    ids = {subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
+                          check=True).stdout.strip() for _ in range(2)}
+    assert len(ids) == 1 and next(iter(ids))

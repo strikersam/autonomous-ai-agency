@@ -58,7 +58,11 @@ def _source_of(factory: Any) -> str:
         log.warning("workflow identity: %r has no source or code; approvals will not carry "
                     "over between processes", factory)
         return f"unidentified:{uuid.uuid4().hex}"
-    return f"{getattr(factory, '__qualname__', factory)!r}:{_code_fingerprint(code)}"
+    # A callable instance has no __qualname__, and its repr holds a memory address that
+    # differs per process: name it by its class instead.
+    label = getattr(factory, "__qualname__", None) or (
+        f"{type(factory).__module__}.{type(factory).__qualname__}")
+    return f"{label!r}:{_code_fingerprint(code)}"
 
 
 def remember(name: str, version: str, factory: Any) -> None:

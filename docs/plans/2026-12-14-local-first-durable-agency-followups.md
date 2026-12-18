@@ -212,7 +212,10 @@ Rules that apply to every task:
   `Composer._recorded_decision` and `decided()`) accepts only the current identity, and a
   stale one opens a new `approval_requested` once. The passed-gate marker and delivered
   decisions are bound too (`gate_identity`, `action_hash`). Tests:
-  `tests/test_runs_review_round5.py`.
+  `tests/test_runs_review_round5.py`. Not covered: a root started directly with
+  `Composer.start()` has no registered workflow, so its identity is `None` and a decision
+  without one still matches. There is no workflow behind it to change; such callers bind
+  their own approvals.
 
 ### B13. Make a finished child's usage charge recoverable (review of PR #2146)
 - Why: `Composer._run_child` charges a child's usage to the root (`_charge`) only after the
