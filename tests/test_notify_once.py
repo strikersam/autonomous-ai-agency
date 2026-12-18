@@ -215,6 +215,7 @@ async def short_lease(tmp_path: Path):
             await store.update(run.run_id, {"lease_token": token, "lease_owner": "w1"})
             worker_mod._CURRENT.set(worker_mod.HeldLease(
                 run_id=run.run_id, token=token, lease=lease, holder="w1", clock=clock))
+            hold.clock, hold.lease = clock, lease
             return run.run_id
 
         yield store, hold
@@ -239,17 +240,31 @@ async def test_a_short_run_lease_still_sends_once(short_lease, fake_telegram, tt
     assert [op.state.value for op in ops] == ["committed", "committed"]
 
 
-async def test_a_lease_too_short_to_record_sends_without_the_guard(short_lease, fake_telegram):
+async def _take_over(store, hold, run_id: str) -> None:
+    """w1's lease expires and w2 takes the run over (w1 has not noticed yet)."""
+    hold.clock.now += 60
+    token = await hold.lease.acquire(run_lease_key(run_id), "w2", 30.0, run_id,
+                                     now=hold.clock.now)
+    assert token is not None
+    await store.update(run_id, {"lease_token": token, "lease_owner": "w2"})
+
+
+async def test_a_worker_that_lost_the_lease_sends_nothing(short_lease, fake_telegram):
+    """Verifier FAIL on de0ac5f6: a stale holder sent without the once-only guard."""
     import telegram_bot
+    from packages.runs.store import FencedOut
 
     store, hold = short_lease
-    run_id = await hold(1.5)
+    run_id = await hold(20.0)
+    await _take_over(store, hold, run_id)
     scope = notify_once.enter_step("notify", store)
     try:
-        assert await telegram_bot._send_message_with_id("tok", 42, "done") == 7
+        assert await telegram_bot._send_message_with_id("tok", 42, "stale") is None
+        with pytest.raises(FencedOut):
+            await telegram_bot._send_keyboard("tok", 42, "stale", [[{"text": "y"}]])
     finally:
         notify_once.leave_step(scope)
-    assert len(fake_telegram) == 1 and await OperationLedger(store).list(run_id) == []
+    assert fake_telegram == [] and await OperationLedger(store).list(run_id) == []
 
 
 async def test_a_replayed_delivery_reports_success(held, fake_telegram, monkeypatch):

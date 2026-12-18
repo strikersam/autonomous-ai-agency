@@ -17,8 +17,8 @@ their exact behaviour there.
   retry of the same step (without a crash) does not send it again either.
 
 When the run lease has less time left than ``SEND_TIMEOUT_S``, the operation is recorded
-with a shorter timeout (half the time left); under 2 s left the message is sent without
-the guard, with a warning, rather than dropped.
+with a shorter timeout (half the time left). A worker that lost the lease (taken over or
+expired) gets ``FencedOut`` and sends nothing: the new holder replays the step.
 
 Two messages the step means to send (the same text twice on purpose) are told apart by
 their occurrence: by default ``<step key>#<n>``, where ``n`` counts this step
@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Literal
 
 from packages.runs.operations import UNKNOWN, OperationLedger, register_reconciler
-from packages.runs.store import RunStore, get_run_store
+from packages.runs.store import FencedOut, RunStore, get_run_store
 
 log = logging.getLogger("qwen-proxy")
 
@@ -109,7 +109,10 @@ def op_timeout(default_s: float, lease_remaining_s: float) -> float | None:
     """The timeout to record a side effect with: *default_s*, shortened to half the lease
     time left so ``OperationLedger.begin`` accepts it under a short ``RUNS_LEASE_TTL_SEC``.
 
-    None when the lease is too short to record anything (under 2 s left).
+    None under 2 s left. A held lease never gets that low (the shortest allowed TTL,
+    10 s, is renewed every ~3 s), so None means the lease is lost: ``remaining_s`` is 0
+    once another worker holds it or it has expired. The caller then raises ``FencedOut``
+    and never sends without the guard.
     """
     budget = lease_remaining_s / 2
     if budget < 1.0:
@@ -162,10 +165,8 @@ async def send_once_receipt(kind: str, target: str, text: str,
                     "again", kind, occurrence)
         return "unknown", None
     timeout = op_timeout(SEND_TIMEOUT_S, await lease.remaining_s())
-    if timeout is None:
-        log.warning("notify_once: run lease too short to record %s message %s; sent "
-                    "without the once-only guard", kind, occurrence)
-        return _split(await send())
+    if timeout is None:  # the lease is lost (taken over or expired): this worker must stop
+        raise FencedOut(f"run {lease.run_id}: lease lost; {kind} message not sent")
     op = await ledger.begin(lease.run_id, tool, {"digest": digest}, {"digest": digest},
                             lease.token, timeout, lease_remaining_s=await lease.remaining_s())
     outcome, receipt = _split(await send())

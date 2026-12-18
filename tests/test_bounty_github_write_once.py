@@ -135,3 +135,28 @@ async def test_a_github_4xx_is_still_a_refusal():
     gh = GitHub(status=422)
     with pytest.raises(ghc.GitHubRefused):
         await gh.client().comment("o/r", 1, "x")
+
+
+async def test_a_worker_that_lost_the_lease_writes_nothing(tmp_path: Path):
+    """Verifier FAIL on de0ac5f6: a stale holder opened the issue without the guard."""
+    from packages.runs.store import FencedOut
+
+    async with open_pair("sqlite", tmp_path) as (a, _):
+        store = RunStore(a)
+        run = await store.create(RunRecord())
+        lease = RunLease(a)
+        now = time.time()
+        token = await lease.acquire(run_lease_key(run.run_id), "w1", 20.0, run.run_id, now=now)
+        bound = worker_mod._CURRENT.set(worker_mod.HeldLease(
+            run_id=run.run_id, token=token, lease=lease, holder="w1",
+            clock=lambda: now + 60))  # w1 stalled past its lease
+        try:
+            w2 = await lease.acquire(run_lease_key(run.run_id), "w2", 30.0, run.run_id,
+                                     now=now + 60)
+            await store.update(run.run_id, {"lease_token": w2, "lease_owner": "w2"})
+            gh = GitHub()
+            with pytest.raises(FencedOut):
+                await _step(store, lambda: gh.client().create_issue("o/r", "t", "b", []))
+            assert gh.posts == []
+        finally:
+            worker_mod._CURRENT.reset(bound)

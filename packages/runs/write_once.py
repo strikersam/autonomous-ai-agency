@@ -15,7 +15,7 @@ Outside a run ``write`` is just called. Inside one:
 
 A write whose earlier attempt is still open (outcome unknown) is not repeated: it raises
 ``UncertainWrite`` and recovery reconciles it. Under a short run lease the operation is
-recorded with a shorter timeout; under 2 s left it is written without the guard.
+recorded with a shorter timeout; a worker that lost the lease gets ``FencedOut``.
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from typing import Any, Awaitable, Callable
 
 from packages.runs import notify_once
 from packages.runs.operations import OperationLedger
+from packages.runs.store import FencedOut
 
 log = logging.getLogger("qwen-proxy")
 
@@ -67,10 +68,8 @@ async def write_once(tool: str, action: dict[str, Any],
         raise UncertainWrite(f"{tool}: an earlier attempt's outcome is unknown; recovery "
                              "reconciles it before it is written again")
     timeout = notify_once.op_timeout(WRITE_TIMEOUT_S, await lease.remaining_s())
-    if timeout is None:
-        log.warning("write_once: run lease too short to record %s; written without the "
-                    "once-only guard", tool)
-        return await write()
+    if timeout is None:  # the lease is lost: the new holder replays the step
+        raise FencedOut(f"run {lease.run_id}: lease lost; {tool} not written")
     op = await ledger.begin(lease.run_id, tool, {"digest": digest},
                             {**(target or {}), "digest": digest}, lease.token, timeout,
                             lease_remaining_s=await lease.remaining_s())
