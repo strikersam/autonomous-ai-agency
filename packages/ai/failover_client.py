@@ -593,7 +593,7 @@ async def _try_provider(
     opening a ticket for a provider the system successfully failed over.
     """
     from packages.ai.router import (
-        ProviderRouter, with_nemotron_thinking_off, with_ollama_reasoning_effort,
+        ProviderRouter, with_fixed_sampling, with_nemotron_thinking_off, with_ollama_reasoning_effort,
     )
 
     from packages.llm.config import bedrock_blocked
@@ -632,9 +632,9 @@ async def _try_provider(
             return None, last_error or f"{provider.id} skipped (budget spent)"
         budget.charge()
         call_payload = {**payload, "model": try_model}
-        post_payload = with_nemotron_thinking_off(with_ollama_reasoning_effort(
+        post_payload = with_fixed_sampling(with_nemotron_thinking_off(with_ollama_reasoning_effort(
             call_payload, is_ollama=_is_ollama(provider), role=role
-        ))
+        )))
         if is_anthropic:
             post_payload = ProviderRouter._anthropic_payload(post_payload)
 
