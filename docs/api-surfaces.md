@@ -101,6 +101,16 @@ The `backend/` app powers the separate React control plane and includes routes f
   per provider `provider_id`, `type`, `priority`, `reachable` and `latency_ms`, with no base URLs
   or keys. It runs none of the storage, GitHub or agency checks of `/api/doctor`.
 
+### Live doctor (`/api/doctor/live`, `backend/doctor_live.py`, admin)
+
+- `POST /api/doctor/live`: sends one tiny real completion to every brain provider whose key is
+  set or that is in the failover chain (`services/brain_failover`), using the BrainCard liveness
+  probe, at most 6 at a time. Admin-only because each run spends tokens. Returns `ready` (a
+  provider in the chain answered), `ok`, `probed`, `in_chain`, `run_at`, and per provider
+  `provider_id`, `name`, `tier`, `model`, `key_present`, `in_chain`, `verdict` (`ok`,
+  `rate_limited`, `key_rejected`, `model_missing`, `failed`, `not_configured`), `status_code`,
+  `latency_ms` and `detail`. No keys, base URLs or raw upstream error text.
+
 ### SAM (`/agent/sam/*`, authenticated)
 
 - `GET /agent/sam/status` — SAM session count and uptime
