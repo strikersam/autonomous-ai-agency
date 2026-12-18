@@ -28,7 +28,9 @@ one. True spend over ``max_cost_usd`` ends the root failed (``budget_exhausted``
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -101,24 +103,50 @@ async def root_of(store: RunStore, run_id: str) -> RunRecord:
     return run
 
 
-async def _advance(store: RunStore, root_id: str, field: str, by: int) -> None:
-    if by > 0 and await store.runs.increment(root_id, field, by) is None:
-        raise KeyError(root_id)
+def _charge_mark(charge_id: str, field: str) -> str:
+    """The field that records *charge_id*'s *field* as charged (a safe field name)."""
+    if re.fullmatch(r"[A-Za-z0-9_]{1,80}", charge_id) is None:
+        charge_id = hashlib.sha256(charge_id.encode("utf-8")).hexdigest()[:32]
+    return f"charged__{charge_id}__{field}"
+
+
+async def _advance(store: RunStore, root_id: str, field: str, by: int,
+                   charge_id: str | None = None) -> None:
+    """Add *by* to *field*; with *charge_id*, at most once per charge, field and target.
+
+    The marker is written in the same atomic increment, so a retry after a crash adds
+    what was not yet added and never adds anything twice.
+    """
+    if by <= 0:
+        return
+    if charge_id is None:
+        if await store.runs.increment(root_id, field, by) is None:
+            raise KeyError(root_id)
+        return
+    mark = _charge_mark(charge_id, field)
+    if await store.runs.increment(root_id, field, by, expect={mark: None},
+                                  set_={mark: True}) is None:
+        if await store.runs.get(root_id) is None:
+            raise KeyError(root_id)
+        # else: an earlier pass already charged it
 
 
 async def charge(store: RunStore, run_id: str, *, cost_usd: float = 0.0, tokens: int = 0,
-                 steps: int = 0, task_store: Any = None) -> Remaining:
+                 steps: int = 0, task_store: Any = None,
+                 charge_id: str | None = None) -> Remaining:
     """Charge the ROOT of *run_id*'s tree and return what is left.
 
+    With *charge_id* (a finished child's run id) the charge is applied at most once,
+    however often it is repeated, so recovery can safely charge it again.
     Raises ``BudgetExhausted`` (after cancelling the tree) when a limit is crossed,
     and on every later charge to an exhausted tree.
     """
     root = await root_of(store, run_id)
     micro = round(max(cost_usd, 0.0) * _MICRO)
     for target in {root.run_id, run_id}:  # the root ledger, and the charging run's own record
-        await _advance(store, target, "spent_micro_usd", micro)
-        await _advance(store, target, "spent_tokens", max(int(tokens), 0))
-        await _advance(store, target, "spent_steps", max(int(steps), 0))
+        await _advance(store, target, "spent_micro_usd", micro, charge_id)
+        await _advance(store, target, "spent_tokens", max(int(tokens), 0), charge_id)
+        await _advance(store, target, "spent_steps", max(int(steps), 0), charge_id)
     root = await root_of(store, root.run_id)
     over = exceeded(root)
     if over is None:

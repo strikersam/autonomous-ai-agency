@@ -37,7 +37,8 @@ class DocTable(Protocol):
     async def compare_and_set(self, doc_id: str, expect: Expect, set_: dict[str, Any],
                               any_of: Sequence[Expect] | None = None) -> bool: ...
     async def increment(self, doc_id: str, field: str, by: int = 1,
-                        expect: Expect | None = None) -> int | None: ...
+                        expect: Expect | None = None,
+                        set_: dict[str, Any] | None = None) -> int | None: ...
     async def find(self, query: dict[str, Any], *, sort: str | None = None,
                    descending: bool = False, limit: int = 0, skip: int = 0) -> list[dict[str, Any]]: ...
 
@@ -88,11 +89,14 @@ class MongoTable:
         return int(getattr(result, "matched_count", 0) or 0) == 1
 
     async def increment(self, doc_id: str, field: str, by: int = 1,
-                        expect: Expect | None = None) -> int | None:
+                        expect: Expect | None = None,
+                        set_: dict[str, Any] | None = None) -> int | None:
+        update: dict[str, Any] = {"$inc": {field: by}}
+        if set_:
+            update["$set"] = set_
         # return_document=True is pymongo's ReturnDocument.AFTER.
         doc = await self._col.find_one_and_update(
-            _mongo_filter(doc_id, expect or {}, None), {"$inc": {field: by}},
-            return_document=True,
+            _mongo_filter(doc_id, expect or {}, None), update, return_document=True,
         )
         return int(doc[field]) if doc else None
 
@@ -133,9 +137,10 @@ class SqliteTable:
         return await sqlite_atomic.compare_and_set(self._col, doc_id, expect, set_, any_of=any_of)
 
     async def increment(self, doc_id: str, field: str, by: int = 1,
-                        expect: Expect | None = None) -> int | None:
+                        expect: Expect | None = None,
+                        set_: dict[str, Any] | None = None) -> int | None:
         return await sqlite_atomic.increment_and_get(self._col, doc_id, field, by=by,
-                                                     expect=expect)
+                                                     expect=expect, set_=set_)
 
     async def find(self, query: dict[str, Any], *, sort: str | None = None,
                    descending: bool = False, limit: int = 0, skip: int = 0) -> list[dict[str, Any]]:
@@ -193,11 +198,13 @@ class MemoryTable:
         return True
 
     async def increment(self, doc_id: str, field: str, by: int = 1,
-                        expect: Expect | None = None) -> int | None:
+                        expect: Expect | None = None,
+                        set_: dict[str, Any] | None = None) -> int | None:
         doc = self.docs.get(doc_id)
         if doc is None or (expect and not _memory_matches(doc, expect)):
             return None
         doc[field] = int(doc.get(field) or 0) + by
+        doc.update(copy.deepcopy(set_ or {}))
         return doc[field]
 
     async def find(self, query: dict[str, Any], *, sort: str | None = None,

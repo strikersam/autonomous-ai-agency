@@ -301,6 +301,7 @@ class Composer:
             return StepResult(key=step.key, state="failed", error=str(exc))
         grp.register(child.run_id)
         if child.is_terminal:
+            await self._charge_recorded(ctx, child.run_id)
             return await self._recorded_result(child, step.key)
         async with ctx.sem:
             if ctx.stop or grp.is_stopped():
@@ -539,8 +540,11 @@ class Composer:
             await cancel_task(self._task_store, child.task_id, ACTOR, "Run cancelled")
             return StepResult(key=key, state="cancelled", error="cancelled", run_id=child.run_id)
         state = "succeeded" if outcome.success else "failed"
+        # The usage goes in the same fenced write, so recovery can still charge it.
         await self._commit_result(child.run_id, {
-            "key": key, "state": state, "output": outcome.output, "error": outcome.error})
+            "key": key, "state": state, "output": outcome.output, "error": outcome.error,
+            "usage": {"cost_usd": outcome.cost_usd, "tokens": outcome.tokens,
+                      "steps": outcome.steps}})
         target = RunState.SUCCEEDED if outcome.success else RunState.FAILED
         await self._to_state(child.run_id, target, outcome.error)
         return StepResult(key=key, state=state, output=outcome.output, error=outcome.error,
@@ -586,12 +590,23 @@ class Composer:
                           error=data.get("error") or child.failure_reason, run_id=child.run_id)
 
     async def _charge(self, ctx: _Ctx, run_id: str, outcome: ChildOutcome) -> None:
+        """Charge a finished child once (keyed by its run id), however often it is called."""
         try:
             await run_budget.charge(self._store, run_id, cost_usd=outcome.cost_usd,
                                     tokens=outcome.tokens, steps=outcome.steps,
-                                    task_store=self._task_store)
+                                    task_store=self._task_store, charge_id=run_id)
         except run_budget.BudgetExhausted as exc:
             ctx.stop = ctx.stop or f"budget_exhausted:{exc.limit}"
+
+    async def _charge_recorded(self, ctx: _Ctx, run_id: str) -> None:
+        """Charge the usage stored with a finished child's result, if a crash skipped it."""
+        stored = await self._store.runs.get(run_id) or {}
+        usage = (stored.get("step_result") or {}).get("usage") or {}
+        outcome = ChildOutcome(success=True, cost_usd=float(usage.get("cost_usd") or 0.0),
+                               tokens=int(usage.get("tokens") or 0),
+                               steps=int(usage.get("steps") or 0))
+        if outcome.cost_usd or outcome.tokens or outcome.steps:
+            await self._charge(ctx, run_id, outcome)
 
     # ── guardian and settle ───────────────────────────────────────────────────
 
