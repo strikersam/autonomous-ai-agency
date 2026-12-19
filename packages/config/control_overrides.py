@@ -64,6 +64,11 @@ _BASE_ENV: dict[str, str | None] = {
 # Last applied override set, so reads do not need to hit the DB.
 _applied: dict[str, str] = {}
 
+# True only after this process has read the complete override document
+# successfully. Before that, a failed read must not silently enable cloud
+# inference when the unavailable document may contain a local-only policy.
+_loaded_once = False
+
 # Routing-policy keys that the runtime manager can absorb without a rebuild.
 _POLICY_KEYS = frozenset(
     {
@@ -258,8 +263,20 @@ def _as_int(raw: str | None, default: int) -> int:
 
 
 async def apply_from_db() -> list[str]:
-    """Load the stored overrides and apply them. Called once at startup."""
-    return apply_overrides(await load_overrides())
+    """Load and apply overrides; preserve the last known policy on read failure."""
+    global _loaded_once
+    try:
+        overrides = await read_overrides()
+    except Exception:  # noqa: BLE001 — retain policy when storage is unavailable
+        log.exception("control_overrides: failed to load overrides; retaining last known state")
+        if not _loaded_once:
+            # A fresh process has no last-known DB policy. Fail closed until a
+            # successful read confirms whether cloud inference is allowed.
+            return apply_overrides({"PROVIDER_PRIVACY_MODE": "local_only"})
+        return []
+    changed = apply_overrides(overrides)
+    _loaded_once = True
+    return changed
 
 
 # ── Mutation ──────────────────────────────────────────────────────────────────
