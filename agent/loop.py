@@ -1399,13 +1399,13 @@ class AgentRunner:
         scratchpad = ReactScratchpad()
 
         # Retry loop for tool-call failures (tool dispatch, parse errors, etc.)
-        # Note: the outer `for remaining in range(15, 0, -1)` loop controls
+        # Note: the outer `for remaining in range(_max_explore_calls(), 0, -1)` loop controls
         # max tool-call iterations; this inner retry handles transient errors
         # that should be retried before giving up on the step.
         tool_retry_count = 0
         max_tool_retries = 3
         for remaining in range(_max_explore_calls(), 0, -1):
-            # Up to 15 sequential tool-selection calls at 5-160s each on a free
+            # Up to AGENT_MAX_EXPLORE_CALLS (default 15) tool-selection calls at 5-160s each on a free
             # model is what pushed one step past the whole task timeout in
             # production. Once the run budget is mostly spent, stop gathering
             # context and let the step write and verify with what it has.

@@ -22,11 +22,12 @@ from packages.ai.brain_config import (
 _SAVED = "qwen4:35b-a3b-q4_K_M"
 
 
-def _store(age_s: float, monkeypatch, primary: str = "ollama") -> BrainConfigStore:
+def _store(age_s: float, monkeypatch, primary: str = "ollama",
+           updated_at: str = "2026-12-19T13:22:14Z") -> BrainConfigStore:
     store = BrainConfigStore()
     store._cache = BrainConfig(
         primary_provider=primary, planner_model=_SAVED, executor_model=_SAVED,
-        verifier_model=_SAVED, judge_model=_SAVED,
+        verifier_model=_SAVED, judge_model=_SAVED, updated_at=updated_at,
     )
     store._cache_at = time.monotonic() - age_s
     monkeypatch.setattr(mod, "_store", store)
@@ -102,3 +103,67 @@ def test_a_fresh_read_schedules_no_refresh(monkeypatch):
 
     asyncio.run(run())
     assert calls == []
+
+
+def test_a_stale_unsaved_preset_does_not_override_the_env(monkeypatch):
+    """No saved config: the cache holds a synthesized preset; env-only deploys are unchanged."""
+    monkeypatch.setenv("AGENT_EXECUTOR_MODEL", "env-executor")
+    _store(600, monkeypatch, updated_at="")
+    assert resolve_role_model_sync("executor") == "env-executor"
+
+
+def test_a_fresh_unsaved_preset_still_wins_as_before(monkeypatch):
+    monkeypatch.setenv("AGENT_EXECUTOR_MODEL", "env-executor")
+    _store(0, monkeypatch, updated_at="")
+    assert resolve_role_model_sync("executor") == _SAVED
+
+
+def test_a_failed_refresh_is_retried_and_its_error_read(monkeypatch, caplog):
+    store = _store(600, monkeypatch)
+    calls: list[int] = []
+
+    async def failing():
+        calls.append(1)
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(store, "get_brain_config", failing)
+
+    async def run() -> None:
+        for _ in range(2):
+            assert resolve_role_model_sync("executor") == _SAVED
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert calls == [1, 1]
+    assert "never retrieved" not in caplog.text
+
+
+def test_a_refresh_left_on_a_closed_loop_does_not_block_later_ones(monkeypatch):
+    from packages.ai import brain_saved_roles
+
+    store = _store(600, monkeypatch)
+    calls: list[int] = []
+
+    async def slow():
+        calls.append(1)
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(store, "get_brain_config", slow)
+    old = asyncio.new_event_loop()
+
+    async def first() -> None:
+        resolve_role_model_sync("executor")
+        await asyncio.sleep(0)
+
+    old.run_until_complete(first())
+    old.close()  # the refresh task is still pending on a closed loop
+
+    async def second() -> None:
+        resolve_role_model_sync("executor")
+        await asyncio.sleep(0)
+        for t in list(brain_saved_roles._refreshes):
+            t.cancel()
+
+    asyncio.run(second())
+    assert calls == [1, 1]

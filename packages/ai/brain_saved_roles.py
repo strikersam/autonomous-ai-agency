@@ -9,9 +9,10 @@ Brain settings was mostly ignored and calls went to whatever the deploy's env
 named.
 
 A saved choice a few seconds old is still the operator's choice, and much
-closer to it than an env default. So the cached value is used at any age, and a
-stale cache schedules one background refresh so a change made elsewhere (another
-worker, a PATCH) still lands within a call or two.
+closer to it than an env default. So a cached config the operator saved
+(``updated_at`` set) is used at any age, and a stale cache schedules one
+background refresh so a change made elsewhere (another worker, a PATCH) still
+lands within a call or two. Within the TTL nothing changes.
 """
 
 from __future__ import annotations
@@ -28,16 +29,28 @@ _refreshes: set[asyncio.Task[Any]] = set()
 
 
 def _refresh_soon(store: Any) -> None:
-    """Start one background reload of *store* when called inside a running loop."""
-    if _refreshes:
-        return
+    """Start one background reload of *store* when called inside a running loop. Never raises."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return  # no loop (a sync caller); the next async read refreshes it
-    task = loop.create_task(store.get_brain_config())
-    _refreshes.add(task)
-    task.add_done_callback(_refreshes.discard)
+    try:
+        # A task whose loop closed before it ran must not block refreshes forever.
+        for task in [t for t in _refreshes if t.done() or t.get_loop().is_closed()]:
+            _refreshes.discard(task)
+        if _refreshes:
+            return
+        task = loop.create_task(store.get_brain_config())
+        _refreshes.add(task)
+        task.add_done_callback(_finished)
+    except Exception:  # noqa: BLE001 - a refresh is best-effort
+        log.debug("brain_saved_roles: background refresh not scheduled", exc_info=True)
+
+
+def _finished(task: asyncio.Task[Any]) -> None:
+    _refreshes.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        log.debug("brain_saved_roles: background refresh failed: %s", task.exception())
 
 
 def saved_role_model(store: Any, field: str, ttl_s: float, provider: str | None = None) -> str | None:
@@ -52,6 +65,11 @@ def saved_role_model(store: Any, field: str, ttl_s: float, provider: str | None 
             return None
         if time.monotonic() - float(getattr(store, "_cache_at", 0.0)) >= ttl_s:
             _refresh_soon(store)
+            # Past the TTL only a config an operator saved counts. With nothing
+            # saved the cache holds a synthesized preset, and env-only deploys
+            # keep resolving from AGENT_<ROLE>_MODEL as before.
+            if not str(getattr(cfg, "updated_at", "") or "").strip():
+                return None
         if provider is not None and provider != str(getattr(cfg, "primary_provider", "")).strip():
             return None
         val = getattr(cfg, field, None)
