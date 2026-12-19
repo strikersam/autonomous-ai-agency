@@ -273,13 +273,13 @@ test fails, fix the code, not the test.
 | Loop registry | `python agent/loop_registry.py audit --check` | `Drift: none — registry matches scheduled workflows on disk` |
 | Knowledge graph | `graphify update .` | `GRAPH_REPORT.md` "Built from commit" names your parent commit |
 
-**Render access.** In Claude Code sessions the MCP server named `render` often reports
-`CONNECTION_CLOSED`; the separate **Render connector** (`mcp__Render__*` tools, loaded via
-tool search) works. Use it before concluding Render is unreachable: workspace
-`tea-d7car44p3tds739qdrs0`, backend service `srv-d7cb43beo5us73e1leug` (`local-llm-server`).
-The backend deploys **manually** (since 2026-11-27): Render auto-deploy is off to save the
-free plan's monthly quota, and `deploy-backend.yml` runs only on manual dispatch (fires the
-deploy hook, then verifies the commit goes live). A merge does not ship until you run it.
+**Backend hosting: Altare.** The backend runs on Altare at
+`https://autonomous-ai-agency.go.altare.global` (Render is retired since 2026-12; `render.yaml`
+is kept only for reference). Altare builds and restarts from `master` by itself, so a merge
+ships without a deploy step. `deploy-backend.yml` triggers nothing: run it on manual
+dispatch to confirm the merged commit is the one serving (`/api/health` reports `commit`).
+Env vars live in the Altare console (server → Environment); operator tunables such as
+`PROVIDER_PRIVACY_MODE` are set in Settings → Platform controls, which persists across deploys.
 
 ---
 

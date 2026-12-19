@@ -62,6 +62,25 @@ Results on 2026-12-14 (this branch): both modes `PASS`; local mode used `qwen3.6
 through Ollama, two root cause tool calls of about 150 s each; `root_cause` ran twice (once in
 the killed worker, once after takeover), every other step once; one committed publish.
 
+## Verified on a real MongoDB
+
+Every two-worker test in `tests/test_runs_worker.py` also runs against a real MongoDB
+(`open_pair("mongo_live")` in `tests/_runs_backends.py`: two separate Motor clients, standing
+in for two processes, on a fresh database that is dropped afterwards). It uses
+`settings.mongo_url`, only when every host in it is local, and skips when no MongoDB answers.
+CI runs it against the `mongo:7` service in `ci.yml`.
+
+Result (2026-12-19, CI run 50444391066, `Test (Python 3.13)`): all 17 `[mongo_live]` cases
+passed. These cover lease takeover after a worker dies, reuse of finished steps, the
+uncertain-operation defer and park, and resolving that park. Locally, without MongoDB, the same cases skip:
+
+```bash
+docker run -d -p 27017:27017 mongo:7
+pytest tests/test_runs_worker.py          # sqlite and mongo_live cases
+```
+
+Turning `RUNS_RECOVERY_ENABLED` on by default is a separate decision, for its own PR.
+
 ## Troubleshooting
 
 | Symptom | Check |
