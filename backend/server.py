@@ -11188,7 +11188,10 @@ async def get_public_doctor() -> _DoctorReport:
         elif usable == 0:
             brain_status = "fail"
             brain_detail, brain_fix = _doctor_brain_outage(brain, total)
-        elif brain["disabled"] or brain["cooling"] or brain.get("blocked"):
+        elif brain["disabled"] or brain["cooling"]:
+            # Providers the privacy mode refuses are the operator's choice, not lost
+            # capacity: they are named below but do not warn (Home showed "Degraded"
+            # forever under local_first_free_cloud). All refused still fails above.
             brain_status = "warn"
             brain_detail = (
                 f"{usable}/{total} brain providers usable"
@@ -11199,7 +11202,7 @@ async def get_public_doctor() -> _DoctorReport:
             brain_fix = "Tasks still run, but capacity is reduced."
         else:
             brain_status = "pass"
-            brain_detail = f"{usable}/{total} brain providers usable"
+            brain_detail = f"{usable}/{total} brain providers usable" + _doctor_blocked_label(brain)
             brain_fix = None
         if not brain.get("state_durable", True) and brain["disabled"]:
             brain_fix = (brain_fix or "") + (
