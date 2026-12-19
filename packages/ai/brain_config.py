@@ -1528,15 +1528,19 @@ _DEFAULT_AGENT_TIMEOUT_SEC = 120
 def resolve_agent_generation_sync() -> tuple[int, int]:
     """Return ``(max_output_tokens, request_timeout_sec)`` for an agent LLM call.
 
-    Same cache-first, never-blocking contract as :func:`resolve_role_model_sync`:
-    the hot agent loop calls this on every planner/executor/verifier request, so
-    it reads the process-wide BrainConfig cache when fresh and otherwise falls
-    back to env then a safe default rather than awaiting the DB.
+    Same never-blocking contract as :func:`resolve_role_model_sync`: the hot
+    agent loop calls this on every planner/executor/verifier request, so it
+    reads the process-wide BrainConfig cache rather than awaiting the DB.
 
     Precedence per value (highest to lowest):
       1. BrainConfig cache (``max_tokens`` / ``request_timeout_sec``) if fresh
       2. Env (``AGENT_MAX_OUTPUT_TOKENS`` / ``AGENT_REQUEST_TIMEOUT_SEC``)
-      3. Safe default (4096 tokens / 120s)
+      3. BrainConfig cache when stale: the last loaded config is still the
+         operator's value. Agent steps are 10-150 s apart, past the 5 s TTL, so
+         without this step nearly every call fell to the 4096/120 default and
+         ignored the Brain card (cut-off file writes and calls dropped at 120 s
+         on a local model).
+      4. Safe default (4096 tokens / 120s)
 
     Both values are the fix for the production ``planning: TimeoutError``: the
     loop previously hardcoded a 16384-token budget, so a slow reasoning model
@@ -1544,38 +1548,40 @@ def resolve_agent_generation_sync() -> tuple[int, int]:
     Capping the budget (and making the timeout tunable from the Brain card)
     bounds it. Never raises.
     """
-    max_tokens = _DEFAULT_AGENT_MAX_TOKENS
-    timeout = _DEFAULT_AGENT_TIMEOUT_SEC
-
-    # 1. BrainConfig cache (if fresh).
+    cached_mt: int | None = None
+    cached_ts: int | None = None
+    fresh = False
     try:
         if _store is not None and _store._cache is not None:
-            if (time.monotonic() - _store._cache_at) < _CACHE_TTL_SECONDS:
-                mt = getattr(_store._cache, "max_tokens", None)
-                if isinstance(mt, int) and mt > 0:
-                    max_tokens = mt
-                ts = getattr(_store._cache, "request_timeout_sec", None)
-                if isinstance(ts, int) and ts > 0:
-                    timeout = ts
-                return max_tokens, timeout
+            mt = getattr(_store._cache, "max_tokens", None)
+            cached_mt = mt if isinstance(mt, int) and mt > 0 else None
+            ts = getattr(_store._cache, "request_timeout_sec", None)
+            cached_ts = ts if isinstance(ts, int) and ts > 0 else None
+            fresh = (time.monotonic() - _store._cache_at) < _CACHE_TTL_SECONDS
     except Exception:  # noqa: BLE001 — defensive; never block the loop
-        pass
+        cached_mt = cached_ts = None
 
-    # 2. Env fallbacks (kept working so nothing regresses on a cold cache).
-    try:
-        v = (os.environ.get("AGENT_MAX_OUTPUT_TOKENS") or "").strip()
-        if v:
-            max_tokens = max(256, min(int(v), 32768))
-    except (TypeError, ValueError):
-        pass
-    try:
-        v = (os.environ.get("AGENT_REQUEST_TIMEOUT_SEC") or "").strip()
-        if v:
-            timeout = max(15, min(int(v), 600))
-    except (TypeError, ValueError):
-        pass
+    # 1. Fresh cache wins outright (unchanged behaviour).
+    if fresh:
+        return (cached_mt or _DEFAULT_AGENT_MAX_TOKENS, cached_ts or _DEFAULT_AGENT_TIMEOUT_SEC)
 
+    # 2. Env, then 3. stale cache, then 4. the safe default.
+    max_tokens = _env_int("AGENT_MAX_OUTPUT_TOKENS", 256, 32768)
+    timeout = _env_int("AGENT_REQUEST_TIMEOUT_SEC", 15, 600)
+    if max_tokens is None:
+        max_tokens = cached_mt or _DEFAULT_AGENT_MAX_TOKENS
+    if timeout is None:
+        timeout = cached_ts or _DEFAULT_AGENT_TIMEOUT_SEC
     return max_tokens, timeout
+
+
+def _env_int(name: str, lo: int, hi: int) -> int | None:
+    """Clamped int from env *name*, or None when unset or not a number."""
+    try:
+        v = (os.environ.get(name) or "").strip()
+        return max(lo, min(int(v), hi)) if v else None
+    except (TypeError, ValueError):
+        return None
 
 
 async def resolve_role_model(role: str, requested: str | None = None) -> str:
