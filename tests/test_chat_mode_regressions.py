@@ -602,9 +602,8 @@ def test_chat_send_uses_provider_default_model_for_agent_mode_when_model_is_omit
         == "succeeded"
     )
 
-    # Ollama executor (code-writing) preset defaults to Cohere's North Mini Code
-    # 1.0 — agent-mode chat with the model omitted runs the coding loop on it.
-    assert captured["requested_model"] == "north-mini-code-1.0"
+    # Agent-mode chat with no explicit model follows the local role preset.
+    assert captured["requested_model"] == "qwen4:35b-a3b-q4_K_M"
     assert captured["planner_model"]
     assert captured["judge_model"]
 

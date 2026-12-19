@@ -647,6 +647,31 @@ _DEFAULT_REGISTRY: dict[str, ModelCapability] = {
         cost_tier=2,
         tags=["qwen", "moe", "agentic", "local", "free"],
     ),
+    # Qwen4 35B-A3B MoE, Q4_K_M (Ollama metadata: 56.4B total parameters,
+    # 256 experts / 8 active, 1,048,576-token context, tools + thinking +
+    # vision). The operator's local brain since 2026-12-18; it completed 7/7
+    # real agency prompts against qwen3.6's 5/7. Unregistered, a request for
+    # it fell to heuristic routing and ran on another model.
+    "qwen4:35b-a3b-q4_K_M": ModelCapability(
+        name="qwen4:35b-a3b-q4_K_M",
+        strengths=[
+            "code_generation",
+            "code_debugging",
+            "code_review",
+            "tool_use",
+            "long_context",
+            "reasoning",
+            "planning",
+            "complex_tasks",
+            "data_analysis",
+            "conversation",
+        ],
+        context_window=1048576,
+        type="coder",
+        cost_tier=2,
+        tags=["qwen", "moe", "agentic", "local", "free", "multimodal"],
+        vision=True,
+    ),
 }
 
 
