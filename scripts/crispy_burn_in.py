@@ -17,7 +17,7 @@ Exit codes:
 
 Usage::
 
-    python scripts/crispy_burn_in.py --status-url https://your-app.onrender.com/api/autonomy/status
+    python scripts/crispy_burn_in.py --status-url https://autonomous-ai-agency.go.altare.global/api/autonomy/status
     python scripts/crispy_burn_in.py --json /tmp/status.json   # offline mode
 """
 from __future__ import annotations

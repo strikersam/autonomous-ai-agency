@@ -21,7 +21,7 @@
  * every proxied API response so the CDN never caches it.
  */
 // Backend moved from Render (512 MB cap, repeated restarts) to Altare, Dec 2026.
-// Revert to "https://local-llm-server.onrender.com" to roll back.
+// Render is retired, so there is no Render host to roll back to.
 const BACKEND_ORIGIN = "https://autonomous-ai-agency.go.altare.global";
 
 // Backend path prefixes to reverse-proxy to Render. Everything else is the SPA.

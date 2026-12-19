@@ -23,7 +23,7 @@ OLLAMA_BASE = "https://incalculably-unswaggering-kora.ngrok-free.dev"
 ADMIN_WINDOWS_AUTH = "false"
 LANGFUSE_BASE_URL = "https://cloud.langfuse.com"
 FRONTEND_URL = "https://strikersam.github.io/local-llm-server"
-GITHUB_CALLBACK_URL = "https://local-llm-server.onrender.com/api/github/oauth/callback"
+GITHUB_CALLBACK_URL = "https://autonomous-ai-agency.go.altare.global/api/github/oauth/callback"
 
 [workflows]
 runButton = "Project"

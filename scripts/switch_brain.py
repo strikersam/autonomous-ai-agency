@@ -29,7 +29,7 @@ Authentication:
   - Or set SERVICE_TOKEN for service-token auth
 
 Environment:
-  - PLATFORM_URL: agency backend URL (default: https://local-llm-server.onrender.com)
+  - PLATFORM_URL: agency backend URL (default: https://autonomous-ai-agency.go.altare.global)
   - ADMIN_EMAIL / ADMIN_PASSWORD: admin credentials for JWT login
   - PLATFORM_TOKEN: skip login, use this JWT directly
   - SERVICE_TOKEN: use backend service-token auth
@@ -607,7 +607,7 @@ def switch_to_cloud(
 
 
 def main() -> None:
-    default_platform = os.environ.get("PLATFORM_URL", "https://local-llm-server.onrender.com").rstrip("/")
+    default_platform = os.environ.get("PLATFORM_URL", "https://autonomous-ai-agency.go.altare.global").rstrip("/")
     default_ollama = os.environ.get("OLLAMA_BASE", "http://localhost:11434").rstrip("/")
     default_tunnel_port = int(os.environ.get("PROXY_PORT", "8000"))
 

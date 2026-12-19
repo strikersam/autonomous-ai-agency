@@ -1,3 +1,25 @@
+# ── RETIRED — kept for reference ─────────────────────────────────────────────
+# This Render Blueprint no longer deploys anything. The backend moved off
+# Render in 2026-12 and runs on Altare at
+# https://autonomous-ai-agency.go.altare.global, which builds from master by
+# itself (see .github/workflows/deploy-backend.yml). Nothing reads this file at
+# runtime and Render no longer syncs it.
+#
+# It is kept, not deleted, because it is still the one place that writes down
+# the backend's environment contract, and tests pin invariants against it:
+# the failover-chain keys (test_agency_workflows_carry_the_failover_chain.py),
+# the brain default (test_brain_default_consistency.py), the Dockerfile path
+# (test_scheduler_fires.py, test_dockerfile_ships_config_dir.py), the
+# agency-render-mcp sidecar wiring (test_render_mcp.py), the OpenClaw keys
+# (test_openclaw_gateway.py) and others (`grep -rln render.yaml tests`).
+# Moving those invariants to an Altare equivalent needs a file that does not
+# exist yet; until then, keep this one accurate.
+#
+# The backend's own public URL below now names the Altare host so the values
+# match what the Altare server must be given. HERMES_BASE_URL still names the
+# retired agency-hermes Render service (Hermes runs in-process since ADR-005);
+# it is left as a historical record.
+# ─────────────────────────────────────────────────────────────────────────────
 services:
   - type: web
     name: local-llm-server
@@ -498,7 +520,7 @@ services:
       - key: SELF_BOOTSTRAP_ENABLED
         value: "true"
       - key: SELF_BOOTSTRAP_URL
-        value: "https://local-llm-server.onrender.com"
+        value: "https://autonomous-ai-agency.go.altare.global"
       - key: SELF_BOOTSTRAP_REPO
         value: "https://github.com/strikersam/autonomous-ai-agency"
 
@@ -607,7 +629,7 @@ services:
       # cloud.langfuse.com or your self-hosted instance). Without these,
       # _langfuse_enabled() returns False and NO traces are emitted —
       # the Langfuse dashboard stays empty. Verify via:
-      #   curl https://local-llm-server.onrender.com/api/observability/status
+      #   curl https://autonomous-ai-agency.go.altare.global/api/observability/status
       # (look for "langfuse_configured": true).
       # ================================================================
       - key: LANGFUSE_PUBLIC_KEY
@@ -660,11 +682,11 @@ services:
       # configure the Gateway's connection to the agency backend + MCP server.
       # ================================================================
       - key: OPENCLAW_AGENT_BASE_URL
-        value: "https://local-llm-server.onrender.com/v1"
+        value: "https://autonomous-ai-agency.go.altare.global/v1"
       - key: OPENCLAW_AGENT_API_KEY
         sync: false
       - key: OPENCLAW_MCP_BASE_URL
-        value: "https://local-llm-server.onrender.com/mcp-internal"
+        value: "https://autonomous-ai-agency.go.altare.global/mcp-internal"
       - key: OPENCLAW_MCP_SECRET_TOKEN
         generateValue: true
       - key: OPENCLAW_PAIRING_TOKEN
@@ -833,12 +855,12 @@ services:
       # and no service in this blueprint runs proxy.py — the web service runs
       # backend/server.py, which does not mount it. If
       #   curl -s -o /dev/null -w '%{http_code}' \
-      #     https://local-llm-server.onrender.com/v1/models
+      #     https://autonomous-ai-agency.go.altare.global/v1/models
       # does not return 200/401, point this at wherever proxy.py actually runs.
       # A wrong value is not silent: the adapter's run fails with
       # "Connection error." rather than quietly falling back to another provider.
       - key: AGENCY_PROXY_URL
-        value: "https://local-llm-server.onrender.com"
+        value: "https://autonomous-ai-agency.go.altare.global"
 
   # ── FreeBuff Telegram bot (24×7 phone control of repo edits) ──────────────
   # Always-on worker that long-polls Telegram and runs the FreeBuff agent

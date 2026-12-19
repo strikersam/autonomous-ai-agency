@@ -1279,6 +1279,18 @@ _AGENT_LOOP: tuple[ControlSpec, ...] = (
         "page it back in with read_tool_output. When off, shortened output is lost.",
         live=True,
     ),
+    _number(
+        "AGENT_OBSERVATION_MAX_CHARS",
+        "Max characters per recent tool result",
+        "agent_loop",
+        "12000",
+        "How much of each of the last few tool results (a whole file read, a long "
+        "search) the agent shows the model verbatim; the rest stays retrievable with "
+        "read_tool_output. Lower it for a local model with a small context window.",
+        live=True,
+        minimum=1000,
+        maximum=1000000,
+    ),
     _toggle(
         "AGENT_CHAT_HISTORY_ENABLED",
         "Carry chat history into the loop",
