@@ -1,3 +1,11 @@
+# NEXT_ACTION — updated 2026-12-14 (daily routine, branch `routine/daily-2026-12-14`)
+
+**What shipped:** `workflow/phases.py::run_slice_verify` was missing `import shlex`, so every CRISPY slice verification command failed with `NameError` and every slice failed verification. Added the import and moved each `subprocess.run` off the event loop (`asyncio.to_thread`); regression test `tests/test_workflow_slice_verify_exec.py` (3, all fail on the old code).
+
+## Open items
+
+1. `ruff --select F821` still reports other undefined names, not fixed today (one fix per run): `agent/hermes_prompt.py:132` (`re` in `parse_tool_call_from_chatml`, no callers found), `voice/memory_kernel.py:66` and `telegram_bot.py:821` (string/deferred annotations only), `agents/seo_portfolio_bridge.py:228`, `backend/admin_local_brain_router.py:51`, `scripts/local/start_tunnel.py:45,85`, `agent/loop.py:63`. Triage each for runtime reachability.
+2. The session container had no Python deps installed; `pip install -r requirements.txt` was needed before pytest could import conftest.
 # NEXT_ACTION — updated 2026-12-18 (branch `feat/local-first-durable-agency`, draft PR)
 
 **What shipped (draft, not merged):** local-first privacy modes and billing classes; composition worker with lease, fencing, crash recovery, approval and provider waits; fleet pause/resume/drain; bound composition approvals; local inference status and warm-up; QA incident workflow with a real kill-and-recover demo; durable orchestrator queue on by default. Audit, ADRs, runbooks in `docs/`.
@@ -17,6 +25,7 @@ wording fix from its notes. The verdict comment is on the PR. B12 (plain approva
 workflow) is done. Follow-ups B1-B5, B9-B11 and B13 were done in the same PR on 2026-12-18 (B4
 approved by the owner). Still open: B7 (crash recovery on a real MongoDB: Docker Desktop was not
 running on the operator's PC), B8 (operator decides on an embedding model), and group A operator
+approved by the owner). PR #2146 merged 2026-12-18 (c88ea9cf). The backend is hosted on Altare (Render retired); `deploy-backend.yml` now only verifies the Altare build. A1 was set by the owner in Platform controls on 2026-12-19. B7 done in PR #2156: the 17 two-worker recovery tests pass on a real MongoDB in CI. Still open: a separate PR proposing `RUNS_RECOVERY_ENABLED` on by default, B8 (operator decides on an embedding model), and group A operator
 actions, chiefly A1 (`PROVIDER_PRIVACY_MODE=local_first_free_cloud` on the cloud deploy). Local-test caveats: run suites with `SQLITE_DB_PATH` on a temp file (the
 shared `.data/agency.db` hangs task API tests), and `test_from_env_includes_windows_server` fails
 in this checkout only because `.env` sets `INCLUDE_LOCAL_FALLBACK`.

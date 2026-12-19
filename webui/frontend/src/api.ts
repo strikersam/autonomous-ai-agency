@@ -1,5 +1,5 @@
 // When the frontend is deployed separately (e.g. GitHub Pages), set the
-// VITE_API_BASE build-time env var to the backend URL (e.g. https://your-app.onrender.com).
+// VITE_API_BASE build-time env var to the backend URL (e.g. https://autonomous-ai-agency.go.altare.global).
 // When served by the proxy itself (Render single-container, local dev), leave it
 // empty — relative paths work automatically.
 

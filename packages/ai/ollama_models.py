@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Collection
 
 import httpx
 
@@ -67,10 +68,16 @@ def _best_chat_model(installed: list[tuple[str, int]]) -> str | None:
     return max(chat, key=lambda item: item[1])[0]
 
 
-def pick_installed(candidates: list[str], installed: list[tuple[str, int]]) -> list[str]:
-    """Pure core of :func:`reconcile_with_installed` (kept sync for tests)."""
+def pick_installed(
+    candidates: list[str], installed: list[tuple[str, int]],
+    keep: Collection[str] = (),
+) -> list[str]:
+    """Pure core of :func:`reconcile_with_installed` (kept sync for tests).
+
+    *keep* names candidates that stay even when they are not installed.
+    """
     names = {name for name, _ in installed}
-    kept = [m for m in candidates if _is_installed(m, names)]
+    kept = [m for m in candidates if m in keep or _is_installed(m, names)]
     if kept:
         return kept
     best = _best_chat_model(installed)
@@ -83,14 +90,50 @@ def pick_installed(candidates: list[str], installed: list[tuple[str, int]]) -> l
     return [best]
 
 
-async def reconcile_with_installed(base_url: str, candidates: list[str]) -> list[str]:
-    """Restrict *candidates* to installed Ollama models; unchanged if Ollama can't be listed."""
+def lists_installed_models(provider_type: str, provider_id: str) -> bool:
+    """Whether *provider* is an Ollama server whose ``/api/tags`` is worth reading.
+
+    True for an Ollama record, and for the operator's self-hosted brain: the home
+    PC is registered as an openai-compatible record (its tunnel URL ends in
+    ``/v1``), so without this its calls tried preset models it never pulled, a
+    404 round trip each, before its own default. Never raises; a self-hosted
+    server that is not Ollama just fails the lookup and keeps its candidates.
+    """
+    if provider_type == "ollama":
+        return True
+    try:
+        from services.operator_brain_provider import operator_local_brain
+
+        operator = operator_local_brain()
+    except Exception:  # noqa: BLE001 - the check is advisory, never fatal
+        return False
+    return bool(operator and operator.get("provider_id") == provider_id)
+
+
+def proxy_aliases(provider_type: str, candidates: list[str]) -> set[str]:
+    """Candidates that may be proxy aliases, which ``/api/tags`` never lists.
+
+    The operator's brain is our own proxy (an openai-compatible record), which
+    resolves ``MODEL_MAP`` aliases such as ``coding`` - whether requested, the
+    record's default, or a fallback. Aliases carry no ``:tag``, while the Ollama
+    preset names this module filters out all do. Plain Ollama has no alias map,
+    so there nothing is kept.
+    """
+    if provider_type == "ollama":
+        return set()
+    return {m for m in candidates if m and ":" not in m}
+
+
+async def reconcile_with_installed(
+    base_url: str, candidates: list[str], keep: Collection[str] = (),
+) -> list[str]:
+    """Restrict *candidates* to installed Ollama models (plus *keep*); unchanged if Ollama can't be listed."""
     if not lookup_enabled:
         return candidates
     installed = await installed_models(base_url)
     if not installed:
         return candidates
-    return pick_installed(candidates, installed)
+    return pick_installed(candidates, installed, keep)
 
 
 def clear_cache() -> None:

@@ -26,7 +26,7 @@ Usage:
 Environment:
     RENDER_API_KEY     Render API token (Dashboard → Account Settings → API Keys)
     RENDER_SERVICE_ID  ``srv-...`` ID for the local-llm-server web service
-    PLATFORM_URL       Agency platform URL (default: https://local-llm-server.onrender.com)
+    PLATFORM_URL       Agency platform URL (default: https://autonomous-ai-agency.go.altare.global)
     ADMIN_EMAIL/PASSWORD or PLATFORM_TOKEN or SERVICE_TOKEN — see switch_brain.py
 """
 

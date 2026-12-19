@@ -1034,7 +1034,7 @@ OLLAMA_WINDOWS_MODEL = os.environ.get("OLLAMA_WINDOWS_MODEL", OLLAMA_MODEL)
 GITHUB_CLIENT_ID = os.environ.get("GITHUB_CLIENT_ID", "")
 GITHUB_CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "")
 # Set this to the full callback URL registered in your OAuth App, e.g.
-# https://my-backend.onrender.com/api/github/oauth/callback
+# https://autonomous-ai-agency.go.altare.global/api/github/oauth/callback
 GITHUB_CALLBACK_URL = os.environ.get("GITHUB_CALLBACK_URL", "")
 
 # Imported early so /api/skills/discover can reference the registries list
@@ -8217,7 +8217,7 @@ _TELEGRAM_WEBHOOK_TASKS: set = set()
 # On Render free tier, the OpenClaw Gateway runs as a background subprocess
 # inside this same container (port 18789). The FastAPI app reverse-proxies
 # /openclaw/* to localhost:18789 so the iOS app pairs against
-# https://local-llm-server.onrender.com/openclaw.
+# https://autonomous-ai-agency.go.altare.global/openclaw.
 # If the OpenClaw CLI is not installed, the in-process fallback handles
 # /openclaw/health and /api/openclaw/qr.
 
@@ -10787,6 +10787,41 @@ async def sam_livekit_token_backend(
 
 # ─── Doctor / System Health endpoint ────────────────────────────────────────────
 
+_PRIVACY_MODE_FIX = (
+    "Settings → Platform controls → Inference privacy mode: choose "
+    "'Local first + free cloud' (or set PROVIDER_PRIVACY_MODE=local_first_free_cloud). "
+    "A cloud deploy whose model runs behind a tunnel has no local endpoint, so "
+    "'Local only' refuses every call."
+)
+
+
+def _doctor_blocked_label(brain: dict) -> str:
+    """" — blocked by privacy mode X: a, b" for the doctor detail, or ""."""
+    blocked = brain.get("blocked") or []
+    if not blocked:
+        return ""
+    ids = ", ".join(b["id"] for b in blocked)
+    return f" — blocked by privacy mode {brain.get('privacy_mode', 'unknown')}: {ids}"
+
+
+def _doctor_brain_outage(brain: dict, total: int) -> tuple[str, str]:
+    """Detail and remedy for the brain check when no provider can take a call."""
+    bits = [f"{d['id']}: {d['summary']}" for d in brain["disabled"]]
+    if brain["cooling"]:
+        bits.append("cooling down: " + ", ".join(brain["cooling"]))
+    blocked = brain.get("blocked") or []
+    if blocked:
+        bits.append(_doctor_blocked_label(brain).removeprefix(" — "))
+    detail = f"0/{total} brain providers usable — " + "; ".join(bits)
+    if blocked:
+        return detail, _PRIVACY_MODE_FIX
+    actions = [d["action"] for d in brain["disabled"] if d.get("auto")]
+    return detail, (
+        " ".join(dict.fromkeys(actions))
+        or "All providers are in circuit-breaker cooldown; they recover automatically."
+    )
+
+
 class _DoctorCheck(BaseModel):
     id: str
     category: str
@@ -11151,27 +11186,23 @@ async def get_public_doctor() -> _DoctorReport:
             brain_status, brain_detail = "fail", "No brain providers configured"
             brain_fix = "Set at least one provider API key (e.g. NVIDIA_API_KEY, CEREBRAS_API_KEY, GROQ_API_KEY)."
         elif usable == 0:
-            bits = [f"{d['id']}: {d['summary']}" for d in brain["disabled"]]
-            if brain["cooling"]:
-                bits.append("cooling down: " + ", ".join(brain["cooling"]))
             brain_status = "fail"
-            brain_detail = f"0/{total} brain providers usable — " + "; ".join(bits)
-            actions = [d["action"] for d in brain["disabled"] if d.get("auto")]
-            brain_fix = (
-                " ".join(dict.fromkeys(actions))
-                or "All providers are in circuit-breaker cooldown; they recover automatically."
-            )
+            brain_detail, brain_fix = _doctor_brain_outage(brain, total)
         elif brain["disabled"] or brain["cooling"]:
+            # Providers the privacy mode refuses are the operator's choice, not lost
+            # capacity: they are named below but do not warn (Home showed "Degraded"
+            # forever under local_first_free_cloud). All refused still fails above.
             brain_status = "warn"
             brain_detail = (
                 f"{usable}/{total} brain providers usable"
                 + (f" — off: {', '.join(_doctor_off_label(d) for d in brain['disabled'])}" if brain["disabled"] else "")
                 + (f" — cooling: {', '.join(brain['cooling'])}" if brain["cooling"] else "")
+                + _doctor_blocked_label(brain)
             )
             brain_fix = "Tasks still run, but capacity is reduced."
         else:
             brain_status = "pass"
-            brain_detail = f"{usable}/{total} brain providers usable"
+            brain_detail = f"{usable}/{total} brain providers usable" + _doctor_blocked_label(brain)
             brain_fix = None
         if not brain.get("state_durable", True) and brain["disabled"]:
             brain_fix = (brain_fix or "") + (
@@ -11656,6 +11687,11 @@ async def _require_admin_user(user: dict = Depends(get_current_user)) -> dict:
 import backend.doctor_live as doctor_live_module  # noqa: E402
 app.include_router(doctor_live_module.build_doctor_live_router(_require_admin_user))
 
+# Key presence per brain provider, so the Providers screen can say "key set, paid
+# off" instead of "Not set up". See backend/provider_keys.py.
+import backend.provider_keys as provider_keys_module  # noqa: E402
+app.include_router(provider_keys_module.build_provider_keys_router(get_current_user))
+
 
 try:
     from workflow.api import workflow_router
@@ -11830,6 +11866,12 @@ async def workflow_orchestrator_get_run(
     orchestrator = get_workflow_orchestrator()
     run = _wfo_owned_run_or_404(orchestrator, run_id, user)
     return {"run": run.as_dict()}
+
+
+from backend.workflow_resume_router import build_workflow_resume_router  # noqa: E402
+
+app.include_router(build_workflow_resume_router(
+    get_current_user, _wfo_owned_run_or_404, get_workflow_orchestrator))
 
 # Initialise the secrets store with our MongoDB handle so it persists to the
 # same database as the rest of the app.

@@ -11,7 +11,7 @@ from services import self_company as sc
 from services.framework_families import system_type_for_framework
 
 REPO_URL = "https://github.com/strikersam/autonomous-ai-agency"
-WEBSITE = "https://local-llm-server.onrender.com"
+WEBSITE = "https://autonomous-ai-agency.go.altare.global"
 ADMIN = "admin@example.com"
 
 
@@ -50,6 +50,28 @@ def test_platform_copies_match_by_domain_repo_or_name_but_strangers_do_not():
     assert not sc.looks_like_self(_company("e", name="Acme", domain="acme.com",
                                            repo=_repo("acme", "shop")), domains)
 
+
+
+def test_altare_backend_and_retired_render_domains_are_all_the_platform(monkeypatch):
+    """The backend moved from Render to Altare in 2026-12. A process that knows
+    no URL of its own must still recognise the Altare copy, and companies
+    recorded under the retired onrender.com domains must still be merged."""
+    domains = sc.self_domains("")
+    for domain in ("autonomous-ai-agency.go.altare.global",
+                   "local-llm-server.onrender.com", "autonomous-ai-agency.onrender.com"):
+        assert sc.looks_like_self(_company(domain, domain=domain), domains)
+
+
+def test_self_bootstrap_fallback_points_at_altare_not_render(monkeypatch):
+    """With no SELF_BOOTSTRAP_URL / RENDER_EXTERNAL_URL the bootstrap falls back
+    to the Altare backend, and that fallback is a known platform domain."""
+    from services import self_bootstrap as sb
+    monkeypatch.delenv("SELF_BOOTSTRAP_URL", raising=False)
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    url = sb._resolve_website_url()
+    assert url == "https://autonomous-ai-agency.go.altare.global"
+    assert "onrender.com" not in url
+    assert sc._domain_of(url) in sc.KNOWN_DOMAINS
 
 def test_canonical_prefers_repo_then_onboarded_then_specialists_then_oldest():
     connected = _company("conn", repo=_repo(), age_days=5)

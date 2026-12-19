@@ -31,7 +31,7 @@ def client(monkeypatch):
     monkeypatch.setenv("FREEBUFF_BASE_BRANCH", "master")
     monkeypatch.setenv("BOT_KEEPALIVE", "true")
     monkeypatch.setenv("FREEBUFF_EMBEDDED", "true")
-    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://local-llm-server.onrender.com")
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://autonomous-ai-agency.go.altare.global")
 
     # Stub the LIVE Telegram lookups so the endpoint never hits the network:
     # getWebhookInfo would otherwise make a real API call. Default here models a
@@ -71,7 +71,7 @@ def test_telegram_diag_returns_config_snapshot(client):
     assert "autonomous-ai-agency" in data["freebuff_repo_url"]
     assert data["bot_keepalive"] is True
     assert data["freebuff_embedded"] is True
-    assert data["render_external_url"] == "https://local-llm-server.onrender.com"
+    assert data["render_external_url"] == "https://autonomous-ai-agency.go.altare.global"
 
 
 def test_telegram_diag_masks_token(client):

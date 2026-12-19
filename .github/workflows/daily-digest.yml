@@ -31,7 +31,7 @@ jobs:
             echo "::error::PRODUCTION_BASE_URL secret is required."
             exit 1
           fi
-          # Enforce scheme so a typo (e.g. `local-llm-server.onrender.com`) doesn't
+          # Enforce scheme so a typo (e.g. `autonomous-ai-agency.go.altare.global`) doesn't
           # silently build a malformed URL and exit 0 in the prod-blip branch.
           if [[ "${PRODUCTION_BASE_URL}" != https://* ]]; then
             echo "::error::PRODUCTION_BASE_URL must start with https:// (got: ${PRODUCTION_BASE_URL})"

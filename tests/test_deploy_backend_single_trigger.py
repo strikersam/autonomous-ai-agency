@@ -6,7 +6,9 @@ merge, 2026-10-08). On 2026-11-27 auto-deploy was switched off entirely to save
 the free plan's monthly quota: about 100 deploys between 2026-11-02 and
 2026-11-16 (every merge, dependabot included) restarted the agency every ~3.4 h,
 and Render suspended the workspace for "Monthly Quota Exceeded" on 2026-11-16.
-The workflow now runs only on a manual dispatch, fires the hook and verifies.
+The workflow then ran only on a manual dispatch, fired the hook and verified.
+Since 2026-12 the backend runs on Altare, which deploys from master itself; the
+workflow is still manual only and verifies that the merged commit is serving.
 """
 from __future__ import annotations
 
@@ -38,10 +40,12 @@ def test_only_a_manual_dispatch_runs_the_deploy() -> None:
     )
 
 
-def test_the_dispatch_fires_the_hook_and_verifies() -> None:
+def test_the_dispatch_only_verifies_the_altare_build() -> None:
+    """Altare deploys from master itself: the workflow fires no hook, it checks the commit."""
     steps = _steps()
-    for name in ("Validate deploy hook secret is set", "Trigger Render deployment"):
-        assert steps[name].get("if") == "github.event_name == 'workflow_dispatch'", name
+    assert list(steps) == ["Verify the new build is actually live"]
     verify = steps["Verify the new build is actually live"]
     assert "if" not in verify
     assert "EXPECTED_SHA" in verify["env"]
+    assert "go.altare.global/api/health" in verify["env"]["HEALTH_URL"]
+    assert "onrender.com" not in WORKFLOW.read_text(encoding="utf-8")

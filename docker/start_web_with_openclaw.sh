@@ -6,7 +6,7 @@
 # the OpenClaw Gateway (Node.js, port 18789) in the background inside the
 # same container as the Python backend (port $PORT). The FastAPI app
 # reverse-proxies /openclaw/* to localhost:18789 so the iOS app pairs
-# against https://local-llm-server.onrender.com/openclaw.
+# against https://autonomous-ai-agency.go.altare.global/openclaw.
 #
 # If the OpenClaw CLI is not installed (not yet published to npm), the
 # gateway subprocess is skipped and the in-process FastAPI fallback

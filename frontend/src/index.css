@@ -1033,14 +1033,19 @@ textarea:focus-visible { outline: none; }
   overflow-y: auto;
   overflow-x: hidden;
   outline: none;
-  padding-bottom: calc(var(--safe-bottom) + 76px);
 }
 
+/* The phone bottom bar is the last row of the .shell-body column, not a
+   position:fixed overlay. As an overlay, .shell-main needed padding-bottom to
+   clear it, and that padding never reached the end of the content: every
+   screen sits in a height:100% wrapper (.v5-screen), so the padding was laid
+   out after that wrapper and the real content overflowed past it, under the
+   bar. Home's last section ("System details") stayed half hidden with no way
+   to scroll it clear. In-flow, the scroll area simply ends where the bar
+   begins. Hidden at >=1024px, so the desktop layout is untouched. */
 .shell-bottomnav {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
+  flex-shrink: 0;
   z-index: var(--z-nav);
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -1065,21 +1070,45 @@ textarea:focus-visible { outline: none; }
 .shell-bottomnav button.is-active { color: var(--accent); background: var(--accent-soft); }
 .shell-bottomnav button.is-active svg { stroke-width: 2.1; }
 
+/* Mobile menu drawer. Its entrance animations must not use fill-mode
+   both/forwards: a filled transform keeps the drawer on a composited transform
+   layer for as long as it is open (computed transform stays matrix(1,0,0,1,0,0)
+   instead of none), and Chrome on Android then hit-tests taps inside the
+   scrolled menu against a stale scroll offset, so a tap lands on an item below
+   the one under the finger. Unfilled, the transform is gone once the
+   animation ends. The menu's scroller is also sized to the panel (flex, not
+   height:100% plus the panel's safe-area padding, which pushed its bottom off
+   screen) and contains its own overscroll, so a scroll can never move the
+   page behind the drawer instead of the menu. */
 .shell-drawer {
   position: fixed;
   inset: 0;
   z-index: var(--z-overlay);
   background: color-mix(in oklab, var(--shade) 55%, transparent);
-  animation: fadeIn 160ms ease-out both;
+  animation: drawerFade 160ms ease-out;
+  overscroll-behavior: contain;
 }
 .shell-drawer-panel {
   position: absolute;
   inset: 0 auto 0 0;
   width: min(86vw, 300px);
+  display: flex;
+  flex-direction: column;
   background: var(--bg-sidebar);
   box-shadow: var(--shadow-panel);
-  animation: slideInLeft 200ms var(--ease-out) both;
+  animation: slideInLeft 200ms var(--ease-out);
   padding-top: var(--safe-top);
+}
+.shell-drawer-panel .shell-sidebar-inner {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  padding-bottom: calc(var(--safe-bottom) + 12px);
+  overscroll-behavior: contain;
+}
+@keyframes drawerFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .shell-drawer-close { position: absolute; top: calc(var(--safe-top) + 12px); right: 8px; z-index: 1; }
 

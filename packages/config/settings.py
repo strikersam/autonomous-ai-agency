@@ -363,6 +363,13 @@ class Settings:
             "AGENT_TOOL_OUTPUT_OFFLOAD", "true"
         )
 
+        # AGENT_OBSERVATION_MAX_CHARS — cap on each recent tool result the agent
+        # loop shows the model verbatim. Uncapped, four whole-file reads reached
+        # ~60k tokens and a local model never finished reading the prompt.
+        self.agent_observation_max_chars_raw: str = os.environ.get(
+            "AGENT_OBSERVATION_MAX_CHARS", "12000"
+        )
+
         # AGENCY_STATE_PERSISTENCE_ENABLED — mirror the per-user token ledger,
         # sticky approval grants and the tool-output offload store into the
         # shared DB so they survive restarts and hold across workers. Default on.
@@ -710,6 +717,14 @@ class Settings:
     def agent_tool_output_offload(self) -> bool:
         """False only when an operator switched tool-output offload off."""
         return self.agent_tool_output_offload_raw.strip().lower() not in {"0", "false", "no", "off"}
+
+    @property
+    def agent_observation_max_chars(self) -> int:
+        """Max characters of one recent tool result in the prompt (floor 1000; bad value → 12000)."""
+        try:
+            return max(1000, int(self.agent_observation_max_chars_raw.strip()))
+        except (TypeError, ValueError):
+            return 12000
 
     @property
     def agency_state_persistence_enabled(self) -> bool:

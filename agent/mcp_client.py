@@ -129,6 +129,10 @@ _SECRET_QUERY_KEY_RE = re.compile(
 # would also mask every unrelated occurrence of those few characters.
 _MIN_SCRUB_TOKEN_LEN = 8
 
+# A tool result is fed straight into the agent's context, so an unbounded one
+# can crowd out everything else. Same cap as code-mode connectors.
+_MAX_RESULT_CHARS = 50_000
+
 
 def _redact_params(params: str) -> str:
     """Mask credential-named values in a ``k=v`` list split on ``&`` or ``;``.
@@ -488,7 +492,7 @@ class MCPClient:
         if not self.base_url:
             raise MCPUnavailableError(
                 "MCP server not reachable — set MCP_SERVER_BASE_URL to the /mcp-internal endpoint "
-                "(e.g. https://local-llm-server.onrender.com/mcp-internal)"
+                "(e.g. https://autonomous-ai-agency.go.altare.global/mcp-internal)"
             )
         if self._is_open():
             raise MCPUnavailableError("MCP server circuit breaker is open; using local tools")
@@ -619,7 +623,7 @@ class MCPClient:
         return tools
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> str:
-        """Call a tool and return the text content of the first content item."""
+        """Call a tool and return its text content items, joined in order and capped."""
         # MCP spec 2026-07-28: include Mcp-Name so gateways can apply per-tool rules.
         result = await self._rpc(
             "tools/call",
@@ -628,7 +632,7 @@ class MCPClient:
         )
         content = result.get("content", [])
         if content:
-            text = content[0].get("text", "")
+            text = _content_text(content)
             is_error = result.get("isError", False)
             if is_error:
                 raise RuntimeError(self._scrub(text))
@@ -661,7 +665,7 @@ class MCPClient:
         # ── Text content (backward compat) ────────────────────────────────────
         content = raw.get("content", [])
         if content and isinstance(content[0], dict):
-            text = content[0].get("text", "")
+            text = _content_text(content)
         else:
             text = json.dumps(raw, default=str)
 
@@ -684,6 +688,24 @@ class MCPClient:
                 return resp.status_code == 200
         except Exception:
             return False
+
+
+def _content_text(content: list[Any]) -> str:
+    """Every ``text`` item of an MCP result, joined in order, cut past the size cap.
+
+    Only the first item used to be read, so a tool answering in several text
+    items silently lost the rest. Non-text items (images, resources) are skipped.
+    """
+    parts = [
+        str(item.get("text", ""))
+        for item in content
+        if isinstance(item, dict) and item.get("type", "text") == "text"
+    ]
+    text = "\n".join(parts)
+    if len(text) <= _MAX_RESULT_CHARS:
+        return text
+    cut = len(text) - _MAX_RESULT_CHARS
+    return f"{text[:_MAX_RESULT_CHARS]}\n…[truncated {cut} chars]"
 
 
 # Module-level singleton — created lazily when MCP_SERVER_BASE_URL is set.

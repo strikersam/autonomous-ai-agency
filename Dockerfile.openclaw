@@ -3,7 +3,7 @@
 # holds the "brain"; phones pair as WebSocket companion nodes via QR.
 #
 # The Gateway is pointed at the agency's existing OpenAI-compatible proxy
-# (https://local-llm-server.onrender.com/v1) + MCP server (/mcp-internal) so
+# (https://autonomous-ai-agency.go.altare.global/v1) + MCP server (/mcp-internal) so
 # the iOS app can drive agency workflows, not just chat.
 #
 # PERSISTENT DISK: ~/.openclaw holds pairing tokens + device registrations.
