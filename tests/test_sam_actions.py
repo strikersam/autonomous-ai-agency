@@ -216,3 +216,31 @@ def test_a_capacity_alert_that_quotes_the_provider_error_is_still_capacity(messa
 
     alert = SamAlert(title="Task failed", message=message, kind="error", severity="error")
     assert alert.is_capacity and not alert.fixable
+
+
+def test_failover_exhausted_log_line_is_capacity() -> None:
+    """The failover's own log text was not a marker, so each outage became a fix task."""
+    alert = sam_actions.SamAlert(
+        title="brain_failover: all 12 provider(s) exhausted (ollama, nvidia, tokenin, groq, cer",
+        message="brain_failover: all 12 provider(s) exhausted (ollama, nvidia) — nvidia blocked by inference policy",
+        kind="", severity="error",
+    )
+    assert alert.is_capacity and not alert.fixable
+
+
+def test_one_outage_with_different_provider_lists_has_one_fingerprint() -> None:
+    a = sam_actions.SamAlert(title="brain_failover: all 12 provider(s) exhausted (ollama, nvidia, groq, cer",
+                 message="x", kind="", severity="error")
+    b = sam_actions.SamAlert(title="brain_failover: all 9 provider(s) exhausted (ollama, nvidia, groq, moon",
+                 message="x", kind="", severity="error")
+    assert a.fingerprint() == b.fingerprint()
+
+
+def test_distinct_parenthesised_details_keep_distinct_fingerprints() -> None:
+    """Only provider-style lists fold; a different cause in parentheses is a different alert."""
+    a = sam_actions.SamAlert(title="Task failed (db migration broken)", message="x", kind="", severity="error")
+    b = sam_actions.SamAlert(title="Task failed (auth crash)", message="x", kind="", severity="error")
+    c = sam_actions.SamAlert(title="Disk (/dev/sda", message="usage high on host A", kind="", severity="error")
+    d = sam_actions.SamAlert(title="Disk (/dev/sdb", message="memory leak in service B", kind="", severity="error")
+    assert a.fingerprint() != b.fingerprint()
+    assert c.fingerprint() != d.fingerprint()

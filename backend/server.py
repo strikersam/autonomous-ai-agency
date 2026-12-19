@@ -10787,6 +10787,41 @@ async def sam_livekit_token_backend(
 
 # ─── Doctor / System Health endpoint ────────────────────────────────────────────
 
+_PRIVACY_MODE_FIX = (
+    "Settings → Platform controls → Inference privacy mode: choose "
+    "'Local first + free cloud' (or set PROVIDER_PRIVACY_MODE=local_first_free_cloud). "
+    "A cloud deploy whose model runs behind a tunnel has no local endpoint, so "
+    "'Local only' refuses every call."
+)
+
+
+def _doctor_blocked_label(brain: dict) -> str:
+    """" — blocked by privacy mode X: a, b" for the doctor detail, or ""."""
+    blocked = brain.get("blocked") or []
+    if not blocked:
+        return ""
+    ids = ", ".join(b["id"] for b in blocked)
+    return f" — blocked by privacy mode {brain.get('privacy_mode', 'unknown')}: {ids}"
+
+
+def _doctor_brain_outage(brain: dict, total: int) -> tuple[str, str]:
+    """Detail and remedy for the brain check when no provider can take a call."""
+    bits = [f"{d['id']}: {d['summary']}" for d in brain["disabled"]]
+    if brain["cooling"]:
+        bits.append("cooling down: " + ", ".join(brain["cooling"]))
+    blocked = brain.get("blocked") or []
+    if blocked:
+        bits.append(_doctor_blocked_label(brain).removeprefix(" — "))
+    detail = f"0/{total} brain providers usable — " + "; ".join(bits)
+    if blocked:
+        return detail, _PRIVACY_MODE_FIX
+    actions = [d["action"] for d in brain["disabled"] if d.get("auto")]
+    return detail, (
+        " ".join(dict.fromkeys(actions))
+        or "All providers are in circuit-breaker cooldown; they recover automatically."
+    )
+
+
 class _DoctorCheck(BaseModel):
     id: str
     category: str
@@ -11151,22 +11186,15 @@ async def get_public_doctor() -> _DoctorReport:
             brain_status, brain_detail = "fail", "No brain providers configured"
             brain_fix = "Set at least one provider API key (e.g. NVIDIA_API_KEY, CEREBRAS_API_KEY, GROQ_API_KEY)."
         elif usable == 0:
-            bits = [f"{d['id']}: {d['summary']}" for d in brain["disabled"]]
-            if brain["cooling"]:
-                bits.append("cooling down: " + ", ".join(brain["cooling"]))
             brain_status = "fail"
-            brain_detail = f"0/{total} brain providers usable — " + "; ".join(bits)
-            actions = [d["action"] for d in brain["disabled"] if d.get("auto")]
-            brain_fix = (
-                " ".join(dict.fromkeys(actions))
-                or "All providers are in circuit-breaker cooldown; they recover automatically."
-            )
-        elif brain["disabled"] or brain["cooling"]:
+            brain_detail, brain_fix = _doctor_brain_outage(brain, total)
+        elif brain["disabled"] or brain["cooling"] or brain.get("blocked"):
             brain_status = "warn"
             brain_detail = (
                 f"{usable}/{total} brain providers usable"
                 + (f" — off: {', '.join(_doctor_off_label(d) for d in brain['disabled'])}" if brain["disabled"] else "")
                 + (f" — cooling: {', '.join(brain['cooling'])}" if brain["cooling"] else "")
+                + _doctor_blocked_label(brain)
             )
             brain_fix = "Tasks still run, but capacity is reduced."
         else:
