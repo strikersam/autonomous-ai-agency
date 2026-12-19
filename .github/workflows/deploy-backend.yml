@@ -1,79 +1,48 @@
-name: Deploy Backend to Render
+name: Verify Backend Deploy (Altare)
 
-# Manual deploys only (2026-11-27). Render auto-deploy is switched off to save the
-# free plan's monthly quota: ~100 deploys in two weeks (every merge, including
-# dependabot) restarted the agency every ~3.4 h and the workspace was suspended
-# for "Monthly Quota Exceeded" on 2026-11-16. Run this workflow (Actions ->
-# Deploy Backend to Render -> Run workflow) to ship master when you want it live.
+# The backend runs on Altare (https://autonomous-ai-agency.go.altare.global) since
+# 2026-12; Render is retired. Altare builds and restarts the backend from master
+# itself, so this workflow triggers nothing: run it after a merge (Actions ->
+# Verify Backend Deploy (Altare) -> Run workflow) to confirm that commit is the one
+# serving. Manual only, so a merge never spends a check on a deploy still building.
+# History: until 2026-12 this fired the Render deploy hook (auto-deploy was off to
+# save Render's free quota, 2026-11-27).
 on:
   workflow_dispatch:
     inputs:
       reason:
-        description: 'Reason for manual deploy'
+        description: 'Reason for the check'
         required: false
         default: 'manual trigger'
 
-# Minimal permissions — this workflow only calls an external webhook
+# Minimal permissions: this workflow only reads the backend's public health endpoint.
 permissions:
   contents: read
 
 concurrency:
-  group: render-deploy
+  group: backend-deploy-verify
   cancel-in-progress: true
 
 jobs:
   deploy:
-    name: Verify Render Deploy
+    name: Verify Altare Deploy
     runs-on: ubuntu-latest
-    # No additional permissions needed beyond the workflow-level read
-    #
-    # Manual dispatch only: fire the Render deploy hook, then verify the commit
-    # goes live. Render auto-deploy is off (see the note at the top), so this is
-    # the one way a merge reaches production.
     steps:
-      - name: Validate deploy hook secret is set
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          if [ -z "${{ secrets.RENDER_DEPLOY_HOOK_URL }}" ]; then
-            echo "::error::RENDER_DEPLOY_HOOK_URL secret is missing."
-            echo "Render dashboard -> local-llm-server -> Settings -> Deploy Hook -> copy URL"
-            exit 1
-          fi
-
-      - name: Trigger Render deployment
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          echo "Triggering Render deploy for commit ${{ github.sha }}"
-          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
-            "${{ secrets.RENDER_DEPLOY_HOOK_URL }}" \
-            -H "Accept: application/json")
-          HTTP_CODE=$(echo "$RESPONSE" | tail -1)
-          BODY=$(echo "$RESPONSE" | head -1)
-          echo "HTTP: $HTTP_CODE"
-          echo "Body: $BODY"
-          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -gt 299 ]; then
-            echo "::error::Render deploy hook returned HTTP $HTTP_CODE"
-            exit 1
-          fi
-          echo "Deploy triggered successfully (HTTP $HTTP_CODE)"
-
       - name: Verify the new build is actually live
         env:
           EXPECTED_SHA: ${{ github.sha }}
-          HEALTH_URL: https://local-llm-server.onrender.com/api/health
+          # Override with the BACKEND_HEALTH_URL repository variable if the host moves.
+          HEALTH_URL: ${{ vars.BACKEND_HEALTH_URL || 'https://autonomous-ai-agency.go.altare.global/api/health' }}
         run: |
-          # This step used to poll for *any* 200 starting 20s after triggering
-          # the deploy, and `exit 0` on timeout. Render keeps the previous
-          # instance serving until the new image builds, and this image builds
-          # a React bundle and installs Chromium — so the old instance answered
-          # within 20s and the job went green while the Render build failed.
-          # Two changes: wait for the commit we just pushed, and fail loudly.
+          # Wait for this exact commit and fail loudly: a host keeps the previous
+          # instance serving while the new image builds, so "any 200" passes
+          # against the old build (how a failed Render build once went green).
           echo "Waiting for $EXPECTED_SHA to come live at $HEALTH_URL"
           MAX_ATTEMPTS=40      # 40 x 30s = 20 minutes
           SLEEP_SECONDS=30
           ATTEMPT=0
           UNVERIFIABLE=0
-          sleep 60             # don't bother polling before a build can finish
+          sleep 30             # Altare may still be pulling the merge
 
           while [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; do
             ATTEMPT=$((ATTEMPT + 1))
@@ -87,14 +56,14 @@ jobs:
                 fi
                 echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — live commit is ${LIVE_SHA:0:7}, still the old build"
               else
-                # The host stamped no commit (RENDER_GIT_COMMIT unset, or the
-                # running image predates /api/health reporting it). We cannot
+                # The host stamped no commit (none of version._COMMIT_ENV_VARS set,
+                # or the running image predates /api/health reporting it). We cannot
                 # tell old from new, so accept reachability rather than fail a
                 # deploy we have no evidence against — but say so.
                 UNVERIFIABLE=1
                 echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — health OK but no commit reported"
                 if [ "$ATTEMPT" -ge 4 ]; then
-                  echo "::warning::Backend is up but does not report a build commit, so this deploy could not be verified. Set RENDER_GIT_COMMIT in the Render dashboard (Environment -> Add from Render), or wait for the first deploy that ships the commit-reporting /api/health."
+                  echo "::warning::Backend is up but does not report a build commit, so this deploy could not be verified. Set GIT_COMMIT (or SOURCE_COMMIT) to the deployed SHA in the Altare console (server -> Environment)."
                   exit 0
                 fi
               fi
@@ -109,5 +78,5 @@ jobs:
             exit 0
           fi
           echo "::error::$EXPECTED_SHA never went live after $((MAX_ATTEMPTS * SLEEP_SECONDS / 60)) minutes."
-          echo "Check the Render build log: https://dashboard.render.com -> local-llm-server -> Events"
+          echo "Check the build and restart log in the Altare console (the backend server -> Console / Activity)."
           exit 1
