@@ -1,17 +1,17 @@
 # Graph Report - qwen-server-privdef  (2026-12-19)
 
 ## Corpus Check
-- 1376 files · ~1,541,477 words
+- 1376 files · ~1,541,505 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
 ## Summary
-- 28711 nodes · 55930 edges · 1309 communities (1121 shown, 188 thin omitted)
+- 28711 nodes · 55929 edges · 1309 communities (1121 shown, 188 thin omitted)
 - Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3285 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `bb830107`
+- Built from commit: `439f0557`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1266,8 +1266,6 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `What this document is for` --references--> `validate()`  [INFERRED]
-  docs/QUICK_NOTE_CONTEXT_RULEBOOK.md → .github/scripts/context_rules.py
 - `SELF-CONTAINED AGENT PROMPT (paste to run cold)` --references--> `allow_paid()`  [INFERRED]
   docs/context/free-brain-provider-policy.md → .github/scripts/provider_policy.py
 - `What this does not do` --references--> `allow_paid()`  [INFERRED]
@@ -1276,6 +1274,8 @@
   docs/llm-router/configuration.md → .github/scripts/provider_policy.py
 - `Cheap tiers` --references--> `allow_paid()`  [INFERRED]
   docs/llm-router/providers.md → .github/scripts/provider_policy.py
+- `Candidate selection` --references--> `allow_paid()`  [INFERRED]
+  docs/llm-router/routing.md → .github/scripts/provider_policy.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5767,24 +5767,24 @@ Cohesion: 0.67
 Nodes (3): name, runs-on, image-scan
 
 ## Knowledge Gaps
-- **30 isolated node(s):** `DEBIAN_FRONTEND`, `react-app`, `ADR-0008`, `ADR-0008`, `OPENAI_API_BASE` (+25 more)
+- **30 isolated node(s):** `DEBIAN_FRONTEND`, `OPENAI_API_BASE`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (+25 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 14323 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **188 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `_env_int`, `KnowledgeScreen.jsx`, `company_api.py`, `get_task_store`, `prompts.py`, `Glyph`, `NotificationDispatcher`, `_process_callback`, `cost_tracker.py`, `tasks/service.py`, `seo_api.py`, `PortfolioManager`, `MongoLessonStore`, `telegram_bot.py`, `._dispatch_tool`, `portfolio_intelligence.py`, `run_bot`, `MCPClient`, `probe_catalogues.py`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
-- **What connects `DEBIAN_FRONTEND`, `react-app`, `ADR-0008` to the rest of the system?**
+- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `TaskSpec`, `backend/server.py`, `Universality: case-coverage matrix`, `write_gate.py`, `ContextManager`, `judge_brief.py`, `Agency Core — Progress & Resume Log`, `proxy.py`, `workflow_orchestrator.py`, `agent/models.py`, `require_complete`, `run_code`, `ceo_dispatcher.py`, `empirical_verify.py`, `failover_client.py`, `WorkspaceTools`, `ContextPruner`, `Competitor Analysis — Autonomous AI Agency`, `direct_chat.py`, `RepoConnection`, `e2b.py`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`, `AgentJobRequest`, `TokenBudget`, `Security Analysis — local-llm-server`, `prompts.py`, `RepowiseIntelligence`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `GitHubTools`, `policy.py`, `LocalWorkspace`, `AgentPlan`, `GateReport`, `_do_handle_agent_mode`, `race`, `._dispatch_tool`, `Evidence-driven verification`, `AgentSessionStore`, `._save_snippet`, `MCPUnavailableError`, `plan_artifact`, `build_governance_router`, `FreeBuffAgent`, `pr_gate.py`, `HarnessEnrichment`?**
+  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **What connects `DEBIAN_FRONTEND`, `OPENAI_API_BASE`, `OPENAI_API_KEY` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.009771237271585995 - nodes in this community are weakly interconnected._
-- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `TaskSpec`, `backend/server.py`, `Universality: case-coverage matrix`, `write_gate.py`, `ContextManager`, `judge_brief.py`, `Agency Core — Progress & Resume Log`, `proxy.py`, `workflow_orchestrator.py`, `agent/models.py`, `require_complete`, `run_code`, `ceo_dispatcher.py`, `empirical_verify.py`, `failover_client.py`, `WorkspaceTools`, `ContextPruner`, `Competitor Analysis — Autonomous AI Agency`, `direct_chat.py`, `RepoConnection`, `e2b.py`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`, `AgentJobRequest`, `TokenBudget`, `Security Analysis — local-llm-server`, `prompts.py`, `RepowiseIntelligence`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `GitHubTools`, `policy.py`, `LocalWorkspace`, `AgentPlan`, `GateReport`, `_do_handle_agent_mode`, `race`, `._dispatch_tool`, `Evidence-driven verification`, `AgentSessionStore`, `._save_snippet`, `MCPUnavailableError`, `plan_artifact`, `build_governance_router`, `FreeBuffAgent`, `pr_gate.py`, `HarnessEnrichment`?**
-  _High betweenness centrality (0.015) - this node is a cross-community bridge._
+- **Why does `AgentScheduler` connect `AgentScheduler` to `typing`, `TaskSpec`, `backend/server.py`, `services/background.py`, `egress_meter.py`, `proxy.py`, `_store_call`, `ScheduleStore`, `.force_cleanup`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.01215488800138913 - nodes in this community are weakly interconnected._
-- **Why does `Roadmap` connect `AgentJobRequest` to `AgentsScreen.jsx`, `Platform Guide — the full tour`?**
-  _High betweenness centrality (0.012) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.016455797565663035 - nodes in this community are weakly interconnected._
+- **Should `sys` be split into smaller, more focused modules?**
+  _Cohesion score 0.016556446695745977 - nodes in this community are weakly interconnected._
