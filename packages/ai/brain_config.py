@@ -1585,24 +1585,6 @@ def _env_int(name: str, lo: int, hi: int) -> int | None:
         return max(lo, min(int(v), hi)) if v else None
     except (TypeError, ValueError):
         return None
-    except Exception:  # noqa: BLE001 — defensive; never block the loop
-        pass
-
-    # 2. Env fallbacks (kept working so nothing regresses on a cold cache).
-    try:
-        v = (os.environ.get("AGENT_MAX_OUTPUT_TOKENS") or "").strip()
-        if v:
-            max_tokens = max(256, min(int(v), 32768))
-    except (TypeError, ValueError):
-        pass
-    try:
-        v = (os.environ.get("AGENT_REQUEST_TIMEOUT_SEC") or "").strip()
-        if v:
-            timeout = max(15, min(int(v), 600))
-    except (TypeError, ValueError):
-        pass
-
-    return max_tokens, timeout
 
 
 async def resolve_role_model(role: str, requested: str | None = None) -> str:
