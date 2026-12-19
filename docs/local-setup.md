@@ -63,16 +63,16 @@ Later runs skip the slow install/build steps and start in seconds.
 ### Add a model provider (optional but recommended)
 
 The agency boots and the UI works with no model, but agent output is degraded
-until it can reach one. Model calls stay on this machine by default
-(`PROVIDER_PRIVACY_MODE=local_only`), so pick one of:
+until it can reach one. By default (`PROVIDER_PRIVACY_MODE=local_first_free_cloud`) a
+local model is tried first, then verified free cloud tiers; nothing paid. Pick one of:
 
 - **A local model (private, free):** install [Ollama](https://ollama.com), run
   `ollama pull qwen2.5-coder:7b` (or a larger model that fits your RAM), and set
   `OLLAMA_BASE=http://127.0.0.1:11434` in `.env`. Full guide:
   [runbooks/local-model-setup.md](runbooks/local-model-setup.md).
 - **A free cloud tier (no GPU, no card):** get a key at <https://build.nvidia.com>,
-  add `NVIDIA_API_KEY=nvapi-...` **and** `PROVIDER_PRIVACY_MODE=local_first_free_cloud`
-  to `.env`. Free tiers may log or train on prompts.
+  add `NVIDIA_API_KEY=nvapi-...` to `.env`. Free tiers may log or train on prompts; set
+  `PROVIDER_PRIVACY_MODE=local_only` if nothing may leave this machine.
 
 Then restart the script. Paid providers are used only with
 `PROVIDER_PRIVACY_MODE=explicit_paid` and paid access switched on

@@ -15,7 +15,8 @@
 2. Point the agency at it: `OLLAMA_BASE=http://127.0.0.1:11434` (use `127.0.0.1`, not
    `localhost`, on Windows: Ollama listens on IPv4 only). For the gateway, set
    `OLLAMA_ENABLED=true` (or `LMSTUDIO_ENABLED`, `VLLM_ENABLED`, `LOCALAI_ENABLED`).
-3. Keep `PROVIDER_PRIVACY_MODE=local_only` (the default): prompts go only to local
+3. For full privacy set `PROVIDER_PRIVACY_MODE=local_only` (the default,
+   `local_first_free_cloud`, falls back to free cloud tiers): prompts go only to local
    endpoints. "Local" is decided by the host: loopback, private (RFC 1918) and link-local
    addresses, single-label container names and `.local`/`.internal`/`.lan` names. A model
    server elsewhere on your private network therefore counts as local; a tunnel does not.

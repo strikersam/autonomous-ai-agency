@@ -3,8 +3,10 @@
 ``PROVIDER_PRIVACY_MODE`` decides which model providers any LLM call in the agency may
 reach (enforced in ``packages/ai/inference_policy.py``):
 
-* ``local_only`` (default): local inference only; no model request leaves the machine.
-* ``local_first_free_cloud``: local first, then verified free cloud tiers.
+* ``local_only``: local inference only; no model request leaves the machine.
+* ``local_first_free_cloud`` (default): local first, then verified free cloud tiers.
+  The default because a cloud deploy has no local model: ``local_only`` there refuses
+  every call, and the operator's PC behind a tunnel does not count as local.
 * ``explicit_paid``: every configured provider, paid ones included, still subject to
   ``ALLOW_PAID_BRAIN`` and the stored provider policy.
 
@@ -24,7 +26,7 @@ LOCAL_ONLY = "local_only"
 LOCAL_FIRST_FREE_CLOUD = "local_first_free_cloud"
 EXPLICIT_PAID = "explicit_paid"
 PRIVACY_MODES: tuple[str, ...] = (LOCAL_ONLY, LOCAL_FIRST_FREE_CLOUD, EXPLICIT_PAID)
-DEFAULT_PRIVACY_MODE = LOCAL_ONLY
+DEFAULT_PRIVACY_MODE = LOCAL_FIRST_FREE_CLOUD
 
 
 def privacy_mode() -> str:

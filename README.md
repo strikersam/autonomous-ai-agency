@@ -32,6 +32,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 
 | Date | Change |
 |------|--------|
+| 2026-12-19 | **Cloud deploys answer again** — the inference privacy mode now defaults to *Local first + free cloud*. The old *Local only* default refused every model call on a hosted backend with no local model, so tasks never finished. *Local only* is still one click away in Platform controls. |
 | 2026-12-18 | **Crash recovery you can finish by hand** — a run paused because a side effect may or may not have happened can now be resolved by an admin (`POST /api/runs/{run_id}/operations/{op_id}/resolve`); recovery waits for an operation's deadline before asking. Telegram messages and bounty GitHub writes sent inside a run are not repeated after a crash, a finished step's token use is still charged if the worker stops first, and the Doctor reports whether runs survive a restart. See [worker-recovery.md](docs/runbooks/worker-recovery.md). |
 | 2026-12-18 | **Failed LLM calls show as failed in traces** — when tracing is on, a routed LLM call that fails now marks its `llm.chat` span as an error with the error type, so dashboards can count failures. |
 | 2026-12-14 | **Workflow verification works again** — CRISPY workflow slices are now checked by actually running their verify commands; a missing import had made every slice fail verification. |
@@ -89,12 +90,12 @@ Open **http://localhost:8001/** and sign in with the credentials the script prin
 idempotent: it writes a local `.env` with safe defaults, sets up a virtualenv, builds the
 dashboard and launches everything. First run takes a few minutes; after that it starts in seconds.
 
-> **Give it a brain.** Model calls stay on this machine by default
-> (`PROVIDER_PRIVACY_MODE=local_only`). Either run a local model, private and free:
+> **Give it a brain.** By default a local model is tried first, then verified free cloud
+> tiers, never paid (`PROVIDER_PRIVACY_MODE=local_first_free_cloud`; `local_only` keeps
+> everything on this machine). Either run a local model, private and free:
 > `ollama pull qwen2.5-coder:7b` and `OLLAMA_BASE=http://127.0.0.1:11434` in `.env`
 > ([local model guide](docs/runbooks/local-model-setup.md)); or use a free cloud tier with no GPU:
-> `NVIDIA_API_KEY=nvapi-...` ([free key](https://build.nvidia.com)) **plus**
-> `PROVIDER_PRIVACY_MODE=local_first_free_cloud` in `.env`. Restart after either. Docker Compose,
+> `NVIDIA_API_KEY=nvapi-...` ([free key](https://build.nvidia.com)) in `.env`. Restart after either. Docker Compose,
 > hosted deploys and troubleshooting: **[docs/local-setup.md](docs/local-setup.md)**.
 
 **Requirements:** Python 3.11+ and Node 20+ (Node only builds the UI; `--api-only` skips it).
@@ -124,7 +125,7 @@ flowchart LR
 1. **Work comes in** from you (dashboard, SAM, Telegram, a quick note from your phone), from the audit, from the alerts bell, or from the CEO's own 24×7 assessment cycle.
 2. **The CEO decides**, grounded in live state, its own past decisions, and C-suite advice for business questions. It drops directives that keep failing.
 3. **Specialists execute** through the plan → execute → verify loop, on whichever of a dozen runtimes fits (internal agent, Hermes, goose, aider, OpenHands, OpenCode, Claude Code, E2B, Docker, and more).
-4. **Every LLM call** goes through one router. It tries local models first and fails over only to the providers your privacy mode allows: local only (default), local first then free cloud tiers, or explicit paid. When nothing allowed is reachable, durable work waits instead of reaching for a paid model.
+4. **Every LLM call** goes through one router. It tries local models first and fails over only to the providers your privacy mode allows: local first then free cloud tiers (default), local only, or explicit paid. When nothing allowed is reachable, durable work waits instead of reaching for a paid model.
 5. **Long work is durable.** Every unit of work is a run record in SQLite or MongoDB. Multi-step workflows run under a lease with a fencing token, side effects are recorded in an operation ledger, and when a worker dies another one takes the run over, reusing finished steps. An outcome it cannot confirm is parked for you, never guessed, and you resolve it from the API once you have checked. Messages and GitHub writes made inside a run are recorded too, so a recovered run does not send them twice. See [long-running agents](docs/architecture/long-running-agents.md).
 6. **Verified work merges itself.** A PR merges when CI is green and the independent verifier passed its latest commit; PRs touching protected paths (`config/autonomy.yaml`) are labelled `needs-human`. Deploys ask first by default, and work that spends money, touches secrets or access, or deletes data always waits for your approval before it runs.
 

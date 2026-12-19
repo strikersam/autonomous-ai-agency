@@ -623,7 +623,7 @@ _BRAIN_ROUTING: tuple[ControlSpec, ...] = (
         label="Inference privacy mode",
         group="brain_routing",
         kind=KIND_CHOICE,
-        default="local_only",
+        default="local_first_free_cloud",
         help=(
             "Which model providers any LLM call may reach, for every surface "
             "(chat, CEO, agents, scheduled loops, recovery). Local only: no model "
@@ -631,13 +631,13 @@ _BRAIN_ROUTING: tuple[ControlSpec, ...] = (
             "first, then providers whose free tier is verified in "
             "config/llm/billing.yaml. Explicit paid: every provider, still subject "
             "to 'Allow paid brains'. An unknown value fails closed to local only. "
-            "A cloud deploy with no local model needs local first + free cloud."
+            "Local only on a cloud deploy with no local model refuses every call."
         ),
         options=(
             ControlOption("local_only", "Local only",
-                          "Default. Local inference only; nothing leaves the machine."),
+                          "Local inference only; nothing leaves the machine."),
             ControlOption("local_first_free_cloud", "Local first + free cloud",
-                          "Local models first, then verified free cloud tiers. Never paid."),
+                          "Default. Local models first, then verified free cloud tiers. Never paid."),
             ControlOption("explicit_paid", "Explicit paid",
                           "Every provider; paid ones still need 'Allow paid brains'."),
         ),
