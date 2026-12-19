@@ -11836,6 +11836,12 @@ async def workflow_orchestrator_get_run(
     run = _wfo_owned_run_or_404(orchestrator, run_id, user)
     return {"run": run.as_dict()}
 
+
+from backend.workflow_resume_router import build_workflow_resume_router  # noqa: E402
+
+app.include_router(build_workflow_resume_router(
+    get_current_user, _wfo_owned_run_or_404, get_workflow_orchestrator))
+
 # Initialise the secrets store with our MongoDB handle so it persists to the
 # same database as the rest of the app.
 get_secrets_store(db=get_db())

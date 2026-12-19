@@ -24,6 +24,13 @@ from typing import Any
 
 import httpx
 
+from agent.skill_fetch_limits import (
+    SkillTooLarge,
+    decode_contents_api,
+    get_capped_text,
+    log_skipped,
+)
+
 log = logging.getLogger("qwen-proxy")
 
 # ---------------------------------------------------------------------------
@@ -612,10 +619,12 @@ class SkillRegistry:
         raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}"
         try:
             async with self._semaphore:
-                r = await client.get(raw_url)
-            if r.status_code != 200:
+                raw = await get_capped_text(client, raw_url)
+            if raw is None:
                 return None
-            raw = r.text
+        except SkillTooLarge as exc:
+            log_skipped(reg["id"], path, exc)
+            return None
         except Exception:
             return None
 
@@ -666,9 +675,10 @@ class SkillRegistry:
                 return None
             if "ETag" in r.headers:
                 self._etags[file_url] = r.headers["ETag"]
-            import base64
-            data = r.json()
-            raw = base64.b64decode(data.get("content", "")).decode("utf-8", errors="replace")
+            raw = decode_contents_api(r.json())
+        except SkillTooLarge as exc:
+            log_skipped(reg["id"], entry["path"], exc)
+            return None
         except Exception:
             return None
 
@@ -720,9 +730,10 @@ class SkillRegistry:
                 return None
             if "ETag" in r.headers:
                 self._etags[file_url] = r.headers["ETag"]
-            import base64
-            data = r.json()
-            raw = base64.b64decode(data.get("content", "")).decode("utf-8", errors="replace")
+            raw = decode_contents_api(r.json())
+        except SkillTooLarge as exc:
+            log_skipped(reg["id"], f"{path}/{skill_file}", exc)
+            return None
         except Exception:
             return None
 
