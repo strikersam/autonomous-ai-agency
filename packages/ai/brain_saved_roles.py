@@ -63,13 +63,15 @@ def saved_role_model(store: Any, field: str, ttl_s: float, provider: str | None 
         cfg = getattr(store, "_cache", None) if store is not None else None
         if cfg is None:
             return None
-        if time.monotonic() - float(getattr(store, "_cache_at", 0.0)) >= ttl_s:
+        is_stale = time.monotonic() - float(getattr(store, "_cache_at", 0.0)) >= ttl_s
+        if is_stale:
             _refresh_soon(store)
-            # Past the TTL only a config an operator saved counts. With nothing
-            # saved the cache holds a synthesized preset, and env-only deploys
-            # keep resolving from AGENT_<ROLE>_MODEL as before.
-            if not str(getattr(cfg, "updated_at", "") or "").strip():
-                return None
+        # Synthesized presets (including ones freshly loaded by a background
+        # refresh) are not operator-saved choices. Let resolve_role_model_sync
+        # continue to its AGENT_<ROLE>_MODEL fallback until a persisted choice
+        # or explicit BRAIN_PREFERENCE cold-start config is available.
+        if not str(getattr(cfg, "updated_at", "") or "").strip():
+            return None
         if provider is not None and provider != str(getattr(cfg, "primary_provider", "")).strip():
             return None
         val = getattr(cfg, field, None)

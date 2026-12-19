@@ -670,6 +670,7 @@ _DEFAULT_REGISTRY: dict[str, ModelCapability] = {
         type="coder",
         cost_tier=2,
         tags=["qwen", "moe", "agentic", "local", "free", "multimodal"],
+        vision=True,
     ),
 }
 

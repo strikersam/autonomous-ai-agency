@@ -223,10 +223,10 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
         "judge":     "auto",
     },
     "ollama": {
-        "planner":   "deepseek-r1:32b",
-        "executor":  "north-mini-code-1.0",
-        "verifier":  "deepseek-r1:32b",
-        "judge":     "deepseek-r1:32b",
+        "planner":   "qwen4:35b-a3b-q4_K_M",
+        "executor":  "qwen4:35b-a3b-q4_K_M",
+        "verifier":  "qwen4:35b-a3b-q4_K_M",
+        "judge":     "qwen4:35b-a3b-q4_K_M",
     },
     "mistral": {
         "planner":   "mistral-large-latest",
@@ -516,7 +516,7 @@ PROVIDER_CANDIDATES: dict[str, list[str]] = {
     "subq": [
         "subq-savant-1.4",
     ],
-    "ollama": ["north-mini-code-1.0", "deepseek-r1:32b", "qwen3-coder:30b", "qwen3-coder:7b", "llama3.3:70b"],
+    "ollama": ["qwen4:35b-a3b-q4_K_M", "north-mini-code-1.0", "deepseek-r1:32b", "qwen3-coder:30b", "qwen3-coder:7b", "llama3.3:70b"],
     # Colibri serves a single loaded model — the watchdog's failover chain stays
     # on the same id. If coli ever exposes an int8 or fp8 fallback model, append
     # it here.
@@ -1736,7 +1736,7 @@ async def refresh_brain_config_cache() -> BrainConfig:
     return await store.get_brain_config()
 
 
-# ── North Mini Code — the default agentic coding model ─────────────────────
+# ── North Mini Code — optional coding-model override ───────────────────────
 #
 # Cohere Labs' first open-weight code model (Apache-2.0): a 30B / 3B-active
 # sparse MoE with a 256K context window, native tool-use, and interleaved
@@ -1745,7 +1745,7 @@ async def refresh_brain_config_cache() -> BrainConfig:
 # 2.0 36.0). Because its active footprint is tiny it runs locally under
 # Ollama, and it is also served free on OpenRouter — the two providers below.
 #
-# When ``NORTH_MINI_CODE_DEFAULT`` is on (the default), the agency's code-
+# When ``NORTH_MINI_CODE_DEFAULT`` is explicitly on, the agency's code-
 # execution loop + Hermes prefer North wherever the active provider can serve
 # it. Providers that can't (e.g. NVIDIA NIM in production) get ``None`` back,
 # which the callers read as "no override" so the normal per-role brain runs —
@@ -1772,7 +1772,7 @@ def north_mini_code_model_for(provider: str | None) -> str | None:
 
 
 def is_north_mini_code_default() -> bool:
-    """True when the ``NORTH_MINI_CODE_DEFAULT`` flag is on (default ON).
+    """True when the operator enables the ``NORTH_MINI_CODE_DEFAULT`` flag.
 
     Reads the central settings flag; never raises (defaults to ON if the
     settings module can't be imported, mirroring the flag's default value).

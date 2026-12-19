@@ -848,10 +848,16 @@ def test_composition_worker_controls_are_registered_and_override_takes_effect(cl
     assert runs_settings.composition_worker_poll_s() == 30
 
 
-def test_max_explore_calls_is_live_and_bounds_the_step_loop(clean_overrides):
+def test_max_explore_calls_is_live_and_bounds_the_step_loop(clean_overrides, monkeypatch):
     """A local brain spent ~40 minutes per step on 15 inspection calls; operators can lower it."""
     from agent.loop import _max_explore_calls
     from packages.config import settings
+
+    # Pin both the live environment and the startup snapshot: this test is
+    # about the catalogue default and live override, not the machine's shell.
+    monkeypatch.setenv("AGENT_MAX_EXPLORE_CALLS", "15")
+    monkeypatch.setitem(control_overrides._BASE_ENV, "AGENT_MAX_EXPLORE_CALLS", "15")
+    control_overrides._refresh_settings_singleton()
 
     spec = get_control("AGENT_MAX_EXPLORE_CALLS")
     assert spec.live is True and spec.default == "15"

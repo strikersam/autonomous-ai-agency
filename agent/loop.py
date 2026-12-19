@@ -1404,6 +1404,7 @@ class AgentRunner:
         # that should be retried before giving up on the step.
         tool_retry_count = 0
         max_tool_retries = 3
+        pending_selection_error: str | None = None
         for remaining in range(_max_explore_calls(), 0, -1):
             # Up to AGENT_MAX_EXPLORE_CALLS (default 15) tool-selection calls at 5-160s each on a free
             # model is what pushed one step past the whole task timeout in
@@ -1461,6 +1462,7 @@ class AgentRunner:
                 call = self._coerce_tool_call(tool_call)
             except Exception as exc:
                 tool_retry_count += 1
+                pending_selection_error = str(exc) or type(exc).__name__
                 if _cm_metrics.current() is not None:
                     _cm_metrics.current().selection_errors += 1
                 error_msg = f"tool selection failed: {exc}"
@@ -1487,6 +1489,7 @@ class AgentRunner:
                 from agent.capacity_backoff import retry_delay_s
                 await asyncio.sleep(retry_delay_s(exc, tool_retry_count))
                 continue
+            pending_selection_error = None
             if call.tool == "finish":
                 observations.append({"tool": "finish", "result": call.args.get("reason", "done inspecting")})
                 scratchpad.record_thought(call.args.get("reason", "step complete"))
@@ -1574,6 +1577,21 @@ class AgentRunner:
             self._log_event(session_id, "tool_result", {"tool": call.tool, "result": str(result)[:500]})
             observations.append({"tool": call.tool, "args": call.args, "result": result})
             context_items.append({"tool": call.tool, "result": result})
+
+        if pending_selection_error is not None:
+            return {
+                "step_id": step["id"],
+                "description": step["description"],
+                "status": "failed",
+                "failure_phase": "tool_selection",
+                "issues": [
+                    "Tool selection budget ended with an unresolved model response error: "
+                    f"{pending_selection_error}"
+                ],
+                "changed_files": changed_files,
+                "observations": observations,
+                "models": {"executor": executor_model, "verifier": verifier_model},
+            }
 
         if not target_files and step.get("type") not in ("github", "analyze"):
             # Route search_code through _mcp (E2B sandbox) when attached so
@@ -2954,7 +2972,8 @@ class AgentRunner:
           2. Missing 'tool' key: {"path": "x"} → infer from args
           3. 'tool' at wrong level: {"name": "read_file", "path": "x"}
           4. Flat args (no 'args' wrapper): {"tool": "read_file", "path": "x"}
-          5. Result-like dict: {"status": "ok"} → finish with the dict as reason
+          5. Result-like or empty dicts are rejected so malformed output cannot
+             masquerade as an explicit finish command.
         """
         if not isinstance(raw, dict):
             raise ValueError(
@@ -2992,15 +3011,18 @@ class AgentRunner:
                           tool_name, arg_keys, desc)
                 return ToolCall(tool=tool_name, args=raw)  # type: ignore[arg-type]
 
-        # Case 4: result-like dict with 'status' or 'error' — treat as finish
+        # A model's status/error/result envelope is not a tool selection. Treating
+        # it as ``finish`` let malformed replies consume the exploration budget
+        # and then continue as if the model had finished inspecting deliberately.
         if "status" in raw or "error" in raw or "result" in raw:
-            log.debug("_coerce_tool_call: treating result-like dict as finish: %s",
-                      str(raw)[:100])
-            return ToolCall(tool="finish", args={"reason": json.dumps(raw)[:500]})  # type: ignore[arg-type]
+            raise ValueError(
+                "Expected a tool call, got a result-like object: "
+                f"{json.dumps(raw)[:300]}"
+            )
 
-        # Case 5: empty dict — finish
+        # An empty object also provides no evidence of an intentional finish.
         if not raw:
-            return ToolCall(tool="finish", args={"reason": "no tool call provided"})  # type: ignore[arg-type]
+            raise ValueError("Expected a tool call, got an empty object")
 
         # Cannot infer — raise with a helpful message for the retry
         raise ValueError(

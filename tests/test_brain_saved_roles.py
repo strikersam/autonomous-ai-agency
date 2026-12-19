@@ -22,6 +22,13 @@ from packages.ai.brain_config import (
 _SAVED = "qwen4:35b-a3b-q4_K_M"
 
 
+def test_ollama_brain_preset_uses_qwen4_for_every_agent_role():
+    from packages.ai.brain_config import PROVIDER_CANDIDATES, PROVIDER_PRESETS
+
+    assert set(PROVIDER_PRESETS["ollama"].values()) == {_SAVED}
+    assert PROVIDER_CANDIDATES["ollama"][0] == _SAVED
+
+
 def _store(age_s: float, monkeypatch, primary: str = "ollama",
            updated_at: str = "2026-12-19T13:22:14Z") -> BrainConfigStore:
     store = BrainConfigStore()
@@ -115,7 +122,31 @@ def test_a_stale_unsaved_preset_does_not_override_the_env(monkeypatch):
 def test_a_fresh_unsaved_preset_still_wins_as_before(monkeypatch):
     monkeypatch.setenv("AGENT_EXECUTOR_MODEL", "env-executor")
     _store(0, monkeypatch, updated_at="")
-    assert resolve_role_model_sync("executor") == _SAVED
+    assert resolve_role_model_sync("executor") == "env-executor"
+
+
+def test_unsaved_background_refresh_keeps_env_precedence_but_saved_refresh_is_adopted(monkeypatch):
+    monkeypatch.setenv("AGENT_EXECUTOR_MODEL", "env-executor")
+    store = _store(600, monkeypatch, updated_at="")
+
+    async def refresh_unsaved():
+        store._cache_at = time.monotonic()
+        return store._cache
+
+    monkeypatch.setattr(store, "get_brain_config", refresh_unsaved)
+
+    async def run() -> None:
+        assert resolve_role_model_sync("executor") == "env-executor"
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert resolve_role_model_sync("executor") == "env-executor"
+        store._cache = store._cache.model_copy(update={
+            "executor_model": _SAVED,
+            "updated_at": "2026-12-19T13:22:14Z",
+        })
+        assert resolve_role_model_sync("executor") == _SAVED
+
+    asyncio.run(run())
 
 
 def test_a_failed_refresh_is_retried_and_its_error_read(monkeypatch, caplog):

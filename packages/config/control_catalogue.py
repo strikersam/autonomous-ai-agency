@@ -689,11 +689,11 @@ _BRAIN_ROUTING: tuple[ControlSpec, ...] = (
     ),
     _toggle(
         "NORTH_MINI_CODE_DEFAULT",
-        "Prefer North Mini Code for coding",
+        "Allow North Mini Code to override role models",
         "brain_routing",
-        "true",
-        "Where the active provider can serve it, the coding loop prefers "
-        "north-mini-code-1.0. Providers that cannot fall back automatically.",
+        "false",
+        "Optional coding-model override. Off keeps the model selected for each "
+        "agent role in Brain settings.",
         live=True,
     ),
     _toggle(

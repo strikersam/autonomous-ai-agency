@@ -1043,3 +1043,30 @@ def test_chat_json_error_carries_attempt_count_and_bounded_snippet(tmp_path: Pat
     assert "sorry, here is some prose" in msg
     # (c) the snippet is bounded to 200 chars, so the full 1000-char blob is not dumped.
     assert last_raw not in msg
+
+
+def test_analyze_step_fails_when_selection_budget_ends_after_error(tmp_path: Path, monkeypatch):
+    """A budget ending after malformed tool JSON must not look like success."""
+    import agent.loop as loop
+
+    monkeypatch.setattr(loop, "_max_explore_calls", lambda: 1)
+    root = tmp_path / "repo"
+    root.mkdir()
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=root)
+    responses = iter([
+        '{"goal":"Inspect project","steps":[{"id":1,"description":"Inspect project","files":[],"type":"analyze"}]}',
+        '{"unexpected":"format"}',
+    ])
+
+    async def fake_chat_text(model: str, messages: list[dict[str, str]], role=None) -> str:
+        return next(responses)
+
+    runner._chat_text = fake_chat_text  # type: ignore[method-assign]
+    result = asyncio.run(runner.run(
+        instruction="Inspect project", history=[], requested_model=None,
+        auto_commit=False, max_steps=1,
+    ))
+
+    step = result["steps"][0]
+    assert step["status"] == "failed"
+    assert step["failure_phase"] == "tool_selection"
