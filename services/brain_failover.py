@@ -1612,10 +1612,17 @@ def brain_availability_summary() -> dict[str, Any]:
             "state_durable": False, "error": str(exc)[:200],
         }
 
+    blocked: list[dict[str, str]] = []
     for p in providers:
         total += 1
         is_off = p.id in off
-        if is_off:
+        refusal = _policy_refusal(p)
+        if refusal is not None:
+            # The privacy mode refuses every call to this provider before it is
+            # sent, so counting it as usable told the doctor, the CEO and the
+            # dispatcher the brain could work while every call was refused.
+            blocked.append({"id": p.id, "tier": p.tier, "reason": refusal})
+        elif is_off:
             why = describe_disabled_reason(off.get(p.id, ""))
             entry = {
                 "id": p.id,
@@ -1646,5 +1653,48 @@ def brain_availability_summary() -> dict[str, Any]:
         "usable": usable,
         "disabled": disabled,
         "cooling": cooling,
+        "blocked": blocked,
+        "privacy_mode": _privacy_mode_name(),
         "state_durable": durable,
     }
+
+
+def _policy_refusal(provider: ProviderInfo) -> str | None:
+    """Why the live privacy mode refuses *provider*, or ``None`` when it may be called.
+
+    Mirrors the failover chain's own check (``packages/ai/failover_client.py``):
+    a provider is callable when any model it would try is permitted. A failing
+    policy check reports nothing blocked, so a policy bug never hides capacity.
+    """
+    try:
+        from packages.ai import inference_policy
+
+        base_url = str(getattr(provider, "base_url", "") or "")
+        default = str(getattr(provider, "default_model", "") or "")
+        models = [default, *(getattr(provider, "models", None) or [])]
+        try:  # the failover also tries discovery-cached models; count those too
+            from packages.ai.failover_client import _models_to_try
+
+            models += _models_to_try(provider, default)
+        except Exception:  # noqa: BLE001 — static list is the fallback
+            pass
+        if any(inference_policy.permits(provider.id, base_url, m) for m in models if m):
+            return None
+        # Billing class and mode only: Decision.reason names the endpoint host,
+        # and this summary is served unauthenticated (a tunnel host is private).
+        billing = inference_policy.classify(provider.id, base_url, default).billing
+        return f"{billing} not allowed in privacy mode {_privacy_mode_name()}"
+    except Exception as exc:  # noqa: BLE001 — a diagnostic must never raise
+        log.debug("brain_availability_summary: policy check failed for %s: %s",
+                  provider.id, exc)
+        return None
+
+
+def _privacy_mode_name() -> str:
+    """The live PROVIDER_PRIVACY_MODE, or ``"unknown"`` if it cannot be read."""
+    try:
+        from packages.config.inference_settings import privacy_mode
+
+        return privacy_mode()
+    except Exception:  # noqa: BLE001
+        return "unknown"
