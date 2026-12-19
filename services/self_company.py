@@ -3,10 +3,11 @@
 The platform onboards itself as a company (``services/self_bootstrap.py``) so
 the agency always has something to run. That identity used to be the website
 domain alone, and the domain differs by surface and by process: the Cloudflare
-Worker frontend (``*.workers.dev``), the Render backend (``*.onrender.com``),
-a process without ``RENDER_EXTERNAL_URL``. Each produced its own company, each
-activated its own agents and schedules, and the frontend copy was "archived"
-as stale even though it is the live frontend.
+Worker frontend (``*.workers.dev``), the backend (``*.go.altare.global``;
+``*.onrender.com`` before 2026-12), a process without ``RENDER_EXTERNAL_URL``.
+Each produced its own company, each activated its own agents and schedules,
+and the frontend copy was "archived" as stale even though it is the live
+frontend.
 
 ``consolidate_self_companies`` runs at startup and makes it one company again:
 
@@ -39,10 +40,13 @@ log = logging.getLogger("qwen-proxy")
 COMPANY_NAME = "Autonomous AI Agency"
 REPO_FULL_NAMES = frozenset({"strikersam/autonomous-ai-agency", "strikersam/local-llm-server"})
 # Every surface the platform has been served from. workers.dev is the live
-# frontend (the Worker proxies /api to Render), not a stale copy.
+# frontend (the Worker proxies /api to the backend), not a stale copy. The
+# backend is on Altare since 2026-12; the retired onrender.com domains stay so
+# company records created while it ran on Render are still recognised.
 KNOWN_DOMAINS = frozenset({
     "autonomous-ai-agency.strikersam.workers.dev",
     "local-llm-server.strikersam.workers.dev",
+    "autonomous-ai-agency.go.altare.global",
     "local-llm-server.onrender.com",
     "autonomous-ai-agency.onrender.com",
 })

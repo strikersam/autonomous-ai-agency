@@ -226,7 +226,7 @@ async def _cmd_chat(msg: dict[str, Any]) -> dict[str, Any]:
 async def _cmd_status() -> dict[str, Any]:
     """Get the agency status."""
     import httpx
-    base_url = os.environ.get("RENDER_EXTERNAL_URL", "https://local-llm-server.onrender.com")
+    base_url = os.environ.get("RENDER_EXTERNAL_URL", "https://autonomous-ai-agency.go.altare.global")
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         # Hit /api/ping for liveness

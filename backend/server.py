@@ -1034,7 +1034,7 @@ OLLAMA_WINDOWS_MODEL = os.environ.get("OLLAMA_WINDOWS_MODEL", OLLAMA_MODEL)
 GITHUB_CLIENT_ID = os.environ.get("GITHUB_CLIENT_ID", "")
 GITHUB_CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "")
 # Set this to the full callback URL registered in your OAuth App, e.g.
-# https://my-backend.onrender.com/api/github/oauth/callback
+# https://autonomous-ai-agency.go.altare.global/api/github/oauth/callback
 GITHUB_CALLBACK_URL = os.environ.get("GITHUB_CALLBACK_URL", "")
 
 # Imported early so /api/skills/discover can reference the registries list
@@ -8217,7 +8217,7 @@ _TELEGRAM_WEBHOOK_TASKS: set = set()
 # On Render free tier, the OpenClaw Gateway runs as a background subprocess
 # inside this same container (port 18789). The FastAPI app reverse-proxies
 # /openclaw/* to localhost:18789 so the iOS app pairs against
-# https://local-llm-server.onrender.com/openclaw.
+# https://autonomous-ai-agency.go.altare.global/openclaw.
 # If the OpenClaw CLI is not installed, the in-process fallback handles
 # /openclaw/health and /api/openclaw/qr.
 

@@ -488,7 +488,7 @@ class MCPClient:
         if not self.base_url:
             raise MCPUnavailableError(
                 "MCP server not reachable — set MCP_SERVER_BASE_URL to the /mcp-internal endpoint "
-                "(e.g. https://local-llm-server.onrender.com/mcp-internal)"
+                "(e.g. https://autonomous-ai-agency.go.altare.global/mcp-internal)"
             )
         if self._is_open():
             raise MCPUnavailableError("MCP server circuit breaker is open; using local tools")

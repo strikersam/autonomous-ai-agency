@@ -47,11 +47,11 @@ describe('getDefaultBackendUrl (via getBackendUrl) — social login regression',
   test('on github.io, REACT_APP_BACKEND_URL still wins (deploy-time baked value)', () => {
     // When the deploy workflow sets REACT_APP_BACKEND_URL (the production
     // setup), that value must win over the github.io fallback — so the
-    // GitHub Pages build can point at the Render backend directly.
-    process.env.REACT_APP_BACKEND_URL = 'https://local-llm-server.onrender.com';
+    // GitHub Pages build can point at the Altare backend directly.
+    process.env.REACT_APP_BACKEND_URL = 'https://autonomous-ai-agency.go.altare.global';
     setLocation('https://strikersam.github.io/autonomous-ai-agency/');
     const url = getBackendUrl();
-    expect(url).toBe('https://local-llm-server.onrender.com');
+    expect(url).toBe('https://autonomous-ai-agency.go.altare.global');
   });
 
   test('on the Cloudflare Worker (same-origin), returns window.location.origin', () => {

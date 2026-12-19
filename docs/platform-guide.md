@@ -580,22 +580,26 @@ See [`harness/connectors/clients/`](../harness/connectors/clients/) for Aider, C
 
 ---
 
-## Cloud deployment (Render + GitHub Pages)
+## Cloud deployment (Altare + GitHub Pages)
 
 Push to `master` — CI does the rest:
 
 1. Python 3.13 tests · frontend build · lint · SAST · secret scan · CVE audit
-2. Docker build → Render deploy hook → health check
+2. Altare builds and restarts the backend from `master` by itself; run
+   **Verify Backend Deploy** (`deploy-backend.yml`) to confirm the commit is live
 3. React build → GitHub Pages
 
 ```text
 Required secrets:
-  RENDER_DEPLOY_HOOK_URL   → Render → service → Settings → Deploy Hook
-  RENDER_BACKEND_URL       → your Render service URL
+  RENDER_BACKEND_URL       → the backend URL (https://autonomous-ai-agency.go.altare.global;
+                             the name is historical, from when the backend ran on Render)
 ```
 
+Render is retired (2026-12): there is no deploy hook to configure, and
+`render.yaml` is kept only for reference.
+
 Live demo:
-- **Frontend**: `https://autonomous-ai-agency.strikersam.workers.dev/` (Cloudflare Worker — canonical; reverse-proxies `/api/*` to the Render backend so OAuth stays same-origin)
+- **Frontend**: `https://autonomous-ai-agency.strikersam.workers.dev/` (Cloudflare Worker — canonical; reverse-proxies `/api/*` to the Altare backend so OAuth stays same-origin)
 - **Frontend mirror**: `https://strikersam.github.io/autonomous-ai-agency/` (GitHub Pages — secondary; the build's `REACT_APP_BACKEND_URL` points at the worker for `/api/*` calls)
 - **API**: `https://autonomous-ai-agency.go.altare.global/docs` (backend hosted on Altare since 2026-12; the UI and `/api/*` are also served through `https://autonomous-ai-agency.strikersam.workers.dev`)
 

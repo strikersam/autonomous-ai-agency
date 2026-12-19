@@ -15,10 +15,10 @@ if str(ROOT) not in sys.path:
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://local-llm-server.onrender.com")
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://autonomous-ai-agency.go.altare.global")
     monkeypatch.setenv("OPENCLAW_PAIRING_TOKEN", "test_pairing_token_12345")
-    monkeypatch.setenv("OPENCLAW_AGENT_BASE_URL", "https://local-llm-server.onrender.com/v1")
-    monkeypatch.setenv("OPENCLAW_MCP_BASE_URL", "https://local-llm-server.onrender.com/mcp-internal")
+    monkeypatch.setenv("OPENCLAW_AGENT_BASE_URL", "https://autonomous-ai-agency.go.altare.global/v1")
+    monkeypatch.setenv("OPENCLAW_MCP_BASE_URL", "https://autonomous-ai-agency.go.altare.global/mcp-internal")
     from backend.server import app
     return TestClient(app)
 
