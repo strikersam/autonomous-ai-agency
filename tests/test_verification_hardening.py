@@ -37,8 +37,17 @@ def _result() -> TaskResult:
 
 def _stub(monkeypatch, *, verdict="APPROVED", checks=("pytest -x: passed",), issues=()):
     async def exercise(pr):
-        return {"files": ["cart.py"], "diff": "+x", "ui": [],
-                "checks": empirical_verify.CheckOutcome(issues=list(issues), checks=list(checks))}
+        outcome = empirical_verify.CheckOutcome(issues=list(issues), checks=list(checks))
+        if checks and not issues:
+            outcome.record(
+                "unit:pytest",
+                "unit",
+                "passed",
+                files=["cart.py"],
+                command="pytest tests/test_cart.py",
+                exit_code=0,
+            )
+        return {"files": ["cart.py"], "diff": "+x", "ui": [], "checks": outcome}
 
     async def judge(brief):
         return {"verdict": verdict, "security": "PASS", "correctness": "PASS", "notes": "n"}
