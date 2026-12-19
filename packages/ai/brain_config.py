@@ -1537,7 +1537,11 @@ def resolve_agent_generation_sync() -> tuple[int, int]:
     back to env then a safe default rather than awaiting the DB.
 
     Precedence per value (highest to lowest):
-      1. BrainConfig cache (``max_tokens`` / ``request_timeout_sec``) if fresh
+      1. BrainConfig cache (``max_tokens`` / ``request_timeout_sec``), fresh or
+         not: the last loaded config is the operator's value. Requiring a
+         5-second-fresh cache made a loop whose steps are 10-150 s apart fall
+         to the 4096/120 default on almost every call, ignoring the Brain card
+         (cut-off file writes and calls dropped at 120 s on a local model).
       2. Env (``AGENT_MAX_OUTPUT_TOKENS`` / ``AGENT_REQUEST_TIMEOUT_SEC``)
       3. Safe default (4096 tokens / 120s)
 
@@ -1550,17 +1554,16 @@ def resolve_agent_generation_sync() -> tuple[int, int]:
     max_tokens = _DEFAULT_AGENT_MAX_TOKENS
     timeout = _DEFAULT_AGENT_TIMEOUT_SEC
 
-    # 1. BrainConfig cache (if fresh).
+    # 1. BrainConfig cache, fresh or stale (see the docstring).
     try:
         if _store is not None and _store._cache is not None:
-            if (time.monotonic() - _store._cache_at) < _CACHE_TTL_SECONDS:
-                mt = getattr(_store._cache, "max_tokens", None)
-                if isinstance(mt, int) and mt > 0:
-                    max_tokens = mt
-                ts = getattr(_store._cache, "request_timeout_sec", None)
-                if isinstance(ts, int) and ts > 0:
-                    timeout = ts
-                return max_tokens, timeout
+            mt = getattr(_store._cache, "max_tokens", None)
+            if isinstance(mt, int) and mt > 0:
+                max_tokens = mt
+            ts = getattr(_store._cache, "request_timeout_sec", None)
+            if isinstance(ts, int) and ts > 0:
+                timeout = ts
+            return max_tokens, timeout
     except Exception:  # noqa: BLE001 — defensive; never block the loop
         pass
 
