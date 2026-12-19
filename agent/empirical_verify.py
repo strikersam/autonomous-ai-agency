@@ -228,11 +228,26 @@ def _record_flaky(result: CheckOutcome, files: list[str], targets: list[str], co
                   output=out, reason="flaky: failed then passed on identical code", started=began, attempts=2)
 
 
+def _pytest_covered_files(files: list[str], targets: list[str]) -> list[str]:
+    """Changed Python files that this targeted pytest invocation actually selects."""
+    target_paths = {str(Path(t)).replace("\\", "/").casefold() for t in targets}
+    covered: list[str] = []
+    for changed in files:
+        normalized = str(Path(changed)).replace("\\", "/").casefold()
+        prefix = f"test_{Path(changed).stem.casefold()}"
+        if normalized in target_paths or any(Path(t).stem.casefold().startswith(prefix) for t in targets):
+            covered.append(changed)
+    return covered
+
+
 def _record_pytest(result: CheckOutcome, code: int, out: str, files: list[str], targets: list[str],
                    command: str, began: float, *, sandbox: bool) -> None:
     where = " (in the sandbox)" if sandbox else ""
     kind = "sandbox tests" if sandbox else "tests"
-    covered = files + targets
+    # Do not let one matched test make every changed module appear covered.
+    # Targets are still recorded for evidence; only matched changed files count
+    # as covered source files in the rule-49 gate.
+    covered = _pytest_covered_files(files, targets) + targets
     if code == 0:
         result.checks.append(f"{command}: passed")
         result.record("unit:pytest", "unit", "passed", files=covered, command=command, exit_code=0,
