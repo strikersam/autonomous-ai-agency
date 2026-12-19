@@ -58,11 +58,23 @@ class _Resp:
     def json(self) -> dict[str, str]:
         return {"content": base64.b64encode(self.text.encode()).decode()}
 
+    async def aiter_bytes(self) -> Any:
+        yield self.text.encode()
+
+    async def __aenter__(self) -> "_Resp":
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        return None
+
 
 class _Client:
     headers: dict[str, str] = {}
 
     async def get(self, url: str, headers: Any = None) -> _Resp:
+        return _Resp()
+
+    def stream(self, method: str, url: str) -> _Resp:  # nested files are read capped
         return _Resp()
 
 

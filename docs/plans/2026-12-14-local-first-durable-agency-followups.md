@@ -150,7 +150,10 @@ Rules that apply to every task:
 - `composition_approvals.decided` and the worker's composer gate now read the approval
   record (`bound_decision`): a denial counts only from a `denied` record for this action.
 
-### B7. Verify crash recovery on a real MongoDB
+### B7. Verify crash recovery on a real MongoDB — DONE (PR #2156)
+- Result: all 17 `[mongo_live]` cases passed against CI's `mongo:7` service (run 50444391066), recorded in `docs/runbooks/worker-recovery.md`. The live harness accepts only a local `MONGO_URL`. Next, in its own PR: propose turning `RUNS_RECOVERY_ENABLED` on by default.
+- Done (2026-12-19): `open_pair("mongo_live")` in `tests/_runs_backends.py` (two real Motor clients on a fresh database at `settings.mongo_url`, skipped when no MongoDB answers), and the `pair` fixture in `tests/test_runs_worker.py` now runs every two-worker test on SQLite and on `mongo_live` (marked `live`). Without MongoDB: 17 passed, 17 skipped.
+- Original task:
 - Why: Mongo recovery is only tested against a fake; `RUNS_RECOVERY_ENABLED` stays off.
 - Note: setting env vars does not help. `tests/test_run_lease_backends.py` uses
   `FakeMotorDb` and `tests/test_runs_worker.py` uses SQLite (`tests/_runs_backends.py`
