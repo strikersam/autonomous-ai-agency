@@ -1422,10 +1422,15 @@ class ProviderRouter:
         dispatched = False  # a request reached the provider (or failed on the way)
         retry_after_sec: float | None = None
         candidates = self._candidate_models(provider, original_model, model_fallbacks, is_primary)
-        from packages.ai.ollama_models import lists_installed_models, reconcile_with_installed
+        from packages.ai.ollama_models import (
+            lists_installed_models, proxy_alias, reconcile_with_installed,
+        )
         if candidates and lists_installed_models(provider.type, provider.provider_id):
             # Preset/default Ollama model names 404 when not pulled; use what is installed.
-            candidates = await reconcile_with_installed(provider.normalized_base_url, candidates)
+            candidates = await reconcile_with_installed(
+                provider.normalized_base_url, candidates,
+                keep=proxy_alias(provider.type, original_model),
+            )
         if candidates and not any(
             inference_policy.permits(provider.provider_id, provider.base_url, m)
             for m in candidates

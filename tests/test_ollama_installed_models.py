@@ -182,3 +182,40 @@ def test_lists_installed_models_survives_a_broken_operator_lookup(monkeypatch):
     monkeypatch.setattr(operator_brain_provider, "operator_local_brain", boom)
     assert ollama_models.lists_installed_models("openai-compatible", "home-pc") is False
     assert ollama_models.lists_installed_models("ollama", "anything") is True
+
+
+@pytest.mark.anyio
+async def test_home_pc_keeps_an_explicit_proxy_alias(monkeypatch):
+    """A MODEL_MAP alias such as ``coding`` is never in /api/tags; the PC's proxy resolves it."""
+    _operator_brain(monkeypatch, "home-pc")
+    _patch_tags(monkeypatch, lambda req: httpx.Response(200, json=_PC_TAGS))
+    tried = _record_post_chat(monkeypatch)
+
+    result = await ProviderRouter([_home_pc()]).chat_completion(
+        {"model": "coding", "messages": [{"role": "user", "content": "hi"}]},
+        max_retries=0,
+    )
+
+    assert tried == ["coding"]
+    assert result.model == "coding"
+
+
+@pytest.mark.anyio
+async def test_plain_ollama_still_drops_an_uninstalled_bare_name(monkeypatch):
+    """Real Ollama has no alias map: an uninstalled bare name would only 404."""
+    _patch_tags(monkeypatch, lambda req: httpx.Response(200, json=_TAGS))
+    tried = _record_post_chat(monkeypatch)
+
+    await ProviderRouter([_ollama(default_model="qwen2.5-coder:7b")]).chat_completion(
+        {"model": "coding", "messages": [{"role": "user", "content": "hi"}]},
+        max_retries=0,
+    )
+
+    assert tried == ["qwen2.5-coder:7b"]
+
+
+def test_keep_preserves_only_the_named_model():
+    installed = [("qwen4:35b-a3b-q4_K_M", 1)]
+    assert ollama_models.pick_installed(
+        ["coding", "north-mini-code-1.0", "qwen4:35b-a3b-q4_K_M"], installed, keep="coding",
+    ) == ["coding", "qwen4:35b-a3b-q4_K_M"]

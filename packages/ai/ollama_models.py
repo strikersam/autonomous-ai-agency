@@ -67,10 +67,15 @@ def _best_chat_model(installed: list[tuple[str, int]]) -> str | None:
     return max(chat, key=lambda item: item[1])[0]
 
 
-def pick_installed(candidates: list[str], installed: list[tuple[str, int]]) -> list[str]:
-    """Pure core of :func:`reconcile_with_installed` (kept sync for tests)."""
+def pick_installed(
+    candidates: list[str], installed: list[tuple[str, int]], keep: str | None = None,
+) -> list[str]:
+    """Pure core of :func:`reconcile_with_installed` (kept sync for tests).
+
+    *keep* names a candidate that stays even when it is not installed.
+    """
     names = {name for name, _ in installed}
-    kept = [m for m in candidates if _is_installed(m, names)]
+    kept = [m for m in candidates if m == keep or _is_installed(m, names)]
     if kept:
         return kept
     best = _best_chat_model(installed)
@@ -103,14 +108,29 @@ def lists_installed_models(provider_type: str, provider_id: str) -> bool:
     return bool(operator and operator.get("provider_id") == provider_id)
 
 
-async def reconcile_with_installed(base_url: str, candidates: list[str]) -> list[str]:
-    """Restrict *candidates* to installed Ollama models; unchanged if Ollama can't be listed."""
+def proxy_alias(provider_type: str, requested: str) -> str | None:
+    """The requested model when it may be a proxy alias that ``/api/tags`` never lists.
+
+    The operator's brain is our own proxy (an openai-compatible record), which
+    resolves ``MODEL_MAP`` aliases such as ``coding``. Aliases carry no ``:tag``,
+    while the Ollama preset names this module filters out all do. Plain Ollama has
+    no alias map, so there nothing is kept.
+    """
+    if provider_type == "ollama" or not requested or ":" in requested:
+        return None
+    return requested
+
+
+async def reconcile_with_installed(
+    base_url: str, candidates: list[str], keep: str | None = None,
+) -> list[str]:
+    """Restrict *candidates* to installed Ollama models (plus *keep*); unchanged if Ollama can't be listed."""
     if not lookup_enabled:
         return candidates
     installed = await installed_models(base_url)
     if not installed:
         return candidates
-    return pick_installed(candidates, installed)
+    return pick_installed(candidates, installed, keep)
 
 
 def clear_cache() -> None:
