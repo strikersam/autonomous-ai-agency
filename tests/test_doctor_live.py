@@ -182,3 +182,19 @@ def test_resolve_spec_fails_closed_when_policy_unreadable(monkeypatch):
 
     monkeypatch.setattr(inference_policy, "permits", boom)
     assert dl._resolve_spec({"id": "groq", "default_base_url": "https://g"}, {})["policy_allowed"] is False
+
+
+def test_policy_tightened_while_queued_blocks_the_probe(monkeypatch):
+    # Regression (review on #2155): the verdict was taken before the probe waited
+    # for a slot, so switching to local_only mid-run still let queued probes send.
+    from packages.ai import inference_policy
+
+    mode = {"allowed": True}
+    monkeypatch.setattr(inference_policy, "permits", lambda pid, url, model: mode["allowed"])
+    spec = dl._resolve_spec({**SPECS[1], "default_base_url": "https://g"}, {})
+    assert spec["policy_allowed"] is True
+    mode["allowed"] = False  # operator switches to local_only while the probe is queued
+    probe = _Probe({"groq": (True, 200)})
+    report = asyncio.run(dl.build_live_report([spec], [], lambda pid: True, probe))
+    assert report.providers[0].verdict == "policy_blocked"
+    assert probe.calls == [] and report.probed == 0

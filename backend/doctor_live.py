@@ -120,8 +120,12 @@ async def _probe_one(
     # off-chain provider is probed at the endpoint the operator set.
     url = (getattr(info, "base_url", "") if info is not None else "") or spec.get("resolved_base_url", "")
     kwargs = {"base_url": url} if url else {}
+    recheck = spec.get("policy_recheck")
     try:
         async with gate:
+            # Re-ask after the wait: the mode may have tightened while queued.
+            if callable(recheck) and not recheck():
+                return LiveProbe(**base, verdict="policy_blocked", detail=_ADVICE["policy_blocked"])
             result = await probe(pid, model, **kwargs)
     except Exception:  # the probe never raises by contract; treat a breach as a failure
         log.exception("Live doctor probe raised for %s", pid)
@@ -179,7 +183,6 @@ def _default_sources() -> tuple[list[dict[str, Any]], list[Any], Callable[[str],
 
 def _resolve_spec(spec: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
     """Copy *spec* with its configured URL and the privacy-mode verdict for a probe."""
-    from packages.ai import inference_policy
     from packages.ai.brain_config import env_value
 
     pid = str(spec["id"])
@@ -187,12 +190,22 @@ def _resolve_spec(spec: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]
     url = (getattr(info, "base_url", "") if info is not None else "") or (
         env_value(spec.get("base_url_env")) or str(spec.get("default_base_url") or ""))
     model = str(getattr(info, "default_model", "") or spec.get("default_model") or "")
+
+    def check() -> bool:
+        return _policy_permits(pid, url, model)
+
+    return {**spec, "resolved_base_url": url, "policy_allowed": check(), "policy_recheck": check}
+
+
+def _policy_permits(pid: str, url: str, model: str) -> bool:
+    """The live privacy-mode verdict for one probe; an unreadable policy fails closed."""
+    from packages.ai import inference_policy
+
     try:
-        allowed = inference_policy.permits(pid, url, model)
-    except Exception:  # an unreadable policy fails closed, as dispatch does
+        return bool(inference_policy.permits(pid, url, model))
+    except Exception:  # fail closed, as dispatch does
         log.exception("Live doctor: privacy policy check failed for %s", pid)
-        allowed = False
-    return {**spec, "resolved_base_url": url, "policy_allowed": allowed}
+        return False
 
 
 def build_doctor_live_router(
