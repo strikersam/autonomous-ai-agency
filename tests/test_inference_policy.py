@@ -5,7 +5,7 @@ provider) and at the gateway candidate builder that:
   * local_only never selects a remote or paid provider;
   * local_first_free_cloud never selects paid, promotional or unknown billing;
   * an invalid mode fails closed to local_only;
-  * the default is local_only.
+  * the default is local_first_free_cloud.
 """
 from __future__ import annotations
 
