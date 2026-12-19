@@ -89,6 +89,14 @@ function Pill({ label, color = 'var(--text-muted)', bg = 'color-mix(in oklab, va
   );
 }
 
+// The provider card's pill and dot, from the doctor's brain check: "Healthy" only
+// when a provider can actually take a call.
+const PROVIDER_STATUS = {
+  healthy:  { ok: true,      pill: { label: 'Healthy',  color: '#46d9a4', bg: 'color-mix(in oklab, var(--success) 8%, transparent)', border: 'color-mix(in oklab, var(--success) 18%, transparent)' } },
+  degraded: { ok: undefined, pill: { label: 'Degraded', color: 'var(--warning)' } },
+  down:     { ok: false,     pill: { label: 'Not serving', color: 'var(--danger)' } },
+};
+
 function ProviderHealthWidget({ data, loading, error, onRetry }) {
   return (
     <Widget title="AI provider and runtime" loading={loading} error={error} errorSeverity="warning" onRetry={onRetry}>
@@ -97,7 +105,7 @@ function ProviderHealthWidget({ data, loading, error, onRetry }) {
         <div style={{ padding: '12px 14px', borderRadius: 12, background: 'color-mix(in oklab, var(--accent) 5%, transparent)', border: '1px solid color-mix(in oklab, var(--accent) 12%, transparent)' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <StatusDot ok={true} pulse/>
+              <StatusDot ok={PROVIDER_STATUS[data.provider.status]?.ok} pulse/>
               <span style={{ fontSize:14, fontWeight: 700, color:'var(--text-primary)' }}>{data.provider.name}</span>
               <Pill label="Priority 0" color="#7c9dff" bg="color-mix(in oklab, var(--accent) 10%, transparent)" border="color-mix(in oklab, var(--accent) 20%, transparent)"/>
             </div>
@@ -106,7 +114,7 @@ function ProviderHealthWidget({ data, loading, error, onRetry }) {
           <div style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color: 'var(--text-muted)' }}>{data.provider.model || '—'}</div>
           <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
             <Pill label="Queue 0" color="var(--text-muted)"/>
-            <Pill label="Healthy" color="#46d9a4" bg="color-mix(in oklab, var(--success) 8%, transparent)" border="color-mix(in oklab, var(--success) 18%, transparent)"/>
+            <Pill {...(PROVIDER_STATUS[data.provider.status] || PROVIDER_STATUS.degraded).pill}/>
           </div>
         </div>
         {/* Runtime */}
@@ -415,6 +423,8 @@ function greeting() {
 function DashboardScreen({ onNavigate } = {}) {
   const [data, states, fetchAll] = useSafeData(null, {
     health:    '/api/health',
+    // The brain check says whether any provider can take a call right now.
+    doctor:    '/api/doctor/public',
     stats:     '/api/stats',
     activity:  '/api/activity?limit=8',
     metrics:   '/api/observability/metrics',
@@ -457,6 +467,7 @@ function DashboardScreen({ onNavigate } = {}) {
   const providerData = React.useMemo(() => {
     const h = data.health || {};
     const stats = data.stats || {};
+    const brainStatus = (data.doctor?.checks || []).find(c => c.id === 'brain_providers')?.status;
     const raw = data.providers;
     const provList = Array.isArray(raw?.providers) ? raw.providers : (Array.isArray(raw) ? raw : []);
     const active = provList.find(p => p.is_default) || provList[0] || null;
@@ -464,7 +475,7 @@ function DashboardScreen({ onNavigate } = {}) {
       provider: {
         name: active?.name || stats.llm_provider || h.provider || 'No provider',
         model: active?.default_model || '—',
-        status: h.status === 'ok' ? 'healthy' : 'degraded',
+        status: brainStatus === 'fail' ? 'down' : brainStatus === 'warn' || h.status !== 'ok' ? 'degraded' : 'healthy',
         latency: null,
         queue: 0,
       },
@@ -479,7 +490,7 @@ function DashboardScreen({ onNavigate } = {}) {
       ollama_relevant: h.ollama_relevant ?? false,
       langfuse: stats.langfuse_configured ?? false,
     };
-  }, [data.health, data.stats, data.providers]);
+  }, [data.health, data.stats, data.providers, data.doctor]);
 
   // Map /api/activity to jobs list
   const activityJobs = React.useMemo(() => {
@@ -567,7 +578,9 @@ function DashboardScreen({ onNavigate } = {}) {
     ];
   }, [data.health, data.stats]);
 
-  const systemOk = data.health?.status === 'ok';
+  const brainCheck = (data.doctor?.checks || []).find(c => c.id === 'brain_providers') || null;
+  const brainDown = brainCheck?.status === 'fail';
+  const systemOk = data.health?.status === 'ok' && !brainDown;
   const anyLoading = states.health?.loading || states.stats?.loading;
   const today = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
@@ -590,11 +603,13 @@ function DashboardScreen({ onNavigate } = {}) {
 
   const statusLine = anyLoading
     ? 'Checking on your team…'
-    : !systemOk
-      ? 'Some systems are not responding. Your team may be slower than usual.'
-      : needsYou.length
-        ? `Everything is running. ${needsYou.length === 1 ? 'One thing needs' : `${needsYou.length} things need`} your decision.`
-        : 'Everything is running. Nothing needs you right now.';
+    : brainDown
+      ? `Your team cannot work: no AI provider can take a request. ${brainCheck.explanation || brainCheck.detail || ''}`.trim()
+      : !systemOk
+        ? 'Some systems are not responding. Your team may be slower than usual.'
+        : needsYou.length
+          ? `Everything is running. ${needsYou.length === 1 ? 'One thing needs' : `${needsYou.length} things need`} your decision.`
+          : 'Everything is running. Nothing needs you right now.';
 
   return (
     <div className="dash">
