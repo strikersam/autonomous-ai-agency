@@ -1041,6 +1041,31 @@ class WorkflowOrchestrator:
                                                    lambda: self.approve(run_id, approved_by=approved_by))
         else:
             run = self.approve(run_id, approved_by=approved_by)
+        return await self._enqueue_resume(run)
+
+    async def resume_failed(self, run_id: str) -> WorkflowRun:
+        """Operator resume of a failed or cancelled run; finished phases are not re-run.
+
+        Raises ``KeyError`` for an unknown run and ``ValueError`` when the run is not
+        resumable. Restart recovery never calls this: a failed run is revived only here.
+        """
+        from services.workflow_resume import resume_refusal
+
+        run = self._runs.get(run_id)
+        if run is None:
+            raise KeyError(run_id)
+        refusal = resume_refusal(run)
+        if refusal:
+            raise ValueError(refusal)
+        previous_error, run.error = run.error, None
+        result = await self._enqueue_resume(run)
+        if result.status == "failed" and result.error is None:
+            result.error = previous_error  # the queue refused it: keep why it failed
+        return result
+
+    async def _enqueue_resume(self, run: WorkflowRun) -> WorkflowRun:
+        """Queue *run* to resume from its first unfinished phase (inline if no queue)."""
+        run_id = run.run_id
         try:
             from services.orchestrator_queue import get_orchestrator_queue
             from services.orchestrator_supervisor import execute_workflow_job, workflow_execute_job
@@ -1054,7 +1079,7 @@ class WorkflowOrchestrator:
                 durable_job=workflow_execute_job(run._request),
             )
             if queued is False:  # refused: never report a run as queued that is not
-                log.warning("Approved run %s was not queued (duplicate or run store unavailable); "
+                log.warning("Run %s was not queued (duplicate or run store unavailable); "
                             "the supervisor will retry it", run_id)
                 return run
             run.status = "queued"
