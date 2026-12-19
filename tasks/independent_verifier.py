@@ -177,6 +177,7 @@ def _as_run(judge: dict[str, Any], pr: tuple[str, int] | None, ev: dict[str, Any
         "status": "applied" if files else "reported",
         "changed_files": files,
         "executed_checks": list(checks.checks) if checks else [],
+        "check_results": list(checks.results) if checks else [],
     }
     if checks and checks.issues:
         # Tests that fail are a FAIL, whatever the reviewer concluded.
