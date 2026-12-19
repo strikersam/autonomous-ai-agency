@@ -11656,6 +11656,11 @@ async def _require_admin_user(user: dict = Depends(get_current_user)) -> dict:
 import backend.doctor_live as doctor_live_module  # noqa: E402
 app.include_router(doctor_live_module.build_doctor_live_router(_require_admin_user))
 
+# Key presence per brain provider, so the Providers screen can say "key set, paid
+# off" instead of "Not set up". See backend/provider_keys.py.
+import backend.provider_keys as provider_keys_module  # noqa: E402
+app.include_router(provider_keys_module.build_provider_keys_router(get_current_user))
+
 
 try:
     from workflow.api import workflow_router

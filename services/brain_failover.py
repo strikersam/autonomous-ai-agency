@@ -591,6 +591,15 @@ def _paid_allowed_sqlite() -> bool | None:
     return str(row[0]).strip().lower() in _TRUTHY
 
 
+def paid_providers_allowed() -> bool:
+    """True when paid providers may join the chain: ``ALLOW_PAID_BRAIN`` or the
+    Providers screen's paid toggle (DB policy). Never raises."""
+    return (
+        os.environ.get("ALLOW_PAID_BRAIN", "false").strip().lower() in ("true", "1", "yes", "on")
+        or _is_paid_allowed_db()
+    )
+
+
 def _is_paid_allowed_db() -> bool:
     """Check if the DB-stored provider policy allows paid providers.
 
@@ -1174,13 +1183,8 @@ class BrainFailoverManager:
                 # Check if paid providers are allowed — check BOTH the env var
                 # AND the DB-stored provider policy (which is what the Providers
                 # UI toggle writes to). Either being true allows paid providers.
-                if spec["tier"] == "paid":
-                    allow_paid = (
-                        os.environ.get("ALLOW_PAID_BRAIN", "false").strip().lower() in ("true", "1", "yes", "on")
-                        or _is_paid_allowed_db()
-                    )
-                    if not allow_paid:
-                        continue
+                if spec["tier"] == "paid" and not paid_providers_allowed():
+                    continue
 
                 # Preserve health state from the old registry
                 # Honor NVIDIA_DEFAULT_MODEL / OLLAMA_MODEL (set by the free-brain

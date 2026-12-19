@@ -139,3 +139,62 @@ def test_endpoint_hides_internal_errors():
 def test_server_mounts_live_doctor_behind_auth(client):
     # Mounted on the real app: an anonymous call is refused, not 404/SPA.
     assert client.post("/api/doctor/live").status_code in (401, 403)
+
+
+def test_policy_blocked_provider_is_never_probed():
+    # Regression (review on #2155): a probe is a real request, so the inference
+    # privacy mode (default local_only) must stop it like any agency call.
+    probe = _Probe({"nvidia": (True, 200), "groq": (True, 200)})
+    specs = [{**SPECS[0], "policy_allowed": False}, {**SPECS[1], "policy_allowed": True}]
+    report = asyncio.run(dl.build_live_report(specs, [], lambda pid: True, probe))
+    by_id = {p.provider_id: p for p in report.providers}
+    assert by_id["nvidia"].verdict == "policy_blocked"
+    assert report.probed == 1 and [c[0] for c in probe.calls] == ["groq"]
+
+
+def test_off_chain_provider_is_probed_at_its_configured_url():
+    # Regression (review on #2155): an off-chain provider was probed at the probe's
+    # hardcoded URL, ignoring its configured base URL.
+    probe = _Probe({"altare": (True, 200)})
+    spec = {**SPECS[2], "resolved_base_url": "https://custom.example/v1"}
+    asyncio.run(dl.build_live_report([spec], [], lambda pid: True, probe))
+    assert probe.calls == [("altare", "qwen3.8-27b", {"base_url": "https://custom.example/v1"})]
+
+
+def test_resolve_spec_uses_env_url_and_policy(monkeypatch):
+    from packages.ai import inference_policy
+
+    monkeypatch.setenv("MINIMAX_BASE_URL", "https://mm.example/v1")
+    seen = []
+    monkeypatch.setattr(inference_policy, "permits", lambda pid, url, model: seen.append(url) or False)
+    spec = {"id": "minimax", "base_url_env": "MINIMAX_BASE_URL",
+            "default_base_url": "https://api.minimax.chat/v1", "default_model": "m"}
+    out = dl._resolve_spec(spec, {})
+    assert out["resolved_base_url"] == "https://mm.example/v1"
+    assert out["policy_allowed"] is False and seen == ["https://mm.example/v1"]
+
+
+def test_resolve_spec_fails_closed_when_policy_unreadable(monkeypatch):
+    from packages.ai import inference_policy
+
+    def boom(*_a):
+        raise RuntimeError("policy unreadable")
+
+    monkeypatch.setattr(inference_policy, "permits", boom)
+    assert dl._resolve_spec({"id": "groq", "default_base_url": "https://g"}, {})["policy_allowed"] is False
+
+
+def test_policy_tightened_while_queued_blocks_the_probe(monkeypatch):
+    # Regression (review on #2155): the verdict was taken before the probe waited
+    # for a slot, so switching to local_only mid-run still let queued probes send.
+    from packages.ai import inference_policy
+
+    mode = {"allowed": True}
+    monkeypatch.setattr(inference_policy, "permits", lambda pid, url, model: mode["allowed"])
+    spec = dl._resolve_spec({**SPECS[1], "default_base_url": "https://g"}, {})
+    assert spec["policy_allowed"] is True
+    mode["allowed"] = False  # operator switches to local_only while the probe is queued
+    probe = _Probe({"groq": (True, 200)})
+    report = asyncio.run(dl.build_live_report([spec], [], lambda pid: True, probe))
+    assert report.providers[0].verdict == "policy_blocked"
+    assert probe.calls == [] and report.probed == 0
