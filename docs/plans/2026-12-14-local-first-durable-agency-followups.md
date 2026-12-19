@@ -150,7 +150,10 @@ Rules that apply to every task:
 - `composition_approvals.decided` and the worker's composer gate now read the approval
   record (`bound_decision`): a denial counts only from a `denied` record for this action.
 
-### B7. Verify crash recovery on a real MongoDB
+### B7. Verify crash recovery on a real MongoDB — harness DONE, real-Mongo run PENDING
+- Done (2026-12-19): `open_pair("mongo_live")` in `tests/_runs_backends.py` (two real Motor clients on a fresh database at `settings.mongo_url`, skipped when no MongoDB answers), and the `pair` fixture in `tests/test_runs_worker.py` now runs every two-worker test on SQLite and on `mongo_live` (marked `live`). Without MongoDB: 17 passed, 17 skipped.
+- Pending: run it with MongoDB up (`docker run -d -p 27017:27017 mongo:7`, then `pytest tests/test_runs_worker.py`), and record the result in `docs/runbooks/worker-recovery.md`.
+- Original task:
 - Why: Mongo recovery is only tested against a fake; `RUNS_RECOVERY_ENABLED` stays off.
 - Note: setting env vars does not help. `tests/test_run_lease_backends.py` uses
   `FakeMotorDb` and `tests/test_runs_worker.py` uses SQLite (`tests/_runs_backends.py`

@@ -75,9 +75,10 @@ def _reset(monkeypatch):
     yield
 
 
-@pytest.fixture
-async def pair(tmp_path: Path):
-    async with open_pair("sqlite", tmp_path) as (a, b):
+@pytest.fixture(params=["sqlite", pytest.param("mongo_live", marks=pytest.mark.live)])
+async def pair(request, tmp_path: Path):
+    """Two processes' handles on one store: SQLite, and a real MongoDB when one answers (B7)."""
+    async with open_pair(request.param, tmp_path) as (a, b):
         yield RunStore(a), RunStore(b), a, b
 
 
