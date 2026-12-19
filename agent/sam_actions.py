@@ -49,6 +49,8 @@ _CAPACITY_ALERT_MARKERS = (
     "all configured llm providers failed", "http 429: rate limited",
     "brain capacity exhausted", "no runtime available after",
     "transient provider/sandbox error after",
+    # failover_client's own log line: "brain_failover: all N provider(s) exhausted".
+    "provider(s) exhausted", "blocked by inference policy",
 )
 _FEED_LIMIT = 50
 _DEFECT_WORDING = re.compile(r"\b(expected|assert\w*|should|got)\b", re.IGNORECASE)
@@ -88,7 +90,13 @@ class SamAlert:
 
     def fingerprint(self) -> str:
         """Stable id for dedup: volatile ids/numbers stripped, bucketed per UTC day."""
-        norm = re.sub(r"[0-9a-f]{6,}|\d+", "#", f"{self.title}|{self.message}".lower())
+        # A comma-separated list in parentheses (providers tried) changes between
+        # repeats of one outage: "(ollama, nvidia, cerebras)" vs "(ollama, nvidia,
+        # zhipu)". Only lists are folded, and an unclosed one only at the end of a
+        # field (a truncated title), so "(db broken)" and "(auth crash)" stay apart.
+        parts = [re.sub(r"\([^()]*,[^()]*(?:\)|$)", "()", part.lower())
+                 for part in (self.title, self.message)]
+        norm = re.sub(r"[0-9a-f]{6,}|\d+", "#", "|".join(parts))
         day = time.strftime("%Y-%m-%d", time.gmtime())
         return hashlib.sha256(f"{norm}|{day}".encode()).hexdigest()[:16]
 
