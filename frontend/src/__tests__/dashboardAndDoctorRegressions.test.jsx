@@ -197,3 +197,30 @@ describe('DashboardScreen gate totals beyond the 50-row gate list', () => {
     expect(screen.getByText('5')).toBeInTheDocument();           // remaining To do
   });
 });
+
+describe('DashboardScreen brain outage', () => {
+  const render_ = (brain) => {
+    useSafeData.mockReturnValue([
+      { health: { status: 'ok' }, doctor: { checks: [{ id: 'brain_providers', ...brain }] } },
+      new Proxy({}, { get: () => idle }),
+      vi.fn(),
+    ]);
+    render(<DashboardScreen />);
+  };
+
+  test('says the team cannot work when no provider can take a call', () => {
+    render_({
+      status: 'fail',
+      detail: '0/12 brain providers usable — blocked by privacy mode local_only: ollama, nvidia',
+      explanation: 'Settings → Platform controls → Inference privacy mode',
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(/Your team cannot work/);
+    expect(screen.getByRole('status')).toHaveTextContent(/Inference privacy mode/);
+    expect(screen.queryByText(/Everything is running/)).not.toBeInTheDocument();
+  });
+
+  test('keeps "Everything is running" while providers can serve', () => {
+    render_({ status: 'pass', detail: '12/12 brain providers usable' });
+    expect(screen.getByRole('status')).toHaveTextContent(/Everything is running/);
+  });
+});
