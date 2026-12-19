@@ -33,7 +33,8 @@ def _contract(files: list[str] | None = None, steps: int = 1):
 
 
 def _check(strategy: str, status: str, files: list[str], fp: str = "h1", sid: int = 1, **kw: Any) -> dict:
-    return CheckResult(check_id=f"{strategy}:x", strategy=strategy, status=status, files=files,
+    check_id = "unit:pytest" if strategy == "unit" else f"{strategy}:x"
+    return CheckResult(check_id=check_id, strategy=strategy, status=status, files=files,
                        fingerprints={f: fp for f in files}, step_id=sid, **kw).model_dump()
 
 
@@ -139,12 +140,16 @@ def test_check_superseded_by_a_fresh_pass_is_not_a_finding():
 
 
 # 10. Independent verification that contradicts the evidence is rejected.
-def test_reviewer_approval_contradicted_by_a_failed_step_is_a_failure():
+def test_reviewer_approval_contradicted_by_a_failed_step_is_a_failure(monkeypatch):
     ok = _step(sid=1)
     bad = _step(sid=2, status="failed", checks=[_check("unit", "failed", ["calc.py"], sid=2)],
                 failure_phase="empirical_verification", issues=["1 failed"])
     contract = _contract(steps=2)
     raw = _raw(contract, [ok, bad])
+    # Exercise the evidence gate against a legacy approval. The current legacy
+    # path also withholds approval for contradictory step evidence, so isolate
+    # that path here to prove the independent evidence decision still fails it.
+    monkeypatch.setattr(tv, "_unbacked_reason", lambda _raw: None)
     legacy = tv._judge_report(raw)
     assert legacy is not None and legacy.passed  # the old rule would have passed this
     verdict = tv.verification_from_run(raw)

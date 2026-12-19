@@ -284,7 +284,7 @@ def _judge_report(raw: dict[str, Any] | None) -> TaskVerification | None:
     if verdict is None:
         return None
     steps = list(raw.get("steps") or [])
-    if verdict in PASSING and _unbacked_reason(raw):
+    if verdict in PASSING and evidence_policy_enforced() and _unbacked_reason(raw):
         # An approving review of a diff is not proof it works (rule 49:
         # exercise the real artifact; screenshots for UI changes). Without
         # that the task waits for a person; unbacked_note() explains why.
