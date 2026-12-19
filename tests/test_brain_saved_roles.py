@@ -30,6 +30,49 @@ def test_ollama_brain_preset_uses_qwen4_executor_and_distinct_judge():
     assert PROVIDER_CANDIDATES["ollama"][0] == _SAVED
 
 
+def test_agent_role_model_is_seeded_into_heuristic_router(monkeypatch):
+    from types import SimpleNamespace
+
+    import agent.loop as loop
+
+    calls = []
+
+    class Router:
+        def route(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(resolved_model=kwargs["requested_model"])
+
+    monkeypatch.setattr(loop, "get_router", lambda: Router())
+    monkeypatch.setattr(loop, "_resolve_role_model", lambda role: f"saved-{role}")
+
+    model, _decision = loop._route_role_model("executor", None, "agent_execute")
+
+    assert model == "saved-executor"
+    assert calls[0]["requested_model"] == "saved-executor"
+    assert calls[0]["override_model"] is None
+
+
+def test_explicit_model_still_overrides_saved_role_model(monkeypatch):
+    from types import SimpleNamespace
+
+    import agent.loop as loop
+
+    calls = []
+
+    class Router:
+        def route(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(resolved_model="routed")
+
+    monkeypatch.setattr(loop, "get_router", lambda: Router())
+    monkeypatch.setattr(loop, "_resolve_role_model", lambda role: f"saved-{role}")
+
+    model, _decision = loop._route_role_model("executor", "explicit-model", "agent_execute")
+
+    assert model == "explicit-model"
+    assert calls[0]["override_model"] == "explicit-model"
+
+
 def _store(age_s: float, monkeypatch, primary: str = "ollama",
            updated_at: str = "2026-12-19T13:22:14Z") -> BrainConfigStore:
     store = BrainConfigStore()

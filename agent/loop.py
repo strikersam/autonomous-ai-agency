@@ -265,6 +265,24 @@ def _resolve_role_model(role: str, requested: str | None = None) -> str:
         }
         return const_map.get(role, DEFAULT_VERIFIER_MODEL)
 
+
+def _route_role_model(role: str, requested_model: str | None, endpoint_type: str,
+                      *, messages: list[dict[str, Any]] | None = None) -> tuple[str, Any]:
+    """Route the role's configured model unless the caller gave an explicit one.
+
+    Calling the router with ``None`` always produces a heuristic model, making
+    the later role-model fallback unreachable. Seed routing with the role
+    model so saved Brain settings participate in the actual agent call path.
+    """
+    role_model = requested_model or _resolve_role_model(role)
+    decision = get_router().route(
+        requested_model=role_model,
+        messages=messages,
+        override_model=requested_model if requested_model else None,
+        endpoint_type=endpoint_type,
+    )
+    return (requested_model or decision.resolved_model or role_model), decision
+
 # Nemotron Reward Model toggle (B1).  When NVIDIA_API_KEY is set, the reward
 # model scores step outputs as a cheaper/faster alternative to the LLM verifier.
 # Set NEMOTRON_REWARD_ENABLED=false to disable and always use the LLM verifier.
@@ -1295,16 +1313,9 @@ class AgentRunner:
             # Best-effort repo-knowledge injection: proceed without it rather than
             # fail planning, but surface the failure instead of swallowing it.
             log.debug("Microagents-block injection failed (non-fatal): %s", exc)
-        planner_decision = get_router().route(
-            requested_model=requested_model,
-            messages=messages,
-            override_model=requested_model if requested_model else None,
-            endpoint_type="agent_plan",
+        planner_model, planner_decision = _route_role_model(
+            "planner", requested_model, "agent_plan", messages=messages,
         )
-        planner_model = planner_decision.resolved_model if not requested_model else requested_model
-        if not planner_model:
-            # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
-            planner_model = _resolve_role_model("planner", requested_model)
         log.debug(
             "agent plan: model=%s [%s/%s]",
             planner_model, planner_decision.mode, planner_decision.selection_source,
@@ -1363,28 +1374,17 @@ class AgentRunner:
         elif not target_files and step.get("type") == "github":
             target_files = ["github_operation"]
 
-        executor_decision = get_router().route(
-            requested_model=requested_model,
-            override_model=requested_model if requested_model else None,
-            endpoint_type="agent_execute",
+        executor_model, _executor_decision = _route_role_model(
+            "executor", requested_model, "agent_execute",
         )
-        executor_model = executor_decision.resolved_model if not requested_model else requested_model
-        if not executor_model:
-            # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
-            executor_model = _resolve_role_model("executor", requested_model)
         # Consult sub-agent configs for per-phase model selection (★2)
         editor_cfg = self.sub_agents.get("editor")
         if editor_cfg and editor_cfg.model:
             executor_model = editor_cfg.model
 
-        verifier_decision = get_router().route(
-            requested_model=requested_model,
-            endpoint_type="agent_verify",
+        verifier_model, _verifier_decision = _route_role_model(
+            "verifier", requested_model, "agent_verify",
         )
-        verifier_model = verifier_decision.resolved_model if not requested_model else requested_model
-        if not verifier_model:
-            # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
-            verifier_model = _resolve_role_model("verifier", requested_model)
         # Consult sub-agent configs for verifier role (★2)
         reviewer_cfg = self.sub_agents.get("reviewer")
         if reviewer_cfg and reviewer_cfg.model:
