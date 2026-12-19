@@ -1427,10 +1427,11 @@ class ProviderRouter:
         )
         if candidates and lists_installed_models(provider.type, provider.provider_id):
             # Preset/default Ollama model names 404 when not pulled; use what is installed.
-            candidates = await reconcile_with_installed(
+            # Re-filtered: a substituted installed model has not met the deny-list yet.
+            candidates = drop_denied(await reconcile_with_installed(
                 provider.normalized_base_url, candidates,
                 keep=proxy_alias(provider.type, original_model),
-            )
+            ))
         if candidates and not any(
             inference_policy.permits(provider.provider_id, provider.base_url, m)
             for m in candidates

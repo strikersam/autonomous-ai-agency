@@ -219,3 +219,26 @@ def test_keep_preserves_only_the_named_model():
     assert ollama_models.pick_installed(
         ["coding", "north-mini-code-1.0", "qwen4:35b-a3b-q4_K_M"], installed, keep="coding",
     ) == ["coding", "qwen4:35b-a3b-q4_K_M"]
+
+
+@pytest.mark.anyio
+async def test_substituted_installed_model_still_honours_the_deny_list(monkeypatch):
+    """The largest installed model must not be sent when the operator has denied it."""
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "denied_model_ids_raw", "qwen4:35b-a3b-q4_K_M")
+    _operator_brain(monkeypatch, "home-pc")
+    _patch_tags(monkeypatch, lambda req: httpx.Response(200, json=_PC_TAGS))
+    tried = _record_post_chat(monkeypatch)
+    home_pc = ProviderConfig(
+        "home-pc", "openai-compatible", "https://pc.ngrok-free.dev/v1",
+        default_model="deepseek-r1:32b", priority=0,
+    )
+
+    with pytest.raises(Exception):
+        await ProviderRouter([home_pc]).chat_completion(
+            {"model": "deepseek-r1:32b", "messages": [{"role": "user", "content": "hi"}]},
+            max_retries=0,
+        )
+
+    assert tried == []
