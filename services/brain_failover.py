@@ -1678,7 +1678,10 @@ def _policy_refusal(provider: ProviderInfo) -> str | None:
             models += _models_to_try(provider, default)
         except Exception:  # noqa: BLE001 — static list is the fallback
             pass
-        if any(inference_policy.permits(provider.id, base_url, m) for m in models if m):
+        # No model known: judge the provider by its endpoint alone (model None),
+        # rather than calling an empty list "every model refused".
+        candidates = [m for m in models if m] or [None]
+        if any(inference_policy.permits(provider.id, base_url, m) for m in candidates):
             return None
         # Billing class and mode only: Decision.reason names the endpoint host,
         # and this summary is served unauthenticated (a tunnel host is private).
