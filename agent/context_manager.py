@@ -23,7 +23,7 @@ orchestration work, but it should *keep* doing context engineering.
 import logging
 from typing import Any
 
-from agent.tool_output_store import offload_hint
+from agent.tool_output_store import offload_hint, stringify
 
 log = logging.getLogger("qwen-agent")
 
@@ -34,6 +34,18 @@ _DEFAULT_MASK_AFTER = 4      # Keep last N observations fully; mask earlier ones
 _DEFAULT_MASK_CONTENT_LIMIT = 300   # chars to keep from a masked observation result
 _DEFAULT_COMPACT_AFTER = 16  # Compact history when it exceeds this many messages
 _DEFAULT_JIT_FILE_LIMIT = 80  # Lines — switch to head_file below this threshold hint
+_DEFAULT_RECENT_LIMIT = 12000  # chars of one recent (unmasked) observation result
+
+
+def _recent_limit() -> int:
+    """AGENT_OBSERVATION_MAX_CHARS, read at call time so a Platform Controls override is live."""
+    try:
+        from packages.config import settings
+
+        return settings.agent_observation_max_chars
+    except Exception as exc:  # noqa: BLE001 - a broken settings read keeps the default
+        log.debug("AGENT_OBSERVATION_MAX_CHARS unreadable, using %s: %s", _DEFAULT_RECENT_LIMIT, exc)
+        return _DEFAULT_RECENT_LIMIT
 
 
 class ContextManager:
@@ -73,11 +85,12 @@ class ContextManager:
         already tried) while dropping bulky *results* that are no longer needed
         for the current decision.
 
-        The last ``self.mask_after`` observations are passed through verbatim;
+        The last ``self.mask_after`` observations keep their result up to
+        ``AGENT_OBSERVATION_MAX_CHARS`` characters each (the rest is offloaded);
         earlier ones have their ``result`` field replaced with a short summary.
         """
         if len(observations) <= self.mask_after:
-            return list(observations)
+            return [self._cap_recent(obs) for obs in observations]
 
         masked: list[dict[str, Any]] = []
         cutoff = len(observations) - self.mask_after
@@ -101,9 +114,29 @@ class ContextManager:
                     }
                 )
             else:
-                masked.append(dict(obs))
+                masked.append(self._cap_recent(obs))
 
         return masked
+
+    def _cap_recent(self, obs: dict[str, Any]) -> dict[str, Any]:
+        """Copy of *obs* whose result is at most AGENT_OBSERVATION_MAX_CHARS long.
+
+        Recent results used to pass through whole: four whole-file reads made a
+        ~220k-character prompt that a local model could not read before the call
+        timed out. The cut text stays retrievable through the offload store.
+        """
+        out = dict(obs)
+        result = obs.get("result", "")
+        limit = _recent_limit()
+        text = stringify(result)
+        if len(text) <= limit:
+            return out
+        out["result"] = (
+            text[:limit]
+            + f" … [truncated: showing {limit} of {len(text)} chars]"
+            + offload_hint(result, limit, self.owner)
+        )
+        return out
 
     def _summarise_result(self, result: Any) -> str:
         """Produce a short, token-efficient representation of a tool result."""

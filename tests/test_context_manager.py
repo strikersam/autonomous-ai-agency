@@ -189,3 +189,49 @@ def test_condense_step_result_short_result_unchanged():
     condensed = ContextManager.condense_step_result(result)
     assert "_observations_truncated" not in condensed
     assert condensed["summary"] == "ok"
+
+
+# ── Recent observations are capped (local models could not read the prompt) ──
+
+
+def test_a_recent_whole_file_read_is_capped_not_passed_whole():
+    """Regression: four recent whole-file reads made a ~220k-char prompt."""
+    big = "x" * 60_000
+    cm = ContextManager(mask_after=4)
+    out = cm.mask_observations([{"tool": "read_file", "args": {"path": "agent/loop.py"}, "result": big}])
+    shown = out[0]["result"]
+    assert len(shown) < 13_000
+    assert shown.startswith("x" * 12_000)
+    assert "truncated: showing 12000 of 60000 chars" in shown
+    assert out[0]["args"] == {"path": "agent/loop.py"} and "_masked" not in out[0]
+
+
+def test_four_recent_reads_stay_well_under_a_local_context():
+    import json
+
+    obs = [{"tool": "read_file", "args": {"path": f"f{i}.py"}, "result": "y" * 55_000} for i in range(6)]
+    observed = json.dumps(ContextManager(mask_after=4).mask_observations(obs), indent=2)
+    assert len(observed) < 60_000
+
+
+def test_a_short_recent_result_is_untouched():
+    obs = [{"tool": "search_code", "args": {"query": "q"}, "result": '["a.py"]'}]
+    assert ContextManager().mask_observations(obs) == obs
+
+
+def test_observation_cap_is_a_live_platform_control():
+    from packages.config import control_overrides
+    from packages.config.control_registry import get_control
+
+    spec = get_control("AGENT_OBSERVATION_MAX_CHARS")
+    assert spec is not None and spec.live and spec.default == "12000"
+    applied = dict(control_overrides._applied)
+    obs = [{"tool": "read_file", "args": {}, "result": "z" * 20_000}]
+    try:
+        control_overrides.apply_overrides({"AGENT_OBSERVATION_MAX_CHARS": "3000"})
+        assert ContextManager().mask_observations(obs)[0]["result"].startswith("z" * 3000 + " … [truncated")
+        control_overrides.apply_overrides({})
+        assert "showing 12000 of 20000" in ContextManager().mask_observations(obs)[0]["result"]
+    finally:
+        control_overrides._applied.clear()
+        control_overrides._applied.update(applied)
