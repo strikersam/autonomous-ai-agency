@@ -194,17 +194,10 @@ class Settings:
             "SELF_REPO_AUTO_COMMIT_ENABLED", "true"
         ).lower()
 
-        # North Mini Code default (Cohere Labs' Apache-2.0 agentic coding model,
-        # north-mini-code-1.0 — 30B/3B-active MoE, 256K context, native tool use +
-        # interleaved thinking). When ON (default), the agency's code-execution
-        # loop + Hermes prefer North wherever the ACTIVE provider can serve it
-        # (local Ollama, or OpenRouter's free tier). Providers that can't serve
-        # it — e.g. NVIDIA NIM in production — fall back to the normal per-role
-        # brain, so this flag never breaks a deployment that lacks North. The
-        # flag is the on/off switch; per-model overrides still win, and the
-        # Brain card can switch the executor preset back at any time.
+        # Optional North Mini Code override. Keep the Brain card's selected
+        # role models as the default local coding path; operators may opt in.
         self.north_mini_code_default: str = os.environ.get(
-            "NORTH_MINI_CODE_DEFAULT", "true"
+            "NORTH_MINI_CODE_DEFAULT", "false"
         ).lower()
 
         # Explicit interleaved-thinking control for thinking-capable Ollama
@@ -368,6 +361,13 @@ class Settings:
         # ~60k tokens and a local model never finished reading the prompt.
         self.agent_observation_max_chars_raw: str = os.environ.get(
             "AGENT_OBSERVATION_MAX_CHARS", "12000"
+        )
+
+        # AGENT_MAX_EXPLORE_CALLS — inspection calls one step may make before it
+        # must write. 15 at 2-3 minutes each on a local model is ~40 minutes of
+        # reading per step, which ran tasks out of time with nothing written.
+        self.agent_max_explore_calls_raw: str = os.environ.get(
+            "AGENT_MAX_EXPLORE_CALLS", "15"
         )
 
         # AGENCY_STATE_PERSISTENCE_ENABLED — mirror the per-user token ledger,
@@ -719,6 +719,14 @@ class Settings:
         return self.agent_tool_output_offload_raw.strip().lower() not in {"0", "false", "no", "off"}
 
     @property
+    def agent_max_explore_calls(self) -> int:
+        """Inspection calls per step before it must write (1-50; bad value → 15)."""
+        try:
+            return min(50, max(1, int(self.agent_max_explore_calls_raw.strip())))
+        except (TypeError, ValueError):
+            return 15
+
+    @property
     def agent_observation_max_chars(self) -> int:
         """Max characters of one recent tool result in the prompt (floor 1000; bad value → 12000)."""
         try:
@@ -900,10 +908,7 @@ class Settings:
 
     @property
     def is_north_mini_code_default(self) -> bool:
-        """When True (default), the agency's coding loop + Hermes prefer
-        Cohere's ``north-mini-code-1.0`` wherever the active provider can
-        serve it, with automatic fallback to the normal brain elsewhere
-        (so NVIDIA-only production is unaffected). Switch off to disable."""
+        """When enabled, coding tasks may override the selected role model."""
         return self.north_mini_code_default == "true"
 
 

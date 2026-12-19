@@ -229,6 +229,16 @@ _DEFAULT_EXECUTOR_MODEL_OLLAMA = "qwen3-coder:30b"
 _DEFAULT_VERIFIER_MODEL_OLLAMA = "deepseek-r1:32b"
 
 
+def _max_explore_calls() -> int:
+    """AGENT_MAX_EXPLORE_CALLS, read per step so a Platform Controls override is live."""
+    try:
+        from packages.config import settings
+
+        return settings.agent_max_explore_calls
+    except Exception:  # noqa: BLE001 - an unreadable control keeps the old bound
+        return 15
+
+
 def _resolve_role_model(role: str, requested: str | None = None) -> str:
     """Call-time resolver for an agent role model id.
 
@@ -254,6 +264,24 @@ def _resolve_role_model(role: str, requested: str | None = None) -> str:
             "judge": DEFAULT_JUDGE_MODEL,
         }
         return const_map.get(role, DEFAULT_VERIFIER_MODEL)
+
+
+def _route_role_model(role: str, requested_model: str | None, endpoint_type: str,
+                      *, messages: list[dict[str, Any]] | None = None) -> tuple[str, Any]:
+    """Route the role's configured model unless the caller gave an explicit one.
+
+    Calling the router with ``None`` always produces a heuristic model, making
+    the later role-model fallback unreachable. Seed routing with the role
+    model so saved Brain settings participate in the actual agent call path.
+    """
+    role_model = requested_model or _resolve_role_model(role)
+    decision = get_router().route(
+        requested_model=role_model,
+        messages=messages,
+        override_model=requested_model if requested_model else None,
+        endpoint_type=endpoint_type,
+    )
+    return (requested_model or decision.resolved_model or role_model), decision
 
 # Nemotron Reward Model toggle (B1).  When NVIDIA_API_KEY is set, the reward
 # model scores step outputs as a cheaper/faster alternative to the LLM verifier.
@@ -1285,16 +1313,9 @@ class AgentRunner:
             # Best-effort repo-knowledge injection: proceed without it rather than
             # fail planning, but surface the failure instead of swallowing it.
             log.debug("Microagents-block injection failed (non-fatal): %s", exc)
-        planner_decision = get_router().route(
-            requested_model=requested_model,
-            messages=messages,
-            override_model=requested_model if requested_model else None,
-            endpoint_type="agent_plan",
+        planner_model, planner_decision = _route_role_model(
+            "planner", requested_model, "agent_plan", messages=messages,
         )
-        planner_model = planner_decision.resolved_model if not requested_model else requested_model
-        if not planner_model:
-            # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
-            planner_model = _resolve_role_model("planner", requested_model)
         log.debug(
             "agent plan: model=%s [%s/%s]",
             planner_model, planner_decision.mode, planner_decision.selection_source,
@@ -1353,28 +1374,17 @@ class AgentRunner:
         elif not target_files and step.get("type") == "github":
             target_files = ["github_operation"]
 
-        executor_decision = get_router().route(
-            requested_model=requested_model,
-            override_model=requested_model if requested_model else None,
-            endpoint_type="agent_execute",
+        executor_model, _executor_decision = _route_role_model(
+            "executor", requested_model, "agent_execute",
         )
-        executor_model = executor_decision.resolved_model if not requested_model else requested_model
-        if not executor_model:
-            # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
-            executor_model = _resolve_role_model("executor", requested_model)
         # Consult sub-agent configs for per-phase model selection (★2)
         editor_cfg = self.sub_agents.get("editor")
         if editor_cfg and editor_cfg.model:
             executor_model = editor_cfg.model
 
-        verifier_decision = get_router().route(
-            requested_model=requested_model,
-            endpoint_type="agent_verify",
+        verifier_model, _verifier_decision = _route_role_model(
+            "verifier", requested_model, "agent_verify",
         )
-        verifier_model = verifier_decision.resolved_model if not requested_model else requested_model
-        if not verifier_model:
-            # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
-            verifier_model = _resolve_role_model("verifier", requested_model)
         # Consult sub-agent configs for verifier role (★2)
         reviewer_cfg = self.sub_agents.get("reviewer")
         if reviewer_cfg and reviewer_cfg.model:
@@ -1389,13 +1399,14 @@ class AgentRunner:
         scratchpad = ReactScratchpad()
 
         # Retry loop for tool-call failures (tool dispatch, parse errors, etc.)
-        # Note: the outer `for remaining in range(15, 0, -1)` loop controls
+        # Note: the outer `for remaining in range(_max_explore_calls(), 0, -1)` loop controls
         # max tool-call iterations; this inner retry handles transient errors
         # that should be retried before giving up on the step.
         tool_retry_count = 0
         max_tool_retries = 3
-        for remaining in range(15, 0, -1):
-            # Up to 15 sequential tool-selection calls at 5-160s each on a free
+        pending_selection_error: str | None = None
+        for remaining in range(_max_explore_calls(), 0, -1):
+            # Up to AGENT_MAX_EXPLORE_CALLS (default 15) tool-selection calls at 5-160s each on a free
             # model is what pushed one step past the whole task timeout in
             # production. Once the run budget is mostly spent, stop gathering
             # context and let the step write and verify with what it has.
@@ -1451,6 +1462,7 @@ class AgentRunner:
                 call = self._coerce_tool_call(tool_call)
             except Exception as exc:
                 tool_retry_count += 1
+                pending_selection_error = str(exc) or type(exc).__name__
                 if _cm_metrics.current() is not None:
                     _cm_metrics.current().selection_errors += 1
                 error_msg = f"tool selection failed: {exc}"
@@ -1477,6 +1489,7 @@ class AgentRunner:
                 from agent.capacity_backoff import retry_delay_s
                 await asyncio.sleep(retry_delay_s(exc, tool_retry_count))
                 continue
+            pending_selection_error = None
             if call.tool == "finish":
                 observations.append({"tool": "finish", "result": call.args.get("reason", "done inspecting")})
                 scratchpad.record_thought(call.args.get("reason", "step complete"))
@@ -1564,6 +1577,21 @@ class AgentRunner:
             self._log_event(session_id, "tool_result", {"tool": call.tool, "result": str(result)[:500]})
             observations.append({"tool": call.tool, "args": call.args, "result": result})
             context_items.append({"tool": call.tool, "result": result})
+
+        if pending_selection_error is not None:
+            return {
+                "step_id": step["id"],
+                "description": step["description"],
+                "status": "failed",
+                "failure_phase": "tool_selection",
+                "issues": [
+                    "Tool selection budget ended with an unresolved model response error: "
+                    f"{pending_selection_error}"
+                ],
+                "changed_files": changed_files,
+                "observations": observations,
+                "models": {"executor": executor_model, "verifier": verifier_model},
+            }
 
         if not target_files and step.get("type") not in ("github", "analyze"):
             # Route search_code through _mcp (E2B sandbox) when attached so
@@ -2944,7 +2972,8 @@ class AgentRunner:
           2. Missing 'tool' key: {"path": "x"} → infer from args
           3. 'tool' at wrong level: {"name": "read_file", "path": "x"}
           4. Flat args (no 'args' wrapper): {"tool": "read_file", "path": "x"}
-          5. Result-like dict: {"status": "ok"} → finish with the dict as reason
+          5. Result-like or empty dicts are rejected so malformed output cannot
+             masquerade as an explicit finish command.
         """
         if not isinstance(raw, dict):
             raise ValueError(
@@ -2982,15 +3011,18 @@ class AgentRunner:
                           tool_name, arg_keys, desc)
                 return ToolCall(tool=tool_name, args=raw)  # type: ignore[arg-type]
 
-        # Case 4: result-like dict with 'status' or 'error' — treat as finish
+        # A model's status/error/result envelope is not a tool selection. Treating
+        # it as ``finish`` let malformed replies consume the exploration budget
+        # and then continue as if the model had finished inspecting deliberately.
         if "status" in raw or "error" in raw or "result" in raw:
-            log.debug("_coerce_tool_call: treating result-like dict as finish: %s",
-                      str(raw)[:100])
-            return ToolCall(tool="finish", args={"reason": json.dumps(raw)[:500]})  # type: ignore[arg-type]
+            raise ValueError(
+                "Expected a tool call, got a result-like object: "
+                f"{json.dumps(raw)[:300]}"
+            )
 
-        # Case 5: empty dict — finish
+        # An empty object also provides no evidence of an intentional finish.
         if not raw:
-            return ToolCall(tool="finish", args={"reason": "no tool call provided"})  # type: ignore[arg-type]
+            raise ValueError("Expected a tool call, got an empty object")
 
         # Cannot infer — raise with a helpful message for the retry
         raise ValueError(
