@@ -84,11 +84,42 @@ def test_public_doctor_fails_and_names_the_privacy_fix(client, monkeypatch):
     assert "secret-home-pc" not in r.text
 
 
-def test_public_doctor_warns_when_some_providers_are_refused(client, monkeypatch):
+def _brain_check(client) -> dict:
+    r = client.get("/api/doctor/public")
+    return next(c for c in r.json()["checks"] if c["id"] == "brain_providers")
+
+
+def test_public_doctor_names_refused_providers_without_warning(client, monkeypatch):
+    """Refused by the operator's own privacy choice is not reduced capacity (2026-12-19).
+
+    The warning turned the Home tile to "Degraded" permanently under
+    local_first_free_cloud, which refuses every paid provider by design.
+    """
     chain = [_provider("ollama", "http://127.0.0.1:11434", "qwen3:8b"), *_CHAIN[1:]]
     _patch(monkeypatch, chain, "local_only")
-    r = client.get("/api/doctor/public")
-    check = next(c for c in r.json()["checks"] if c["id"] == "brain_providers")
-    assert check["status"] == "warn"
+    check = _brain_check(client)
+    assert check["status"] == "pass"
     assert check["detail"].startswith("1/3 brain providers usable")
     assert "nvidia, groq" in check["detail"]
+
+
+def test_free_cloud_mode_refusing_paid_providers_is_healthy(client, monkeypatch):
+    chain = [*_CHAIN, _provider("anthropic", "https://api.anthropic.com", "claude"),
+             _provider("aerolink", "https://api.aerolink.example", "m")]
+    _patch(monkeypatch, chain, "local_first_free_cloud")
+    check = _brain_check(client)
+    assert check["status"] == "pass"
+    assert check["detail"].startswith("3/5 brain providers usable")
+    assert "blocked by privacy mode local_first_free_cloud: anthropic, aerolink" in check["detail"]
+
+
+def test_a_switched_off_provider_still_warns_alongside_refused_ones(client, monkeypatch):
+    import services.brain_failover as bf
+
+    chain = [*_CHAIN, _provider("anthropic", "https://api.anthropic.com", "claude")]
+    _patch(monkeypatch, chain, "local_first_free_cloud")
+    monkeypatch.setattr(bf, "disabled_providers",
+                        lambda force=False: {"groq": "manual: switched off"})
+    check = _brain_check(client)
+    assert check["status"] == "warn"
+    assert "blocked by privacy mode local_first_free_cloud: anthropic" in check["detail"]
