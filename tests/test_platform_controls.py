@@ -321,10 +321,12 @@ def controls_app(monkeypatch, clean_overrides):
     async def fake_load() -> dict[str, str]:
         return dict(stored)
 
-    async def fake_save(overrides, actor="admin"):
-        stored.clear()
-        stored.update(overrides)
+    async def fake_save(updates, actor="admin", *, clear=None):
+        stored.update(updates)
+        for key in clear or ():
+            stored.pop(key, None)
 
+    monkeypatch.setattr(control_overrides, "read_overrides", fake_load)
     monkeypatch.setattr(control_overrides, "load_overrides", fake_load)
     monkeypatch.setattr(control_overrides, "save_overrides", fake_save)
 

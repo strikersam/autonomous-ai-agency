@@ -40,8 +40,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 import time
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from packages.config.control_registry import (
     ControlSpec,
@@ -70,7 +72,19 @@ _applied: dict[str, str] = {}
 # successfully. Before that, a failed read must not silently enable cloud
 # inference when the unavailable document may contain a local-only policy.
 _loaded_once = False
-_override_write_lock = asyncio.Lock()
+_override_write_locks: WeakKeyDictionary[Any, asyncio.Lock] = WeakKeyDictionary()
+_override_write_locks_guard = threading.Lock()
+
+
+def _write_lock() -> asyncio.Lock:
+    """Return a lock scoped to the current loop (tests may replace loops)."""
+    loop = asyncio.get_running_loop()
+    with _override_write_locks_guard:
+        lock = _override_write_locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            _override_write_locks[loop] = lock
+        return lock
 
 # Routing-policy keys that the runtime manager can absorb without a rebuild.
 _POLICY_KEYS = frozenset(
@@ -335,7 +349,7 @@ async def set_overrides(updates: dict[str, Any], actor: str = "admin") -> dict[s
     privacy restriction.
     """
     coerced = {key: coerce(key, value) for key, value in updates.items()}
-    async with _override_write_lock:
+    async with _write_lock():
         await save_overrides(coerced, actor=actor)
         overrides = await read_overrides()
         changed = apply_overrides(overrides)
@@ -350,7 +364,7 @@ async def clear_override(key: str, actor: str = "admin") -> dict[str, Any]:
     """Drop the override for *key*, reverting it to the environment default."""
     if not is_controllable(key):
         raise ValueError(f"'{key}' is not an operator-controllable setting")
-    async with _override_write_lock:
+    async with _write_lock():
         await save_overrides({}, actor=actor, clear={key})
         overrides = await read_overrides()
         changed = apply_overrides(overrides)
