@@ -32,6 +32,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 
 | Date | Change |
 |------|--------|
+| 2026-12-19 | **Cloud deploys answer again** — the inference privacy mode now defaults to *Local first + free cloud*. The old *Local only* default refused every model call on a hosted backend with no local model, so tasks never finished. *Local only* is still one click away in Platform controls. |
 | 2026-12-18 | **Crash recovery you can finish by hand** — a run paused because a side effect may or may not have happened can now be resolved by an admin (`POST /api/runs/{run_id}/operations/{op_id}/resolve`); recovery waits for an operation's deadline before asking. Telegram messages and bounty GitHub writes sent inside a run are not repeated after a crash, a finished step's token use is still charged if the worker stops first, and the Doctor reports whether runs survive a restart. See [worker-recovery.md](docs/runbooks/worker-recovery.md). |
 | 2026-12-18 | **Failed LLM calls show as failed in traces** — when tracing is on, a routed LLM call that fails now marks its `llm.chat` span as an error with the error type, so dashboards can count failures. |
 | 2026-12-14 | **Workflow verification works again** — CRISPY workflow slices are now checked by actually running their verify commands; a missing import had made every slice fail verification. |
@@ -89,12 +90,12 @@ Open **http://localhost:8001/** and sign in with the credentials the script prin
 idempotent: it writes a local `.env` with safe defaults, sets up a virtualenv, builds the
 dashboard and launches everything. First run takes a few minutes; after that it starts in seconds.
 
-> **Give it a brain.** Model calls stay on this machine by default
-> (`PROVIDER_PRIVACY_MODE=local_only`). Either run a local model, private and free:
+> **Give it a brain.** By default a local model is tried first, then verified free cloud
+> tiers, never paid (`PROVIDER_PRIVACY_MODE=local_first_free_cloud`; `local_only` keeps
+> everything on this machine). Either run a local model, private and free:
 > `ollama pull qwen2.5-coder:7b` and `OLLAMA_BASE=http://127.0.0.1:11434` in `.env`
 > ([local model guide](docs/runbooks/local-model-setup.md)); or use a free cloud tier with no GPU:
-> `NVIDIA_API_KEY=nvapi-...` ([free key](https://build.nvidia.com)) **plus**
-> `PROVIDER_PRIVACY_MODE=local_first_free_cloud` in `.env`. Restart after either. Docker Compose,
+> `NVIDIA_API_KEY=nvapi-...` ([free key](https://build.nvidia.com)) in `.env`. Restart after either. Docker Compose,
 > hosted deploys and troubleshooting: **[docs/local-setup.md](docs/local-setup.md)**.
 
 **Requirements:** Python 3.11+ and Node 20+ (Node only builds the UI; `--api-only` skips it).
