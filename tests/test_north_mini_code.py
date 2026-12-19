@@ -1,14 +1,14 @@
-"""tests/test_north_mini_code.py — North Mini Code 1.0 integration.
+"""tests/test_north_mini_code.py — optional North Mini Code override.
 
-Covers the wiring that makes Cohere's ``north-mini-code-1.0`` the default
-agentic coding brain for the agency + Hermes:
+Covers the optional coding-model override while the local Brain role preset
+remains the agency default:
 
   1. Registered in the router registry (both the Ollama id and the OpenRouter
      free-tier alias) so the proxy can route / serve / health-check it.
   2. It does NOT displace the existing heaviest-tier default coder in
      ``best_model_for`` (no proxy-routing regression).
-  3. It is the Ollama executor (code-writing) preset + an Ollama failover
-     candidate, and the OpenRouter executor preset + candidate.
+  3. It remains an Ollama failover candidate and is absent from the retired
+     OpenRouter alias, without replacing the local Brain role preset.
   4. ``resolve_coding_model_preference`` returns North only when the flag is on
      AND the active provider can serve it (else ``None`` → normal brain runs),
      which is what keeps NVIDIA-only production untouched.
@@ -63,12 +63,11 @@ def test_north_does_not_displace_default_coder():
 # ── 2. Catalog presets + candidates ────────────────────────────────────────
 
 
-def test_ollama_executor_preset_is_north():
+def test_ollama_role_preset_uses_qwen4():
     from packages.ai.brain_config import PROVIDER_PRESETS
 
-    assert PROVIDER_PRESETS["ollama"]["executor"] == OLLAMA_ID
-    # Planner / verifier / judge stay on the dedicated reasoning model.
-    assert PROVIDER_PRESETS["ollama"]["planner"] == "deepseek-r1:32b"
+    assert PROVIDER_PRESETS["ollama"]["executor"] == "qwen4:35b-a3b-q4_K_M"
+    assert PROVIDER_PRESETS["ollama"]["judge"] != PROVIDER_PRESETS["ollama"]["executor"]
 
 
 def test_north_in_ollama_candidates_and_retired_from_openrouter():
@@ -118,11 +117,12 @@ def test_resolve_coding_pref_none_when_flag_disabled(monkeypatch):
     assert bc.resolve_coding_model_preference("openrouter") is None
 
 
-def test_flag_default_is_on():
-    """The switch defaults ON so North is the default post-install."""
-    from packages.config import settings
+def test_flag_default_is_off(monkeypatch):
+    """North remains an explicit option; Ollama agent runs default to Brain settings."""
+    from packages.config.settings import Settings
 
-    assert settings.is_north_mini_code_default is True
+    monkeypatch.delenv("NORTH_MINI_CODE_DEFAULT", raising=False)
+    assert Settings().is_north_mini_code_default is False
 
 
 # ── 4. Wiring — InternalAgentAdapter + Hermes ───────────────────────────────

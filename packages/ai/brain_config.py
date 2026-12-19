@@ -223,9 +223,9 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
         "judge":     "auto",
     },
     "ollama": {
-        "planner":   "deepseek-r1:32b",
-        "executor":  "north-mini-code-1.0",
-        "verifier":  "deepseek-r1:32b",
+        "planner":   "qwen4:35b-a3b-q4_K_M",
+        "executor":  "qwen4:35b-a3b-q4_K_M",
+        "verifier":  "qwen4:35b-a3b-q4_K_M",
         "judge":     "deepseek-r1:32b",
     },
     "mistral": {
@@ -516,7 +516,7 @@ PROVIDER_CANDIDATES: dict[str, list[str]] = {
     "subq": [
         "subq-savant-1.4",
     ],
-    "ollama": ["north-mini-code-1.0", "deepseek-r1:32b", "qwen3-coder:30b", "qwen3-coder:7b", "llama3.3:70b"],
+    "ollama": ["qwen4:35b-a3b-q4_K_M", "north-mini-code-1.0", "deepseek-r1:32b", "qwen3-coder:30b", "qwen3-coder:7b", "llama3.3:70b"],
     # Colibri serves a single loaded model — the watchdog's failover chain stays
     # on the same id. If coli ever exposes an int8 or fp8 fallback model, append
     # it here.
@@ -1397,9 +1397,9 @@ def invalidate_brain_config_cache() -> None:
 #
 # Synchronous variant ``resolve_role_model_sync`` is used by the hot agent
 # loop to avoid an await on every planner/executor call. It reads the
-# process-wide cache; if the cache is cold or stale it falls back to env /
-# safe default rather than blocking on the DB — the async ``get_brain_config``
-# refresh happens opportunistically in the background.
+# process-wide cache at any age (a stale read schedules a background refresh,
+# see brain_saved_roles); only a cold cache falls back to env / safe default,
+# so it never blocks on the DB.
 
 _ROLE_TO_DB_FIELD = {
     "planner": "planner_model",
@@ -1429,7 +1429,7 @@ def resolve_role_model_sync(role: str, requested: str | None = None) -> str:
 
     Precedence (highest to lowest):
       1. ``requested`` — the per-call override (e.g. a sub-agent config)
-      2. BrainConfig DB field for this role (if cache is fresh)
+      2. BrainConfig DB field for this role (the cached copy, at any age)
       3. Env var (``AGENT_<ROLE>_MODEL``)
       4. Safe default (``meta/llama-3.3-70b-instruct``)
 
@@ -1442,15 +1442,12 @@ def resolve_role_model_sync(role: str, requested: str | None = None) -> str:
 
     field = _ROLE_TO_DB_FIELD.get(role)
     if field:
-        # 2. BrainConfig cache (if fresh).
-        try:
-            if _store is not None and _store._cache is not None:
-                if (time.monotonic() - _store._cache_at) < _CACHE_TTL_SECONDS:
-                    val = getattr(_store._cache, field, None)
-                    if val and val.strip():
-                        return val.strip()
-        except Exception:  # noqa: BLE001 — defensive
-            pass
+        # 2. The saved BrainConfig, at any cache age (see brain_saved_roles).
+        from packages.ai.brain_saved_roles import saved_role_model
+
+        saved = saved_role_model(_store, field, _CACHE_TTL_SECONDS)
+        if saved:
+            return saved
 
     # 3. Env var (kept working so nothing regresses).
     env_var = _ROLE_TO_ENV_VAR.get(role)
@@ -1639,8 +1636,8 @@ def resolve_component_model(
     provider : str | None
         The provider id whose preset should be used. If ``None``, the
         active brain config's ``primary_provider`` is consulted. If the
-        provider matches the active primary AND the cache is fresh, the
-        DB-saved model for that role wins (so a UI Apply is honoured).
+        provider matches the active primary, the DB-saved model for that
+        role wins (so a UI Apply is honoured), whatever the cache's age.
     requested : str | None
         Per-call override. If non-empty, returned verbatim (highest
         precedence).
@@ -1654,8 +1651,8 @@ def resolve_component_model(
     Precedence (highest to lowest):
       1. ``requested`` — per-call override
       2. DB-saved model for this role (when ``provider`` is None or
-         matches the active brain's ``primary_provider`` AND the cache
-         is fresh)
+         matches the active brain's ``primary_provider``; cached copy
+         at any age)
       3. Catalog preset: ``PROVIDER_PRESETS[provider][role]``
       4. Env var ``AGENT_<ROLE>_MODEL`` (backward compat)
       5. ``SAFE_DEFAULT_MODEL``
@@ -1672,19 +1669,12 @@ def resolve_component_model(
     if requested and requested.strip():
         return requested.strip()
 
-    # 2. DB-saved model (if cache is fresh and provider matches).
-    try:
-        if _store is not None and _store._cache is not None:
-            if (time.monotonic() - _store._cache_at) < _CACHE_TTL_SECONDS:
-                cfg = _store._cache
-                active_provider = str(getattr(cfg, "primary_provider", "")).strip()
-                if provider is None or provider == active_provider:
-                    field = _ROLE_TO_DB_FIELD[role_norm]
-                    val = getattr(cfg, field, None)
-                    if val and val.strip():
-                        return val.strip()
-    except Exception:  # noqa: BLE001 — defensive
-        pass
+    # 2. The saved model for this role, when the provider matches (any cache age).
+    from packages.ai.brain_saved_roles import saved_role_model
+
+    saved = saved_role_model(_store, _ROLE_TO_DB_FIELD[role_norm], _CACHE_TTL_SECONDS, provider)
+    if saved:
+        return saved
 
     # 3. Catalog preset for the resolved provider.
     resolved_provider = provider
@@ -1746,7 +1736,7 @@ async def refresh_brain_config_cache() -> BrainConfig:
     return await store.get_brain_config()
 
 
-# ── North Mini Code — the default agentic coding model ─────────────────────
+# ── North Mini Code — optional coding-model override ───────────────────────
 #
 # Cohere Labs' first open-weight code model (Apache-2.0): a 30B / 3B-active
 # sparse MoE with a 256K context window, native tool-use, and interleaved
@@ -1755,7 +1745,7 @@ async def refresh_brain_config_cache() -> BrainConfig:
 # 2.0 36.0). Because its active footprint is tiny it runs locally under
 # Ollama, and it is also served free on OpenRouter — the two providers below.
 #
-# When ``NORTH_MINI_CODE_DEFAULT`` is on (the default), the agency's code-
+# When ``NORTH_MINI_CODE_DEFAULT`` is explicitly on, the agency's code-
 # execution loop + Hermes prefer North wherever the active provider can serve
 # it. Providers that can't (e.g. NVIDIA NIM in production) get ``None`` back,
 # which the callers read as "no override" so the normal per-role brain runs —
@@ -1782,7 +1772,7 @@ def north_mini_code_model_for(provider: str | None) -> str | None:
 
 
 def is_north_mini_code_default() -> bool:
-    """True when the ``NORTH_MINI_CODE_DEFAULT`` flag is on (default ON).
+    """True when the operator enables the ``NORTH_MINI_CODE_DEFAULT`` flag.
 
     Reads the central settings flag; never raises (defaults to ON if the
     settings module can't be imported, mirroring the flag's default value).

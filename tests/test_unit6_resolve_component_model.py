@@ -112,6 +112,7 @@ def test_resolve_db_cache_used_when_provider_matches(monkeypatch):
         executor_model="db-saved-executor",
         verifier_model="db-saved-verifier",
         judge_model="db-saved-judge",
+        updated_at="2026-12-19T00:00:00Z",
     )
     fake_store = mod.BrainConfigStore()
     fake_store._cache = fake_cfg
@@ -155,6 +156,7 @@ def test_resolve_db_cache_used_when_provider_none(monkeypatch):
     fake_cfg = BrainConfig(
         primary_provider="cerebras",
         planner_model="db-saved-planner",
+        updated_at="2026-12-19T00:00:00Z",
     )
     fake_store = mod.BrainConfigStore()
     fake_store._cache = fake_cfg
