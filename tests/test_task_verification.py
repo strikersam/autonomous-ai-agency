@@ -28,7 +28,9 @@ RUN = {
     "steps": [
         {"description": "add retry", "status": "applied", "changed_files": ["a.py"],
          "resolved_issues": ["a.py: missing import of time"],
-         "executed_checks": ["pytest -x tests/test_a.py: passed"]},
+         "executed_checks": ["pytest -x tests/test_a.py: passed"],
+         "check_results": [{"check_id": "unit:pytest", "status": "passed",
+                            "files": ["a.py", "tests/test_a.py"]}]},
         {"description": "docs", "status": "applied", "changed_files": []},
     ],
     "judge": {"verdict": "APPROVED", "security": "PASS", "correctness": "PASS", "notes": "ok"},
@@ -93,6 +95,23 @@ def test_an_approving_review_with_nothing_executed_is_not_a_pass():
 def test_one_tested_step_cannot_back_an_untested_one():
     run = {"steps": [RUN["steps"][0], {"description": "y", "status": "applied", "changed_files": ["b.css"]}],
            "judge": {"verdict": "APPROVED"}}
+    assert verification_from_run(run) is None
+
+
+def test_one_passing_pytest_cannot_cover_an_unmatched_changed_python_file():
+    run = {
+        "steps": [{
+            "description": "edit two modules", "status": "applied",
+            "changed_files": ["a.py", "b.py"],
+            "executed_checks": ["pytest -x tests/test_a.py: passed"],
+            "check_results": [{
+                "check_id": "unit:pytest", "status": "passed",
+                "files": ["a.py", "tests/test_a.py"],
+            }],
+        }],
+        "judge": {"verdict": "APPROVED"},
+    }
+
     assert verification_from_run(run) is None
 
 

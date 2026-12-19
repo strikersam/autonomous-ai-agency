@@ -139,15 +139,37 @@ def _docs_only(step: dict[str, Any]) -> bool:
     return all(str(f).lower().endswith(_DOC_SUFFIXES) for f in step.get("changed_files") or [])
 
 
+def _norm_path(path: Any) -> str:
+    return str(path or "").replace("\\", "/").lstrip("./").casefold()
+
+
+def _uncovered_python_files(step: dict[str, Any]) -> list[str]:
+    changed = [str(f) for f in step.get("changed_files") or [] if str(f).lower().endswith(".py")]
+    covered: set[str] = set()
+    for result in step.get("check_results") or []:
+        if not isinstance(result, dict):
+            continue
+        if result.get("check_id") != "unit:pytest" or result.get("status") != "passed":
+            continue
+        covered.update(_norm_path(f) for f in result.get("files") or [])
+    return [f for f in changed if _norm_path(f) not in covered]
+
+
 def _unchecked(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Applied steps that changed something checkable and ran no passing check.
+    """Applied steps that changed something checkable without a covering pass.
 
     Documentation steps are exempt: every code task must also edit both
     changelogs (rule 34), checks only run on code, and the judge reviews the
     docs in the diff. Requiring a check of them kept every agent task out of DONE.
+    Each changed Python module also needs coverage in a passing targeted pytest
+    result; another module's test cannot stand in for it.
     """
     changed = [s for s in steps if s.get("status") == "applied" and s.get("changed_files")]
-    return [s for s in changed if not _docs_only(s) and not s.get("executed_checks")]
+    return [
+        s for s in changed
+        if not _docs_only(s)
+        and (not s.get("executed_checks") or _uncovered_python_files(s))
+    ]
 
 
 def _executed(steps: list[dict[str, Any]]) -> bool:
@@ -163,6 +185,9 @@ def _why_unchecked(steps: list[dict[str, Any]]) -> str:
         files = ", ".join(str(f) for f in (step.get("changed_files") or [])[:3])
         results = [r for r in step.get("check_results") or [] if isinstance(r, dict)]
         said = "; ".join(f"{r.get('status')}: {r.get('reason') or r.get('check_id')}" for r in results[:2])
+        uncovered = _uncovered_python_files(step)
+        if uncovered:
+            said = "; ".join(filter(None, [said, f"no passing targeted pytest covers: {', '.join(uncovered[:3])}"]))
         parts.append(f"{files} ({said or 'no check ran'})")
     return "; ".join(parts)
 
