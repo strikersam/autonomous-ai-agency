@@ -370,6 +370,13 @@ class Settings:
             "AGENT_OBSERVATION_MAX_CHARS", "12000"
         )
 
+        # AGENT_MAX_EXPLORE_CALLS — inspection calls one step may make before it
+        # must write. 15 at 2-3 minutes each on a local model is ~40 minutes of
+        # reading per step, which ran tasks out of time with nothing written.
+        self.agent_max_explore_calls_raw: str = os.environ.get(
+            "AGENT_MAX_EXPLORE_CALLS", "15"
+        )
+
         # AGENCY_STATE_PERSISTENCE_ENABLED — mirror the per-user token ledger,
         # sticky approval grants and the tool-output offload store into the
         # shared DB so they survive restarts and hold across workers. Default on.
@@ -717,6 +724,14 @@ class Settings:
     def agent_tool_output_offload(self) -> bool:
         """False only when an operator switched tool-output offload off."""
         return self.agent_tool_output_offload_raw.strip().lower() not in {"0", "false", "no", "off"}
+
+    @property
+    def agent_max_explore_calls(self) -> int:
+        """Inspection calls per step before it must write (1-50; bad value → 15)."""
+        try:
+            return min(50, max(1, int(self.agent_max_explore_calls_raw.strip())))
+        except (TypeError, ValueError):
+            return 15
 
     @property
     def agent_observation_max_chars(self) -> int:

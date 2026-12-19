@@ -846,3 +846,23 @@ def test_composition_worker_controls_are_registered_and_override_takes_effect(cl
                                        "RUNS_COMPOSITION_WORKER_POLL_SEC": "30"})
     assert runs_settings.composition_worker_enabled() is True
     assert runs_settings.composition_worker_poll_s() == 30
+
+
+def test_max_explore_calls_is_live_and_bounds_the_step_loop(clean_overrides):
+    """A local brain spent ~40 minutes per step on 15 inspection calls; operators can lower it."""
+    from agent.loop import _max_explore_calls
+    from packages.config import settings
+
+    spec = get_control("AGENT_MAX_EXPLORE_CALLS")
+    assert spec.live is True and spec.default == "15"
+    assert _max_explore_calls() == 15
+
+    control_overrides.apply_overrides({"AGENT_MAX_EXPLORE_CALLS": "5"})
+    assert settings.agent_max_explore_calls == 5 and _max_explore_calls() == 5
+
+    for raw, want in (("0", 1), ("999", 50), ("many", 15)):
+        control_overrides.apply_overrides({"AGENT_MAX_EXPLORE_CALLS": raw})
+        assert _max_explore_calls() == want
+
+    control_overrides.apply_overrides({})
+    assert _max_explore_calls() == 15

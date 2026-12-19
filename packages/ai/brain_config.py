@@ -1397,9 +1397,9 @@ def invalidate_brain_config_cache() -> None:
 #
 # Synchronous variant ``resolve_role_model_sync`` is used by the hot agent
 # loop to avoid an await on every planner/executor call. It reads the
-# process-wide cache; if the cache is cold or stale it falls back to env /
-# safe default rather than blocking on the DB — the async ``get_brain_config``
-# refresh happens opportunistically in the background.
+# process-wide cache at any age (a stale read schedules a background refresh,
+# see brain_saved_roles); only a cold cache falls back to env / safe default,
+# so it never blocks on the DB.
 
 _ROLE_TO_DB_FIELD = {
     "planner": "planner_model",
@@ -1429,7 +1429,7 @@ def resolve_role_model_sync(role: str, requested: str | None = None) -> str:
 
     Precedence (highest to lowest):
       1. ``requested`` — the per-call override (e.g. a sub-agent config)
-      2. BrainConfig DB field for this role (if cache is fresh)
+      2. BrainConfig DB field for this role (the cached copy, at any age)
       3. Env var (``AGENT_<ROLE>_MODEL``)
       4. Safe default (``meta/llama-3.3-70b-instruct``)
 
@@ -1442,15 +1442,12 @@ def resolve_role_model_sync(role: str, requested: str | None = None) -> str:
 
     field = _ROLE_TO_DB_FIELD.get(role)
     if field:
-        # 2. BrainConfig cache (if fresh).
-        try:
-            if _store is not None and _store._cache is not None:
-                if (time.monotonic() - _store._cache_at) < _CACHE_TTL_SECONDS:
-                    val = getattr(_store._cache, field, None)
-                    if val and val.strip():
-                        return val.strip()
-        except Exception:  # noqa: BLE001 — defensive
-            pass
+        # 2. The saved BrainConfig, at any cache age (see brain_saved_roles).
+        from packages.ai.brain_saved_roles import saved_role_model
+
+        saved = saved_role_model(_store, field, _CACHE_TTL_SECONDS)
+        if saved:
+            return saved
 
     # 3. Env var (kept working so nothing regresses).
     env_var = _ROLE_TO_ENV_VAR.get(role)
@@ -1633,8 +1630,8 @@ def resolve_component_model(
     provider : str | None
         The provider id whose preset should be used. If ``None``, the
         active brain config's ``primary_provider`` is consulted. If the
-        provider matches the active primary AND the cache is fresh, the
-        DB-saved model for that role wins (so a UI Apply is honoured).
+        provider matches the active primary, the DB-saved model for that
+        role wins (so a UI Apply is honoured), whatever the cache's age.
     requested : str | None
         Per-call override. If non-empty, returned verbatim (highest
         precedence).
@@ -1648,8 +1645,8 @@ def resolve_component_model(
     Precedence (highest to lowest):
       1. ``requested`` — per-call override
       2. DB-saved model for this role (when ``provider`` is None or
-         matches the active brain's ``primary_provider`` AND the cache
-         is fresh)
+         matches the active brain's ``primary_provider``; cached copy
+         at any age)
       3. Catalog preset: ``PROVIDER_PRESETS[provider][role]``
       4. Env var ``AGENT_<ROLE>_MODEL`` (backward compat)
       5. ``SAFE_DEFAULT_MODEL``
@@ -1666,19 +1663,12 @@ def resolve_component_model(
     if requested and requested.strip():
         return requested.strip()
 
-    # 2. DB-saved model (if cache is fresh and provider matches).
-    try:
-        if _store is not None and _store._cache is not None:
-            if (time.monotonic() - _store._cache_at) < _CACHE_TTL_SECONDS:
-                cfg = _store._cache
-                active_provider = str(getattr(cfg, "primary_provider", "")).strip()
-                if provider is None or provider == active_provider:
-                    field = _ROLE_TO_DB_FIELD[role_norm]
-                    val = getattr(cfg, field, None)
-                    if val and val.strip():
-                        return val.strip()
-    except Exception:  # noqa: BLE001 — defensive
-        pass
+    # 2. The saved model for this role, when the provider matches (any cache age).
+    from packages.ai.brain_saved_roles import saved_role_model
+
+    saved = saved_role_model(_store, _ROLE_TO_DB_FIELD[role_norm], _CACHE_TTL_SECONDS, provider)
+    if saved:
+        return saved
 
     # 3. Catalog preset for the resolved provider.
     resolved_provider = provider

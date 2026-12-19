@@ -1291,6 +1291,19 @@ _AGENT_LOOP: tuple[ControlSpec, ...] = (
         minimum=1000,
         maximum=1000000,
     ),
+    _number(
+        "AGENT_MAX_EXPLORE_CALLS",
+        "Max inspection calls per step",
+        "agent_loop",
+        "15",
+        "How many workspace-inspection calls (read a file, search the code) one "
+        "step may make before it must write its change. Each is a model call, so "
+        "on a slow local model 15 can take most of an hour per step; lower it "
+        "(around 5) when the brain is a local model.",
+        live=True,
+        minimum=1,
+        maximum=50,
+    ),
     _toggle(
         "AGENT_CHAT_HISTORY_ENABLED",
         "Carry chat history into the loop",

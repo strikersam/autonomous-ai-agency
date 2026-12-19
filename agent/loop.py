@@ -229,6 +229,16 @@ _DEFAULT_EXECUTOR_MODEL_OLLAMA = "qwen3-coder:30b"
 _DEFAULT_VERIFIER_MODEL_OLLAMA = "deepseek-r1:32b"
 
 
+def _max_explore_calls() -> int:
+    """AGENT_MAX_EXPLORE_CALLS, read per step so a Platform Controls override is live."""
+    try:
+        from packages.config import settings
+
+        return settings.agent_max_explore_calls
+    except Exception:  # noqa: BLE001 - an unreadable control keeps the old bound
+        return 15
+
+
 def _resolve_role_model(role: str, requested: str | None = None) -> str:
     """Call-time resolver for an agent role model id.
 
@@ -1394,7 +1404,7 @@ class AgentRunner:
         # that should be retried before giving up on the step.
         tool_retry_count = 0
         max_tool_retries = 3
-        for remaining in range(15, 0, -1):
+        for remaining in range(_max_explore_calls(), 0, -1):
             # Up to 15 sequential tool-selection calls at 5-160s each on a free
             # model is what pushed one step past the whole task timeout in
             # production. Once the run budget is mostly spent, stop gathering
