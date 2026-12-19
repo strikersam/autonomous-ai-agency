@@ -1,6 +1,7 @@
 import React from 'react';
 import * as api from '../../api';
 import Spinner from '../components/ui/Spinner';
+import RunApprovals from './RunApprovals';
 import {
   age, canCancel, canRetry, costText, doingText, isBlocked, recoverText, stateLabel, stateTone,
   whereText,
@@ -41,6 +42,24 @@ function Timeline({ events }) {
   );
 }
 
+/** A composition's steps (its child runs), oldest first, with state, attempt and model. */
+function Steps({ steps }) {
+  const ordered = [...steps].sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+  return (
+    <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 6 }}>
+      {ordered.map((s) => (
+        <li key={s.run_id} style={{ display: 'flex', gap: 10, fontSize: 13, flexWrap: 'wrap' }}>
+          <strong style={{ minWidth: 150 }}>{(s.phase || '').replace(/^step:/, '') || s.run_id.slice(0, 12)}</strong>
+          <span style={{ color: stateTone(s.state), fontWeight: 700, minWidth: 90 }}>{stateLabel(s.state)}</span>
+          <span style={{ color: 'var(--text-muted)' }}>attempt {s.attempt}</span>
+          {s.resolved_model && <span style={{ color: 'var(--text-secondary)' }}>{s.resolved_model}</span>}
+          {s.failure_reason && <span style={{ color: 'var(--danger)', overflowWrap: 'anywhere' }}>{s.failure_reason}</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** One run: the operator's questions answered from /api/runs/{id}, /events, /artifacts. */
 export default function RunDetail({ runId, onBack, onChanged }) {
   const [state, setState] = React.useState({ loading: true });
@@ -49,18 +68,39 @@ export default function RunDetail({ runId, onBack, onChanged }) {
 
   const load = React.useCallback(async () => {
     try {
-      const [run, events, artifacts, caps] = await Promise.all([
+      const [run, events, artifacts, caps, steps] = await Promise.all([
         api.getRun(runId), api.getRunEvents(runId, { limit: 200 }), api.getRunArtifacts(runId),
         api.getRunCapabilities().catch(() => ({ data: null })),
+        // 500 = the most children RUNS_MAX_CHILDREN allows one parent.
+        api.listRuns({ parent_run_id: runId, limit: 500 }).catch(() => ({ data: { runs: [] } })),
       ]);
       setState({ run: run.data, events: events.data.events || [],
-                 artifacts: artifacts.data.artifacts || [], caps: caps.data });
+                 artifacts: artifacts.data.artifacts || [], caps: caps.data,
+                 steps: steps.data.runs || [] });
     } catch (err) {
       setState({ error: err?.response?.status === 404 ? 'Run not found.' : 'Could not load this run.' });
     }
   }, [runId]);
 
   React.useEffect(() => { setState({ loading: true }); load(); }, [load]);
+
+  // After a decision a worker resumes the run on its next scan, not at once: keep
+  // refreshing (every 3 s, at most a minute) until the run leaves the approval wait.
+  // The worker scan interval is configurable (RUNS_COMPOSITION_WORKER_POLL_SEC), so it can
+  // outlast that minute: then say so and offer a refresh instead of a silent stale state.
+  const [following, setFollowing] = React.useState(0);
+  const [followExpired, setFollowExpired] = React.useState(false);
+  const waiting = state.run?.state === 'waiting_for_approval';
+  React.useEffect(() => {
+    if (!following) return undefined;
+    if (!waiting || following > 20) {
+      setFollowExpired(waiting);
+      setFollowing(0);
+      return undefined;
+    }
+    const timer = setTimeout(async () => { await load(); setFollowing((n) => n + 1); }, 3000);
+    return () => clearTimeout(timer);
+  }, [following, waiting, load]);
 
   const act = async (fn, okText) => {
     setBusy(true); setMessage('');
@@ -77,7 +117,7 @@ export default function RunDetail({ runId, onBack, onChanged }) {
 
   if (state.loading) return <Spinner center />;
   if (state.error) return <div role="alert">{state.error} <button style={btn} onClick={onBack}>Back</button></div>;
-  const { run, events, artifacts, caps } = state;
+  const { run, events, artifacts, caps, steps } = state;
   return (
     <div style={{ display: 'grid', gap: 14 }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -97,6 +137,15 @@ export default function RunDetail({ runId, onBack, onChanged }) {
         )}
       </div>
       {message && <div role="status" style={{ fontSize: 13 }}>{message}</div>}
+      {followExpired && waiting && (
+        <div role="status" style={{ fontSize: 13, display: 'flex', gap: 10, alignItems: 'center' }}>
+          The decision is recorded; no worker has resumed the run yet.
+          <button style={btn} onClick={() => { setFollowExpired(false); setFollowing(1); load(); }}>Refresh</button>
+        </div>
+      )}
+      {run.state === 'waiting_for_approval' && (
+        <RunApprovals runId={run.run_id} onDecided={() => { load(); setFollowExpired(false); setFollowing(1); if (onChanged) onChanged(); }} />
+      )}
       <section aria-label="Run summary" style={{ ...card, display: 'grid', gap: 14,
         gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
         <Fact q="Which agent">{run.agent_id || '—'}</Fact>
@@ -108,6 +157,12 @@ export default function RunDetail({ runId, onBack, onChanged }) {
         <Fact q="Attempt">{run.attempt}</Fact>
         <Fact q="Age">{age(run.created_at)}</Fact>
       </section>
+      {steps.length > 0 && (
+        <section aria-label="Steps" style={card}>
+          <div style={{ ...label, marginBottom: 8 }}>Steps ({steps.length})</div>
+          <Steps steps={steps} />
+        </section>
+      )}
       <section aria-label="Completed events" style={card}>
         <div style={{ ...label, marginBottom: 8 }}>Completed events ({events.length})</div>
         <Timeline events={events} />

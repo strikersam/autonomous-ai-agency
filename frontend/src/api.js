@@ -236,10 +236,6 @@ export const createProvider = (data) => API.post('/api/providers', data);
 export const updateProvider = (id, data) => API.put(`/api/providers/${id}`, data);
 export const deleteProvider = (id) => API.delete(`/api/providers/${id}`);
 export const testProvider = (id) => API.post(`/api/providers/${id}/test`);
-// Push a provider's key/base_url into the Render service environment so the
-// runtime brain (which reads keys from env, not Mongo) picks them up. Admin-only;
-// requires RENDER_MCP_ALLOW_WRITES on the backend. Takes effect on next deploy.
-export const syncProviderToRender = (id, data) => API.put(`/api/providers/${id}/render-env`, data);
 export const listProviderModels = (id) => API.get(`/api/providers/${encodeURIComponent(id)}/models`);
 
 // Models
@@ -554,8 +550,13 @@ export const cancelWorkflow       = (runId)             => API.post(`/api/workfl
 // the UI can show "online" (enabled AND breaker closed) and surface the reason a
 // provider was auto-disabled. All API calls go through this shared instance.
 export const getBrainProviders    = ()                  => API.get('/api/brain/providers');
+// Which brain providers have a key set on the backend, and whether paid ones may serve.
+export const getBrainProviderKeys = ()                 => API.get('/api/brain/provider-keys');
 export const setBrainProviderEnabled = (providerId, enabled) =>
   API.put(`/api/brain/providers/${providerId}/enabled`, { enabled });
+// Brain chain health plus `operator_brain` ({provider_id, serving}): which stored
+// provider is the operator's own brain and whether it is answering right now.
+export const getBrainFailoverStatus = ()                => API.get('/api/brain/failover/status');
 
 // ── LLM routing layer (ADR-008) ───────────────────────────────────────────
 // The single gateway every agent routes through. These endpoints back the
@@ -570,6 +571,8 @@ export const getLlmModels       = ()            => API.get('/api/llm/models');
 export const discoverLlmModels  = ()            => API.post('/api/llm/models/discover');
 export const getLlmUsage        = ()            => API.get('/api/llm/usage');
 export const getLlmCacheStats   = ()            => API.get('/api/llm/cache');
+// Live doctor: one real tiny completion per configured brain provider (admin).
+export const runLiveDoctor      = ()            => API.post('/api/doctor/live');
 export const clearLlmCache      = ()            => API.delete('/api/llm/cache');
 export const getLlmConfig       = ()            => API.get('/api/llm/config');
 export const reloadLlmConfig    = ()            => API.post('/api/llm/config/reload');
@@ -653,3 +656,14 @@ export const getRunArtifacts     = (runId)        => API.get(`/api/runs/${encode
 export const getRunCapabilities  = ()             => API.get('/api/runs/capabilities');
 export const cancelRun           = (runId)        => API.post(`/api/runs/${encodeURIComponent(runId)}/cancel`);
 export const retryRun            = (runId)        => API.post(`/api/runs/${encodeURIComponent(runId)}/retry`);
+// Composition workers and step approvals (packages/runs/control_api.py; admin for control).
+export const getRunWorkers       = ()             => API.get('/api/runs/workers');
+export const sendWorkerCommand   = (command, workerId = null) =>
+  API.post('/api/runs/workers/command', { command, worker_id: workerId });
+export const getRunApprovals     = (runId)        => API.get(`/api/runs/${encodeURIComponent(runId)}/approvals`);
+export const decideRunApproval   = (runId, approvalId, approve, note) =>
+  API.post(`/api/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`, { approve, note });
+// Local inference status (packages/ai/local_inference_api.py; admin). Never downloads.
+export const getLocalInferenceStatus = () => API.get('/api/providers/local-status');
+export const warmLocalModel      = (providerId, model) =>
+  API.post('/api/providers/local-warm', { provider_id: providerId, model });

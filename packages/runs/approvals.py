@@ -34,6 +34,7 @@ log = logging.getLogger("qwen-proxy")
 RUN_APPROVALS = "run_approvals"
 DEFAULT_TTL_S = 3600.0
 MAX_TTL_S = 7 * 24 * 3600.0
+_ANNOUNCE_STALE_S = 30.0  # a claim older than this was left by a caller that stopped
 
 
 class ApprovalState(str, Enum):
@@ -83,14 +84,18 @@ class RunApprovals:
         self._table = runs.table(RUN_APPROVALS)
 
     async def request(self, run_id: str, action_hash: str, target: dict[str, Any], reason: str,
-                      ttl_s: float = DEFAULT_TTL_S) -> str:
-        """Open a pending approval and return its id. ``KeyError`` for an unknown run."""
+                      ttl_s: float = DEFAULT_TTL_S, approval_id: str | None = None) -> str:
+        """Open a pending approval and return its id. ``KeyError`` for an unknown run.
+
+        With *approval_id* given, callers that race to open the same request insert one
+        record: the second insert is a no-op that returns the same id (and adds no event).
+        """
         if not action_hash:
             raise ApprovalError("an approval needs an action hash")
         if await self._runs.get(run_id) is None:
             raise KeyError(run_id)
         now = time.time()
-        approval_id = f"apr_{uuid.uuid4().hex}"
+        approval_id = approval_id or f"apr_{uuid.uuid4().hex}"
         doc = {
             "approval_id": approval_id, "run_id": run_id, "action_hash": action_hash,
             "target": redact_value(dict(target)), "target_digest": target_digest(target),
@@ -98,9 +103,50 @@ class RunApprovals:
             "requested_at": now, "expires_at": now + min(max(float(ttl_s), 1.0), MAX_TTL_S),
         }
         await self._table.insert_if_absent(approval_id, doc)
-        await self._runs.append_event(run_id, "approval_requested", {
+        await self._announce(approval_id, run_id, {
             "approval_id": approval_id, "action_hash": action_hash, "reason": doc["reason"]})
         return approval_id
+
+    async def _announce(self, approval_id: str, run_id: str, data: dict[str, Any]) -> None:
+        """Write the ``approval_requested`` event once, retryably.
+
+        A caller claims the announcement (``announced="pending"``), writes the event, then
+        marks it done (``announced=True``). Racing callers lose the claim; a claim older
+        than ``_ANNOUNCE_STALE_S`` (its caller stopped or failed) is taken over. The event
+        has a fixed id per approval, so a stalled first writer and the one that took over
+        cannot both add it.
+        """
+        now = time.time()
+        if not await self._table.compare_and_set(
+                approval_id, {"announced": None}, {"announced": "pending", "announce_at": now}):
+            doc = await self._table.get(approval_id) or {}
+            stale = now - float(doc.get("announce_at") or 0) >= _ANNOUNCE_STALE_S
+            if doc.get("announced") != "pending" or not stale:
+                return  # done, or another caller is announcing it now
+            if not await self._table.compare_and_set(
+                    approval_id, {"announced": "pending", "announce_at": doc.get("announce_at")},
+                    {"announce_at": now}):
+                return
+        await self._runs.append_event(run_id, "approval_requested", data,
+                                      event_id=f"{run_id}:approval_requested:{approval_id}")
+        await self._table.compare_and_set(approval_id, {}, {"announced": True})
+
+    async def deliver_announcement(self, doc: dict[str, Any]) -> None:
+        """Announce *doc* (an approval record) if that never completed, whatever its state.
+
+        A request decided before its event was written still gets the event, so the run's
+        history shows what was asked. No claim is taken: the event's fixed id makes the
+        write idempotent, so this retries at once (a fresh claim by a caller that failed
+        would otherwise hold delivery back for ``_ANNOUNCE_STALE_S``). Raises when the
+        write fails, so the caller can retry before letting the run move on.
+        """
+        if doc.get("announced") is True:
+            return
+        approval_id, run_id = str(doc["approval_id"]), str(doc["run_id"])
+        await self._runs.append_event(run_id, "approval_requested", {
+            "approval_id": doc["approval_id"], "action_hash": doc.get("action_hash"),
+            "reason": doc.get("reason")}, event_id=f"{run_id}:approval_requested:{approval_id}")
+        await self._table.compare_and_set(approval_id, {}, {"announced": True})
 
     async def get(self, approval_id: str) -> ApprovalRecord | None:
         """The approval, with an overdue pending one reported (and stored) as expired."""

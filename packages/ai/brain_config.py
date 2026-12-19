@@ -183,7 +183,7 @@ SAFE_DEFAULT_MODEL: str = "nvidia/nemotron-3-ultra-550b-a55b"
 # Provider ids the Brain card recognises. The Literal keeps the Pydantic model
 # strict so a typo in the UI ("cerebrass") fails validation instead of
 # silently storing an unusable provider.
-BrainProvider = Literal["nvidia", "tokenin", "omniroute", "cerebras", "groq", "ollama", "mistral", "siliconflow", "deepseek", "zhipu", "zai", "together", "dashscope", "moonshot", "openrouter", "anthropic", "aerolink", "altare", "google"]
+BrainProvider = Literal["nvidia", "tokenin", "omniroute", "cerebras", "groq", "ollama", "mistral", "siliconflow", "deepseek", "zhipu", "zai", "together", "dashscope", "moonshot", "openrouter", "anthropic", "aerolink", "altare", "subq", "google"]
 
 # Per-provider sensible presets surfaced by the UI's "presets" dropdown.
 # Operators can still type any model id — these are just convenience defaults.
@@ -275,6 +275,14 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
         "verifier":  "gpt-oss-120b",
         "judge":     "gpt-oss-120b",
     },
+    "subq": {
+        # Added 2026-12-18: SubQ (api.subq.ai). Savant is its only chat model;
+        # Snap answers only the non-OpenAI Decisions API, so it is not routed.
+        "planner":   "subq-savant-1.4",
+        "executor":  "subq-savant-1.4",
+        "verifier":  "subq-savant-1.4",
+        "judge":     "subq-savant-1.4",
+    },
     "anthropic": {
         # Updated 2026-09-29: Sonnet 5.5 replaces Sonnet 5 as executor/verifier (released 2026-09-29; same $2/$10 price and capability tier).
         "planner":   "claude-opus-5-5",
@@ -311,6 +319,7 @@ PROVIDER_KEY_ENV: dict[str, str | None] = {
     "anthropic": "ANTHROPIC_API_KEY",
     "aerolink": "AEROLINK_API_KEY",
     "altare": "ALTARE_API_KEY",
+    "subq": "SUBQ_API_KEY",
     "google": "GOOGLE_API_KEY",
     # local — no key (colibri serves GLM-5.2 744B MoE on `coli serve`, OpenAI-compat).
     # uses port 8081; COLIBRI_URL / COLIBRI_MODEL / COLIBRI_ENABLED env are read by
@@ -338,6 +347,7 @@ PROVIDER_BASE_URL_ENV: dict[str, str | None] = {
     "anthropic": "ANTHROPIC_BASE_URL",
     "aerolink": "AEROLINK_BASE_URL",
     "altare": "ALTARE_BASE_URL",
+    "subq": "SUBQ_BASE_URL",
     "google": "GOOGLE_BASE_URL",
     "colibri": "COLIBRI_URL",
 }
@@ -362,6 +372,7 @@ PROVIDER_DEFAULT_BASE_URL: dict[str, str] = {
     "anthropic": "https://api.anthropic.com",
     "aerolink": "https://capi.aerolink.lat/v1",
     "altare": "https://inference.altare.global/v1",
+    "subq": "https://api.subq.ai/v1",
     "google": "https://generativelanguage.googleapis.com/v1beta/openai",
     # Local — port 8081 serves `coli serve` for the JustVugg/colibri GLM-5.2 runtime.
     # Override via the COLIBRI_URL env var when the operator tunnels the port.
@@ -501,6 +512,10 @@ PROVIDER_CANDIDATES: dict[str, list[str]] = {
         "deepseek-v4.1-flash",
         "glm-5.3",
     ],
+    # SubQ — Savant 1.4 (4M-token context, always reasons, temperature fixed at 1).
+    "subq": [
+        "subq-savant-1.4",
+    ],
     "ollama": ["north-mini-code-1.0", "deepseek-r1:32b", "qwen3-coder:30b", "qwen3-coder:7b", "llama3.3:70b"],
     # Colibri serves a single loaded model — the watchdog's failover chain stays
     # on the same id. If coli ever exposes an int8 or fp8 fallback model, append
@@ -530,6 +545,7 @@ PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "anthropic": "Anthropic (Claude, paid)",
     "aerolink":  "Aerolink (Claude gateway)",
     "altare":    "Altare AI Platform (paid)",
+    "subq":      "SubQ Savant (free tier)",
     "colibri":   "Local Colibri / GLM-5.2 (no key, private, ~370 GB on disk)",
 }
 
@@ -555,6 +571,7 @@ PROVIDER_TIERS: dict[str, str] = {
     "anthropic": "paid",
     "aerolink":  "paid",
     "altare":    "paid",
+    "subq":      "free",
     "ollama":    "local",
     "colibri":   "local",
 }
@@ -852,6 +869,16 @@ def provider_api_keys(provider: str, base_env: str) -> list[str]:
         if value not in keys:
             keys.append(value)
     return keys
+
+
+def env_value(env_name: str | None) -> str:
+    """The stripped value of environment variable *env_name*, or ``""``."""
+    return (os.environ.get(str(env_name)) or "").strip() if env_name else ""
+
+
+def env_key_present(env_name: str | None) -> bool:
+    """True when the environment variable *env_name* holds a non-blank value."""
+    return bool(env_name) and bool((os.environ.get(str(env_name)) or "").strip())
 
 
 def provider_key_present(provider: str) -> bool:

@@ -6,7 +6,7 @@ import pytest
 from packages.runs import operations as ops_mod
 from packages.runs.models import OperationState, RunRecord
 from packages.runs.operations import (
-    DONE, NOT_DONE, NOT_STARTED, UNKNOWN, OperationLedger, register_reconciler,
+    DONE, NOT_DONE, NOT_STARTED, TOO_EARLY, UNKNOWN, OperationLedger, register_reconciler,
 )
 from packages.runs.store import FencedOut, RunStore
 from tests._runs_backends import BACKENDS, open_pair
@@ -77,12 +77,15 @@ async def test_recovery_fails_pending_records_without_parking(ledger):
     assert await _states(led, run_id) == ["failed"]
 
 
-async def test_executing_before_its_deadline_is_unknown_and_parks(ledger):
+async def test_executing_before_its_deadline_is_too_early_and_parks(ledger):
+    """Before the deadline the outcome cannot be known: still a park for the task recovery
+    service, and a deadline to re-check at for the composition worker (B10)."""
     led, _, run_id = ledger
     register_reconciler("git_push", lambda op: DONE, repeat_safe=True)
-    await led.begin(run_id, "git_push", {}, {}, 1, 60, lease_remaining_s=120, now=NOW)
+    op = await led.begin(run_id, "git_push", {}, {}, 1, 60, lease_remaining_s=120, now=NOW)
     result = await led.reconcile_run(run_id, now=NOW + 60)  # inside the 30 s skew
-    assert [o.outcome for o in result.outcomes] == [UNKNOWN] and result.must_park
+    assert [o.outcome for o in result.outcomes] == [TOO_EARLY] and result.must_park
+    assert result.recheck_at == op.op_deadline
     assert await _states(led, run_id) == ["executing"]
 
 

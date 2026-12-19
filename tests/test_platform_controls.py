@@ -759,9 +759,11 @@ def test_orchestrator_queue_durable_control_is_live_and_override_takes_effect(cl
     from packages.config import runs_settings
 
     spec = get_control("ORCHESTRATOR_QUEUE_DURABLE")
-    # Default off until the follow up review findings are closed: off is exactly the old queue.
-    assert spec is not None and spec.live is True and spec.default == "false"
+    # On by default since the issue #2036 findings were fixed and verified (PR #2075).
+    assert spec is not None and spec.live is True and spec.default == "true"
     os.environ.pop("ORCHESTRATOR_QUEUE_DURABLE", None)
+    assert runs_settings.orchestrator_queue_durable() is True
+    control_overrides.apply_overrides({"ORCHESTRATOR_QUEUE_DURABLE": "false"})
     assert runs_settings.orchestrator_queue_durable() is False
     control_overrides.apply_overrides({"ORCHESTRATOR_QUEUE_DURABLE": "true"})
     assert runs_settings.orchestrator_queue_durable() is True
@@ -809,3 +811,38 @@ def test_free_plan_defaults_match_their_code_readers(monkeypatch):
 
     src = open("services/background.py", encoding="utf-8").read()
     assert '_env_float("TREND_WATCH_POLL_SEC", 86400.0)' in src, "trend scans run once a day by default"
+
+
+def test_privacy_mode_override_takes_effect(clean_overrides):
+    from packages.ai import inference_policy
+    from packages.config import inference_settings
+
+    control_overrides.apply_overrides({"PROVIDER_PRIVACY_MODE": "local_only"})
+    assert inference_settings.privacy_mode() == "local_only"
+    assert not inference_policy.permits("groq", "https://api.groq.com/openai/v1")
+
+    control_overrides.apply_overrides({"PROVIDER_PRIVACY_MODE": "local_first_free_cloud"})
+    assert inference_policy.permits("groq", "https://api.groq.com/openai/v1")
+    assert not inference_policy.permits("anthropic", "https://api.anthropic.com")
+
+
+def test_local_model_concurrency_override_takes_effect(clean_overrides):
+    from packages.config import inference_settings
+
+    control_overrides.apply_overrides({"LOCAL_MODEL_MAX_CONCURRENCY": "5"})
+    assert inference_settings.local_model_max_concurrency() == 5
+
+
+def test_composition_worker_controls_are_registered_and_override_takes_effect(clean_overrides):
+    from packages.config import runs_settings
+
+    enabled = get_control("RUNS_COMPOSITION_WORKER_ENABLED")
+    poll = get_control("RUNS_COMPOSITION_WORKER_POLL_SEC")
+    assert enabled is not None and enabled.default == "false" and enabled.live is False
+    assert poll is not None and poll.default == "5"
+    os.environ.pop("RUNS_COMPOSITION_WORKER_ENABLED", None)
+    assert runs_settings.composition_worker_enabled() is False
+    control_overrides.apply_overrides({"RUNS_COMPOSITION_WORKER_ENABLED": "true",
+                                       "RUNS_COMPOSITION_WORKER_POLL_SEC": "30"})
+    assert runs_settings.composition_worker_enabled() is True
+    assert runs_settings.composition_worker_poll_s() == 30

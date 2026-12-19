@@ -32,6 +32,10 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 
 | Date | Change |
 |------|--------|
+| 2026-12-18 | **Crash recovery you can finish by hand** — a run paused because a side effect may or may not have happened can now be resolved by an admin (`POST /api/runs/{run_id}/operations/{op_id}/resolve`); recovery waits for an operation's deadline before asking. Telegram messages and bounty GitHub writes sent inside a run are not repeated after a crash, a finished step's token use is still charged if the worker stops first, and the Doctor reports whether runs survive a restart. See [worker-recovery.md](docs/runbooks/worker-recovery.md). |
+| 2026-12-18 | **Failed LLM calls show as failed in traces** — when tracing is on, a routed LLM call that fails now marks its `llm.chat` span as an error with the error type, so dashboards can count failures. |
+| 2026-12-14 | **Workflow verification works again** — CRISPY workflow slices are now checked by actually running their verify commands; a missing import had made every slice fail verification. |
+| 2026-12-14 | **Local-first, crash-proof agency** — model calls stay on your machine by default (`PROVIDER_PRIVACY_MODE=local_only`; free cloud and paid are explicit choices, see [docs/local-first-autonomy.md](docs/local-first-autonomy.md)). Multi-step workflows run under a lease and can continue on another worker after a crash (automatic takeover is off by default: set `RUNS_RECOVERY_ENABLED=true`); `python scripts/demo_durable_qa.py run` kills a real worker mid-run and shows the run finish without repeating its side effect. **Cloud deploys without a local model must set `PROVIDER_PRIVACY_MODE=local_first_free_cloud`.** |
 | 2026-12-08 | **Per-folder review policies** — the agent's PR judge now also reads `REVIEW.md` files in the folders above each changed file, not just the repository root, so per-package review rules apply. |
 | 2026-12-05 | **Honest Telegram approvals** — if a workflow approval tapped in Telegram cannot be saved, the message now says so and brings the Approve/Reject buttons back instead of claiming "Approved". |
 | 2026-11-30 | **Claude Haiku 5.5 routing + Sonnet 4.5 retirement** — `claude-haiku-5-5` added to the anthropic and aerolink routing candidates ($0.10/$0.50/MTok, 1M context). `claude-sonnet-4-5` retired today; `emergent-anthropic` now defaults to `claude-sonnet-5-5`. |
@@ -51,6 +55,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 | 🏢 **It staffs itself** | It provisions the specialist agents that business needs, coordinated by a CEO agent with a C-suite advisory board (CFO, CSO, COO, CMO, CPO, Counsel). |
 | 🛠 **It ships, and checks its own work** | Every change goes through plan → execute → verify. It byte-compiles and runs the tests before accepting a step. An LLM grading its own diff doesn't count. |
 | 🧯 **It fixes itself, and learns** | Errors on the dashboard become fix tasks automatically. Failures turn into lessons the planner reads next time. Every hour it mines its own sessions for failures that keep repeating and files them as improvements. The CEO stops repeating directives that keep failing. |
+| 🏠 **It thinks locally and survives crashes** | Model calls stay on your machine by default (Ollama, LM Studio, vLLM); free cloud tiers and paid providers are explicit choices. Long workflows keep their progress in the database, wait for approvals or models without holding a worker, and continue on another worker after a crash without repeating a side effect. |
 | 🛡 **It stays on a leash** | Approval gates, a kill switch, per-agent daily spend caps, a canary credential, a policy engine and an audit trail. No agent PR merges itself without green CI and an independent verifier's pass. |
 | 🤪 **It has a face** | **SAM**, a googly-eyed little creature, floats in the corner of every screen. Tell it what to do and it runs the agency. |
 
@@ -84,11 +89,16 @@ Open **http://localhost:8001/** and sign in with the credentials the script prin
 idempotent: it writes a local `.env` with safe defaults, sets up a virtualenv, builds the
 dashboard and launches everything. First run takes a few minutes; after that it starts in seconds.
 
-> **Want top-tier output for free?** Put a free [NVIDIA NIM](https://build.nvidia.com) key
-> (`NVIDIA_API_KEY=nvapi-...`) in `.env` and restart. No GPU needed. Docker Compose, hosted deploys and
-> troubleshooting: **[docs/local-setup.md](docs/local-setup.md)**.
+> **Give it a brain.** Model calls stay on this machine by default
+> (`PROVIDER_PRIVACY_MODE=local_only`). Either run a local model, private and free:
+> `ollama pull qwen2.5-coder:7b` and `OLLAMA_BASE=http://127.0.0.1:11434` in `.env`
+> ([local model guide](docs/runbooks/local-model-setup.md)); or use a free cloud tier with no GPU:
+> `NVIDIA_API_KEY=nvapi-...` ([free key](https://build.nvidia.com)) **plus**
+> `PROVIDER_PRIVACY_MODE=local_first_free_cloud` in `.env`. Restart after either. Docker Compose,
+> hosted deploys and troubleshooting: **[docs/local-setup.md](docs/local-setup.md)**.
 
 **Requirements:** Python 3.11+ and Node 20+ (Node only builds the UI; `--api-only` skips it).
+Optional: [Ollama](https://ollama.com) or another local model server for private inference.
 
 ---
 
@@ -114,8 +124,9 @@ flowchart LR
 1. **Work comes in** from you (dashboard, SAM, Telegram, a quick note from your phone), from the audit, from the alerts bell, or from the CEO's own 24×7 assessment cycle.
 2. **The CEO decides**, grounded in live state, its own past decisions, and C-suite advice for business questions. It drops directives that keep failing.
 3. **Specialists execute** through the plan → execute → verify loop, on whichever of a dozen runtimes fits (internal agent, Hermes, goose, aider, OpenHands, OpenCode, Claude Code, E2B, Docker, and more).
-4. **Every LLM call** goes through one router with automatic failover across free and paid providers.
-5. **Verified work merges itself.** A PR merges when CI is green and the independent verifier passed its latest commit; PRs touching protected paths (`config/autonomy.yaml`) are labelled `needs-human`. Deploys ask first by default, and work that spends money, touches secrets or access, or deletes data always waits for your approval before it runs.
+4. **Every LLM call** goes through one router. It tries local models first and fails over only to the providers your privacy mode allows: local only (default), local first then free cloud tiers, or explicit paid. When nothing allowed is reachable, durable work waits instead of reaching for a paid model.
+5. **Long work is durable.** Every unit of work is a run record in SQLite or MongoDB. Multi-step workflows run under a lease with a fencing token, side effects are recorded in an operation ledger, and when a worker dies another one takes the run over, reusing finished steps. An outcome it cannot confirm is parked for you, never guessed, and you resolve it from the API once you have checked. Messages and GitHub writes made inside a run are recorded too, so a recovered run does not send them twice. See [long-running agents](docs/architecture/long-running-agents.md).
+6. **Verified work merges itself.** A PR merges when CI is green and the independent verifier passed its latest commit; PRs touching protected paths (`config/autonomy.yaml`) are labelled `needs-human`. Deploys ask first by default, and work that spends money, touches secrets or access, or deletes data always waits for your approval before it runs.
 
 The full change history is in [docs/changelog.md](docs/changelog.md).
 
@@ -157,9 +168,11 @@ Works with Claude Code, Codex, Cursor and Gemini CLI.
 
 | Area | Highlights | More |
 |---|---|---|
-| **AI gateway** | Drop-in OpenAI `/v1/*`, Anthropic `/v1/messages` and Ollama `/api/*`; task-aware routing with failover across free and paid providers; token quotas, PII/secret sanitiser and honest per-call cost tracking | [model-routing.md](docs/model-routing.md) · [api-surfaces.md](docs/api-surfaces.md) |
+| **AI gateway** | Drop-in OpenAI `/v1/*`, Anthropic `/v1/messages` and Ollama `/api/*`; local-first, task-aware routing with failover within the privacy mode you choose; token quotas, PII/secret sanitiser and honest per-call cost tracking | [model-routing.md](docs/model-routing.md) · [api-surfaces.md](docs/api-surfaces.md) |
 | **The agency** | URL → onboarding, a CEO agent with a C-suite advisory board, specialists on a dozen runtimes, self-healing from its own errors, zero-key web reach, WSJF portfolio | [platform-guide.md](docs/platform-guide.md) · [features.md](docs/features.md) |
 | **Audit engine** | Deterministic SEO / GEO / AIO / security audit with a 0–100 score, priced findings, a PDF report and Screaming-Frog-compatible CSVs | [seo-audit.md](docs/seo-audit.md) · [proof/audits/](proof/audits/) |
+| **Durable execution** | Run records, leases with fencing, an operation ledger, bound approvals, checkpoints and crash recovery across worker processes; resolve an uncertain side effect by hand; pause, resume or drain workers from the dashboard; the Doctor shows whether runs survive a restart | [durable-runs.md](docs/runbooks/durable-runs.md) · [worker-recovery.md](docs/runbooks/worker-recovery.md) |
+| **Local inference** | Detects local model servers, lists installed and loaded models with their capabilities and context length, recommends a model per role from your RAM, and never downloads one by itself | [local-model-setup.md](docs/runbooks/local-model-setup.md) · [local-first-autonomy.md](docs/local-first-autonomy.md) |
 | **Interfaces** | React dashboard, SAM voice, Telegram, GitHub, and any OpenAI-compatible client including Claude Code | [claude-code-setup.md](docs/claude-code-setup.md) · [telegram-bot.md](docs/telegram-bot.md) |
 
 Try the audit on its own, no signup and read-only:
@@ -177,21 +190,28 @@ No agent PR merges itself without green CI and an independent verifier's pass on
 
 | Guardrail | Where |
 |---|---|
-| **Kill switch** halts all autonomous work, mid-run included | `AGENCY_KILL_SWITCH` |
+| **Kill switch** halts all autonomous work, mid-run included, and reaches separate worker processes within 15 s while the control store is readable | `AGENCY_KILL_SWITCH` |
+| **Privacy mode** decides where a prompt may go; unknown values fail closed to local only | `PROVIDER_PRIVACY_MODE` |
+| **Worker control**: pause, resume or drain every composition worker or one, admin only. Resume lifts a pause or drain on those workers; it does not restart a stopped process or a drained worker that has exited | Runs screen → Workers · `POST /api/runs/workers/command` |
 | **Per-agent daily caps** in dollars and tokens | `AGENT_DAILY_USD_CAP` · `AGENT_DAILY_KTOKENS_CAP` |
 | **Canary credential** that blocks and alerts on a leak | `AGENCY_CANARY_ENABLED` |
 | **Policy engine** over tools, filesystem, network, shell, GitHub, MCP and more | [`config/agent_policy.yaml`](config/agent_policy.yaml) |
-| **Approval gates** with a TTL; expiry denies | [`packages/governance/approvals.py`](packages/governance/approvals.py) |
+| **Approval gates** with a TTL; expiry denies; workflow approvals are bound to the exact outputs they approve, and go stale when those change | [`packages/governance/approvals.py`](packages/governance/approvals.py) |
 | **Hardened sandboxes**: no capabilities, non-root, read-only rootfs, no network by default | [`config/sandbox_profiles.yaml`](config/sandbox_profiles.yaml) |
 | **Audit trail** with agent identity on every action, secrets redacted | [`packages/governance/`](packages/governance/) |
 
 Governance ships in observe mode: rules are evaluated and logged, and nothing is blocked until
 you switch to enforcement. Guide and threat model: [docs/governance/](docs/governance/README.md).
 
-**Models.** The free sandbox runs on free-tier models with failover; it shows the loop end to
-end, not production quality. Production runs on your keys (Claude, OpenAI-compatible, Bedrock,
-NVIDIA NIM, Groq, Cerebras, DeepSeek, local Ollama) through the same router. No data leaves
-your server.
+**Models.** By default no prompt leaves your local network: only local endpoints (Ollama,
+LM Studio, vLLM, LocalAI on loopback or a private-network address) are called; a model
+server elsewhere on your LAN counts as local, a tunnel does not. Locality is read from the host
+name without resolving it, so use names your own DNS or container network controls (see
+[local model setup](docs/runbooks/local-model-setup.md)). `local_first_free_cloud` adds free cloud tiers (NVIDIA NIM, Groq,
+Gemini), which may log prompts; `explicit_paid` plus paid access adds Claude, OpenAI, Bedrock
+and the rest. Each provider's billing class and when it was checked are in
+[`config/llm/billing.yaml`](config/llm/billing.yaml). The free sandbox runs on free cloud
+tiers; it shows the loop end to end, not production quality.
 
 ---
 
@@ -203,6 +223,7 @@ Most "autonomous agent" projects show you a demo video. Here are artifacts inste
 |---|---|
 | [**This repo is maintained by its own agents**](proof/agent-built.md) | A large share of the merged pull requests here were opened by AI agent sessions: self-healing systems, provider failover, CI hardening, releases. It's the public commit history, and one GitHub search verifies it. |
 | [**Real audit output**](proof/audits/) | The audit engine run against this project's own site. Findings, scores and the agent delegation plan are committed unedited, including our own imperfect score. |
+| [**Kill a worker, watch the run finish**](docs/runbooks/worker-recovery.md#demonstration-real-processes) | `python scripts/demo_durable_qa.py run --mode local --auto-approve` runs a QA investigation on your local model, hard-kills the worker process mid model call, and shows a second process finish the run: finished steps not repeated, the report published exactly once. `--mode deterministic` runs it without a model, labelled as such. |
 | [**24-hour live sandbox**](https://autonomous-ai-agency.strikersam.workers.dev/) | Onboard any site, watch specialists get provisioned, talk to the CEO agent. It resets every 24 hours. No signup wall. |
 
 ---
@@ -330,6 +351,14 @@ Responsive layout — sign in, view the dashboard, and work the task board from 
 </p>
 <!-- README_UI_GALLERY:END -->
 
+### Durable runs and local-first controls
+
+Workers panel and a multi-step run parked for a bound approval, captured from a local backend with a real worker process. The privacy mode card asks before allowing paid providers.
+
+<p align="center"><img src="docs/screenshots/local-first/runs-workers.png" width="92%" alt="Runs screen with the Workers panel"/></p>
+<p align="center"><img src="docs/screenshots/local-first/run-approval-steps.png" width="92%" alt="A run waiting for a bound approval, with its steps"/></p>
+<p align="center"><img src="docs/screenshots/local-first/providers-paid-confirm.png" width="92%" alt="Privacy mode card confirming before paid providers"/></p>
+
 </details>
 
 ---
@@ -337,8 +366,11 @@ Responsive layout — sign in, view the dashboard, and work the task board from 
 ## Architecture and security
 
 A React SPA (Cloudflare Worker) over a FastAPI backend (hosted on Altare, or self-hosted with Docker), MongoDB or SQLite
-storage, one LLM router for every model call, and a persisted workflow state machine with
-human-in-the-loop gates. Secrets are env-only, every endpoint is authenticated with
+storage, one LLM router for every model call (local first, within the privacy mode), a
+durable run layer (run records, leases with fencing, operation ledger, bound approvals,
+checkpoints, crash recovery) and a persisted workflow state machine with human-in-the-loop
+gates. Design decisions: [durable execution](docs/adr/durable-execution-engine.md) ·
+[local-first routing](docs/adr/local-first-provider-routing.md). Secrets are env-only, every endpoint is authenticated with
 three-role RBAC, tasks run in per-task git worktrees, and CI runs Bandit, CodeQL, secret
 scanning, dependency CVE audits and SBOM generation. Details:
 [platform-guide.md](docs/platform-guide.md#architecture) ·

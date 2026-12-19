@@ -1030,6 +1030,9 @@ class TaskExecutionCoordinator:
                 message=f"Execution started for task {task.task_id}",
                 pending_agent_run=False,
             )
+            # This run's start, not the first run's: self-heal measures "stuck" from it,
+            # and a retried task kept its first start and was pulled within minutes.
+            task.started_at = time.time()
             task.add_log(
                 "Resolved execution context",
                 event_type="execution_context",

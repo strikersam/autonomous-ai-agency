@@ -50,10 +50,17 @@ def test_apply_tolerates_a_missing_patch(steps: dict[str, dict]) -> None:
     assert run.index("[ ! -s /tmp/autofix.patch ]") < run.index("cat /tmp/autofix.patch")
 
 
+_PAID = {"PROVIDER_POLICY_ALLOW_PAID": "true", "PROVIDER_PRIVACY_MODE": "explicit_paid"}
+
+
 @pytest.mark.parametrize("env,skip", [
     ({"MASTER_EXIT": "0"}, "true"),
-    ({"MASTER_EXIT": "0", "PROVIDER_POLICY_ALLOW_PAID": "true"}, "false"),
-    ({"MASTER_EXIT": "1", "PROVIDER_POLICY_ALLOW_PAID": "true"}, "true"),
+    ({"MASTER_EXIT": "0", **_PAID}, "false"),
+    ({"MASTER_EXIT": "1", **_PAID}, "true"),
+    # paid access alone is not enough: the privacy mode must also be explicit_paid
+    ({"MASTER_EXIT": "0", "PROVIDER_POLICY_ALLOW_PAID": "true"}, "true"),
+    ({"MASTER_EXIT": "0", "PROVIDER_POLICY_ALLOW_PAID": "true",
+      "PROVIDER_PRIVACY_MODE": "local_first_free_cloud"}, "true"),
 ])
 def test_policy_skips_when_paid_off_or_master_red(env: dict[str, str], skip: str) -> None:
     assert _policy_skip(env) == skip

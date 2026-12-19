@@ -6,6 +6,7 @@ import { useSafeData } from '../hooks/useSafeData';
 import * as api from '../../api';
 import McpCard from '../components/McpCard';
 import BrainCard from '../components/BrainCard';
+import InferencePrivacyCard from '../components/InferencePrivacyCard';
 import LocalBrainToggleCard from '../components/LocalBrainToggleCard';
 import ProviderHealthToggleCard from '../components/ProviderHealthToggleCard';
 import ProviderConsole from '../components/ProviderConsole';
@@ -231,14 +232,10 @@ function EditProviderForm({ provider, onUpdate, onClose }) {
   );
   const [busy, setBusy]   = React.useState(false);
   const [error, setError] = React.useState(null);
-  // When set, also push the key/base_url into the Render env so the runtime
-  // brain (which reads keys from the environment, not Mongo) picks them up.
-  const [pushRender, setPushRender] = React.useState(false);
-  const [renderNote, setRenderNote] = React.useState('');
 
   const submit = async () => {
     if (busy) return;
-    setBusy(true); setError(null); setRenderNote('');
+    setBusy(true); setError(null);
     const payload = {
       name: name.trim(),
       base_url: baseUrl.trim(),
@@ -258,23 +255,6 @@ function EditProviderForm({ provider, onUpdate, onClose }) {
       setBusy(false);
       return;
     }
-    // Optional: push key/base_url to Render env (runtime). Kept separate from
-    // the Mongo save so a Render-side failure doesn't lose the saved config.
-    if (pushRender && (apiKey.trim() || baseUrl.trim())) {
-      const rp = {};
-      if (apiKey.trim())  rp.api_key = apiKey.trim();
-      if (baseUrl.trim()) rp.base_url = baseUrl.trim();
-      try {
-        const { data } = await api.syncProviderToRender(provider.provider_id, rp);
-        setRenderNote(data?.note || 'Saved to Render.');
-        setBusy(false);
-        return;  // keep the form open so the operator sees the Render note
-      } catch (e) {
-        setError(errText(e, 'Saved to config, but Render env update failed.'));
-        setBusy(false);
-        return;
-      }
-    }
     onClose();
   };
 
@@ -292,14 +272,6 @@ function EditProviderForm({ provider, onUpdate, onClose }) {
         <input type="password" value={apiKey} onChange={e=>setApiKey(e.target.value)} placeholder={provider.api_key_masked ? `Leave blank to keep (${provider.api_key_masked})` : 'API key (optional)'} style={{ ...fld, fontVariantNumeric:'tabular-nums' }}/>
         <input value={model} onChange={e=>setModel(e.target.value)} placeholder="Default model" style={{ ...fld, fontVariantNumeric:'tabular-nums' }}/>
       </div>
-      {/* Runtime persistence: the brain reads provider keys from Render env, not
-          Mongo, so this pushes the key/base_url there. Off by default — it's a
-          production env write and requires RENDER_MCP_ALLOW_WRITES on the backend. */}
-      <label style={{ display:'flex', alignItems:'flex-start', gap:8, marginBottom:12, cursor:'pointer', fontSize:13, color:'var(--text-secondary)', lineHeight:1.45 }}>
-        <input type="checkbox" checked={pushRender} onChange={e=>setPushRender(e.target.checked)} style={{ marginTop:2 }}/>
-        <span>Also save the key / base URL to <strong>Render</strong> (runtime). The live brain reads keys from the environment — without this, the edit only updates the dashboard record. Takes effect on the next deploy.</span>
-      </label>
-      {renderNote && <div style={{ marginBottom:10, padding:'8px 12px', borderRadius:10, background:'color-mix(in oklab, var(--success) 10%, transparent)', border:'1px solid color-mix(in oklab, var(--success) 25%, transparent)', color:'var(--success)', fontSize:13 }}>{renderNote}</div>}
       {error && <div style={{ marginBottom:10, padding:'8px 12px', borderRadius:10, background:'color-mix(in oklab, var(--danger) 10%, transparent)', border:'1px solid color-mix(in oklab, var(--danger) 25%, transparent)', color:'var(--danger)', fontSize:13 }}>{error}</div>}
       <div style={{ display:'flex', gap:8 }}>
         <button onClick={submit} disabled={busy} style={{ flex:1, padding:'10px', borderRadius:12, background:'linear-gradient(135deg,var(--violet),#a78bfa)', color:'var(--on-accent)', fontSize:14, fontWeight:700, border:'none', cursor:busy?'wait':'pointer', opacity:busy?0.7:1 }}>{busy ? 'Saving…' : 'Save changes'}</button>
@@ -638,16 +610,22 @@ function ProvidersScreen() {
     try { window.history.replaceState(null, '', `#${next}`); } catch { /* non-browser */ }
   };
 
+  // Every policy read checks this revision. A write bumps it, so a read that started
+  // before a newer write finished is discarded instead of restoring old values (which a
+  // later surface save would then write back). The first read on load included.
+  const policyRev = React.useRef(0);
+
   React.useEffect(() => {
     let cancelled = false;
+    const rev = policyRev.current;
     (async () => {
       try {
         const { data } = await api.getProviderPolicy();
-        if (cancelled) return;
+        if (cancelled || rev !== policyRev.current) return;
         setPolicy(data);
         setSurfaces(data.surfaces || {});
       } catch {
-        if (cancelled) return;
+        if (cancelled || rev !== policyRev.current) return;
         setPolicyErr('Could not load provider policy.');
         setPolicy({ allow_paid: false });  // failsafe default
         setSurfaces({});
@@ -656,15 +634,54 @@ function ProvidersScreen() {
     return () => { cancelled = true; };
   }, []);
 
+  // Re-reads until a read is not overtaken by a write. If none succeeds, the mode and the
+  // paid state become unknown (null) rather than stay at old values, which would make the
+  // card treat an old mode as current and skip the next write. Never throws.
+  const reloadPolicy = React.useCallback(async () => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const rev = policyRev.current;
+      let data;
+      try { data = (await api.getProviderPolicy()).data; } catch { break; }
+      if (rev === policyRev.current) {
+        setPolicy(data);
+        // The mount read may have been dropped (a write overtook it): the surfaces then
+        // never loaded. Fill them from this accepted read, never over loaded ones.
+        setSurfaces((prev) => (prev === null ? (data.surfaces || {}) : prev));
+        return data;
+      }
+    }
+    setPolicy((prev) => ({ ...(prev || {}), privacy_mode: null, allow_paid_effective: null }));
+    return null;
+  }, []);
+
+  // The card's privacy-mode write, ordered like the paid-access one: a read that started
+  // before it is discarded, and the policy is re-read once it lands.
+  const savePrivacyMode = React.useCallback(async (mode) => {
+    policyRev.current += 1;
+    try {
+      await api.setPlatformControls({ PROVIDER_PRIVACY_MODE: mode });
+    } finally { policyRev.current += 1; }
+    return reloadPolicy();
+  }, [reloadPolicy]);
+
   // The segmented control names the state it wants rather than flipping
   // whatever is current, so a double-click cannot race itself into the
   // opposite of what the operator clicked.
   const setPaidAccess = async (next) => {
     if (policyBusy || !policy || next === policy.allow_paid) return;
     setPolicyBusy(true); setPolicyErr(null);
+    policyRev.current += 1;
     try {
       const { data } = await api.updateProviderPolicy({ allow_paid: next });
-      setPolicy(data);
+      // PUT answers only allow_paid and surfaces: keep the other fields, then re-read
+      // them all (allow_paid_effective depends on the privacy mode too).
+      setPolicy((prev) => ({ ...(prev || {}), ...data }));
+      policyRev.current += 1;
+      // Saved, but whether paid calls are now allowed also depends on the privacy mode:
+      // a failed re-read leaves it unknown rather than the value from before the change.
+      if (!(await reloadPolicy())) {
+        setPolicyErr('Saved, but the policy could not be re-read; whether paid calls are allowed is unknown.');
+      }
     } catch (e) {
       setPolicyErr(api.fmtErr(e?.response?.data?.detail) || 'Failed to update policy.');
     } finally { setPolicyBusy(false); }
@@ -676,6 +693,7 @@ function ProvidersScreen() {
     const next = {...surfaces, [surface]: providerId};
     setSurfaces(next);
     setSurfaceBusy(surface);
+    policyRev.current += 1;
     try {
       const { data } = await api.updateProviderPolicy({
         allow_paid: policy?.allow_paid ?? false,
@@ -721,7 +739,6 @@ function ProvidersScreen() {
     onEditProvider: (prov) => { setEditingId(prov.provider_id); setShowAdd(false); },
     onDeleteProvider: handleDelete,
     onTestProvider: api.testProvider,
-    onSetRenderKey: api.syncProviderToRender,
     onSetDefault: handleSetDefault,
     editingId,
     renderEditor: (prov) => (
@@ -773,6 +790,7 @@ function ProvidersScreen() {
           <ProviderConsole {...consoleProps} section="routing" />
           {policyErr && <div style={errBox}>{policyErr}</div>}
 
+          <InferencePrivacyCard policy={policy} reloadPolicy={reloadPolicy} savePrivacyMode={savePrivacyMode} />
           <BrainCard />
           <LocalBrainToggleCard />
 

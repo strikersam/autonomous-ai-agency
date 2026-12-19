@@ -462,6 +462,24 @@ providers:
       - deepseek-v4.1-flash
       - glm-5.3
 
+  subq:
+    # Added 2026-12-18: SubQ (api.subq.ai), OpenAI-compatible Chat Completions.
+    # Savant 1.4 is free on the $0 Start tier (250 RPM); credits only raise
+    # limits. Snap 1.3 serves only the non-OpenAI Decisions API, so it is not
+    # a candidate. Not in recommended_priority: opt-in from the BrainCard.
+    display_name: SubQ Savant (free tier)
+    tier: free
+    key_env: SUBQ_API_KEY
+    base_url_env: SUBQ_BASE_URL
+    default_base_url: https://api.subq.ai/v1
+    role_presets:
+      planner:   subq-savant-1.4
+      executor:  subq-savant-1.4
+      verifier:  subq-savant-1.4
+      judge:     subq-savant-1.4
+    candidates:
+      - subq-savant-1.4
+
   google:
     # Free tier: a Gemini API key from a Google Cloud project without billing
     # enabled is rate-limited (per-model RPM/RPD), never charged. Treated as

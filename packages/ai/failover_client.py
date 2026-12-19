@@ -41,6 +41,11 @@ _MAX_MODELS_PER_PROVIDER = 3
 
 _DEFAULT_TIMEOUT_SEC = 120.0
 _CONNECT_TIMEOUT_SEC = 10.0
+# The operator's home PC answers one request at a time and reads ~20k-token
+# prompts at ~470 tokens/s, so a call that waits behind another passed the 120 s
+# default and the cloud hung up (2026-12-14). Matches the local proxy's own
+# 300 s upstream limit to Ollama.
+_LOCAL_BRAIN_TIMEOUT_SEC = 300.0
 
 
 def _env_int(name: str, default: int) -> int:
@@ -230,9 +235,21 @@ class _Budget:
         self._used = 0
         self._started = time.monotonic()
         self._deadline = deadline_sec
+        self._granted = 0.0
 
     def charge(self) -> None:
         self._used += 1
+
+    def grant(self, seconds: float) -> None:
+        """Give back time a local call took, so the cloud keeps its full budget.
+
+        Capped at one local call's timeout per walk: several slow local attempts
+        must not stretch the walk without bound.
+        """
+        give = min(max(seconds, 0.0), _LOCAL_BRAIN_TIMEOUT_SEC - self._granted)
+        if give > 0:
+            self._granted += give
+            self._deadline += give
 
     def spent(self) -> bool:
         if self._used >= self._max:
@@ -536,9 +553,11 @@ def _parse_success(resp: httpx.Response) -> tuple[str, int, int]:
     data = resp.json()
     usage = data.get("usage") if isinstance(data, dict) else {}
     usage = usage if isinstance(usage, dict) else {}
-    text = data["choices"][0]["message"]["content"]
+    choice = data["choices"][0]
+    text = choice["message"]["content"]
     if text is None:
-        raise ValueError("provider returned a null message content")
+        finish = choice.get("finish_reason") if isinstance(choice, dict) else None
+        raise ValueError(f"provider returned a null message content (finish_reason={finish})")
     return (
         text,
         int(usage.get("prompt_tokens") or 0),
@@ -576,7 +595,7 @@ async def _try_provider(
     opening a ticket for a provider the system successfully failed over.
     """
     from packages.ai.router import (
-        ProviderRouter, with_nemotron_thinking_off, with_ollama_reasoning_effort,
+        ProviderRouter, with_fixed_sampling, with_nemotron_thinking_off, with_ollama_reasoning_effort,
     )
 
     from packages.llm.config import bedrock_blocked
@@ -603,37 +622,66 @@ async def _try_provider(
         return None, (
             f"{provider.id} all {len(pool_keys)} key(s) rate-limited"
         )
-    chat_url, headers, is_anthropic = _build_request(provider, api_key=active_key)
-    provider_model = fm.resolve_model(provider, requested_model)
+    # PROVIDER_PRIVACY_MODE (packages/ai/inference_policy.py) applies here too: this
+    # chain is the fallback call_llm reaches after the primary router refuses, so it
+    # must refuse the same models. Checked before anything is built or sent (the key
+    # check above only reads the pool, and must still win when every key is resting).
+    from packages.ai import inference_policy
+
+    base_url = str(getattr(provider, "base_url", "") or "")
     # Bind the capped list once: the disable gate must be told exactly what was
     # sent, and slicing it in two places is how the two drift apart.
-    models_to_try = _models_to_try(provider, provider_model)[:_MAX_MODELS_PER_PROVIDER]
+    # Filter first, then cap: capping first could fill all three slots with forbidden
+    # models and never reach a permitted one further down the list.
+    models_to_try = [
+        m for m in _models_to_try(provider, fm.resolve_model(provider, requested_model))
+        if inference_policy.permits(str(provider.id), base_url, m)
+    ][:_MAX_MODELS_PER_PROVIDER]
+    if not models_to_try:
+        return None, f"{provider.id} blocked by inference policy"
+    chat_url, headers, is_anthropic = _build_request(provider, api_key=active_key)
     last_error = ""
 
     for try_model in models_to_try:
         if budget.spent():
             return None, last_error or f"{provider.id} skipped (budget spent)"
+        # The live privacy mode may have changed during an earlier model's attempt:
+        # check again before each send; a refused model is skipped, not charged.
+        if not inference_policy.permits(str(provider.id), base_url, try_model):
+            last_error = f"{provider.id}/{try_model} blocked by inference policy"
+            continue
         budget.charge()
         call_payload = {**payload, "model": try_model}
-        post_payload = with_nemotron_thinking_off(with_ollama_reasoning_effort(
+        post_payload = with_fixed_sampling(with_nemotron_thinking_off(with_ollama_reasoning_effort(
             call_payload, is_ollama=_is_ollama(provider), role=role
-        ))
+        )))
         if is_anthropic:
             post_payload = ProviderRouter._anthropic_payload(post_payload)
 
         attempts.append(f"{provider.id}/{try_model}")
+        local = bool(getattr(provider, "preferred", False))
+        # Only callers on the default timeout are lengthened; one that asked for
+        # less on purpose (the 20 s direct chat) keeps its own limit.
+        call_timeout = (
+            max(timeout_sec, _LOCAL_BRAIN_TIMEOUT_SEC)
+            if local and timeout_sec >= _DEFAULT_TIMEOUT_SEC else timeout_sec
+        )
         call_start = time.perf_counter()
         try:
             async with httpx.AsyncClient(
-                timeout=httpx.Timeout(timeout_sec, connect=_CONNECT_TIMEOUT_SEC)
+                timeout=httpx.Timeout(call_timeout, connect=_CONNECT_TIMEOUT_SEC)
             ) as client:
                 resp = await client.post(chat_url, json=post_payload, headers=headers)
         except Exception as exc:  # noqa: BLE001 — network errors fail over
+            if local:
+                budget.grant(time.perf_counter() - call_start)
             log.warning("brain_failover: %s network error: %s", provider.id, exc)
             fm.record_failure(provider.id, "network_error")
             return None, f"{provider.id} network error: {exc}"
 
         call_ms = int((time.perf_counter() - call_start) * 1000)
+        if local:
+            budget.grant(call_ms / 1000)
 
         if _tunnel_offline(resp):
             # The PC behind an ngrok tunnel is off: a connection failure, not a
