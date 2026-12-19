@@ -260,6 +260,20 @@ def test_generation_uses_a_stale_brainconfig_cache_not_the_default(monkeypatch):
     assert resolve_agent_generation_sync() == (32768, 600)
 
 
+def test_env_still_beats_a_stale_cache(monkeypatch):
+    """The documented env knob keeps working: a stale (possibly default) cache
+    must not override AGENT_MAX_OUTPUT_TOKENS / AGENT_REQUEST_TIMEOUT_SEC."""
+    import time as _t
+    import packages.ai.brain_config as mod
+    store = BrainConfigStore()
+    store._cache = BrainConfig()  # defaults 4096 / 120, loaded at boot
+    store._cache_at = _t.monotonic() - 60
+    monkeypatch.setattr(mod, "_store", store)
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "2048")
+    monkeypatch.setenv("AGENT_REQUEST_TIMEOUT_SEC", "90")
+    assert resolve_agent_generation_sync() == (2048, 90)
+
+
 def test_generation_falls_back_once_the_cache_is_invalidated(monkeypatch):
     import packages.ai.brain_config as mod
     store = BrainConfigStore()
