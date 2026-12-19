@@ -322,6 +322,18 @@ def test_host_records_passed_and_missing_tests(tmp_path, monkeypatch):
     assert statuses == {"static:py_compile": "passed", "unit:pytest": "not_run"}
 
 
+def test_passed_pytest_record_only_claims_changed_files_matched_by_targets():
+    from agent import empirical_verify as ev
+
+    result = ev.CheckOutcome()
+    ev._record_pytest(
+        result, 0, "1 passed", ["agent/alpha.py", "agent/beta.py"],
+        ["tests/test_alpha.py"], "pytest -x tests/test_alpha.py", 1.0, sandbox=False,
+    )
+
+    assert result.results[0]["files"] == ["agent/alpha.py", "tests/test_alpha.py"]
+
+
 def test_sandbox_failure_confirmed_on_rerun_stays_failed(tmp_path, monkeypatch):
     runner = _sandbox_runner(tmp_path, monkeypatch, [
         ("ls -1", 0, "tests/test_mymod.py\n"),

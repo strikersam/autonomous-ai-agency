@@ -43,8 +43,11 @@ def _stub(monkeypatch, *, verdict="APPROVED", checks=("pytest -x tests/test_cart
     async def exercise(pr):
         if gap:
             return {"gap": gap}
-        return {"files": list(files), "diff": "+fixed", "ui": list(ui),
-                "checks": empirical_verify.CheckOutcome(issues=list(issues), checks=list(checks))}
+        outcome = empirical_verify.CheckOutcome(issues=list(issues), checks=list(checks))
+        if checks and not issues:
+            outcome.record("unit:pytest", "unit", "passed", files=list(files) + ["tests/test_cart.py"],
+                           command="pytest -x tests/test_cart.py", exit_code=0)
+        return {"files": list(files), "diff": "+fixed", "ui": list(ui), "checks": outcome}
 
     briefs = []
 
