@@ -324,6 +324,25 @@ class _FakeClient:
                 return _FakeResp(text=content)
         return _FakeResp(status_code=404)
 
+    def stream(self, method, url):
+        # Nested SKILL.md files are read through a size-capped stream.
+        client = self
+
+        class _Ctx:
+            async def __aenter__(self):
+                resp = await client.get(url)
+
+                async def aiter_bytes():
+                    yield resp.text.encode()
+
+                resp.aiter_bytes = aiter_bytes
+                return resp
+
+            async def __aexit__(self, *exc):
+                return False
+
+        return _Ctx()
+
 
 def test_nested_registry_indexes_deeply_nested_skills():
     import asyncio
