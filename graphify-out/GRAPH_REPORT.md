@@ -1,17 +1,17 @@
 # Graph Report - qwen-server-vgate  (2026-12-19)
 
 ## Corpus Check
-- 1380 files · ~1,545,111 words
+- 1380 files · ~1,545,153 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
 ## Summary
-- 28780 nodes · 56082 edges · 1305 communities (1106 shown, 199 thin omitted)
+- 28780 nodes · 56083 edges · 1305 communities (1106 shown, 199 thin omitted)
 - Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3284 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `3da41c10`
+- Built from commit: `9c58cec9`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
