@@ -68,6 +68,25 @@ async def test_update_one_upsert(store):
 
 
 @pytest.mark.asyncio
+async def test_update_one_upsert_supports_dotted_set_and_unset(store):
+    result = await store.app_settings.update_one(
+        {"key": "platform_control_overrides"},
+        {"$set": {"value.PROVIDER_PRIVACY_MODE": "local_only"}},
+        upsert=True,
+    )
+    assert result.modified_count == 1
+    doc = await store.app_settings.find_one({"key": "platform_control_overrides"})
+    assert doc["value"] == {"PROVIDER_PRIVACY_MODE": "local_only"}
+
+    await store.app_settings.update_one(
+        {"key": "platform_control_overrides"},
+        {"$unset": {"value.PROVIDER_PRIVACY_MODE": ""}},
+    )
+    doc = await store.app_settings.find_one({"key": "platform_control_overrides"})
+    assert doc["value"] == {}
+
+
+@pytest.mark.asyncio
 async def test_update_one_push(store):
     await store.users.insert_one({"email": "dan@example.com", "tags": []})
     await store.users.update_one({"email": "dan@example.com"}, {"$push": {"tags": "beta"}})

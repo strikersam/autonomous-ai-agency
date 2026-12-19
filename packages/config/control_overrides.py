@@ -37,8 +37,10 @@ than claiming the change already landed.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import time
 from typing import Any
 
 from packages.config.control_registry import (
@@ -68,6 +70,7 @@ _applied: dict[str, str] = {}
 # successfully. Before that, a failed read must not silently enable cloud
 # inference when the unavailable document may contain a local-only policy.
 _loaded_once = False
+_override_write_lock = asyncio.Lock()
 
 # Routing-policy keys that the runtime manager can absorb without a rebuild.
 _POLICY_KEYS = frozenset(
@@ -103,9 +106,13 @@ async def read_overrides() -> dict[str, str]:
     had set. A write that cannot first read the current state must not happen
     at all.
     """
-    from app_settings import get_setting
+    # Read the document directly. app_settings.get_setting() is deliberately
+    # best-effort and converts storage errors into a cache/default value; here
+    # an unavailable privacy policy must remain distinguishable from no policy.
+    from db import get_store
 
-    stored = await get_setting(OVERRIDES_KEY, {})
+    doc = await get_store().app_settings.find_one({"key": OVERRIDES_KEY})
+    stored = doc.get("value", {}) if isinstance(doc, dict) else {}
     if not isinstance(stored, dict):
         return {}
     return {k: str(v) for k, v in stored.items() if is_controllable(k)}
@@ -126,11 +133,32 @@ async def load_overrides() -> dict[str, str]:
         return {}
 
 
-async def save_overrides(overrides: dict[str, str], actor: str = "admin") -> None:
-    """Persist the full override set."""
-    from app_settings import set_setting
+async def save_overrides(
+    updates: dict[str, str], actor: str = "admin", *, clear: set[str] | None = None,
+) -> None:
+    """Atomically patch only the controls being changed in the stored document."""
+    from db import get_store
 
-    await set_setting(OVERRIDES_KEY, dict(overrides), updated_by=actor)
+    fields: dict[str, Any] = {
+        "key": OVERRIDES_KEY,
+        "updated_at": time.time(),
+        "updated_by": actor,
+    }
+    fields.update({f"value.{key}": value for key, value in updates.items()})
+    update: dict[str, Any] = {"$set": fields}
+    if clear:
+        update["$unset"] = {f"value.{key}": "" for key in clear}
+    await get_store().app_settings.update_one({"key": OVERRIDES_KEY}, update, upsert=True)
+
+    # Keep the best-effort app-settings cache coherent for callers that use it
+    # for display; policy reads always go back to the durable document.
+    from app_settings import _cache
+
+    cached = dict(_cache.get(OVERRIDES_KEY) or {})
+    cached.update(updates)
+    for key in clear or ():
+        cached.pop(key, None)
+    _cache[OVERRIDES_KEY] = cached
 
 
 # ── Application ───────────────────────────────────────────────────────────────
@@ -267,6 +295,13 @@ async def apply_from_db() -> list[str]:
     global _loaded_once
     try:
         overrides = await read_overrides()
+    except asyncio.CancelledError:
+        # wait_for() cancels a cold startup read when its time budget expires.
+        # Apply the same fail-closed policy as a storage error, then preserve
+        # cancellation so the caller still observes the timeout.
+        if not _loaded_once:
+            apply_overrides({"PROVIDER_PRIVACY_MODE": "local_only"})
+        raise
     except Exception:  # noqa: BLE001 — retain policy when storage is unavailable
         log.exception("control_overrides: failed to load overrides; retaining last known state")
         if not _loaded_once:
@@ -295,16 +330,15 @@ async def set_overrides(updates: dict[str, Any], actor: str = "admin") -> dict[s
     the read propagates for the same reason — saving on top of an unread state
     would erase the operator's other overrides.
 
-    The read-modify-write is not atomic: two admins saving different controls in
-    the same instant can have the earlier write dropped. Left as-is deliberately
-    — this is a single-operator admin screen, and the response returns the
-    resulting state, so a lost write is visible rather than silent.
+    Unrelated control writes are stored as independent dotted fields and
+    serialized in-process, so an older snapshot cannot overwrite a newer
+    privacy restriction.
     """
     coerced = {key: coerce(key, value) for key, value in updates.items()}
-    overrides = await read_overrides()
-    overrides.update(coerced)
-    await save_overrides(overrides, actor=actor)
-    changed = apply_overrides(overrides)
+    async with _override_write_lock:
+        await save_overrides(coerced, actor=actor)
+        overrides = await read_overrides()
+        changed = apply_overrides(overrides)
     return {
         "changed": changed,
         "restart_required": sorted(_restart_required(changed)),
@@ -316,10 +350,10 @@ async def clear_override(key: str, actor: str = "admin") -> dict[str, Any]:
     """Drop the override for *key*, reverting it to the environment default."""
     if not is_controllable(key):
         raise ValueError(f"'{key}' is not an operator-controllable setting")
-    overrides = await read_overrides()
-    overrides.pop(key, None)
-    await save_overrides(overrides, actor=actor)
-    changed = apply_overrides(overrides)
+    async with _override_write_lock:
+        await save_overrides({}, actor=actor, clear={key})
+        overrides = await read_overrides()
+        changed = apply_overrides(overrides)
     return {
         "changed": changed,
         "restart_required": sorted(_restart_required(changed)),

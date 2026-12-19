@@ -1290,6 +1290,16 @@ class BrainFailoverManager:
         if not healthy:
             return None
 
+        local_first = _privacy_mode_name() == "local_first_free_cloud"
+        local_endpoints: set[str] = set()
+        if local_first:
+            from packages.ai import inference_policy
+
+            local_endpoints = {
+                p.id for p in healthy
+                if inference_policy.classify(p.id, p.base_url, p.default_model).local
+            }
+
         # Prefer providers that can serve the requested model
         if requested_model:
             model_lower = requested_model.lower()
@@ -1301,17 +1311,26 @@ class BrainFailoverManager:
                 or any(model_lower in m.lower() for m in p.models)
                 or requested_model in _MODEL_ALIASES and p.id in _MODEL_ALIASES[requested_model]
             ]
+            if local_first:
+                # Local daemons can serve their configured default model even
+                # when the caller's requested model belongs to a cloud backend.
+                has_model.extend(p for p in healthy if p.id in local_endpoints and p not in has_model)
             if has_model:
                 healthy = has_model
 
         # Local-first mode keeps inference on the operator's machine whenever
         # that provider is healthy; explicit-paid retains the legacy free-first
         # order for callers who chose that policy.
-        if _privacy_mode_name() == "local_first_free_cloud":
-            tier_order = {"local": 0, "free": 1, "paid": 2}
+        if local_first:
+            def local_first_rank(provider: ProviderInfo) -> int:
+                if provider.id in local_endpoints:
+                    return 0
+                return {"free": 1, "local": 2, "paid": 3}.get(provider.tier, 4)
+
+            healthy.sort(key=lambda p: (not getattr(p, "preferred", False), local_first_rank(p), p.avg_latency_ms))
         else:
             tier_order = {"free": 0, "local": 1, "paid": 2}
-        healthy.sort(key=lambda p: (not getattr(p, "preferred", False), tier_order.get(p.tier, 3), p.avg_latency_ms))
+            healthy.sort(key=lambda p: (not getattr(p, "preferred", False), tier_order.get(p.tier, 3), p.avg_latency_ms))
 
         return healthy[0] if healthy else None
 

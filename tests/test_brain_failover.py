@@ -116,10 +116,43 @@ def test_next_provider_returns_local_first_in_local_first_mode(monkeypatch):
     monkeypatch.setenv("PROVIDER_PRIVACY_MODE", "local_first_free_cloud")
     mgr = _make_manager()
     local = ProviderInfo(id="ollama", name="Ollama", tier="local", base_url="http://localhost", api_key="", default_model="qwen")
-    free = ProviderInfo(id="nvidia", name="NVIDIA", tier="free", base_url="https://example", api_key="test", default_model="model")
+    free = ProviderInfo(id="nvidia", name="NVIDIA", tier="free", base_url="https://api.example.com", api_key="test", default_model="model")
     mgr._providers = {"nvidia": free, "ollama": local}
     mgr._build_registry = lambda: None
     assert mgr.next_provider() is local
+
+
+def test_local_first_retains_local_candidate_for_a_cloud_named_model(monkeypatch):
+    monkeypatch.setenv("PROVIDER_PRIVACY_MODE", "local_first_free_cloud")
+    mgr = _make_manager()
+    local = ProviderInfo(
+        id="ollama", name="Ollama", tier="local", base_url="http://localhost:11434",
+        api_key="", default_model="qwen4:35b-a3b-q4_K_M", models=["qwen4:35b-a3b-q4_K_M"],
+    )
+    nvidia = ProviderInfo(
+        id="nvidia", name="NVIDIA", tier="free", base_url="https://api.example.com",
+        api_key="test", default_model="nvidia/nemotron-3-ultra-550b-a55b",
+        models=["nvidia/nemotron-3-ultra-550b-a55b"],
+    )
+    mgr._providers = {"nvidia": nvidia, "ollama": local}
+    mgr._build_registry = lambda: None
+    assert mgr.next_provider(requested_model=nvidia.default_model) is local
+
+
+def test_local_first_ranks_a_tunnelled_ollama_after_free_cloud(monkeypatch):
+    monkeypatch.setenv("PROVIDER_PRIVACY_MODE", "local_first_free_cloud")
+    mgr = _make_manager()
+    tunnelled_ollama = ProviderInfo(
+        id="ollama", name="Ollama tunnel", tier="local", base_url="https://ollama.ngrok-free.dev/v1",
+        api_key="", default_model="qwen4:35b-a3b-q4_K_M", models=["qwen4:35b-a3b-q4_K_M"],
+    )
+    free = ProviderInfo(
+        id="nvidia", name="NVIDIA", tier="free", base_url="https://api.example.com",
+        api_key="test", default_model="nvidia/nemotron-3-ultra-550b-a55b",
+    )
+    mgr._providers = {"ollama": tunnelled_ollama, "nvidia": free}
+    mgr._build_registry = lambda: None
+    assert mgr.next_provider() is free
 
 
 def test_next_provider_excludes(monkeypatch):

@@ -387,7 +387,16 @@ def _apply_update(doc: dict, update: dict) -> dict:
                 target[parts[-1]] = v
         elif op == "$unset":
             for k in fields:
-                new.pop(k, None)
+                parts = k.split(".")
+                target = new
+                for part in parts[:-1]:
+                    child = target.get(part)
+                    if not isinstance(child, dict):
+                        target = None
+                        break
+                    target = child
+                if target is not None:
+                    target.pop(parts[-1], None)
         elif op == "$push":
             for k, v in fields.items():
                 lst = new.get(k, [])
@@ -550,10 +559,10 @@ class _Collection:
                 for k, v in query.items():
                     if not k.startswith("$") and not isinstance(v, dict):
                         new_doc[k] = v
-                # Apply $set / $setOnInsert on top
-                for op, fields in update.items():
-                    if op in ("$set", "$setOnInsert"):
-                        new_doc.update(fields)
+                # Apply the same update semantics as an existing document,
+                # including dotted $set/$unset paths used by atomic settings
+                # patches.
+                new_doc = _apply_update(new_doc, update)
                 await self.insert_one(new_doc)
                 return _UpdateResult(0, 1)
             return _UpdateResult(0, 0)
@@ -590,9 +599,7 @@ class _Collection:
                 for k, v in query.items():
                     if not k.startswith("$") and not isinstance(v, dict):
                         new_doc[k] = v
-                for op, fields in update.items():
-                    if op in ("$set", "$setOnInsert"):
-                        new_doc.update(fields)
+                new_doc = _apply_update(new_doc, update)
                 await self.insert_one(new_doc)
                 return _UpdateResult(0, 1)
             return _UpdateResult(0, 0)
