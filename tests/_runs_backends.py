@@ -28,6 +28,17 @@ def mongo_store(shared: FakeMotorDb) -> MongoStore:
     return store
 
 
+def _is_local_mongo(url: str) -> bool:
+    """True when every host in the MongoDB URL is this machine."""
+    from pymongo.uri_parser import parse_uri
+
+    try:
+        hosts = [h for h, _ in parse_uri(url)["nodelist"]]
+    except Exception:  # noqa: BLE001 — an SRV or malformed URL is not local
+        return False
+    return bool(hosts) and all(h in ("localhost", "127.0.0.1", "::1") for h in hosts)
+
+
 @asynccontextmanager
 async def _live_mongo_pair() -> AsyncIterator[tuple[Any, Any]]:
     """Two ``MongoStore``s, each with its own Motor client (two processes), on one fresh DB."""
@@ -37,6 +48,8 @@ async def _live_mongo_pair() -> AsyncIterator[tuple[Any, Any]]:
 
     from packages.config.settings import settings
 
+    if not _is_local_mongo(settings.mongo_url):  # never create or drop a DB on a shared cluster
+        pytest.skip("MONGO_URL is not a local MongoDB; the live run tests use localhost only")
     clients = [AsyncIOMotorClient(settings.mongo_url, serverSelectionTimeoutMS=1500)
                for _ in range(2)]
     try:
