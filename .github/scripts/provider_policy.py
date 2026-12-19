@@ -17,7 +17,8 @@ Failsafe hierarchy:
   2. Otherwise PROVIDER_POLICY_ALLOW_PAID=true AND PROVIDER_PRIVACY_MODE=explicit_paid.
   3. Default: False (never allow paid).
 
-``privacy_mode()`` reports the mode (default local_only, unknown values fail closed).
+``privacy_mode()`` reports the backend's mode. CI fails closed to local_only when the mode is
+missing or unknown (the backend's own default is local_first_free_cloud).
 """
 from __future__ import annotations
 
@@ -82,7 +83,7 @@ def _valid_mode(raw: object) -> str:
 
 
 def privacy_mode() -> str:
-    """The inference privacy mode the agency runs under (default local_only)."""
+    """The inference privacy mode the agency runs under; local_only if the backend omits it."""
     return str(_fetch_policy().get("privacy_mode", "local_only"))
 
 

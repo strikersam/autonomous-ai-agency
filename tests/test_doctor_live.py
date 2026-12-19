@@ -143,7 +143,7 @@ def test_server_mounts_live_doctor_behind_auth(client):
 
 def test_policy_blocked_provider_is_never_probed():
     # Regression (review on #2155): a probe is a real request, so the inference
-    # privacy mode (default local_only) must stop it like any agency call.
+    # privacy mode (e.g. local_only) must stop it like any agency call.
     probe = _Probe({"nvidia": (True, 200), "groq": (True, 200)})
     specs = [{**SPECS[0], "policy_allowed": False}, {**SPECS[1], "policy_allowed": True}]
     report = asyncio.run(dl.build_live_report(specs, [], lambda pid: True, probe))

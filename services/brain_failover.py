@@ -1304,8 +1304,13 @@ class BrainFailoverManager:
             if has_model:
                 healthy = has_model
 
-        # Sort by tier (free first, then local, then paid) then by avg latency
-        tier_order = {"free": 0, "local": 1, "paid": 2}
+        # Local-first mode keeps inference on the operator's machine whenever
+        # that provider is healthy; explicit-paid retains the legacy free-first
+        # order for callers who chose that policy.
+        if _privacy_mode_name() == "local_first_free_cloud":
+            tier_order = {"local": 0, "free": 1, "paid": 2}
+        else:
+            tier_order = {"free": 0, "local": 1, "paid": 2}
         healthy.sort(key=lambda p: (not getattr(p, "preferred", False), tier_order.get(p.tier, 3), p.avg_latency_ms))
 
         return healthy[0] if healthy else None

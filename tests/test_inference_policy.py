@@ -5,7 +5,7 @@ provider) and at the gateway candidate builder that:
   * local_only never selects a remote or paid provider;
   * local_first_free_cloud never selects paid, promotional or unknown billing;
   * an invalid mode fails closed to local_only;
-  * the default is local_only.
+  * the default is local_first_free_cloud.
 """
 from __future__ import annotations
 
@@ -85,9 +85,28 @@ def test_local_registry_id_on_a_remote_host_is_not_local():
 
 # ── modes ───────────────────────────────────────────────────────────────────────
 
-def test_default_mode_is_local_only(monkeypatch):
+def test_default_mode_is_local_first_free_cloud(monkeypatch):
+    """Unset must not refuse every call on a cloud deploy that has no local model."""
     _mode(monkeypatch, None)
-    assert cfg.privacy_mode() == cfg.LOCAL_ONLY
+    assert cfg.privacy_mode() == cfg.LOCAL_FIRST_FREE_CLOUD
+
+
+def test_default_mode_keeps_free_cloud_and_refuses_paid(monkeypatch):
+    _mode(monkeypatch, None)
+    allowed, blocked = ip.filter_providers([GROQ, ANTHROPIC, LOCAL])
+    assert allowed == [LOCAL, GROQ]
+    assert [pid for pid, _ in blocked] == [ANTHROPIC.provider_id]
+
+
+def test_default_mode_allows_the_operator_pc_behind_a_tunnel(monkeypatch):
+    _mode(monkeypatch, None)
+    assert ip.permits("ollama", "https://example.ngrok-free.dev", "qwen4:35b-a3b-q4_K_M")
+
+
+def test_control_catalogue_default_matches_the_code_default():
+    from packages.config.control_catalogue import CONTROLS
+    spec = next(c for c in CONTROLS if c.key == "PROVIDER_PRIVACY_MODE")
+    assert spec.default == cfg.DEFAULT_PRIVACY_MODE
 
 
 @pytest.mark.parametrize("raw", ["paid", "LOCAL", "yes", "explicit"])

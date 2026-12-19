@@ -59,7 +59,7 @@ os.environ.setdefault("TESTING", "true")
 # unrelated tests (e.g. the exponential-backoff sleep-count check in
 # test_autonomous_agency_e2e). Unit tests must be hermetic, so disable the loop
 # process-wide; tests that exercise the loop itself call _start_ceo_agency directly.
-# The inference privacy mode defaults to local_only in production code. The suite's
+# The inference privacy mode defaults to local_first_free_cloud in production code. The suite's
 # existing router tests exercise cloud providers against fakes and predate the mode, so
 # they run under explicit_paid, which filters nothing (the legacy behaviour; the paid
 # gates they assert still apply). tests/test_inference_policy.py sets every mode itself.

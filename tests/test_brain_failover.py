@@ -17,6 +17,7 @@ import pytest
 from services.brain_failover import (
     BrainFailoverManager,
     ProviderHealth,
+    ProviderInfo,
     get_failover_manager,
     reset_failover_manager,
 )
@@ -102,12 +103,23 @@ def test_paid_providers_included_when_allowed(monkeypatch):
 
 
 def test_next_provider_returns_free_first(monkeypatch):
+    monkeypatch.setenv("PROVIDER_PRIVACY_MODE", "explicit_paid")
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test")
     monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
     mgr = _make_manager()
     p = mgr.next_provider()
     assert p is not None
     assert p.tier == "free"
+
+
+def test_next_provider_returns_local_first_in_local_first_mode(monkeypatch):
+    monkeypatch.setenv("PROVIDER_PRIVACY_MODE", "local_first_free_cloud")
+    mgr = _make_manager()
+    local = ProviderInfo(id="ollama", name="Ollama", tier="local", base_url="http://localhost", api_key="", default_model="qwen")
+    free = ProviderInfo(id="nvidia", name="NVIDIA", tier="free", base_url="https://example", api_key="test", default_model="model")
+    mgr._providers = {"nvidia": free, "ollama": local}
+    mgr._build_registry = lambda: None
+    assert mgr.next_provider() is local
 
 
 def test_next_provider_excludes(monkeypatch):
