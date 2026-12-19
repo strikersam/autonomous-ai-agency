@@ -3013,7 +3013,8 @@ class AgentRunner:
 
         # A model's status/error/result envelope is not a tool selection. Treating
         # it as ``finish`` let malformed replies consume the exploration budget
-        # and then continue as if the model had finished inspecting deliberately.
+        # and then continue into file generation as if the model had finished
+        # inspecting the target deliberately.
         if "status" in raw or "error" in raw or "result" in raw:
             raise ValueError(
                 "Expected a tool call, got a result-like object: "

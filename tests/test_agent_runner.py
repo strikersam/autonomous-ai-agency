@@ -1045,6 +1045,44 @@ def test_chat_json_error_carries_attempt_count_and_bounded_snippet(tmp_path: Pat
     assert last_raw not in msg
 
 
+@pytest.mark.parametrize("raw", [{"status": "ok"}, {"error": "timeout"}, {}])
+def test_coerce_tool_call_rejects_non_call_payloads(raw):
+    """An incomplete model response must not be interpreted as explicit finish."""
+    runner = AgentRunner(ollama_base="http://localhost:11434")
+
+    with pytest.raises(ValueError, match="tool call"):
+        runner._coerce_tool_call(raw)
+
+
+def test_agent_runner_fails_if_exploration_budget_ends_after_malformed_selection(tmp_path: Path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    target = root / "notes.txt"
+    target.write_text("old text\n", encoding="utf-8")
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=root)
+    runner._exploration_time_up = lambda: True  # type: ignore[method-assign]
+    responses = iter([
+        '{"goal":"Update notes","steps":[{"id":1,"description":"Replace notes content","files":["notes.txt"],"type":"edit"}]}',
+        '{"status":"ok"}',
+        'FILE: notes.txt\nACTION: replace\n```text\nnew text\n```',
+        '{"status":"pass","issues":[]}',
+    ])
+
+    async def fake_chat_text(model: str, messages: list[dict[str, str]], role=None) -> str:
+        return next(responses)
+
+    runner._chat_text = fake_chat_text  # type: ignore[method-assign]
+    result = asyncio.run(runner.run(
+        instruction="Update notes", history=[], requested_model=None,
+        auto_commit=False, max_steps=1,
+    ))
+
+    step = result["steps"][0]
+    assert step["status"] == "failed"
+    assert step["failure_phase"] == "tool_selection"
+    assert target.read_text(encoding="utf-8") == "old text\n"
+
+
 def test_analyze_step_fails_when_selection_budget_ends_after_error(tmp_path: Path, monkeypatch):
     """A budget ending after malformed tool JSON must not look like success."""
     import agent.loop as loop
