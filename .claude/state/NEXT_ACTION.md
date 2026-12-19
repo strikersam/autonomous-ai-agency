@@ -1,3 +1,35 @@
+# NEXT_ACTION — updated 2026-12-14 (daily routine, branch `routine/daily-2026-12-14`)
+
+**What shipped:** `workflow/phases.py::run_slice_verify` was missing `import shlex`, so every CRISPY slice verification command failed with `NameError` and every slice failed verification. Added the import and moved each `subprocess.run` off the event loop (`asyncio.to_thread`); regression test `tests/test_workflow_slice_verify_exec.py` (3, all fail on the old code).
+
+## Open items
+
+1. `ruff --select F821` still reports other undefined names, not fixed today (one fix per run): `agent/hermes_prompt.py:132` (`re` in `parse_tool_call_from_chatml`, no callers found), `voice/memory_kernel.py:66` and `telegram_bot.py:821` (string/deferred annotations only), `agents/seo_portfolio_bridge.py:228`, `backend/admin_local_brain_router.py:51`, `scripts/local/start_tunnel.py:45,85`, `agent/loop.py:63`. Triage each for runtime reachability.
+2. The session container had no Python deps installed; `pip install -r requirements.txt` was needed before pytest could import conftest.
+# NEXT_ACTION — updated 2026-12-18 (branch `feat/local-first-durable-agency`, draft PR)
+
+**What shipped (draft, not merged):** local-first privacy modes and billing classes; composition worker with lease, fencing, crash recovery, approval and provider waits; fleet pause/resume/drain; bound composition approvals; local inference status and warm-up; QA incident workflow with a real kill-and-recover demo; durable orchestrator queue on by default. Audit, ADRs, runbooks in `docs/`.
+
+## Pending work: step-by-step plan
+
+**Read `docs/plans/2026-12-14-local-first-durable-agency-followups.md`.** Each task lists the files, the change, the test and when it is done.
+
+- Group A (operator, before merge): A1 set `PROVIDER_PRIVACY_MODE=local_first_free_cloud` on the cloud deploy; A2 decide CI autofix paid use; A3 review default changes; A4 fix the stale token in the `origin` URL and add the `workflow` scope to `gh`.
+- Group B (code): B1 Doctor run-durability check; B2 redact numeric secrets; B3/B4 Telegram sends through the ledger; B5 bounty GitHub writes through the ledger; B6 bind denials to the approval record; B7 verify recovery on a real MongoDB; B8 embedding model (operator).
+
+Review status (PR #2146, 2026-12-18): seven CodeRabbit rounds addressed (last commits 38596e8a,
+6cd84a2e, 26d29b85, 0d3300e5, 74125a09, ab993c02; master merged at 8a17d22d and 80eca203).
+Independent verifier: FAIL on 6cd84a2e (router Ollama ids free on any host when billing.yaml is
+unreadable), fixed in 0d3300e5, then **PASS+NOTES on 74125a09**; ab993c02 is a changelog-only
+wording fix from its notes. The verdict comment is on the PR. B12 (plain approvals bound to the
+workflow) is done. Follow-ups B1-B5, B9-B11 and B13 were done in the same PR on 2026-12-18 (B4
+approved by the owner). Still open: B7 (crash recovery on a real MongoDB: Docker Desktop was not
+running on the operator's PC), B8 (operator decides on an embedding model), and group A operator
+actions, chiefly A1 (`PROVIDER_PRIVACY_MODE=local_first_free_cloud` on the cloud deploy). Local-test caveats: run suites with `SQLITE_DB_PATH` on a temp file (the
+shared `.data/agency.db` hangs task API tests), and `test_from_env_includes_windows_server` fails
+in this checkout only because `.env` sets `INCLUDE_LOCAL_FALLBACK`.
+
+The PR stays a draft until the operator says to continue.
 # NEXT_ACTION — updated 2026-12-18 (daily routine, branch `routine/daily-2026-12-18`)
 
 **What shipped (PR open):** backlog #2144 item 1, error half: a raising routed call now marks its `llm.chat` span with status ERROR and `error.type` (the class name only, never the message). Tests are in `tests/test_llm_tracing.py`, and 3 of them fail on master. Verifier: PASS+NOTES.

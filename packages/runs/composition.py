@@ -149,6 +149,20 @@ class ChildOutcome(BaseModel):
 ChildExecutor = Callable[[ChildJob], Awaitable[ChildOutcome]]
 
 
+class RetryLater(Exception):
+    """Raised by an executor whose step cannot run yet (no allowed model provider).
+
+    The composer leaves the child non terminal (``retrying``) and the parent ends the
+    pass in ``retrying`` instead of ``failed``; the durable worker resumes it after
+    *retry_after_s*. The step runs again from its start: its output was never recorded.
+    """
+
+    def __init__(self, reason: str, retry_after_s: float = 60.0) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.retry_after_s = max(float(retry_after_s), 1.0)
+
+
 def child_run_id(parent_run_id: str, step_key: str) -> str:
     """The child run id of a step: stable, so spawning it twice finds the same run."""
     return "run_" + hashlib.sha256(f"{parent_run_id}:{step_key}".encode()).hexdigest()[:32]

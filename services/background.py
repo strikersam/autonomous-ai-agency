@@ -423,6 +423,9 @@ async def start_background_services(
     _start_ceo_agency()
     _start_code_graph_warm_up(workspace_root)
     autonomy_tasks = _start_autonomy_loops(scheduler)
+    composition_task = _start_composition_worker()
+    if composition_task is not None:
+        autonomy_tasks.append(composition_task)  # cancelled with them on shutdown
 
     return BackgroundServices(
         runtime_manager=runtime_manager,
@@ -432,6 +435,32 @@ async def start_background_services(
         hermes_task=hermes_task,
         skill_refresh_task=skill_refresh_task,
     )
+
+
+def _start_composition_worker() -> "asyncio.Task | None":
+    """Start a composition worker when ``RUNS_COMPOSITION_WORKER_ENABLED`` is on; never raises.
+
+    Cancelling it on shutdown leaves an in-flight run's lease to expire, after which
+    another worker recovers it (with ``RUNS_RECOVERY_ENABLED`` on).
+    """
+    try:
+        from packages.config import runs_settings
+
+        if not runs_settings.composition_worker_enabled():
+            return None
+        from packages.runs.reference_workflows import qa_regression_incident  # noqa: F401
+        from packages.runs.store import get_run_store
+        from packages.runs.worker import CompositionWorker
+
+        worker = CompositionWorker(get_run_store())
+        poll = float(runs_settings.composition_worker_poll_s())
+        task = asyncio.create_task(worker.run_forever(asyncio.Event(), poll_s=poll),
+                                   name="composition-worker")
+        log.info("Composition worker %s started (poll %.0fs)", worker.worker_id, poll)
+        return task
+    except Exception:
+        log.exception("composition worker could not start")
+        return None
 
 
 def _start_code_graph_warm_up(workspace_root: str | Path) -> None:
