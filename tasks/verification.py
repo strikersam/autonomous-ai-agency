@@ -129,10 +129,40 @@ def _step_lines(steps: list[dict[str, Any]]) -> tuple[list[str], list[str], list
     return checked, defects, fixed
 
 
-def _executed(steps: list[dict[str, Any]]) -> bool:
-    """Every step that changed files ran tests that passed (and there was one)."""
+_DOC_SUFFIXES = (".md", ".rst", ".txt")
+
+
+def _docs_only(step: dict[str, Any]) -> bool:
+    """A step that changed only documentation, which no check can run on."""
+    return all(str(f).lower().endswith(_DOC_SUFFIXES) for f in step.get("changed_files") or [])
+
+
+def _unchecked(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Applied steps that changed something checkable and ran no passing check.
+
+    Documentation steps are exempt: every code task must also edit both
+    changelogs (rule 34), checks only run on code, and the judge reviews the
+    docs in the diff. Requiring a check of them kept every agent task out of DONE.
+    """
     changed = [s for s in steps if s.get("status") == "applied" and s.get("changed_files")]
-    return bool(changed) and all(s.get("executed_checks") for s in changed)
+    return [s for s in changed if not _docs_only(s) and not s.get("executed_checks")]
+
+
+def _executed(steps: list[dict[str, Any]]) -> bool:
+    """Every step that changed checkable files ran tests that passed (and there was one)."""
+    changed = [s for s in steps if s.get("status") == "applied" and s.get("changed_files")]
+    return any(not _docs_only(s) for s in changed) and not _unchecked(steps)
+
+
+def _why_unchecked(steps: list[dict[str, Any]]) -> str:
+    """What the checks of the untested steps reported, for the waiting note."""
+    parts: list[str] = []
+    for step in _unchecked(steps)[:3]:
+        files = ", ".join(str(f) for f in (step.get("changed_files") or [])[:3])
+        results = [r for r in step.get("check_results") or [] if isinstance(r, dict)]
+        said = "; ".join(f"{r.get('status')}: {r.get('reason') or r.get('check_id')}" for r in results[:2])
+        parts.append(f"{files} ({said or 'no check ran'})")
+    return "; ".join(parts)
 
 
 def _ui_proof_gap(raw: dict[str, Any]) -> str | None:
@@ -155,10 +185,21 @@ def _ui_proof_gap(raw: dict[str, Any]) -> str | None:
 
 
 def _unbacked_reason(raw: dict[str, Any]) -> str | None:
-    if not _executed(list(raw.get("steps") or [])):
+    steps = list(raw.get("steps") or [])
+    if not _executed(steps):
+        from agent import empirical_verify
+
+        if not empirical_verify.enabled():
+            return (
+                "no tests or checks were run against it because AGENT_EMPIRICAL_VERIFY is off, "
+                "so it is not verified yet (rule 49). Turn it on, or check the result yourself."
+            )
+        detail = _why_unchecked(steps)
         return (
-            "no tests or checks were run against it, so it is not verified yet (rule 49). "
-            "Turn on AGENT_EMPIRICAL_VERIFY to let agents run them, or check the result yourself."
+            "no tests or checks were run against it"
+            + (f" — {detail}" if detail else "")
+            + ", so it is not verified yet (rule 49). Add a test that covers the change, "
+            "or check the result yourself."
         )
     gap = _ui_proof_gap(raw)
     if gap:
