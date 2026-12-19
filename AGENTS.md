@@ -139,7 +139,7 @@ at that seam — the judging half became `services/ceo_quality.py`.
 It is one `Settings` object of independent env-backed fields and properties; split it by
 control group (as `control_catalogue.py` groups them) in a standalone refactor.
 
-**`tasks/store.py`** (854) and **`agent/skill_registry.py`** (853) were both
+**`tasks/store.py`** (854) and **`agent/skill_registry.py`** (864; 2026-12-19's fetch size caps added 11 lines of wiring, with the logic in `agent/skill_fetch_limits.py`) were both
 already past the limit on master (833 and 839) when 2026-11-14's event-loop work touched
 them; that work added a few lines each and moved no logic. Neither is a split worth
 doing as a rider on a behaviour change. `tasks/store.py` divides along its query methods
