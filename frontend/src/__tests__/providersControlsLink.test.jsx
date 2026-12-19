@@ -33,7 +33,6 @@ vi.mock('../api', () => ({
   updateProvider: vi.fn(),
   deleteProvider: vi.fn(),
   testProvider: vi.fn(),
-  syncProviderToRender: vi.fn(),
 }));
 
 import ProvidersScreen from '../v5/screens/ProvidersScreen';

@@ -108,8 +108,18 @@ The `backend/` app powers the separate React control plane and includes routes f
   probe, at most 6 at a time. Admin-only because each run spends tokens. Returns `ready` (a
   provider in the chain answered), `ok`, `probed`, `in_chain`, `run_at`, and per provider
   `provider_id`, `name`, `tier`, `model`, `key_present`, `in_chain`, `verdict` (`ok`,
-  `rate_limited`, `key_rejected`, `model_missing`, `failed`, `not_configured`), `status_code`,
-  `latency_ms` and `detail`. No keys, base URLs or raw upstream error text.
+  `rate_limited`, `key_rejected`, `model_missing`, `failed`, `not_configured`, `policy_blocked`), `status_code`,
+  `latency_ms` and `detail`. No keys, base URLs or raw upstream error text. A provider the inference
+  privacy mode (`packages/ai/inference_policy.py`) forbids is reported `policy_blocked` and never sent a
+  request; an off-chain provider is probed at its configured base URL.
+
+### Provider keys (`/api/brain/provider-keys`, `backend/provider_keys.py`, authenticated)
+
+- `GET /api/brain/provider-keys`: `paid_allowed` (`ALLOW_PAID_BRAIN` or the Providers
+  screen's paid toggle) and, for every brain provider in the failover registry, `id`, `tier`,
+  `key_present` and `in_chain`. Booleans only: no key, key name or base URL. The Providers
+  screen uses it to show "Key set · paid off" for a paid provider whose key is set while paid
+  access is off.
 
 ### SAM (`/agent/sam/*`, authenticated)
 
