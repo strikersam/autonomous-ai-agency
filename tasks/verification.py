@@ -197,13 +197,17 @@ def _unbacked_reason(raw: dict[str, Any]) -> str | None:
                 "so it is not verified yet (rule 49). Turn it on, or check the result yourself."
             )
         detail = _why_unchecked(steps)
-        if not detail:
+        if detail:
+            return (
+                f"no tests or checks were run against it — {detail}, so it is not verified yet "
+                "(rule 49). Add a test that covers the change, or check the result yourself."
+            )
+        changed = [s for s in steps if s.get("status") == "applied" and s.get("changed_files")]
+        if changed and all(_docs_only(s) for s in changed):
             return ("it changed only documentation, which no test can check, so it is not "
                     "verified yet (rule 49). Check the result yourself.")
-        return (
-            f"no tests or checks were run against it — {detail}, so it is not verified yet "
-            "(rule 49). Add a test that covers the change, or check the result yourself."
-        )
+        return ("no tests or checks were run against it, so it is not verified yet (rule 49). "
+                "Check the result yourself.")
     gap = _ui_proof_gap(raw)
     if gap:
         return f"{gap}, so it is not verified yet (rule 49). Check the page yourself."

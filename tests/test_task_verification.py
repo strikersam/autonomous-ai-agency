@@ -439,3 +439,14 @@ def test_a_docs_only_run_says_so_instead_of_asking_for_a_test():
     from tasks.verification import unbacked_note
     note = unbacked_note({"steps": [_changelog_step()], "judge": {"verdict": "APPROVED"}})
     assert "only documentation" in note and "Add a test" not in note
+
+
+@pytest.mark.parametrize("steps", [
+    [],
+    [{"description": "look", "status": "applied", "changed_files": []}],
+    [{"description": "x", "status": "failed", "changed_files": ["CHANGELOG.md"]}],
+])
+def test_a_run_that_changed_nothing_is_not_called_documentation(steps):
+    from tasks.verification import unbacked_note
+    note = unbacked_note({"steps": steps, "judge": {"verdict": "APPROVED"}})
+    assert "no tests or checks were run" in note and "only documentation" not in note
