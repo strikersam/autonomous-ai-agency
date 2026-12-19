@@ -37,9 +37,11 @@ log = logging.getLogger("qwen-proxy")
 # Render via render.yaml line 34-35 as a `value:`, not `sync: false`).
 _STALE_DOMAINS = {
     "local-llm-server.strikersam.workers.dev",
-    # NOTE: 'local-llm-server.onrender.com' is NOT stale — it's the current
-    # Render service URL (the service hasn't been renamed yet). Treat it as
-    # the valid self-bootstrap target.
+    # NOTE: 'local-llm-server.onrender.com' was the Render service URL. Render
+    # was retired in 2026-12 (the backend now runs on Altare), but the domain
+    # is deliberately not listed here: doing so would change which env value
+    # wins, not just where the fallback points. Set SELF_BOOTSTRAP_URL or
+    # RENDER_EXTERNAL_URL to the Altare URL on the server instead.
 }
 _STALE_REPO_FRAGMENTS = ("strikersam/local-llm-server",)  # only the old repo path is stale
 
@@ -49,8 +51,9 @@ def _resolve_website_url() -> str:
 
     Priority:
     1. SELF_BOOTSTRAP_URL env var IF it doesn't point at a stale domain.
-    2. RENDER_EXTERNAL_URL env var (set by Render automatically).
-    3. Fallback: autonomous-ai-agency.onrender.com (the current Render deploy).
+    2. RENDER_EXTERNAL_URL env var (the name is historical: Render set it
+       automatically; on Altare it must be set by hand).
+    3. Fallback: the Altare backend URL (Render was retired in 2026-12).
     """
     raw = os.environ.get("SELF_BOOTSTRAP_URL", "").strip()
     if raw:
@@ -64,7 +67,7 @@ def _resolve_website_url() -> str:
     render_url = os.environ.get("RENDER_EXTERNAL_URL", "").strip()
     if render_url:
         return render_url
-    return "https://autonomous-ai-agency.onrender.com"
+    return "https://autonomous-ai-agency.go.altare.global"
 
 
 def _resolve_repo_url() -> str:
@@ -181,10 +184,10 @@ async def _find_self_company():
 
 async def _find_stale_self_companies():
     """Return companies that look like a previous self-bootstrap run but have
-    a stale domain (pre-rebrand workers.dev only — NOT the current Render URL).
+    a stale domain (pre-rebrand workers.dev only — NOT the retired Render URL).
 
-    Note: 'local-llm-server.onrender.com' is the CURRENT Render service URL
-    (the service hasn't been renamed yet), so it must NOT be treated as stale.
+    Note: 'local-llm-server.onrender.com' (the retired Render service URL) is
+    not treated as stale either: old copies are merged, not archived.
     Only 'local-llm-server.strikersam.workers.dev' (the pre-Render Cloudflare
     Workers URL) is stale.
     """
