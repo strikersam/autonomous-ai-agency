@@ -121,6 +121,10 @@ The `backend/` app powers the separate React control plane and includes routes f
   screen uses it to show "Key set · paid off" for a paid provider whose key is set while paid
   access is off.
 
+### Workflow run resume (`/api/workflow/orchestrator/runs/{run_id}/resume`, `backend/workflow_resume_router.py`, authenticated)
+
+- `POST /api/workflow/orchestrator/runs/{run_id}/resume` — resume a `failed` or `cancelled` golden-path run from its first phase without output; finished phases are not re-run. Owner or admin only; another user's run reads as 404. `202` when queued (`200` if it ran inline), `404` for an unknown run, `409` when the run is not resumable (any other status, no stored request, or every phase finished and verification failed). A run whose plan was never approved returns to the approval gate. The kill switch and per-user quota apply. Restart recovery still never revives a failed run on its own.
+
 ### SAM (`/agent/sam/*`, authenticated)
 
 - `GET /agent/sam/status` — SAM session count and uptime
