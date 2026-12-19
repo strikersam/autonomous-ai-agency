@@ -21,7 +21,7 @@ host or none; the run page shows "Can it recover" from it.
 
 | Setting | Default | Why |
 |---|---|---|
-| `PROVIDER_PRIVACY_MODE` | `local_only` | nothing leaves your local network unless you say so (locality is read from the host name without resolving it: use names your own DNS or container network controls; see `docs/runbooks/local-model-setup.md`) |
+| `PROVIDER_PRIVACY_MODE` | `local_first_free_cloud` | local models first, then verified free cloud tiers, never paid; choose `local_only` to keep everything on your local network (locality is read from the host name without resolving it: use names your own DNS or container network controls; see `docs/runbooks/local-model-setup.md`) |
 | paid access (`ALLOW_PAID_BRAIN`) | off | no silent spend; `explicit_paid` alone does not enable it |
 | `ORCHESTRATOR_QUEUE_DURABLE` | **on** (was off) | issue #2036 acceptance met: 14 findings fixed with tests, verifier PASS+NOTES (PR #2075) |
 | `RUNS_RECOVERY_ENABLED` | off (unchanged) | MongoDB recovery is unverified against a real MongoDB; turn on for SQLite hosts |

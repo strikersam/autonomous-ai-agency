@@ -59,7 +59,7 @@ os.environ.setdefault("TESTING", "true")
 # unrelated tests (e.g. the exponential-backoff sleep-count check in
 # test_autonomous_agency_e2e). Unit tests must be hermetic, so disable the loop
 # process-wide; tests that exercise the loop itself call _start_ceo_agency directly.
-# The inference privacy mode defaults to local_only in production code. The suite's
+# The inference privacy mode defaults to local_first_free_cloud in production code. The suite's
 # existing router tests exercise cloud providers against fakes and predate the mode, so
 # they run under explicit_paid, which filters nothing (the legacy behaviour; the paid
 # gates they assert still apply). tests/test_inference_policy.py sets every mode itself.
@@ -552,3 +552,25 @@ def _clear_runtime_quarantine():
     quarantine.clear()
     yield
     quarantine.clear()
+
+
+@pytest.fixture(autouse=True)
+def _restore_brain_config_cache() -> Iterator[None]:
+    """Put the process-wide BrainConfig store and its cache back after each test.
+
+    Several tests assign ``brain_config._store`` (or prime its cache) directly.
+    The agent loop's role resolver now honours a saved config at any cache age
+    (packages/ai/brain_saved_roles.py), so a config leaked by one test would
+    steer the models a later test resolves (rule 32: tests are hermetic).
+    """
+    import packages.ai.brain_config as brain_config
+    from packages.ai import brain_saved_roles
+
+    store = brain_config._store
+    cache = getattr(store, "_cache", None)
+    cache_at = getattr(store, "_cache_at", 0.0)
+    yield
+    brain_config._store = store
+    if store is not None:
+        store._cache, store._cache_at = cache, cache_at
+    brain_saved_roles._refreshes.clear()

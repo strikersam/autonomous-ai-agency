@@ -623,7 +623,7 @@ _BRAIN_ROUTING: tuple[ControlSpec, ...] = (
         label="Inference privacy mode",
         group="brain_routing",
         kind=KIND_CHOICE,
-        default="local_only",
+        default="local_first_free_cloud",
         help=(
             "Which model providers any LLM call may reach, for every surface "
             "(chat, CEO, agents, scheduled loops, recovery). Local only: no model "
@@ -631,13 +631,13 @@ _BRAIN_ROUTING: tuple[ControlSpec, ...] = (
             "first, then providers whose free tier is verified in "
             "config/llm/billing.yaml. Explicit paid: every provider, still subject "
             "to 'Allow paid brains'. An unknown value fails closed to local only. "
-            "A cloud deploy with no local model needs local first + free cloud."
+            "Local only on a cloud deploy with no local model refuses every call."
         ),
         options=(
             ControlOption("local_only", "Local only",
-                          "Default. Local inference only; nothing leaves the machine."),
+                          "Local inference only; nothing leaves the machine."),
             ControlOption("local_first_free_cloud", "Local first + free cloud",
-                          "Local models first, then verified free cloud tiers. Never paid."),
+                          "Default. Local models first, then verified free cloud tiers. Never paid."),
             ControlOption("explicit_paid", "Explicit paid",
                           "Every provider; paid ones still need 'Allow paid brains'."),
         ),
@@ -689,11 +689,11 @@ _BRAIN_ROUTING: tuple[ControlSpec, ...] = (
     ),
     _toggle(
         "NORTH_MINI_CODE_DEFAULT",
-        "Prefer North Mini Code for coding",
+        "Allow North Mini Code to override role models",
         "brain_routing",
-        "true",
-        "Where the active provider can serve it, the coding loop prefers "
-        "north-mini-code-1.0. Providers that cannot fall back automatically.",
+        "false",
+        "Optional coding-model override. Off keeps the model selected for each "
+        "agent role in Brain settings.",
         live=True,
     ),
     _toggle(
@@ -1290,6 +1290,19 @@ _AGENT_LOOP: tuple[ControlSpec, ...] = (
         live=True,
         minimum=1000,
         maximum=1000000,
+    ),
+    _number(
+        "AGENT_MAX_EXPLORE_CALLS",
+        "Max inspection calls per step",
+        "agent_loop",
+        "15",
+        "How many workspace-inspection calls (read a file, search the code) one "
+        "step may make before it must write its change. Each is a model call, so "
+        "on a slow local model 15 can take most of an hour per step; lower it "
+        "(around 5) when the brain is a local model.",
+        live=True,
+        minimum=1,
+        maximum=50,
     ),
     _toggle(
         "AGENT_CHAT_HISTORY_ENABLED",

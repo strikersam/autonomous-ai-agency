@@ -27,7 +27,9 @@ JPEG = b"\xff\xd8\xff\xe0fakejpeg"
 
 def _steps(*files):
     return [{"description": "edit", "status": "applied", "changed_files": list(files),
-             "executed_checks": ["pytest -x tests/test_a.py: passed"]}]
+             "executed_checks": ["pytest -x tests/test_a.py: passed"],
+             "check_results": [{"check_id": "unit:pytest", "status": "passed",
+                                "files": [*files, "tests/test_a.py"]}]}]
 
 
 def _run(files, ui):

@@ -933,3 +933,16 @@ def test_qwen36_moe_registered_and_routes_as_passthrough():
     decision = _router().route(requested_model="qwen3.6:35b-a3b")
     assert decision.resolved_model == "qwen3.6:35b-a3b"
     assert decision.selection_source == "passthrough"
+
+
+def test_qwen4_moe_registered_and_routes_as_passthrough():
+    """The operator's local brain: unregistered, it was rerouted to another model."""
+    cap = get_registry()["qwen4:35b-a3b-q4_K_M"]
+    assert cap.context_window == 1048576
+    assert cap.vision is True
+    assert "tool_use" in cap.strengths and "code_generation" in cap.strengths
+    assert cap.cost_tier == 2 and "local" in cap.tags
+
+    decision = _router().route(requested_model="qwen4:35b-a3b-q4_K_M")
+    assert decision.resolved_model == "qwen4:35b-a3b-q4_K_M"
+    assert decision.selection_source == "passthrough"

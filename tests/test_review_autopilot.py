@@ -115,7 +115,10 @@ def _verifier(monkeypatch, verdict: str, *, tests_passed: bool = True):
         checks = ["pytest -x tests/test_cart.py (E2B sandbox): passed"] if tests_passed else []
         return {"judge": {"verdict": verdict, "notes": "looked at it"}, "pr_url": PR, "commits": [],
                 "steps": [{"description": "change", "status": "applied", "changed_files": ["cart.py"],
-                           "executed_checks": checks}], "ui_evidence": []}
+                           "executed_checks": checks,
+                           "check_results": ([{"check_id": "unit:pytest", "status": "passed",
+                                               "files": ["cart.py", "tests/test_cart.py"]}]
+                                             if tests_passed else [])}], "ui_evidence": []}
 
     monkeypatch.setattr(iv, "verify", verify)
 

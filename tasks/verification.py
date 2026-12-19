@@ -129,10 +129,67 @@ def _step_lines(steps: list[dict[str, Any]]) -> tuple[list[str], list[str], list
     return checked, defects, fixed
 
 
-def _executed(steps: list[dict[str, Any]]) -> bool:
-    """Every step that changed files ran tests that passed (and there was one)."""
+# Prose only. Not .txt: requirements.txt, constraints.txt and CMakeLists.txt
+# change what runs, so they stay subject to checks.
+_DOC_SUFFIXES = (".md", ".rst")
+
+
+def _docs_only(step: dict[str, Any]) -> bool:
+    """A step that changed only documentation, which no check can run on."""
+    return all(str(f).lower().endswith(_DOC_SUFFIXES) for f in step.get("changed_files") or [])
+
+
+def _norm_path(path: Any) -> str:
+    return str(path or "").replace("\\", "/").lstrip("./").casefold()
+
+
+def _uncovered_python_files(step: dict[str, Any]) -> list[str]:
+    changed = [str(f) for f in step.get("changed_files") or [] if str(f).lower().endswith(".py")]
+    covered: set[str] = set()
+    for result in step.get("check_results") or []:
+        if not isinstance(result, dict):
+            continue
+        if result.get("check_id") != "unit:pytest" or result.get("status") != "passed":
+            continue
+        covered.update(_norm_path(f) for f in result.get("files") or [])
+    return [f for f in changed if _norm_path(f) not in covered]
+
+
+def _unchecked(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Applied steps that changed something checkable without a covering pass.
+
+    Documentation steps are exempt: every code task must also edit both
+    changelogs (rule 34), checks only run on code, and the judge reviews the
+    docs in the diff. Requiring a check of them kept every agent task out of DONE.
+    Each changed Python module also needs coverage in a passing targeted pytest
+    result; another module's test cannot stand in for it.
+    """
     changed = [s for s in steps if s.get("status") == "applied" and s.get("changed_files")]
-    return bool(changed) and all(s.get("executed_checks") for s in changed)
+    return [
+        s for s in changed
+        if not _docs_only(s)
+        and (not s.get("executed_checks") or _uncovered_python_files(s))
+    ]
+
+
+def _executed(steps: list[dict[str, Any]]) -> bool:
+    """Every step that changed checkable files ran tests that passed (and there was one)."""
+    changed = [s for s in steps if s.get("status") == "applied" and s.get("changed_files")]
+    return any(not _docs_only(s) for s in changed) and not _unchecked(steps)
+
+
+def _why_unchecked(steps: list[dict[str, Any]]) -> str:
+    """What the checks of the untested steps reported, for the waiting note."""
+    parts: list[str] = []
+    for step in _unchecked(steps)[:3]:
+        files = ", ".join(str(f) for f in (step.get("changed_files") or [])[:3])
+        results = [r for r in step.get("check_results") or [] if isinstance(r, dict)]
+        said = "; ".join(f"{r.get('status')}: {r.get('reason') or r.get('check_id')}" for r in results[:2])
+        uncovered = _uncovered_python_files(step)
+        if uncovered:
+            said = "; ".join(filter(None, [said, f"no passing targeted pytest covers: {', '.join(uncovered[:3])}"]))
+        parts.append(f"{files} ({said or 'no check ran'})")
+    return "; ".join(parts)
 
 
 def _ui_proof_gap(raw: dict[str, Any]) -> str | None:
@@ -155,11 +212,27 @@ def _ui_proof_gap(raw: dict[str, Any]) -> str | None:
 
 
 def _unbacked_reason(raw: dict[str, Any]) -> str | None:
-    if not _executed(list(raw.get("steps") or [])):
-        return (
-            "no tests or checks were run against it, so it is not verified yet (rule 49). "
-            "Turn on AGENT_EMPIRICAL_VERIFY to let agents run them, or check the result yourself."
-        )
+    steps = list(raw.get("steps") or [])
+    if not _executed(steps):
+        from agent import empirical_verify
+
+        if not empirical_verify.enabled():
+            return (
+                "no tests or checks were run against it because AGENT_EMPIRICAL_VERIFY is off, "
+                "so it is not verified yet (rule 49). Turn it on, or check the result yourself."
+            )
+        detail = _why_unchecked(steps)
+        if detail:
+            return (
+                f"no tests or checks were run against it — {detail}, so it is not verified yet "
+                "(rule 49). Add a test that covers the change, or check the result yourself."
+            )
+        changed = [s for s in steps if s.get("status") == "applied" and s.get("changed_files")]
+        if changed and all(_docs_only(s) for s in changed):
+            return ("it changed only documentation, which no test can check, so it is not "
+                    "verified yet (rule 49). Check the result yourself.")
+        return ("no tests or checks were run against it, so it is not verified yet (rule 49). "
+                "Check the result yourself.")
     gap = _ui_proof_gap(raw)
     if gap:
         return f"{gap}, so it is not verified yet (rule 49). Check the page yourself."
@@ -211,7 +284,7 @@ def _judge_report(raw: dict[str, Any] | None) -> TaskVerification | None:
     if verdict is None:
         return None
     steps = list(raw.get("steps") or [])
-    if verdict in PASSING and _unbacked_reason(raw):
+    if verdict in PASSING and evidence_policy_enforced() and _unbacked_reason(raw):
         # An approving review of a diff is not proof it works (rule 49:
         # exercise the real artifact; screenshots for UI changes). Without
         # that the task waits for a person; unbacked_note() explains why.

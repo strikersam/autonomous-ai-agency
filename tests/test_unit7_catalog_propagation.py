@@ -96,15 +96,14 @@ def test_router_default_reasoning_model_returns_catalog_preset_for_nvidia(monkey
 
 def test_router_default_model_returns_catalog_preset_for_ollama(monkeypatch):
     """Without any cloud key, ``_default_model()`` returns the catalog's
-    ollama executor preset — now Cohere's ``north-mini-code-1.0`` (the default
-    local agentic coding brain)."""
+    local Qwen4 executor preset."""
     # Clear all cloud keys.
     for k in ("NVIDIA_API_KEY", "NVidiaApiKey", "DEEPSEEK_API_KEY", "GROQ_API_KEY",
               "DASHSCOPE_API_KEY", "QWEN_API_KEY", "CEREBRAS_API_KEY", "MISTRAL_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     from router.model_router import _default_model
     m = _default_model()
-    assert m == "north-mini-code-1.0"
+    assert m == "qwen4:35b-a3b-q4_K_M"
 
 
 # ── 3. agents/profiles.py ─────────────────────────────────────────────────

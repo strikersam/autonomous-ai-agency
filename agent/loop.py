@@ -229,6 +229,16 @@ _DEFAULT_EXECUTOR_MODEL_OLLAMA = "qwen3-coder:30b"
 _DEFAULT_VERIFIER_MODEL_OLLAMA = "deepseek-r1:32b"
 
 
+def _max_explore_calls() -> int:
+    """AGENT_MAX_EXPLORE_CALLS, read per step so a Platform Controls override is live."""
+    try:
+        from packages.config import settings
+
+        return settings.agent_max_explore_calls
+    except Exception:  # noqa: BLE001 - an unreadable control keeps the old bound
+        return 15
+
+
 def _resolve_role_model(role: str, requested: str | None = None) -> str:
     """Call-time resolver for an agent role model id.
 
@@ -254,6 +264,24 @@ def _resolve_role_model(role: str, requested: str | None = None) -> str:
             "judge": DEFAULT_JUDGE_MODEL,
         }
         return const_map.get(role, DEFAULT_VERIFIER_MODEL)
+
+
+def _route_role_model(role: str, requested_model: str | None, endpoint_type: str,
+                      *, messages: list[dict[str, Any]] | None = None) -> tuple[str, Any]:
+    """Route the role's configured model unless the caller gave an explicit one.
+
+    Calling the router with ``None`` always produces a heuristic model, making
+    the later role-model fallback unreachable. Seed routing with the role
+    model so saved Brain settings participate in the actual agent call path.
+    """
+    role_model = requested_model or _resolve_role_model(role)
+    decision = get_router().route(
+        requested_model=role_model,
+        messages=messages,
+        override_model=requested_model if requested_model else None,
+        endpoint_type=endpoint_type,
+    )
+    return (requested_model or decision.resolved_model or role_model), decision
 
 # Nemotron Reward Model toggle (B1).  When NVIDIA_API_KEY is set, the reward
 # model scores step outputs as a cheaper/faster alternative to the LLM verifier.
@@ -1285,16 +1313,9 @@ class AgentRunner:
             # Best-effort repo-knowledge injection: proceed without it rather than
             # fail planning, but surface the failure instead of swallowing it.
             log.debug("Microagents-block injection failed (non-fatal): %s", exc)
-        planner_decision = get_router().route(
-            requested_model=requested_model,
-            messages=messages,
-            override_model=requested_model if requested_model else None,
-            endpoint_type="agent_plan",
+        planner_model, planner_decision = _route_role_model(
+            "planner", requested_model, "agent_plan", messages=messages,
         )
-        planner_model = planner_decision.resolved_model if not requested_model else requested_model
-        if not planner_model:
-            # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
-            planner_model = _resolve_role_model("planner", requested_model)
         log.debug(
             "agent plan: model=%s [%s/%s]",
             planner_model, planner_decision.mode, planner_decision.selection_source,
@@ -1353,28 +1374,17 @@ class AgentRunner:
         elif not target_files and step.get("type") == "github":
             target_files = ["github_operation"]
 
-        executor_decision = get_router().route(
-            requested_model=requested_model,
-            override_model=requested_model if requested_model else None,
-            endpoint_type="agent_execute",
+        executor_model, _executor_decision = _route_role_model(
+            "executor", requested_model, "agent_execute",
         )
-        executor_model = executor_decision.resolved_model if not requested_model else requested_model
-        if not executor_model:
-            # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
-            executor_model = _resolve_role_model("executor", requested_model)
         # Consult sub-agent configs for per-phase model selection (★2)
         editor_cfg = self.sub_agents.get("editor")
         if editor_cfg and editor_cfg.model:
             executor_model = editor_cfg.model
 
-        verifier_decision = get_router().route(
-            requested_model=requested_model,
-            endpoint_type="agent_verify",
+        verifier_model, _verifier_decision = _route_role_model(
+            "verifier", requested_model, "agent_verify",
         )
-        verifier_model = verifier_decision.resolved_model if not requested_model else requested_model
-        if not verifier_model:
-            # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
-            verifier_model = _resolve_role_model("verifier", requested_model)
         # Consult sub-agent configs for verifier role (★2)
         reviewer_cfg = self.sub_agents.get("reviewer")
         if reviewer_cfg and reviewer_cfg.model:
@@ -1389,14 +1399,14 @@ class AgentRunner:
         scratchpad = ReactScratchpad()
 
         # Retry loop for tool-call failures (tool dispatch, parse errors, etc.)
-        # Note: the outer `for remaining in range(15, 0, -1)` loop controls
+        # Note: the outer `for remaining in range(_max_explore_calls(), 0, -1)` loop controls
         # max tool-call iterations; this inner retry handles transient errors
         # that should be retried before giving up on the step.
         tool_retry_count = 0
         max_tool_retries = 3
         pending_selection_error: str | None = None
-        for remaining in range(15, 0, -1):
-            # Up to 15 sequential tool-selection calls at 5-160s each on a free
+        for remaining in range(_max_explore_calls(), 0, -1):
+            # Up to AGENT_MAX_EXPLORE_CALLS (default 15) tool-selection calls at 5-160s each on a free
             # model is what pushed one step past the whole task timeout in
             # production. Once the run budget is mostly spent, stop gathering
             # context and let the step write and verify with what it has.

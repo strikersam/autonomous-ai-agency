@@ -28,7 +28,9 @@ RUN = {
     "steps": [
         {"description": "add retry", "status": "applied", "changed_files": ["a.py"],
          "resolved_issues": ["a.py: missing import of time"],
-         "executed_checks": ["pytest -x tests/test_a.py: passed"]},
+         "executed_checks": ["pytest -x tests/test_a.py: passed"],
+         "check_results": [{"check_id": "unit:pytest", "status": "passed",
+                            "files": ["a.py", "tests/test_a.py"]}]},
         {"description": "docs", "status": "applied", "changed_files": []},
     ],
     "judge": {"verdict": "APPROVED", "security": "PASS", "correctness": "PASS", "notes": "ok"},
@@ -93,6 +95,23 @@ def test_an_approving_review_with_nothing_executed_is_not_a_pass():
 def test_one_tested_step_cannot_back_an_untested_one():
     run = {"steps": [RUN["steps"][0], {"description": "y", "status": "applied", "changed_files": ["b.css"]}],
            "judge": {"verdict": "APPROVED"}}
+    assert verification_from_run(run) is None
+
+
+def test_one_passing_pytest_cannot_cover_an_unmatched_changed_python_file():
+    run = {
+        "steps": [{
+            "description": "edit two modules", "status": "applied",
+            "changed_files": ["a.py", "b.py"],
+            "executed_checks": ["pytest -x tests/test_a.py: passed"],
+            "check_results": [{
+                "check_id": "unit:pytest", "status": "passed",
+                "files": ["a.py", "tests/test_a.py"],
+            }],
+        }],
+        "judge": {"verdict": "APPROVED"},
+    }
+
     assert verification_from_run(run) is None
 
 
@@ -366,3 +385,87 @@ def test_ceo_dispatch_does_not_wipe_the_defects_settle_success_records():
     for at in calls:
         after = src[at:at + 400]
         assert "error_message = None if" not in after
+
+
+# ── docs-only steps and the reason an approval does not count ────────────────
+# Every code task must also edit CHANGELOG.md and docs/changelog.md (rule 34),
+# and checks only run on Python files, so a docs step can never carry one.
+# Requiring one anyway kept every agent task out of DONE.
+
+def _changelog_step(files: list[str] | None = None) -> dict:
+    return {"description": "changelog", "status": "applied",
+            "changed_files": files or ["CHANGELOG.md", "docs/changelog.md"]}
+
+
+def test_a_tested_code_change_with_a_changelog_step_is_a_pass():
+    run = {"steps": [RUN["steps"][0], _changelog_step()], "judge": {"verdict": "APPROVED"}}
+    assert verification_from_run(run).verdict == "PASS"
+
+
+@pytest.mark.parametrize("files", [["docs/design/tick.md"], ["README.rst"], ["Docs/GUIDE.MD"]])
+def test_documentation_steps_need_no_test_of_their_own(files):
+    run = {"steps": [RUN["steps"][0], _changelog_step(files)], "judge": {"verdict": "APPROVED"}}
+    assert verification_from_run(run).verdict == "PASS"
+
+
+def test_a_docs_step_that_also_touches_code_still_needs_a_check():
+    run = {"steps": [RUN["steps"][0], _changelog_step(["CHANGELOG.md", "b.py"])],
+           "judge": {"verdict": "APPROVED"}}
+    assert verification_from_run(run) is None
+
+
+def test_a_docs_only_run_still_waits_for_a_person():
+    run = {"steps": [_changelog_step()], "judge": {"verdict": "APPROVED"}}
+    assert verification_from_run(run) is None
+
+
+def test_unbacked_note_gives_the_check_result_instead_of_blaming_the_control():
+    from tasks.verification import unbacked_note
+    step = {"description": "x", "status": "applied", "changed_files": ["agent/tick.py"],
+            "check_results": [{"check_id": "unit:pytest", "status": "unavailable",
+                               "reason": "Tests could not run in the sandbox (exit 2)"}]}
+    note = unbacked_note({"steps": [step], "judge": {"verdict": "APPROVED"}})
+    assert "AGENT_EMPIRICAL_VERIFY" not in note
+    assert "agent/tick.py" in note and "Tests could not run in the sandbox (exit 2)" in note
+
+
+def test_unbacked_note_says_when_no_test_matches_the_changed_file():
+    from tasks.verification import unbacked_note
+    step = {"description": "x", "status": "applied", "changed_files": ["agent/tick.py"],
+            "check_results": [{"check_id": "unit:pytest", "status": "not_run",
+                               "reason": "no tests/test_<module>*.py matches the changed files"}]}
+    note = unbacked_note({"steps": [step], "judge": {"verdict": "APPROVED"}})
+    assert "no tests/test_<module>*.py matches" in note
+
+
+def test_unbacked_note_names_the_control_only_when_it_is_off():
+    from tasks.verification import unbacked_note
+    run = {"steps": [{"description": "x", "status": "applied", "changed_files": ["a.py"]}],
+           "judge": {"verdict": "APPROVED"}}
+    assert "AGENT_EMPIRICAL_VERIFY" not in unbacked_note(run)
+    control_overrides.apply_overrides({"AGENT_EMPIRICAL_VERIFY": "false"})
+    assert "AGENT_EMPIRICAL_VERIFY is off" in unbacked_note(run)
+
+
+@pytest.mark.parametrize("files", [["requirements.txt"], ["constraints.txt"], ["CMakeLists.txt"],
+                                   ["CHANGELOG.md", "requirements.txt"]])
+def test_dependency_and_build_files_still_need_a_check(files):
+    run = {"steps": [RUN["steps"][0], _changelog_step(files)], "judge": {"verdict": "APPROVED"}}
+    assert verification_from_run(run) is None
+
+
+def test_a_docs_only_run_says_so_instead_of_asking_for_a_test():
+    from tasks.verification import unbacked_note
+    note = unbacked_note({"steps": [_changelog_step()], "judge": {"verdict": "APPROVED"}})
+    assert "only documentation" in note and "Add a test" not in note
+
+
+@pytest.mark.parametrize("steps", [
+    [],
+    [{"description": "look", "status": "applied", "changed_files": []}],
+    [{"description": "x", "status": "failed", "changed_files": ["CHANGELOG.md"]}],
+])
+def test_a_run_that_changed_nothing_is_not_called_documentation(steps):
+    from tasks.verification import unbacked_note
+    note = unbacked_note({"steps": steps, "judge": {"verdict": "APPROVED"}})
+    assert "no tests or checks were run" in note and "only documentation" not in note
