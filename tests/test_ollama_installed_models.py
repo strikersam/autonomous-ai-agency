@@ -217,7 +217,7 @@ async def test_plain_ollama_still_drops_an_uninstalled_bare_name(monkeypatch):
 def test_keep_preserves_only_the_named_model():
     installed = [("qwen4:35b-a3b-q4_K_M", 1)]
     assert ollama_models.pick_installed(
-        ["coding", "north-mini-code-1.0", "qwen4:35b-a3b-q4_K_M"], installed, keep="coding",
+        ["coding", "north-mini-code-1.0", "qwen4:35b-a3b-q4_K_M"], installed, keep={"coding"},
     ) == ["coding", "qwen4:35b-a3b-q4_K_M"]
 
 
@@ -242,3 +242,37 @@ async def test_substituted_installed_model_still_honours_the_deny_list(monkeypat
         )
 
     assert tried == []
+
+
+@pytest.mark.anyio
+async def test_home_pc_keeps_a_default_proxy_alias(monkeypatch):
+    """A record whose default is a MODEL_MAP alias keeps it when the request names none."""
+    _operator_brain(monkeypatch, "home-pc")
+    _patch_tags(monkeypatch, lambda req: httpx.Response(200, json=_PC_TAGS))
+    tried = _record_post_chat(monkeypatch)
+    home_pc = ProviderConfig(
+        "home-pc", "openai-compatible", "https://pc.ngrok-free.dev/v1",
+        default_model="coding", priority=0,
+    )
+
+    await ProviderRouter([home_pc]).chat_completion(
+        {"messages": [{"role": "user", "content": "hi"}]}, max_retries=0,
+    )
+
+    assert tried == ["coding"]
+
+
+@pytest.mark.anyio
+async def test_home_pc_keeps_a_fallback_proxy_alias(monkeypatch):
+    """An alias in model_fallbacks survives when the requested tagged model is not installed."""
+    _operator_brain(monkeypatch, "home-pc")
+    _patch_tags(monkeypatch, lambda req: httpx.Response(200, json=_PC_TAGS))
+    tried = _record_post_chat(monkeypatch)
+
+    await ProviderRouter([_home_pc()]).chat_completion(
+        {"model": "deepseek-r1:32b", "messages": [{"role": "user", "content": "hi"}]},
+        model_fallbacks=["coding"], max_retries=0,
+    )
+
+    assert tried[0] == "coding"
+    assert "deepseek-r1:32b" not in tried
