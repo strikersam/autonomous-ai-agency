@@ -129,7 +129,9 @@ def _step_lines(steps: list[dict[str, Any]]) -> tuple[list[str], list[str], list
     return checked, defects, fixed
 
 
-_DOC_SUFFIXES = (".md", ".rst", ".txt")
+# Prose only. Not .txt: requirements.txt, constraints.txt and CMakeLists.txt
+# change what runs, so they stay subject to checks.
+_DOC_SUFFIXES = (".md", ".rst")
 
 
 def _docs_only(step: dict[str, Any]) -> bool:
@@ -195,11 +197,12 @@ def _unbacked_reason(raw: dict[str, Any]) -> str | None:
                 "so it is not verified yet (rule 49). Turn it on, or check the result yourself."
             )
         detail = _why_unchecked(steps)
+        if not detail:
+            return ("it changed only documentation, which no test can check, so it is not "
+                    "verified yet (rule 49). Check the result yourself.")
         return (
-            "no tests or checks were run against it"
-            + (f" — {detail}" if detail else "")
-            + ", so it is not verified yet (rule 49). Add a test that covers the change, "
-            "or check the result yourself."
+            f"no tests or checks were run against it — {detail}, so it is not verified yet "
+            "(rule 49). Add a test that covers the change, or check the result yourself."
         )
     gap = _ui_proof_gap(raw)
     if gap:

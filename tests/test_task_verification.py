@@ -383,7 +383,7 @@ def test_a_tested_code_change_with_a_changelog_step_is_a_pass():
     assert verification_from_run(run).verdict == "PASS"
 
 
-@pytest.mark.parametrize("files", [["docs/design/tick.md"], ["README.rst"], ["notes.txt"]])
+@pytest.mark.parametrize("files", [["docs/design/tick.md"], ["README.rst"], ["Docs/GUIDE.MD"]])
 def test_documentation_steps_need_no_test_of_their_own(files):
     run = {"steps": [RUN["steps"][0], _changelog_step(files)], "judge": {"verdict": "APPROVED"}}
     assert verification_from_run(run).verdict == "PASS"
@@ -426,3 +426,16 @@ def test_unbacked_note_names_the_control_only_when_it_is_off():
     assert "AGENT_EMPIRICAL_VERIFY" not in unbacked_note(run)
     control_overrides.apply_overrides({"AGENT_EMPIRICAL_VERIFY": "false"})
     assert "AGENT_EMPIRICAL_VERIFY is off" in unbacked_note(run)
+
+
+@pytest.mark.parametrize("files", [["requirements.txt"], ["constraints.txt"], ["CMakeLists.txt"],
+                                   ["CHANGELOG.md", "requirements.txt"]])
+def test_dependency_and_build_files_still_need_a_check(files):
+    run = {"steps": [RUN["steps"][0], _changelog_step(files)], "judge": {"verdict": "APPROVED"}}
+    assert verification_from_run(run) is None
+
+
+def test_a_docs_only_run_says_so_instead_of_asking_for_a_test():
+    from tasks.verification import unbacked_note
+    note = unbacked_note({"steps": [_changelog_step()], "judge": {"verdict": "APPROVED"}})
+    assert "only documentation" in note and "Add a test" not in note
