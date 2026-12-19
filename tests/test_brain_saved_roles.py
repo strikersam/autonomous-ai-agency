@@ -22,10 +22,11 @@ from packages.ai.brain_config import (
 _SAVED = "qwen4:35b-a3b-q4_K_M"
 
 
-def test_ollama_brain_preset_uses_qwen4_for_every_agent_role():
+def test_ollama_brain_preset_uses_qwen4_executor_and_distinct_judge():
     from packages.ai.brain_config import PROVIDER_CANDIDATES, PROVIDER_PRESETS
 
-    assert set(PROVIDER_PRESETS["ollama"].values()) == {_SAVED}
+    assert PROVIDER_PRESETS["ollama"]["executor"] == _SAVED
+    assert PROVIDER_PRESETS["ollama"]["judge"] != _SAVED
     assert PROVIDER_CANDIDATES["ollama"][0] == _SAVED
 
 

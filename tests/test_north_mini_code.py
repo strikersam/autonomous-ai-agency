@@ -66,7 +66,8 @@ def test_north_does_not_displace_default_coder():
 def test_ollama_role_preset_uses_qwen4():
     from packages.ai.brain_config import PROVIDER_PRESETS
 
-    assert set(PROVIDER_PRESETS["ollama"].values()) == {"qwen4:35b-a3b-q4_K_M"}
+    assert PROVIDER_PRESETS["ollama"]["executor"] == "qwen4:35b-a3b-q4_K_M"
+    assert PROVIDER_PRESETS["ollama"]["judge"] != PROVIDER_PRESETS["ollama"]["executor"]
 
 
 def test_north_in_ollama_candidates_and_retired_from_openrouter():

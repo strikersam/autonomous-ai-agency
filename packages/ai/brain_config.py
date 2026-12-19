@@ -226,7 +226,7 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
         "planner":   "qwen4:35b-a3b-q4_K_M",
         "executor":  "qwen4:35b-a3b-q4_K_M",
         "verifier":  "qwen4:35b-a3b-q4_K_M",
-        "judge":     "qwen4:35b-a3b-q4_K_M",
+        "judge":     "deepseek-r1:32b",
     },
     "mistral": {
         "planner":   "mistral-large-latest",

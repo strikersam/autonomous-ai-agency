@@ -521,7 +521,7 @@ providers:
       planner:   qwen4:35b-a3b-q4_K_M
       executor:  qwen4:35b-a3b-q4_K_M
       verifier:  qwen4:35b-a3b-q4_K_M
-      judge:     qwen4:35b-a3b-q4_K_M
+      judge:     deepseek-r1:32b
     candidates:
       - qwen4:35b-a3b-q4_K_M
       - north-mini-code-1.0
