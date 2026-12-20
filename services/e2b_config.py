@@ -66,8 +66,10 @@ PROVIDER_E2B = "e2b"
 PROVIDER_FREESTYLE = "freestyle"
 PROVIDER_DAYTONA = "daytona"
 PROVIDER_INSTABOX = "instabox"
+# The operator's own server over SSH: first, because it is already paid for.
+PROVIDER_HOODY = "hoody"
 SANDBOX_PROVIDERS: tuple[str, ...] = (
-    PROVIDER_FREESTYLE, PROVIDER_DAYTONA, PROVIDER_INSTABOX, PROVIDER_E2B,
+    PROVIDER_HOODY, PROVIDER_FREESTYLE, PROVIDER_DAYTONA, PROVIDER_INSTABOX, PROVIDER_E2B,
 )
 # Module whose import proves a provider can run here (an SDK, or plain httpx).
 _SDK_MODULE = {
@@ -75,6 +77,7 @@ _SDK_MODULE = {
     PROVIDER_FREESTYLE: "httpx",
     PROVIDER_DAYTONA: "daytona",
     PROVIDER_INSTABOX: "instabox",  # PyPI package instabox-sdk
+    PROVIDER_HOODY: "asyncssh",
 }
 
 
@@ -82,6 +85,11 @@ _warned_unkeyed: set[str] = set()
 
 
 def _provider_key(provider: str) -> str:
+    if provider == PROVIDER_HOODY:
+        # An SSH private key, not an API key; it counts only with a host to use it on.
+        if not (os.environ.get("HOODY_SSH_HOST") or "").strip():
+            return ""
+        return (os.environ.get("HOODY_SSH_KEY") or "").strip().replace("\\n", "\n")
     return (os.environ.get(f"{provider.upper()}_API_KEY") or "").strip()
 
 
@@ -136,6 +144,7 @@ class E2BConfig:
     metadata: dict[str, Any] | None = None
     provider: str = PROVIDER_E2B
     api_url: str | None = None
+    ssh_host_key: str | None = None  # hoody only: the pinned server host key
 
     def __repr__(self) -> str:  # pragma: no cover - defensive
         # Never leak the key in reprs that might end up in logs.
@@ -231,6 +240,16 @@ def _provider_config(provider: str, timeout_sec: int, metadata: dict[str, Any] |
     name = provider.upper()
     if provider == PROVIDER_E2B:
         template = (os.environ.get("E2B_TEMPLATE") or "").strip() or _DEFAULT_TEMPLATE
+    elif provider == PROVIDER_HOODY:
+        return E2BConfig(
+            api_key=_provider_key(provider),
+            template=(os.environ.get("HOODY_SANDBOX_IMAGE") or "").strip(),
+            timeout_sec=timeout_sec,
+            metadata=metadata,
+            provider=provider,
+            api_url=(os.environ.get("HOODY_SSH_HOST") or "").strip() or None,
+            ssh_host_key=(os.environ.get("HOODY_SSH_HOST_KEY") or "").strip() or None,
+        )
     else:
         # Empty = the provider's default image.
         template = (os.environ.get(f"{name}_SNAPSHOT") or "").strip()

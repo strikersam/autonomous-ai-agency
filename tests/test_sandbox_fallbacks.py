@@ -18,6 +18,7 @@ from services.e2b_config import (
     PROVIDER_DAYTONA,
     PROVIDER_E2B,
     PROVIDER_FREESTYLE,
+    PROVIDER_HOODY,
     PROVIDER_INSTABOX,
     SANDBOX_PROVIDERS,
     E2BConfig,
@@ -26,7 +27,7 @@ from services.e2b_config import (
 )
 from services.instabox_sandbox import InstaboxSandboxShim, open_instabox_sandbox
 
-_KEYS = {"FREESTYLE_API_KEY": "fs", "DAYTONA_API_KEY": "dt", "INSTABOX_API_KEY": "ib", "E2B_API_KEY": "e2"}
+_KEYS = {"HOODY_SSH_HOST": "agency@box", "HOODY_SSH_KEY": "hk", "FREESTYLE_API_KEY": "fs", "DAYTONA_API_KEY": "dt", "INSTABOX_API_KEY": "ib", "E2B_API_KEY": "e2"}
 
 
 @pytest.fixture(autouse=True)
@@ -39,14 +40,14 @@ def _clean_env(monkeypatch):
 # ── Default order ─────────────────────────────────────────────────────────
 
 
-def test_default_order_is_freestyle_then_daytona_instabox_e2b(monkeypatch):
-    assert SANDBOX_PROVIDERS == (PROVIDER_FREESTYLE, PROVIDER_DAYTONA, PROVIDER_INSTABOX, PROVIDER_E2B)
+def test_default_order_is_hoody_then_freestyle_daytona_instabox_e2b(monkeypatch):
+    assert SANDBOX_PROVIDERS == (PROVIDER_HOODY, PROVIDER_FREESTYLE, PROVIDER_DAYTONA, PROVIDER_INSTABOX, PROVIDER_E2B)
     for k, v in _KEYS.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setenv("E2B_ENABLED", "true")
     assert sandbox_providers() == list(SANDBOX_PROVIDERS)
     assert [(c.provider, c.api_key) for c in resolve_sandbox_configs()] == [
-        ("freestyle", "fs"), ("daytona", "dt"), ("instabox", "ib"), ("e2b", "e2")]
+        ("hoody", "hk"), ("freestyle", "fs"), ("daytona", "dt"), ("instabox", "ib"), ("e2b", "e2")]
 
 
 def test_generic_env_names_per_provider(monkeypatch):
@@ -276,7 +277,7 @@ async def test_session_falls_through_the_whole_chain_to_instabox(monkeypatch, ib
     assert fake.deleted == ["m_box1"]
 
 
-async def test_all_four_down_reports_each(monkeypatch):
+async def test_every_provider_down_reports_each(monkeypatch):
     for k, v in _KEYS.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setenv("E2B_ENABLED", "true")

@@ -396,6 +396,41 @@ def _clear_discovered_models() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _restore_privacy_mode(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Keep the startup's fail-closed privacy override out of local runs.
+
+    Without MongoDB (the local pre-push run, ``SKIP_DB_TESTS=1``), app startup
+    cannot read the stored platform controls and applies
+    ``PROVIDER_PRIVACY_MODE=local_only`` to ``os.environ``
+    (``control_overrides.apply_from_db``). Tests that boot the app then saw every
+    cloud provider blocked, and the value leaked into later tests
+    (``test_bedrock_provider.py``, ``test_brain_availability_doctor.py``). CI's
+    fresh MongoDB holds no stored controls, so app-booting tests read them as empty too,
+    and the env is restored after each test either way.
+    """
+    import packages.config.control_overrides as co
+
+    if os.environ.get("SKIP_DB_TESTS") and "client" in request.fixturenames:
+        async def _no_stored_controls() -> dict[str, str]:
+            return {}
+
+        monkeypatch.setattr(co, "read_overrides", _no_stored_controls)
+
+    env_before = os.environ.get("PROVIDER_PRIVACY_MODE")
+    applied_before, loaded_before = dict(co._applied), co._loaded_once
+    yield
+    if env_before is None:
+        os.environ.pop("PROVIDER_PRIVACY_MODE", None)
+    else:
+        os.environ["PROVIDER_PRIVACY_MODE"] = env_before
+    co._applied.clear()
+    co._applied.update(applied_before)
+    co._loaded_once = loaded_before
+
+
+@pytest.fixture(autouse=True)
 def _no_live_ollama_model_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the router's installed-model lookup off a real local Ollama.
 
