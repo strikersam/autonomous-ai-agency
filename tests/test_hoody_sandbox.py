@@ -55,7 +55,7 @@ async def ssh_box():
         process_factory=_run_locally, encoding=None)
     port = server.sockets[0].getsockname()[1]
     config = E2BConfig(
-        api_key=client_key.export_private_key().decode(), template="bash:5",
+        api_key=client_key.export_private_key().decode(), template="debian:bookworm-slim",
         provider="hoody", api_url=f"agency@127.0.0.1:{port}",
         ssh_host_key=host_key.export_public_key().decode().strip())
     other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
@@ -76,6 +76,10 @@ async def test_sandbox_runs_commands_and_files_in_a_container_then_removes_it(ss
         assert await sb.files.read("/home/user/repo/a/b.txt") == "héllo\n'quoted' $HOME"
         with pytest.raises(FileNotFoundError):
             await sb.files.read("/home/user/repo/missing.txt")
+        slow = await sb.commands.run("sleep 30", timeout=1)
+        assert slow.exit_code == 124  # timed out, and killed inside the container
+        left = await sb.commands.run("for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $f; echo; done | grep -c '^sleep 30 $' || true", timeout=10)
+        assert left.stdout.strip() == "0"
         bg = await sb.commands.run("sleep 30", background=True)
         assert bg.exit_code == 0
         await sb.set_timeout(600)

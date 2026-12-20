@@ -99,8 +99,13 @@ class _Commands:
         if background:
             return await _ssh(self._conn, ["docker", "exec", "-d", "-w", _WORKDIR,
                                            self._name, "bash", "-c", cmd], timeout=30)
-        return await _ssh(self._conn, ["docker", "exec", "-w", _WORKDIR, self._name,
-                                       "bash", "-c", cmd], timeout=timeout or None)
+        argv = ["docker", "exec", "-w", _WORKDIR, self._name]
+        if timeout:
+            # Kill the command in the container too: an SSH-side timeout alone left it
+            # running, holding the sandbox's CPU and memory until the container went.
+            argv += ["timeout", "-k", "5", str(int(timeout)), "bash", "-c", cmd]
+            return await _ssh(self._conn, argv, timeout=timeout + 15)
+        return await _ssh(self._conn, argv + ["bash", "-c", cmd], timeout=None)
 
 
 class _Files:
@@ -109,7 +114,7 @@ class _Files:
 
     async def write(self, path: str, data: str | bytes) -> None:
         payload = data.encode("utf-8") if isinstance(data, str) else data
-        script = 'mkdir -p "$(dirname "$1")" && cat > "$1"'
+        script = 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"'
         res = await _ssh(self._conn, ["docker", "exec", "-i", self._name, "sh", "-c",
                                       script, "sh", path], timeout=120, stdin=payload)
         if res.exit_code != 0:
