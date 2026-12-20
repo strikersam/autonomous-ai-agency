@@ -3,6 +3,7 @@
      move the gate to root. -->
 
 ## [Unreleased]
+- **The brain watchdog no longer overwrites the Brain card's saved models** (2026-12-20). After three failed calls `packages/ai/watchdog.py` saved the next provider's preset as the Brain config, replacing whatever the operator had picked. The agent loop follows the saved config, so on 2026-12-20 it switched every role to NVIDIA's `nemotron-3-ultra-550b-a55b`, which NVIDIA reported as degraded, and every task blocked at planning with "All 1 brain provider attempt(s) failed: nvidia"; nothing ever switched it back. The watchdog now replaces only a config the platform saved itself (its own, cold start, startup migration, self-heal, model retirement); a config saved by a person stays, and per-call failover still routes around a failing provider. Tests: `tests/test_brain_watchdog.py` (+7).
 ### Fixed
 - **Local-first durable agent tasks now use a live operator Qwen4 brain before saved cloud roles.** The internal-agent path resolved its saved NVIDIA executor model before checking the configured Home PC provider, so persisted BrainConfig bypassed local-first routing even while the Qwen4 tunnel was healthy. In `local_first_free_cloud` mode, surface resolution now probes and prefers the live operator brain first; when it is unavailable, the saved role and free-cloud fallback continue as before. Regression coverage proves the saved NVIDIA role no longer bypasses a live Qwen4 provider. Files: `services/workflow_orchestrator.py`, `tests/test_operator_brain_live.py`.
 ### Added

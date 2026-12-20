@@ -77,6 +77,58 @@ def _is_provider_actually_available(provider: str) -> bool:
     return _bcs.provider_key_present(provider)
 
 
+# Saves made by the platform itself. Anything else (an admin on the Brain card, a
+# service token) is the operator's choice, which the watchdog must not overwrite.
+_AUTOMATIC_ACTORS = (
+    "brain_watchdog", "cold_start", "startup_migration", "self_heal",
+    "auto_model_retirement", "system",
+)
+
+
+def _operator_chose(cfg: object) -> bool:
+    """Whether the saved BrainConfig was picked by a person rather than the platform."""
+    if not str(getattr(cfg, "updated_at", "") or "").strip():
+        return False
+    actor = str(getattr(cfg, "updated_by", "") or "").strip().lower()
+    return bool(actor) and not actor.startswith(_AUTOMATIC_ACTORS)
+
+
+async def _persist_preset(new_provider: str) -> bool:
+    """Save *new_provider*'s preset as the BrainConfig, unless the operator chose one.
+
+    The agent loop obeys the saved config at any cache age, so overwriting an
+    operator's pick pinned every task to the preset's model. When that model was
+    down (2026-12-20: NVIDIA's degraded nemotron-3-ultra), every task blocked at
+    planning and nothing ever switched back. Per-call failover already routes
+    around a failing provider; only a config the platform itself saved is
+    replaced. Returns whether a config was written.
+    """
+    from packages.ai.brain_config import BrainConfigPatch, get_brain_config_store
+
+    store = await get_brain_config_store()
+    current = await store.get_brain_config()
+    if _operator_chose(current):
+        log.warning(
+            "Brain watchdog: keeping the operator's Brain config (%s, saved by %s); "
+            "per-call failover routes around %s failures",
+            current.primary_provider, current.updated_by, current.primary_provider,
+        )
+        return False
+    preset = _bcs.PROVIDER_PRESETS.get(new_provider)
+    if not preset:
+        return False
+    patch = BrainConfigPatch(
+        primary_provider=new_provider,  # type: ignore[arg-type]
+        planner_model=preset.get("planner"),
+        executor_model=preset.get("executor"),
+        verifier_model=preset.get("verifier"),
+        judge_model=preset.get("judge"),
+    )
+    await store.set_brain_config(patch, actor="brain_watchdog")
+    log.info("Brain watchdog: persisted failover to %s", new_provider)
+    return True
+
+
 class BrainWatchdog:
     """Monitors provider health and triggers failover on consecutive failures."""
 
@@ -175,22 +227,7 @@ class BrainWatchdog:
         """
         async def _apply() -> None:
             try:
-                from packages.ai.brain_config import (
-                    BrainConfigPatch,
-                    get_brain_config_store,
-                )
-                store = await get_brain_config_store()
-                preset = _bcs.PROVIDER_PRESETS.get(new_provider)
-                if preset:
-                    patch = BrainConfigPatch(
-                        primary_provider=new_provider,  # type: ignore[arg-type]
-                        planner_model=preset.get("planner"),
-                        executor_model=preset.get("executor"),
-                        verifier_model=preset.get("verifier"),
-                        judge_model=preset.get("judge"),
-                    )
-                    await store.set_brain_config(patch, actor="brain_watchdog")
-                    log.info("Brain watchdog: persisted failover to %s", new_provider)
+                await _persist_preset(new_provider)
             except Exception as exc:
                 log.error("Brain watchdog: failed to persist failover: %s", exc)
 

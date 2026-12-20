@@ -121,3 +121,69 @@ class TestBrainWatchdog:
         assert s["failure_counts"]["nvidia"] == 2
         assert s["max_failures"] == 5
         assert s["failover_count"] == 0
+
+
+# ── An operator's saved Brain config survives a failover (2026-12-20) ───────
+
+class _Store:
+    """In-memory stand-in for BrainConfigStore."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.saved = []
+
+    async def get_brain_config(self):
+        return self.cfg
+
+    async def set_brain_config(self, patch, actor):
+        self.saved.append((patch, actor))
+        return self.cfg
+
+
+def _cfg(updated_by: str, updated_at: str = "2026-12-20T13:40:00Z"):
+    return _bcs.BrainConfig(
+        primary_provider="nvidia",
+        planner_model="qwen/qwen4-35b-a3b",
+        executor_model="qwen/qwen4-35b-a3b",
+        verifier_model="qwen/qwen4-35b-a3b",
+        judge_model="qwen/qwen4-35b-a3b",
+        updated_at=updated_at,
+        updated_by=updated_by,
+    )
+
+
+async def _persist(monkeypatch, cfg, provider="nvidia"):
+    store = _Store(cfg)
+
+    async def _get_store():
+        return store
+
+    monkeypatch.setattr(_bcs, "get_brain_config_store", _get_store)
+    wrote = await _bw._persist_preset(provider)
+    return wrote, store
+
+
+async def test_failover_keeps_a_config_the_operator_saved(monkeypatch):
+    """An admin's pick must not be replaced by a preset whose model may be down."""
+    wrote, store = await _persist(monkeypatch, _cfg("admin@llmrelay.local"))
+    assert wrote is False
+    assert store.saved == []
+
+
+@pytest.mark.parametrize("actor", [
+    "brain_watchdog", "cold_start:brain_preference", "startup_migration_safe_default",
+    "self_heal", "auto_model_retirement",
+])
+async def test_failover_still_replaces_a_config_the_platform_saved(monkeypatch, actor):
+    wrote, store = await _persist(monkeypatch, _cfg(actor))
+    assert wrote is True
+    patch_, by = store.saved[0]
+    assert by == "brain_watchdog"
+    assert patch_.primary_provider == "nvidia"
+    assert patch_.planner_model == _bcs.PROVIDER_PRESETS["nvidia"]["planner"]
+
+
+async def test_failover_writes_when_nothing_was_ever_saved(monkeypatch):
+    wrote, store = await _persist(monkeypatch, _cfg("", updated_at=""))
+    assert wrote is True
+    assert len(store.saved) == 1
