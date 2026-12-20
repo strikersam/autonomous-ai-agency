@@ -6,6 +6,14 @@
 
 **Next:** (1) unlock the Windows desktop so Chrome settings can be changed; (2) fix hosted task brain selection to include/use the reachable Home PC Qwen4 provider and confirm a Langfuse task trace; (3) run real persisted agency tasks with Qwen4 and cloud-provider handoffs, recording each durable task id and DONE state until ten consecutive tasks pass. Do not count local cycles, unit tests or synthetic/demo runs toward the ten.
 ---
+# NEXT_ACTION — updated 2026-12-20 (daily routine, branch `routine/daily-2026-12-20`)
+
+**What shipped (PR open):** `router/harness_routing.py::HarnessProfile.defaults()` assigned `_cached_profiles_key` without a `global`, so every call after the first raised `UnboundLocalError` (ruff F823). Added it to the `global` statement; regression tests `tests/test_harness_routing_cache.py` (3, all fail on the old code). Verifier: PASS.
+
+## Open items
+
+1. `ruff --select F821` items from 2026-12-14 are still open (`agent/hermes_prompt.py:132`, `agents/seo_portfolio_bridge.py:228`, `backend/admin_local_brain_router.py:51`, `scripts/local/start_tunnel.py:45,85`, `agent/loop.py:63`); `scripts/_provider_policy_code.py` is a code fragment with no imports at all — check whether it is used or dead.
+2. `router/harness_routing.py` reads `os.environ` outside a config module (rule 5); not changed today.
 
 # NEXT_ACTION — updated 2026-12-14 (daily routine, branch `routine/daily-2026-12-14`)
 

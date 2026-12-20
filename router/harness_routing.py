@@ -63,7 +63,7 @@ class HarnessProfile:
     @staticmethod
     def defaults() -> dict[Harness, HarnessProfile]:
         """Return cached harness profiles (rebuilt when NVIDIA key changes)."""
-        global _cached_profiles
+        global _cached_profiles, _cached_profiles_key
         nvidia = bool(os.environ.get("NVIDIA_API_KEY") or os.environ.get("NVidiaApiKey"))
         cache_key = str(nvidia)
         if _cached_profiles and _cached_profiles_key == cache_key:
