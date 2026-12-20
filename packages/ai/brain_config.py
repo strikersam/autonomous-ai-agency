@@ -28,7 +28,7 @@ import logging
 import math
 import os
 import time
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -1125,8 +1125,12 @@ class BrainConfigStore:
         patch: BrainConfigPatch,
         *,
         actor: str,
+        skip_if: Callable[[BrainConfig], bool] | None = None,
     ) -> BrainConfig:
         """Merge *patch* into the current config and persist.
+
+        ``skip_if`` is checked on the config loaded under the lock; when it
+        returns True nothing is written and that config is returned unchanged.
 
         Returns the applied config. Persists to Mongo (primary) and sqlite
         (mirror) so either backend can serve the next read. Invalidates the
@@ -1135,6 +1139,9 @@ class BrainConfigStore:
         """
         async with self._lock:
             current = await self._load_unlocked()
+            if skip_if is not None and skip_if(current):
+                self._cache, self._cache_at = current, time.monotonic()
+                return current
             merged = current.model_copy(
                 update={
                     k: v

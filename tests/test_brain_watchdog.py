@@ -136,9 +136,11 @@ class _Store:
     async def get_brain_config(self):
         return self.cfg
 
-    async def set_brain_config(self, patch, actor):
+    async def set_brain_config(self, patch, actor, skip_if=None):
+        if skip_if is not None and skip_if(self.cfg):
+            return self.cfg
         self.saved.append((patch, actor))
-        return self.cfg
+        return self.cfg.model_copy(update={"updated_by": actor})
 
 
 def _cfg(updated_by: str, updated_at: str = "2026-12-20T13:40:00Z"):
@@ -224,3 +226,51 @@ async def test_failover_is_announced_only_when_the_config_was_written(monkeypatc
     assert mock_notify.called is notified
     if notified:
         mock_notify.assert_called_once_with("cerebras", "nvidia")
+
+
+async def test_a_save_that_lands_while_failing_over_is_kept(monkeypatch):
+    """The guard is re-checked on the config loaded under the store lock.
+
+    The fast check reads the cache, which can still hold a platform-saved config
+    while an admin save is persisting; the write must not then replace that save.
+    """
+    store = _bcs.BrainConfigStore()
+    platform = _cfg("cold_start:brain_preference")
+    operator = _cfg("admin@llmrelay.local")
+    persisted = []
+
+    async def _load():
+        return operator  # what the admin's save left on disk
+
+    async def _persist_doc(cfg):
+        persisted.append(cfg)
+
+    import time as _t
+    store._cache, store._cache_at = platform, _t.monotonic()  # stale view
+    monkeypatch.setattr(store, "_load_unlocked", _load)
+    monkeypatch.setattr(store, "_persist_unlocked", _persist_doc)
+
+    async def _get_store():
+        return store
+
+    monkeypatch.setattr(_bcs, "get_brain_config_store", _get_store)
+    assert await _bw._persist_preset("nvidia") is False
+    assert persisted == []
+    assert (await store.get_brain_config()).updated_by == "admin@llmrelay.local"
+
+
+async def test_store_write_without_a_guard_is_unchanged(monkeypatch):
+    store = _bcs.BrainConfigStore()
+    persisted = []
+
+    async def _load():
+        return _cfg("admin@llmrelay.local")
+
+    async def _persist_doc(cfg):
+        persisted.append(cfg)
+
+    monkeypatch.setattr(store, "_load_unlocked", _load)
+    monkeypatch.setattr(store, "_persist_unlocked", _persist_doc)
+    applied = await store.set_brain_config(_bcs.BrainConfigPatch(primary_provider="groq"), actor="self_heal")
+    assert applied.primary_provider == "groq" and applied.updated_by == "self_heal"
+    assert len(persisted) == 1

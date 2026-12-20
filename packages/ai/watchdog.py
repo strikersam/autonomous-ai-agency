@@ -135,7 +135,11 @@ async def _persist_preset(new_provider: str) -> bool:
         verifier_model=preset.get("verifier"),
         judge_model=preset.get("judge"),
     )
-    await store.set_brain_config(patch, actor="brain_watchdog")
+    # Re-checked under the store lock: an admin save may land after the read above.
+    applied = await store.set_brain_config(patch, actor="brain_watchdog", skip_if=_operator_chose)
+    if applied.updated_by != "brain_watchdog":
+        log.warning("Brain watchdog: keeping the Brain config %s saved meanwhile", applied.updated_by)
+        return False
     log.info("Brain watchdog: persisted failover to %s", new_provider)
     return True
 
