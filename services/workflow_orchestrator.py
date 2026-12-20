@@ -240,6 +240,21 @@ async def resolve_provider_for(
 
     Returns ``(openai_compatible_base_url, auth_headers_or_None, model_or_None)``.
     """
+    # Local-first is the live, shared routing policy. The role model stored in
+    # BrainConfig may name a cloud provider; it must not jump ahead of a live
+    # operator-owned endpoint (including the Qwen4 home-PC tunnel). If that
+    # endpoint is offline, continue into the saved role and its cloud fallback.
+    try:
+        from packages.config.inference_settings import LOCAL_FIRST_FREE_CLOUD, privacy_mode
+        if privacy_mode() == LOCAL_FIRST_FREE_CLOUD:
+            from services.operator_brain_live import live_operator_endpoint
+            local = await live_operator_endpoint()
+            if local is not None:
+                log.debug("resolve_provider_for(%s): local-first operator brain", surface)
+                return local
+    except Exception:
+        log.debug("resolve_provider_for(%s): local-first brain check failed", surface, exc_info=True)
+
     # ── DB BrainConfig first (user's UI override takes precedence) ──
     # The admin UI lets the operator set per-role models (planner/executor/
     # verifier/judge) via the BrainConfig card. This should take precedence

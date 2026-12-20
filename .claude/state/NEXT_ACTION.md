@@ -1,3 +1,12 @@
+# NEXT_ACTION - 2026-12-20 (Qwen4 durable agency burn-in + /drill)
+
+**Current state:** Local `.env` is configured for installed `qwen4:35b-a3b-q4_K_M`; local inference and health checks returned HTTP 200. Chrome is now unlocked and usable. Traced the hosted task mismatch to `resolve_provider_for`: saved NVIDIA role config preempted the live Home PC provider. Added a local-first precedence fix and a regression test that failed before the change; the operator brain suite passed (15 tests), and the combined operator/failover suite passed (62 tests). Independent verifier is reviewing the diff. No hosted persisted task completion is verified yet, so burn-in remains 0/10.
+
+**PR / drill:** #2169 is merged into master; independent verifier verdict was `PASS+NOTES`, and all relevant post-merge runs are now complete and green at `2f863927`: CI, browser E2E, live server E2E, regression, security, Cloudflare deploy, Codespaces prebuild, verifier and autonomous-agent runs. `python scripts/drill_inventory.py` reports 0 open PRs, 0 open issues, master CI green and no red scheduled/branch workflows.
+
+**Next:** (1) unlock the Windows desktop so Chrome settings can be changed; (2) fix hosted task brain selection to include/use the reachable Home PC Qwen4 provider and confirm a Langfuse task trace; (3) run real persisted agency tasks with Qwen4 and cloud-provider handoffs, recording each durable task id and DONE state until ten consecutive tasks pass. Do not count local cycles, unit tests or synthetic/demo runs toward the ten.
+---
+
 # NEXT_ACTION — updated 2026-12-14 (daily routine, branch `routine/daily-2026-12-14`)
 
 **What shipped:** `workflow/phases.py::run_slice_verify` was missing `import shlex`, so every CRISPY slice verification command failed with `NameError` and every slice failed verification. Added the import and moved each `subprocess.run` off the event loop (`asyncio.to_thread`); regression test `tests/test_workflow_slice_verify_exec.py` (3, all fail on the old code).
