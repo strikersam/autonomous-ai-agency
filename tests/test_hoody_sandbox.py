@@ -22,7 +22,7 @@ def _docker_up() -> bool:
     if not shutil.which("docker"):
         return False
     try:
-        return subprocess.run(["docker", "info"], capture_output=True, timeout=10).returncode == 0
+        return subprocess.run(["docker", "info"], capture_output=True, timeout=10).returncode == 0  # nosec B603 B607
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -88,7 +88,7 @@ async def test_sandbox_runs_commands_and_files_in_a_container_then_removes_it(ss
     finally:
         await sb.kill()
     gone = subprocess.run(["docker", "ps", "-aq", "--filter", f"name={name}"],
-                          capture_output=True, text=True, timeout=30)
+                          capture_output=True, text=True, timeout=30)  # nosec B603 B607
     assert gone.stdout.strip() == ""
 
 
