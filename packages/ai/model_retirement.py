@@ -244,13 +244,28 @@ def brain_patch_fields(cfg: Any) -> dict[str, str]:
     return patch
 
 
+def _heal_actor(cfg: Any) -> str:
+    """The actor for a heal of *cfg*: the operator's save stays the operator's.
+
+    The watchdog overwrites only platform-saved configs, so a heal that signed an
+    operator's config as ``auto_model_retirement`` let the next failover replace
+    every role the operator picked.
+    """
+    from packages.ai.watchdog import _operator_chose
+
+    if _operator_chose(cfg):
+        return f"{str(getattr(cfg, 'updated_by', '')).strip()} via auto_model_retirement"
+    return "auto_model_retirement"
+
+
 async def heal_brain_config() -> dict[str, str]:
     """Persist replacements into the stored brain config. Returns the patch."""
     try:
         from packages.ai.brain_config import BrainConfigPatch, get_brain_config, set_brain_config
-        fields = brain_patch_fields(await get_brain_config())
+        cfg = await get_brain_config()
+        fields = brain_patch_fields(cfg)
         if fields:
-            await set_brain_config(BrainConfigPatch(**fields), actor="auto_model_retirement")
+            await set_brain_config(BrainConfigPatch(**fields), actor=_heal_actor(cfg))
             log.warning("model_retirement: brain config moved off retired models: %s", fields)
         return fields
     except Exception as exc:  # noqa: BLE001 - healing must never raise

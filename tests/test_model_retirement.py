@@ -240,3 +240,41 @@ def test_a_retired_model_is_not_its_own_replacement_under_another_spelling(
     served = ["gpt-oss-20b", LIVE]
     assert mr.pick_replacement("nvidia", served, retired={"gpt-oss-20b"}) == LIVE
     assert mr.pick_replacement("nvidia", ["gpt-oss-20b"], retired={"openai/gpt-oss-20b"}) is None
+
+
+@pytest.mark.parametrize(("updated_by", "updated_at", "operator_kept"), [
+    ("admin@corp.com", "2026-12-20T10:00:00Z", True),
+    ("ops-admin", "2026-12-20T10:00:00Z", True),
+    ("brain_watchdog", "2026-12-20T10:00:00Z", False),
+    ("", "", False),
+])
+async def test_heal_keeps_the_operator_as_owner_of_their_config(
+    monkeypatch: pytest.MonkeyPatch, updated_by: str, updated_at: str, operator_kept: bool,
+) -> None:
+    """A heal of an operator-saved config must not hand it to the watchdog (2026-12-20).
+
+    Signed ``auto_model_retirement``, the config read as platform-saved and the next
+    failover replaced every role the operator had picked.
+    """
+    from packages.ai import brain_config
+    from packages.ai.watchdog import _operator_chose
+
+    mr._REPLACEMENTS[("nvidia", DEAD)] = LIVE
+    cfg = brain_config.BrainConfig(primary_provider="nvidia", planner_model=DEAD,
+                                   updated_by=updated_by, updated_at=updated_at)
+    seen: list[str] = []
+
+    async def _get() -> Any:
+        return cfg
+
+    async def _set(patch: Any, *, actor: str) -> Any:
+        seen.append(actor)
+        return cfg.model_copy(update={"updated_by": actor, "updated_at": "2026-12-20T11:00:00Z"})
+
+    monkeypatch.setattr(brain_config, "get_brain_config", _get)
+    monkeypatch.setattr(brain_config, "set_brain_config", _set)
+
+    assert await mr.heal_brain_config() == {"planner_model": LIVE}
+    healed = cfg.model_copy(update={"updated_by": seen[0], "updated_at": "2026-12-20T11:00:00Z"})
+    assert _operator_chose(healed) is operator_kept
+    assert "auto_model_retirement" in seen[0]
