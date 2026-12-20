@@ -109,6 +109,32 @@ async def test_coding_agent_resolves_to_the_live_pc_before_nvidia():
     assert await _resolve("internal_agent", pc) == pc
 
 
+async def test_local_first_prefers_live_pc_over_saved_cloud_brain(monkeypatch):
+    """A saved cloud role must not bypass the live local-first task brain."""
+    import packages.config.inference_settings as inference_settings
+    from backend import server
+
+    pc = ("https://pc.ngrok-free.dev/v1", {"Authorization": "Bearer test-proxy-key"},
+          "qwen4:35b-a3b-q4_K_M")
+
+    async def _endpoint():
+        return pc
+
+    monkeypatch.setattr(inference_settings, "privacy_mode",
+                        lambda: inference_settings.LOCAL_FIRST_FREE_CLOUD)
+    monkeypatch.setattr(live, "live_operator_endpoint", _endpoint)
+    with patch.object(server, "_get_provider_policy",
+                      return_value={"allow_paid": False, "surfaces": {}}), \
+         patch.object(server, "_list_configured_provider_records", return_value=[{
+             "provider_id": "nvidia-nim", "type": "openai-compatible",
+             "base_url": NVIDIA[0], "api_key": "nv", "default_model": NVIDIA[2],
+         }]), \
+         patch("packages.ai.brain_config.resolve_role_model_sync", return_value=NVIDIA[2]):
+        from services.workflow_orchestrator import resolve_provider_for
+
+        assert await resolve_provider_for("internal_agent") == pc
+
+
 async def test_coding_agent_falls_back_to_nvidia_when_the_pc_is_off():
     assert await _resolve("internal_agent", None) == NVIDIA
 
