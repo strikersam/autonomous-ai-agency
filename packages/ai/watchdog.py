@@ -90,7 +90,14 @@ def _operator_chose(cfg: object) -> bool:
     if not str(getattr(cfg, "updated_at", "") or "").strip():
         return False
     actor = str(getattr(cfg, "updated_by", "") or "").strip().lower()
-    return bool(actor) and not actor.startswith(_AUTOMATIC_ACTORS)
+    if not actor:
+        return False
+    # Exact names or "<name>_" / "<name>:" variants, so an admin whose email merely
+    # starts with one of these words (systems-team@...) still counts as a person.
+    return not any(
+        actor == name or actor.startswith((f"{name}_", f"{name}:"))
+        for name in _AUTOMATIC_ACTORS
+    )
 
 
 async def _persist_preset(new_provider: str) -> bool:

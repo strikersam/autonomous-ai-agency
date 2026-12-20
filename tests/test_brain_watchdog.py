@@ -183,6 +183,13 @@ async def test_failover_still_replaces_a_config_the_platform_saved(monkeypatch, 
     assert patch_.planner_model == _bcs.PROVIDER_PRESETS["nvidia"]["planner"]
 
 
+@pytest.mark.parametrize("actor", ["systems-team@corp.com", "self_healer@corp.com", "service:telegram"])
+async def test_a_person_whose_name_starts_like_an_automatic_actor_is_still_a_person(monkeypatch, actor):
+    wrote, store = await _persist(monkeypatch, _cfg(actor))
+    assert wrote is False
+    assert store.saved == []
+
+
 async def test_failover_writes_when_nothing_was_ever_saved(monkeypatch):
     wrote, store = await _persist(monkeypatch, _cfg("", updated_at=""))
     assert wrote is True

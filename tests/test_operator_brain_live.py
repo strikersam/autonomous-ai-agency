@@ -236,3 +236,43 @@ def test_status_reports_a_brain_that_did_not_answer(monkeypatch):
 def test_status_without_an_operator_brain(monkeypatch):
     monkeypatch.setattr(live, "operator_local_brain", lambda: None)
     assert live.operator_brain_status() == {"provider_id": None, "serving": False}
+
+
+async def test_saved_brain_model_runs_on_its_provider_when_no_record_defaults_to_it(monkeypatch):
+    """A Brain-card model the NVIDIA record doesn't default to is still the one sent (2026-12-20).
+
+    NVIDIA's record defaulted to the degraded nemotron-3-ultra; the operator picked
+    qwen/qwen4-35b-a3b. Matching on the record's default model only fell through to
+    the env NVIDIA default, and every task blocked at planning.
+    """
+    import packages.ai.brain_config as brain_config
+    import packages.config.inference_settings as inference_settings
+    from backend import server
+
+    async def _no_pc():
+        return None
+
+    async def _saved():
+        return brain_config.BrainConfig(primary_provider="nvidia",
+                                        planner_model="qwen/qwen4-35b-a3b")
+
+    monkeypatch.setattr(inference_settings, "privacy_mode",
+                        lambda: inference_settings.LOCAL_FIRST_FREE_CLOUD)
+    monkeypatch.setattr(live, "live_operator_endpoint", _no_pc)
+    monkeypatch.setattr(brain_config, "get_brain_config", _saved)
+    with patch.object(server, "_get_provider_policy",
+                      return_value={"allow_paid": False, "surfaces": {}}), \
+         patch.object(server, "_list_configured_provider_records", return_value=[{
+             "provider_id": "nvidia-nim", "type": "openai-compatible",
+             "base_url": "https://integrate.api.nvidia.com", "api_key": "nv",
+             "default_model": NVIDIA[2],
+         }]), \
+         patch("packages.ai.brain_config.resolve_role_model_sync",
+               return_value="qwen/qwen4-35b-a3b"):
+        from services.workflow_orchestrator import resolve_provider_for
+
+        base, headers, model = await resolve_provider_for("internal_agent")
+
+    assert model == "qwen/qwen4-35b-a3b"
+    assert base == NVIDIA[0]
+    assert headers == NVIDIA[1]

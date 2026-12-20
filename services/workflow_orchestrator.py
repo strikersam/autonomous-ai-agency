@@ -222,6 +222,33 @@ async def _resolve_brain_provider(
     )
 
 
+def _endpoint_for_saved_provider(
+    records: list[dict], provider: str, model: str,
+) -> tuple[str, dict[str, str] | None, str] | None:
+    """The saved Brain provider's record, serving *model*; None when it has none.
+
+    Record ids are slugs (``nvidia-nim``) where BrainConfig names the provider
+    (``nvidia``), so a record matches on its id, its ``<provider>-`` prefix or
+    its type.
+    """
+    provider = str(provider or "").strip().lower()
+    if not provider:
+        return None
+    for rec in records:
+        rec_id = str(rec.get("provider_id") or "").strip().lower()
+        rec_type = str(rec.get("type") or "").strip().lower()
+        if not (rec_id == provider or rec_id.startswith(f"{provider}-") or rec_type == provider):
+            continue
+        rec_base = str(rec.get("base_url") or "").strip()
+        rec_key = str(rec.get("api_key") or "").strip()
+        if not rec_base or (rec_type != "ollama" and not rec_key):
+            continue
+        if not rec_base.endswith("/v1") and rec_type != "anthropic":
+            rec_base = f"{rec_base}/v1"
+        return rec_base, ({"Authorization": f"Bearer {rec_key}"} if rec_key else None), model
+    return None
+
+
 async def resolve_provider_for(
     surface: str,
 ) -> tuple[str, dict | None, str | None]:
@@ -283,6 +310,17 @@ async def resolve_provider_for(
                     headers = {"Authorization": f"Bearer {rec_key}"} if rec_key else None
                     log.debug("resolve_provider_for(%s): using DB BrainConfig model=%s via %s", surface, db_model, rec.get("provider_id"))
                     return rec_base, headers, db_model
+            # No record defaults to that model: serve it from the saved provider's
+            # record. Without this a Brain-card pick the record doesn't default to
+            # (qwen/qwen4-35b-a3b on NVIDIA, whose env default is nemotron-3-ultra)
+            # was ignored and every task ran on the env default (2026-12-20).
+            from packages.ai.brain_config import get_brain_config
+            saved = await get_brain_config()
+            picked = _endpoint_for_saved_provider(records, saved.primary_provider, db_model)
+            if picked is not None:
+                log.debug("resolve_provider_for(%s): using DB BrainConfig model=%s via %s",
+                          surface, db_model, saved.primary_provider)
+                return picked
             # Model not found in provider records — try brain_policy as fallback
     except Exception:
         pass
