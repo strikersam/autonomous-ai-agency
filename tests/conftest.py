@@ -396,16 +396,27 @@ def _clear_discovered_models() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _restore_privacy_mode() -> Iterator[None]:
-    """Undo the startup's fail-closed privacy override after each test.
+def _restore_privacy_mode(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Keep the startup's fail-closed privacy override out of local runs.
 
-    Without MongoDB (the local pre-push run), app startup cannot read the stored
-    platform controls and applies ``PROVIDER_PRIVACY_MODE=local_only`` to
-    ``os.environ`` (``control_overrides.apply_from_db``). That leaked into later
-    tests: ``test_bedrock_provider.py`` then failed with every provider blocked
-    by inference policy. CI has MongoDB, so only local pushes saw it.
+    Without MongoDB (the local pre-push run, ``SKIP_DB_TESTS=1``), app startup
+    cannot read the stored platform controls and applies
+    ``PROVIDER_PRIVACY_MODE=local_only`` to ``os.environ``
+    (``control_overrides.apply_from_db``). Tests that boot the app then saw every
+    cloud provider blocked, and the value leaked into later tests
+    (``test_bedrock_provider.py``, ``test_brain_availability_doctor.py``). CI's
+    fresh MongoDB holds no stored controls, so app-booting tests read them as empty too,
+    and the env is restored after each test either way.
     """
     import packages.config.control_overrides as co
+
+    if os.environ.get("SKIP_DB_TESTS") and "client" in request.fixturenames:
+        async def _no_stored_controls() -> dict[str, str]:
+            return {}
+
+        monkeypatch.setattr(co, "read_overrides", _no_stored_controls)
 
     env_before = os.environ.get("PROVIDER_PRIVACY_MODE")
     applied_before, loaded_before = dict(co._applied), co._loaded_once
