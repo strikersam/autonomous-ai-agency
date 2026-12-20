@@ -74,8 +74,9 @@ class TestBrainWatchdog:
             result = wd.record_failure("cerebras")
 
         assert result == "nvidia"
-        mock_persist.assert_called_once_with("nvidia")
-        mock_notify.assert_called_once_with("cerebras", "nvidia")
+        mock_persist.assert_called_once_with("cerebras", "nvidia")
+        # Announced from the persist task once the write lands (tested below).
+        mock_notify.assert_not_called()
         assert wd._failure_counts["cerebras"] == 0
 
     @patch.object(BrainWatchdog, "_persist_failover")
@@ -194,3 +195,32 @@ async def test_failover_writes_when_nothing_was_ever_saved(monkeypatch):
     wrote, store = await _persist(monkeypatch, _cfg("", updated_at=""))
     assert wrote is True
     assert len(store.saved) == 1
+
+
+@pytest.mark.parametrize("actor", ["system_admin@corp.com", "self_heal_ops@corp.com", "cold_start:x@corp.com"])
+async def test_an_email_is_a_person_even_with_an_automatic_actor_prefix(monkeypatch, actor):
+    """An admin email is saved as updated_by, so any address is the operator's pick."""
+    wrote, store = await _persist(monkeypatch, _cfg(actor))
+    assert wrote is False
+    assert store.saved == []
+
+
+@pytest.mark.parametrize("written, notified", [(True, True), (False, False)])
+async def test_failover_is_announced_only_when_the_config_was_written(monkeypatch, written, notified):
+    """A kept operator config means the agency did not switch, so saying it did is false."""
+    import asyncio
+
+    async def _fake_persist(provider):
+        assert provider == "nvidia"
+        return written
+
+    monkeypatch.setattr(_bw, "_persist_preset", _fake_persist)
+    wd = BrainWatchdog(max_failures=1)
+    with patch.object(BrainWatchdog, "_notify_failover") as mock_notify, \
+            patch.object(_bw, "_is_provider_actually_available", side_effect=lambda p: p == "nvidia"):
+        assert wd.record_failure("cerebras") == "nvidia"
+        for _ in range(3):
+            await asyncio.sleep(0)
+    assert mock_notify.called is notified
+    if notified:
+        mock_notify.assert_called_once_with("cerebras", "nvidia")

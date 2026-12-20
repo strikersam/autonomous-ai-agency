@@ -92,6 +92,10 @@ def _operator_chose(cfg: object) -> bool:
     actor = str(getattr(cfg, "updated_by", "") or "").strip().lower()
     if not actor:
         return False
+    # The Brain card saves the admin's email, so any address is a person's pick,
+    # even one shaped like an automatic actor (system_admin@...).
+    if "@" in actor:
+        return True
     # Exact names or "<name>_" / "<name>:" variants, so an admin whose email merely
     # starts with one of these words (systems-team@...) still counts as a person.
     return not any(
@@ -219,11 +223,10 @@ class BrainWatchdog:
         log.warning("Brain watchdog: FAILOVER %s -> %s after %d consecutive failures",
                     failed_provider, new_provider, self.max_failures)
 
-        self._persist_failover(new_provider)
-        self._notify_failover(failed_provider, new_provider)
+        self._persist_failover(failed_provider, new_provider)
         return new_provider
 
-    def _persist_failover(self, new_provider: str) -> None:
+    def _persist_failover(self, failed_provider: str, new_provider: str) -> None:
         """Persist the new provider in the brain config store (fire-and-forget).
 
         Uses the proper async BrainConfigStore.set_brain_config() API via the
@@ -234,7 +237,10 @@ class BrainWatchdog:
         """
         async def _apply() -> None:
             try:
-                await _persist_preset(new_provider)
+                # Announce only a switch that happened: a kept operator config
+                # means the agency is still on the saved provider.
+                if await _persist_preset(new_provider):
+                    self._notify_failover(failed_provider, new_provider)
             except Exception as exc:
                 log.error("Brain watchdog: failed to persist failover: %s", exc)
 
