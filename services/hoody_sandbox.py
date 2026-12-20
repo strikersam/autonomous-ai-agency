@@ -155,9 +155,9 @@ class HoodySandbox:
             self._conn.close()
 
 
-async def _remove(conn: Any, names: list[str]) -> None:
+async def _remove(conn: Any, names: list[str], timeout: float = 120) -> None:
     """``docker rm -f`` *names*; raise ``RuntimeError`` unless Docker confirms it."""
-    res = await _ssh(conn, ["docker", "rm", "-f", *names], timeout=120)
+    res = await _ssh(conn, ["docker", "rm", "-f", *names], timeout=timeout)
     if res.exit_code != 0:
         raise RuntimeError(f"hoody: docker rm failed: {res.stderr.strip()[:300]}")
 
@@ -198,7 +198,7 @@ async def _connect(config: Any) -> Any:
 
 async def _remove_quietly(conn: Any, name: str) -> None:
     try:
-        await asyncio.shield(_remove(conn, [name]))
+        await asyncio.shield(_remove(conn, [name], timeout=30))
     except BaseException as exc:  # noqa: BLE001 - cleanup must not mask the original error
         log.warning("Hoody sandbox: could not remove %s after a failed start: %s", name, exc)
 
