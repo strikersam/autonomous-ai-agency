@@ -1,0 +1,214 @@
+"""services/hoody_sandbox.py — sandboxes on the operator's own Hoody server, over SSH.
+
+Each sandbox is one Docker container on the Hoody box (``deploy/hoody/bootstrap.sh``
+installs Docker and puts the ``agency`` SSH user in the ``docker`` group). The
+backend connects with ``asyncssh`` and drives the container with ``docker exec``,
+so nothing needs to be installed on the box beyond what the bootstrap already set up.
+
+Isolation and disk (the box has 20 GB):
+
+* every container gets memory, CPU and process caps and ``no-new-privileges``;
+* ``--rm`` deletes its filesystem when it is killed;
+* each open also removes sandbox containers older than ``_MAX_AGE_SEC``, so a
+  backend that died mid-task cannot fill the disk with leaked sandboxes.
+
+The SSH host key is pinned (``HOODY_SSH_HOST_KEY``); without it the provider
+refuses to connect rather than trust whatever answers on that address.
+
+Public previews (``get_host``) are not offered: the box serves no per-sandbox
+HTTPS route, so the session's best-effort preview returns ``None``.
+"""
+from __future__ import annotations
+
+import logging
+import shlex
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+log = logging.getLogger("qwen-proxy")
+
+_WORKDIR = "/home/user/repo"
+_LABEL = "agency.sandbox"
+_DEFAULT_IMAGE = "python:3.12-bookworm"  # Python, git, curl and bash; about 1 GB
+_MAX_AGE_SEC = 2 * 3600  # far past one task attempt (600 s by default)
+_START_TIMEOUT_SEC = 600  # the first open pulls the image
+_LIMITS = ("--memory", "2g", "--cpus", "1", "--pids-limit", "512",
+           "--security-opt", "no-new-privileges")
+
+
+@dataclass(frozen=True)
+class HoodyTarget:
+    """Where to SSH: parsed from ``HOODY_SSH_HOST`` (``[user@]host[:port]``)."""
+
+    host: str
+    port: int = 22
+    user: str = "agency"
+
+
+def parse_target(raw: str) -> HoodyTarget:
+    """Parse ``[user@]host[:port]``; raise ``ValueError`` when it is unusable."""
+    text = (raw or "").strip()
+    user = "agency"
+    if "@" in text:
+        user, text = text.rsplit("@", 1)
+    port = 22
+    if text.count(":") == 1:
+        text, port_raw = text.split(":")
+        port = int(port_raw)
+    if not text or not user or not 0 < port < 65536:
+        raise ValueError("HOODY_SSH_HOST must be [user@]host[:port]")
+    return HoodyTarget(host=text, port=port, user=user)
+
+
+class HoodyCommandResult:
+    """E2B-shaped command result: ``stdout``, ``stderr``, ``exit_code``."""
+
+    def __init__(self, stdout: str, stderr: str, exit_code: int) -> None:
+        self.stdout = stdout
+        self.stderr = stderr
+        self.exit_code = exit_code
+
+
+def _text(data: Any) -> str:
+    if isinstance(data, bytes):
+        return data.decode("utf-8", errors="replace")
+    return str(data or "")
+
+
+async def _ssh(conn: Any, argv: list[str], *, timeout: float | None = None,
+               stdin: bytes | None = None) -> HoodyCommandResult:
+    """Run *argv* on the box (each item shell-quoted) and return its result."""
+    process = await conn.create_process(shlex.join(argv), encoding=None)
+    if stdin:
+        process.stdin.write(stdin)
+    process.stdin.write_eof()  # always close stdin, so nothing on the box waits for input
+    proc = await process.wait(check=False, timeout=timeout)
+    code = proc.exit_status if proc.exit_status is not None else -1
+    return HoodyCommandResult(_text(proc.stdout), _text(proc.stderr), int(code))
+
+
+class _Commands:
+    def __init__(self, conn: Any, name: str) -> None:
+        self._conn, self._name = conn, name
+
+    async def run(self, cmd: str, timeout: float | None = 60,
+                  background: bool = False) -> HoodyCommandResult:
+        """Run *cmd* under bash in the container. ``timeout=0`` means no limit, as on E2B."""
+        if background:
+            return await _ssh(self._conn, ["docker", "exec", "-d", "-w", _WORKDIR,
+                                           self._name, "bash", "-c", cmd], timeout=30)
+        return await _ssh(self._conn, ["docker", "exec", "-w", _WORKDIR, self._name,
+                                       "bash", "-c", cmd], timeout=timeout or None)
+
+
+class _Files:
+    def __init__(self, conn: Any, name: str) -> None:
+        self._conn, self._name = conn, name
+
+    async def write(self, path: str, data: str | bytes) -> None:
+        payload = data.encode("utf-8") if isinstance(data, str) else data
+        script = 'mkdir -p "$(dirname "$1")" && cat > "$1"'
+        res = await _ssh(self._conn, ["docker", "exec", "-i", self._name, "sh", "-c",
+                                      script, "sh", path], timeout=120, stdin=payload)
+        if res.exit_code != 0:
+            raise OSError(f"write {path} failed: {res.stderr.strip()[:200]}")
+
+    async def read(self, path: str) -> str:
+        """Return the file as text; a missing file raises ``FileNotFoundError``."""
+        res = await _ssh(self._conn, ["docker", "exec", self._name, "cat", "--", path],
+                         timeout=120)
+        if res.exit_code != 0:
+            if "No such file" in res.stderr:
+                raise FileNotFoundError(path)
+            raise OSError(f"read {path} failed: {res.stderr.strip()[:200]}")
+        return res.stdout
+
+
+class HoodySandbox:
+    """A Docker container on the Hoody box behind the E2B ``AsyncSandbox`` surface."""
+
+    def __init__(self, conn: Any, name: str) -> None:
+        self._conn = conn
+        self.sandbox_id = name
+        self.commands = _Commands(conn, name)
+        self.files = _Files(conn, name)
+
+    async def set_timeout(self, timeout_sec: int) -> None:
+        """No idle clock to refresh: the container lives until ``kill`` or the age reaper."""
+
+    def get_host(self, port: int) -> str:
+        raise NotImplementedError("Hoody sandboxes have no public preview route")
+
+    async def kill(self) -> None:
+        try:
+            await _ssh(self._conn, ["docker", "rm", "-f", self.sandbox_id], timeout=60)
+        finally:
+            self._conn.close()
+
+
+async def reap_stale(conn: Any, now: float | None = None) -> int:
+    """Remove sandbox containers older than ``_MAX_AGE_SEC``; return how many."""
+    res = await _ssh(conn, ["docker", "ps", "-a", "--filter", f"label={_LABEL}",
+                            "--format", '{{.Names}} {{.Label "agency.created"}}'], timeout=60)
+    cutoff = (now if now is not None else time.time()) - _MAX_AGE_SEC
+    stale = []
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        try:
+            if len(parts) == 2 and float(parts[1]) < cutoff:
+                stale.append(parts[0])
+        except ValueError:
+            continue
+    if stale:
+        await _ssh(conn, ["docker", "rm", "-f", *stale], timeout=120)
+        log.warning("Hoody sandbox: removed %d leaked container(s)", len(stale))
+    return len(stale)
+
+
+async def _connect(config: Any) -> Any:
+    import asyncssh
+
+    if not config.ssh_host_key:
+        raise RuntimeError("hoody: HOODY_SSH_HOST_KEY is not set; refusing an unpinned host")
+    target = parse_target(config.api_url or "")
+    pattern = target.host if target.port == 22 else f"[{target.host}]:{target.port}"
+    return await asyncssh.connect(
+        target.host, port=target.port, username=target.user,
+        client_keys=[asyncssh.import_private_key(config.api_key)],
+        known_hosts=asyncssh.import_known_hosts(f"{pattern} {config.ssh_host_key}\n"),
+        connect_timeout=20,
+    )
+
+
+async def open_hoody_sandbox(config: Any) -> HoodySandbox:
+    """Start a sandbox container on the Hoody box for *config* (provider ``hoody``)."""
+    conn = await _connect(config)
+    name = f"agency-sbx-{uuid.uuid4().hex[:12]}"
+    try:
+        try:
+            await reap_stale(conn)
+        except Exception as exc:  # noqa: BLE001 - reaping is housekeeping, not a gate
+            log.warning("Hoody sandbox: stale-container sweep failed: %s", exc)
+        res = await _ssh(conn, [
+            "docker", "run", "-d", "--rm", "--name", name,
+            "--label", f"{_LABEL}=1", "--label", f"agency.created={int(time.time())}",
+            *_LIMITS, config.template or _DEFAULT_IMAGE,
+            "sh", "-c", f"mkdir -p {_WORKDIR} && exec sleep infinity",
+        ], timeout=_START_TIMEOUT_SEC)
+        if res.exit_code != 0:
+            raise RuntimeError(f"hoody: docker run failed: {res.stderr.strip()[:300]}")
+    except BaseException:
+        conn.close()
+        raise
+    sandbox = HoodySandbox(conn, name)
+    try:
+        # Every later exec runs in the workdir, so it must exist before first use.
+        res = await _ssh(conn, ["docker", "exec", name, "mkdir", "-p", _WORKDIR], timeout=30)
+        if res.exit_code != 0:
+            raise RuntimeError(f"hoody: sandbox did not start: {res.stderr.strip()[:300]}")
+    except BaseException:
+        await sandbox.kill()
+        raise
+    return sandbox

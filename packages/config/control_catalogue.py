@@ -1652,7 +1652,8 @@ _GOVERNANCE: tuple[ControlSpec, ...] = (
         help=(
             "Ordered, comma-separated sandbox providers once sandboxing is on; "
             "each sandbox opens on the first that works and fails over to the "
-            "next. Known, in auto order: freestyle (FREESTYLE_API_KEY; free plan, "
+            "next. Known, in auto order: hoody (HOODY_SSH_HOST + HOODY_SSH_KEY; "
+            "containers on your own Hoody server over SSH), freestyle (FREESTYLE_API_KEY; free plan, "
             "200 vCPU-hours a month, never bills), daytona (DAYTONA_API_KEY; "
             "one-time $200 credit), instabox (INSTABOX_API_KEY; one free machine "
             "at a time), e2b (E2B_API_KEY). auto = every keyed provider in that "

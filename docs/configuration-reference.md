@@ -634,10 +634,14 @@ The `E2B_ENABLED` opt-in, `E2B_TIMEOUT_SEC` and `E2B_SANDBOX_METADATA` apply to 
 
 | Variable | Default | Notes |
 |----------|---------|-------|
-| `SANDBOX_PROVIDER` | `auto` | Ordered, comma-separated providers: each sandbox opens on the first that works and fails over to the next. Known, in `auto` order: `freestyle`, `daytona`, `instabox`, `e2b`. `auto` (default) = every provider with a key in that order. Providers without a key are skipped; naming only unkeyed ones logs a warning and turns sandboxing off. Live control (Settings → Platform controls → Governance). |
+| `SANDBOX_PROVIDER` | `auto` | Ordered, comma-separated providers: each sandbox opens on the first that works and fails over to the next. Known, in `auto` order: `hoody`, `freestyle`, `daytona`, `instabox`, `e2b`. `auto` (default) = every provider with a key in that order. Providers without a key are skipped; naming only unkeyed ones logs a warning and turns sandboxing off. Live control (Settings → Platform controls → Governance). |
 | `FREESTYLE_API_KEY` | unset | Secret, env-only. [Freestyle](https://freestyle.sh) VMs; the Free plan gives 200 vCPU-hours and 400 GiB-hours of memory a month, never bills, and pauses VMs when the allowance runs out. |
 | `FREESTYLE_SNAPSHOT` | unset | Snapshot to boot from (the default is Freestyle's Ubuntu image with Python; `git` is installed at boot if missing). A snapshot with the target repo's dependencies preinstalled saves the per-task install. |
 | `FREESTYLE_API_URL` | `https://api.freestyle.sh` | Deploy wiring; override only for a proxy. |
+| `HOODY_SSH_HOST` | unset | `[user@]host[:port]` of your Hoody server (user defaults to `agency`, port to 22). With `HOODY_SSH_KEY` it puts `hoody` first in the sandbox chain: each sandbox is a Docker container on that server (2 GB RAM, 1 CPU, 512 processes, removed on close; containers older than 2 h are swept on each open). See `docs/deploy/hoody.md`. |
+| `HOODY_SSH_KEY` | unset | Secret, env-only. The private SSH key for `HOODY_SSH_HOST` (OpenSSH PEM; literal `\n` escapes are accepted for single-line env editors). |
+| `HOODY_SSH_HOST_KEY` | unset | The server's public host key line, e.g. `ssh-ed25519 AAAA…` (from `ssh-keyscan -t ed25519 <host>`). Required: without it the provider refuses to connect rather than trust an unpinned host. |
+| `HOODY_SANDBOX_IMAGE` | `python:3.12-bookworm` | Docker image each Hoody sandbox runs (needs `bash`). The first sandbox pulls it. |
 | `DAYTONA_API_KEY` | unset | Secret, env-only. [Daytona](https://daytona.io) sandboxes (SDK `daytona`). One-time $200 signup credit, then paid; a fallback. |
 | `DAYTONA_SNAPSHOT` / `DAYTONA_API_URL` | unset | Snapshot to boot from (default image when unset); API URL override. |
 | `INSTABOX_API_KEY` | unset | Secret, env-only. [InstaBox](https://instabox.sh) machines (SDK `instabox-sdk`). Free plan: one 4 vCPU / 8 GiB machine with no usage cap, but only one may exist at a time, so a second concurrent sandbox fails over to the next provider. Each machine is deleted when its task ends (and after 6 hours at most). |

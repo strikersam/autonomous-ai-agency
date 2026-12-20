@@ -1,0 +1,158 @@
+"""tests/test_hoody_sandbox.py — sandboxes on the operator's Hoody server over SSH.
+
+The end-to-end test starts a real SSH server in-process (asyncssh) whose sessions
+run commands on this machine, so the provider drives a real Docker daemon through
+a real SSH connection with a pinned host key. It is skipped where Docker is absent.
+"""
+from __future__ import annotations
+
+import asyncio
+import shutil
+import subprocess
+
+import pytest
+
+asyncssh = pytest.importorskip("asyncssh")
+
+from services import e2b_config, hoody_sandbox, sandbox_providers  # noqa: E402
+from services.e2b_config import E2BConfig  # noqa: E402
+
+
+def _docker_up() -> bool:
+    if not shutil.which("docker"):
+        return False
+    try:
+        return subprocess.run(["docker", "info"], capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+async def _run_locally(process) -> None:  # noqa: ANN001
+    stdin = b""
+    while True:
+        chunk = await process.stdin.read(65536)
+        if not chunk:
+            break
+        stdin += chunk
+    proc = await asyncio.create_subprocess_shell(
+        process.command, stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    out, err = await proc.communicate(stdin)
+    process.stdout.write(out)
+    process.stderr.write(err)
+    process.exit(proc.returncode)
+
+
+@pytest.fixture
+async def ssh_box():
+    """A local SSH server; yields (config, wrong_host_key)."""
+    host_key = asyncssh.generate_private_key("ssh-ed25519")
+    client_key = asyncssh.generate_private_key("ssh-ed25519")
+    server = await asyncssh.create_server(
+        asyncssh.SSHServer, "127.0.0.1", 0, server_host_keys=[host_key],
+        authorized_client_keys=asyncssh.import_authorized_keys(
+            client_key.export_public_key().decode()),
+        process_factory=_run_locally, encoding=None)
+    port = server.sockets[0].getsockname()[1]
+    config = E2BConfig(
+        api_key=client_key.export_private_key().decode(), template="bash:5",
+        provider="hoody", api_url=f"agency@127.0.0.1:{port}",
+        ssh_host_key=host_key.export_public_key().decode().strip())
+    other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
+    yield config, other
+    server.close()
+    await server.wait_closed()
+
+
+@pytest.mark.skipif(not _docker_up(), reason="needs a Docker daemon")
+async def test_sandbox_runs_commands_and_files_in_a_container_then_removes_it(ssh_box):
+    config, _ = ssh_box
+    sb = await hoody_sandbox.open_hoody_sandbox(config)
+    name = sb.sandbox_id
+    try:
+        res = await sb.commands.run("pwd && echo hi >&2 && exit 3", timeout=30)
+        assert (res.stdout.strip(), res.stderr.strip(), res.exit_code) == ("/home/user/repo", "hi", 3)
+        await sb.files.write("/home/user/repo/a/b.txt", "héllo\n'quoted' $HOME")
+        assert await sb.files.read("/home/user/repo/a/b.txt") == "héllo\n'quoted' $HOME"
+        with pytest.raises(FileNotFoundError):
+            await sb.files.read("/home/user/repo/missing.txt")
+        bg = await sb.commands.run("sleep 30", background=True)
+        assert bg.exit_code == 0
+        await sb.set_timeout(600)
+        with pytest.raises(NotImplementedError):
+            sb.get_host(8000)
+    finally:
+        await sb.kill()
+    gone = subprocess.run(["docker", "ps", "-aq", "--filter", f"name={name}"],
+                          capture_output=True, text=True, timeout=30)
+    assert gone.stdout.strip() == ""
+
+
+async def test_unpinned_or_wrong_host_key_is_refused(ssh_box):
+    config, other = ssh_box
+    with pytest.raises(RuntimeError, match="HOODY_SSH_HOST_KEY"):
+        await hoody_sandbox.open_hoody_sandbox(
+            E2BConfig(api_key=config.api_key, provider="hoody", api_url=config.api_url))
+    with pytest.raises(asyncssh.HostKeyNotVerifiable):
+        await hoody_sandbox.open_hoody_sandbox(
+            E2BConfig(api_key=config.api_key, provider="hoody", api_url=config.api_url,
+                      ssh_host_key=other))
+
+
+class _FakeConn:
+    def __init__(self, ps_output: str) -> None:
+        self.ps_output, self.commands = ps_output, []
+
+    async def create_process(self, command, **_):  # noqa: ANN001
+        self.commands.append(command)
+        out = self.ps_output.encode() if command.startswith("docker ps") else b""
+
+        class _Stdin:
+            def write(self, data): ...  # noqa: ANN001
+            def write_eof(self): ...
+
+        class _Done:
+            exit_status, stdout, stderr = 0, out, b""
+
+        class _Proc:
+            stdin = _Stdin()
+
+            async def wait(self, check=False, timeout=None):  # noqa: ANN001
+                return _Done()
+        return _Proc()
+
+
+async def test_reaper_removes_only_old_sandboxes():
+    conn = _FakeConn("agency-sbx-old 1000\nagency-sbx-new 9000\njunk\nagency-sbx-x notanumber\n")
+    removed = await hoody_sandbox.reap_stale(conn, now=1000 + hoody_sandbox._MAX_AGE_SEC + 1)
+    assert removed == 1
+    assert conn.commands[-1] == "docker rm -f agency-sbx-old"
+
+
+def test_parse_target():
+    assert hoody_sandbox.parse_target("1.2.3.4") == hoody_sandbox.HoodyTarget("1.2.3.4", 22, "agency")
+    assert hoody_sandbox.parse_target("root@box:2222") == hoody_sandbox.HoodyTarget("box", 2222, "root")
+    for bad in ("", "u@", "box:0", "box:x"):
+        with pytest.raises(ValueError):
+            hoody_sandbox.parse_target(bad)
+
+
+def test_hoody_leads_the_chain_only_when_host_and_key_are_set(monkeypatch):
+    for var in ("SANDBOX_PROVIDER", "FREESTYLE_API_KEY", "DAYTONA_API_KEY",
+                "INSTABOX_API_KEY", "HOODY_SSH_HOST", "HOODY_SSH_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("E2B_ENABLED", "true")
+    monkeypatch.setenv("E2B_API_KEY", "e2b_dummy")
+    monkeypatch.setenv("HOODY_SSH_KEY", "-----BEGIN KEY-----\\nabc\\n-----END KEY-----")
+    assert e2b_config.sandbox_providers() == ["e2b"]  # a key without a host is not enough
+
+    monkeypatch.setenv("HOODY_SSH_HOST", "agency@box")
+    monkeypatch.setenv("HOODY_SSH_HOST_KEY", "ssh-ed25519 AAAA")
+    monkeypatch.setenv("HOODY_SANDBOX_IMAGE", "python:3.12")
+    assert e2b_config.sandbox_providers() == ["hoody", "e2b"]
+    cfg = e2b_config.resolve_sandbox_configs()[0]
+    assert (cfg.provider, cfg.api_url, cfg.ssh_host_key, cfg.template) == (
+        "hoody", "agency@box", "ssh-ed25519 AAAA", "python:3.12")
+    assert cfg.api_key == "-----BEGIN KEY-----\nabc\n-----END KEY-----"  # \n escapes restored
+    assert "abc" not in repr(cfg)
+    assert sandbox_providers.get_opener("hoody") is not None

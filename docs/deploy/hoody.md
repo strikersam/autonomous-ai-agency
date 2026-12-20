@@ -61,3 +61,31 @@ cd /opt/agency/app && git pull
 docker compose -f deploy/hoody/docker-compose.yml --env-file deploy/hoody/.env up -d --build
 docker image prune -f      # stops old images filling the disk
 ```
+
+## Agent sandboxes on this server (replaces E2B, Daytona, Freestyle, Instabox)
+
+The backend can run every agent sandbox as a Docker container on this box, over SSH.
+Use a **separate** key pair for the backend, not your personal key:
+
+```bash
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/hoody-sandbox -C agency-sandbox
+ssh-copy-id -i ~/.ssh/hoody-sandbox.pub hoody     # adds it for the agency user
+ssh-keyscan -t ed25519 <SERVER_IP>                # the host key line to pin
+```
+
+On the backend (Altare → Environment), set:
+
+| Variable | Value |
+|----------|-------|
+| `E2B_ENABLED` | `true` (turns sandboxing on) |
+| `HOODY_SSH_HOST` | `agency@<SERVER_IP>` |
+| `HOODY_SSH_KEY` | contents of `~/.ssh/hoody-sandbox` (secret) |
+| `HOODY_SSH_HOST_KEY` | the `ssh-ed25519 AAAA…` part of the `ssh-keyscan` line |
+
+`hoody` then leads the sandbox chain. To use it alone, set `SANDBOX_PROVIDER=hoody`
+(Settings → Platform controls) or remove the other providers' keys. The first sandbox
+pulls `python:3.12-bookworm` (about 1 GB). Each sandbox is capped at 2 GB RAM, 1 CPU and
+512 processes, is removed when the task ends, and any container older than 2 hours is
+swept on the next open, so leaked sandboxes cannot fill the 20 GB disk. Prune old images
+now and then with `docker image prune -f`. Previews of changed pages are not served from
+this box; UI evidence falls back to no screenshot.
