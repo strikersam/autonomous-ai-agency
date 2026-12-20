@@ -73,7 +73,29 @@ ssh-copy-id -i ~/.ssh/hoody-sandbox.pub hoody     # adds it for the agency user
 ssh-keyscan -t ed25519 <SERVER_IP>                # the host key line to pin
 ```
 
-On the backend (Altare → Environment), set:
+`ssh-keyscan` does not authenticate what it returns. Before pinning the line, check its
+fingerprint against one taken on the server itself (Hoody web console, or an SSH session
+you already trust):
+
+```bash
+ssh-keyscan -t ed25519 <SERVER_IP> | ssh-keygen -lf -     # on your machine
+sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub      # on the server
+```
+
+Pin it only if the two `SHA256:` fingerprints match.
+
+**This key is root-equivalent on the box.** The `agency` user is in the `docker` group,
+and Docker access is root access: whoever holds the key can reach every container and
+volume here, including the backend, worker and MongoDB if they run on this box. Container
+limits and host-key pinning do not narrow that. Keep the key only in the backend's secret
+store, never reuse it, and revoke it by deleting its line from
+`/home/agency/.ssh/authorized_keys`. If that blast radius is too wide, give sandboxes their
+own Hoody server and point `HOODY_SSH_HOST` at it.
+
+Set these on the backend. On Altare, use Environment. If the backend runs on this box
+with the Compose file above, put them in `deploy/hoody/.env` and recreate both services
+(`docker compose -f deploy/hoody/docker-compose.yml --env-file deploy/hoody/.env up -d
+--force-recreate backend worker`).
 
 | Variable | Value |
 |----------|-------|
@@ -84,8 +106,22 @@ On the backend (Altare → Environment), set:
 
 `hoody` then leads the sandbox chain. To use it alone, set `SANDBOX_PROVIDER=hoody`
 (Settings → Platform controls) or remove the other providers' keys. The first sandbox
-pulls `python:3.12-bookworm` (about 1 GB). Each sandbox is capped at 2 GB RAM, 1 CPU and
-512 processes, is removed when the task ends, and any container older than 2 hours is
-swept on the next open, so leaked sandboxes cannot fill the 20 GB disk. Prune old images
-now and then with `docker image prune -f`. Previews of changed pages are not served from
-this box; UI evidence falls back to no screenshot.
+pulls `python:3.12-bookworm` (about 1 GB). A custom `HOODY_SANDBOX_IMAGE` needs `sh`,
+`bash`, `sleep`, `mkdir`, `dirname`, `cat` and a GNU `timeout` that takes `-k` (BusyBox
+`timeout` does not kill the whole command).
+
+Each sandbox is capped at 2 GB RAM, 1 CPU and 512 processes and is removed when the task
+ends. **Disk is not capped**: one sandbox can fill the 20 GB disk while it runs, and that
+disk is shared with anything else on the box. A container whose removal failed is swept
+only when a later Hoody sandbox opens and the container is over 2 hours old; it is
+not swept if Hoody sandboxes stop being used, and `E2B_TIMEOUT_SEC` does not apply to Hoody.
+Watch free space (`df -h /`), and list or remove leftovers by hand:
+
+```bash
+docker ps -a --filter label=agency.sandbox
+docker rm -f $(docker ps -aq --filter label=agency.sandbox)   # removes all sandboxes
+docker image prune -f
+```
+
+Previews of changed pages are not served from this box; UI evidence falls back to no
+screenshot.

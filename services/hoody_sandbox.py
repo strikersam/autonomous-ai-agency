@@ -20,6 +20,7 @@ HTTPS route, so the session's best-effort preview returns ``None``.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import shlex
 import time
@@ -147,10 +148,18 @@ class HoodySandbox:
         raise NotImplementedError("Hoody sandboxes have no public preview route")
 
     async def kill(self) -> None:
+        """Remove the container; raise if Docker reports the removal failed."""
         try:
-            await _ssh(self._conn, ["docker", "rm", "-f", self.sandbox_id], timeout=60)
+            await _remove(self._conn, [self.sandbox_id])
         finally:
             self._conn.close()
+
+
+async def _remove(conn: Any, names: list[str]) -> None:
+    """``docker rm -f`` *names*; raise ``RuntimeError`` unless Docker confirms it."""
+    res = await _ssh(conn, ["docker", "rm", "-f", *names], timeout=120)
+    if res.exit_code != 0:
+        raise RuntimeError(f"hoody: docker rm failed: {res.stderr.strip()[:300]}")
 
 
 async def reap_stale(conn: Any, now: float | None = None) -> int:
@@ -167,7 +176,7 @@ async def reap_stale(conn: Any, now: float | None = None) -> int:
         except ValueError:
             continue
     if stale:
-        await _ssh(conn, ["docker", "rm", "-f", *stale], timeout=120)
+        await _remove(conn, stale)
         log.warning("Hoody sandbox: removed %d leaked container(s)", len(stale))
     return len(stale)
 
@@ -185,6 +194,13 @@ async def _connect(config: Any) -> Any:
         known_hosts=asyncssh.import_known_hosts(f"{pattern} {config.ssh_host_key}\n"),
         connect_timeout=20,
     )
+
+
+async def _remove_quietly(conn: Any, name: str) -> None:
+    try:
+        await asyncio.shield(_remove(conn, [name]))
+    except BaseException as exc:  # noqa: BLE001 - cleanup must not mask the original error
+        log.warning("Hoody sandbox: could not remove %s after a failed start: %s", name, exc)
 
 
 async def open_hoody_sandbox(config: Any) -> HoodySandbox:
@@ -205,6 +221,9 @@ async def open_hoody_sandbox(config: Any) -> HoodySandbox:
         if res.exit_code != 0:
             raise RuntimeError(f"hoody: docker run failed: {res.stderr.strip()[:300]}")
     except BaseException:
+        # Docker may have created the container even though we never saw the reply
+        # (cancellation, a dropped channel): remove it by name, best-effort.
+        await _remove_quietly(conn, name)
         conn.close()
         raise
     sandbox = HoodySandbox(conn, name)
@@ -214,6 +233,7 @@ async def open_hoody_sandbox(config: Any) -> HoodySandbox:
         if res.exit_code != 0:
             raise RuntimeError(f"hoody: sandbox did not start: {res.stderr.strip()[:300]}")
     except BaseException:
-        await sandbox.kill()
+        await _remove_quietly(conn, name)
+        conn.close()
         raise
     return sandbox

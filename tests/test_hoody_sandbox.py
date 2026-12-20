@@ -104,19 +104,30 @@ async def test_unpinned_or_wrong_host_key_is_refused(ssh_box):
 
 
 class _FakeConn:
-    def __init__(self, ps_output: str) -> None:
-        self.ps_output, self.commands = ps_output, []
+    """Records commands; ``rm_status`` is what ``docker rm`` exits with, ``run_error`` what
+    ``docker run`` raises (as if the reply was lost after Docker acted)."""
+
+    def __init__(self, ps_output: str = "", rm_status: int = 0,
+                 run_error: BaseException | None = None) -> None:
+        self.ps_output, self.commands, self.closed = ps_output, [], False
+        self.rm_status, self.run_error = rm_status, run_error
+
+    def close(self) -> None:
+        self.closed = True
 
     async def create_process(self, command, **_):  # noqa: ANN001
         self.commands.append(command)
+        if command.startswith("docker run") and self.run_error is not None:
+            raise self.run_error
         out = self.ps_output.encode() if command.startswith("docker ps") else b""
+        status = self.rm_status if command.startswith("docker rm") else 0
 
         class _Stdin:
             def write(self, data): ...  # noqa: ANN001
             def write_eof(self): ...
 
         class _Done:
-            exit_status, stdout, stderr = 0, out, b""
+            exit_status, stdout, stderr = status, out, b"no such daemon"
 
         class _Proc:
             stdin = _Stdin()
@@ -131,6 +142,31 @@ async def test_reaper_removes_only_old_sandboxes():
     removed = await hoody_sandbox.reap_stale(conn, now=1000 + hoody_sandbox._MAX_AGE_SEC + 1)
     assert removed == 1
     assert conn.commands[-1] == "docker rm -f agency-sbx-old"
+
+
+async def test_failed_removal_is_reported_not_swallowed():
+    conn = _FakeConn("agency-sbx-old 1000\n", rm_status=1)
+    with pytest.raises(RuntimeError, match="docker rm failed"):
+        await hoody_sandbox.reap_stale(conn, now=1000 + hoody_sandbox._MAX_AGE_SEC + 1)
+    sb = hoody_sandbox.HoodySandbox(conn, "agency-sbx-x")
+    with pytest.raises(RuntimeError, match="docker rm failed"):
+        await sb.kill()
+    assert conn.closed  # the SSH connection is released even when removal fails
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError(), ConnectionResetError("lost")])
+async def test_interrupted_start_removes_the_container_by_name(monkeypatch, error):
+    conn = _FakeConn(run_error=error)
+
+    async def _fake_connect(_config):  # noqa: ANN001
+        return conn
+    monkeypatch.setattr(hoody_sandbox, "_connect", _fake_connect)
+    with pytest.raises(type(error)):
+        await hoody_sandbox.open_hoody_sandbox(E2BConfig(api_key="k", provider="hoody"))
+    run = next(c for c in conn.commands if c.startswith("docker run"))
+    name = run.split("--name ")[1].split()[0]
+    assert conn.commands[-1] == f"docker rm -f {name}"
+    assert conn.closed
 
 
 def test_parse_target():
