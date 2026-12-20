@@ -278,3 +278,9 @@ async def test_heal_keeps_the_operator_as_owner_of_their_config(
     healed = cfg.model_copy(update={"updated_by": seen[0], "updated_at": "2026-12-20T11:00:00Z"})
     assert _operator_chose(healed) is operator_kept
     assert "auto_model_retirement" in seen[0]
+
+
+def test_a_second_heal_does_not_stack_the_suffix() -> None:
+    cfg = SimpleNamespace(updated_by="admin@corp.com via auto_model_retirement",
+                          updated_at="2026-12-20T11:00:00Z")
+    assert mr._heal_actor(cfg) == "admin@corp.com via auto_model_retirement"

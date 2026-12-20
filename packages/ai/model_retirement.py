@@ -253,9 +253,11 @@ def _heal_actor(cfg: Any) -> str:
     """
     from packages.ai.watchdog import _operator_chose
 
-    if _operator_chose(cfg):
-        return f"{str(getattr(cfg, 'updated_by', '')).strip()} via auto_model_retirement"
-    return "auto_model_retirement"
+    if not _operator_chose(cfg):
+        return "auto_model_retirement"
+    owner = str(getattr(cfg, "updated_by", "")).strip()
+    suffix = " via auto_model_retirement"
+    return owner if owner.endswith(suffix) else f"{owner}{suffix}"
 
 
 async def heal_brain_config() -> dict[str, str]:
