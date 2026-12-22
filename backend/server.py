@@ -11329,9 +11329,9 @@ async def get_doctor_diagnostics(
 
     # 2. Company graph integrity
     try:
-        # Use the same resolver as company creation so a user whose companies
-        # are owned by `_id` (not email) is matched correctly.
-        user_id = _wfo_resolve_user_id(user)
+        # Same scope as the Company page: an admin sees every company, including the
+        # platform's own, which belongs to the bootstrap account and not to them.
+        user_id = None if _wfo_is_admin(user) else _wfo_resolve_user_id(user)
         store = get_company_graph_store()
         # list_companies returns a plain List[Company] (not a (list, total) tuple).
         companies = await store.list_companies(owner_id=user_id, limit=10)

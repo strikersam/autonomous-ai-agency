@@ -10,6 +10,8 @@ import asyncio
 from typing import Any
 
 from agents.store import AgentDefinition, AgentStore, get_agent_store
+from agent.run_resume import OUTAGE, TIME_BUDGET, task_fingerprint
+from packages.config import settings
 from runtimes.base import RuntimeUnavailableError, TaskResult, TaskSpec
 from runtimes.manager import RuntimeManager, get_runtime_manager
 from tasks.verification import (
@@ -24,6 +26,7 @@ from tasks.verification import (
     verification_from_run,
     verification_required,
 )
+from tasks import outage
 from tasks.models import Task, TaskComment, TaskStatus, goal_ancestry_block
 from tasks.store import TaskStore, get_task_store
 from agent.workflow import WorkflowEngine, WorkflowPhase, classify_domain
@@ -1239,6 +1242,8 @@ class TaskExecutionCoordinator:
         brain/connection-error path so both degrade identically instead of one
         re-queueing and the other hard-failing.
         """
+        if outage.is_outage(exc) and outage.defer(task, exc):
+            return
         unavailable_events = 0
         for e in task.execution_log:
             if e.event_type == "runtime_retry_reset":
@@ -1531,6 +1536,11 @@ class TaskExecutionCoordinator:
             # hard timeout kept counting.
             "time_budget_deadline": time.time() + self.execution_timeout_s * 0.9,
         }
+        if settings.task_resume_enabled:
+            # Same task text and discussion: the next attempt goes on from the steps
+            # this one finishes (agent/run_resume.py).
+            context["resume"] = {"key": task.task_id, "fingerprint": task_fingerprint(
+                task.title, task.description, task.prompt, [c.body for c in task.comments])}
 
         # ── Onboarded company repo wiring (roadmap ★5 — E2B sandbox) ──────
         # When a task is bound to a company (task.company_id set) AND the
@@ -1567,6 +1577,9 @@ class TaskExecutionCoordinator:
             model_preference=model_preference,
             provider_preference=runtime_preference,
             allow_paid_escalation=allow_paid_escalation,
+            # Without it every runtime used its 300 s default: Hermes was abandoned
+            # after five minutes and a second agent started on the same task.
+            timeout_sec=int(self.execution_timeout_s),
             context=context,
         )
 
@@ -1740,13 +1753,20 @@ class TaskExecutionCoordinator:
             },
         )
 
-        if not result.success and _is_capacity_result(result.output):
+        if not result.success and metadata.get("interrupted") == TIME_BUDGET:
+            steps = (metadata.get("raw_result") or {}).get("steps") or []
+            planned = ((metadata.get("raw_result") or {}).get("plan") or {}).get("steps") or []
+            done = sum(1 for s in steps if s.get("status") == "applied")
+            if outage.continue_later(task, done, len(planned)):
+                return
+
+        if not result.success and (metadata.get("interrupted") == OUTAGE or _is_capacity_result(result.output)):
             # The run failed because every brain provider was rate-limited, not
             # because of the task. Some runtimes report that as a failed result
             # instead of raising, so it needs the same capped re-queue.
             task.error_message = result.output
             self._requeue_or_block_unavailable(
-                task, RuntimeError((result.output or "")[:300]),
+                task, outage.BrainOutage((result.output or "")[:300]),
                 what="Brain capacity exhausted",
             )
             return

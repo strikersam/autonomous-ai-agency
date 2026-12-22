@@ -41,6 +41,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("qwen-proxy")
 
+# These run the built-in agent loop, which already retried and explained a failure;
+# starting the same loop again on the same brain would only repeat it.
+_RUNS_AGENT_LOOP = frozenset({"internal_agent", "hermes", "e2b"})
+
 
 def _governance_identity(spec: "TaskSpec", runtime: "RuntimeAdapter") -> Any:
     """Resolve the acting identity for a runtime dispatch.
@@ -444,6 +448,7 @@ class RuntimeRoutingPolicyEngine:
             RuntimeUnavailableError: If all runtime attempts fail, if paid escalation requires approval, or if paid escalation is blocked by daily budget limits.
         """
         last_exec_error: str = ""
+        failed_result: TaskResult | None = None
         try:
             report = await primary_runtime.readiness_check(spec)
             if not report.ready:
@@ -451,7 +456,12 @@ class RuntimeRoutingPolicyEngine:
             result = await primary_runtime.execute(spec)
             decision.model_used = result.model_used
             decision.provider_used = result.provider_used
-            return result
+            if result.success or primary_runtime.RUNTIME_ID in _RUNS_AGENT_LOOP:
+                return result
+            # A command-line agent that reports failure gets a second opinion from
+            # the built-in one; its own report is kept if nobody else can run.
+            failed_result = result
+            last_exec_error = (result.output or "")[:300]
         except (RuntimeUnavailableError, RuntimeExecutionError, RuntimePreflightError) as exc:
             last_exec_error = str(exc)
             log.warning("Primary runtime %s failed: %s — attempting fallback",
@@ -460,7 +470,9 @@ class RuntimeRoutingPolicyEngine:
         # Step 6: Try fallback runtimes
         # Note: allow fallback to the same runtime when the failure was a transient
         # execution error (e.g. LLM validation), not a health/availability failure.
-        fallback_ids = self._policy.fallback_runtime_ids or []
+        # A different agent goes first; the one that just failed is retried last.
+        fallback_ids = sorted(self._policy.fallback_runtime_ids or [],
+                              key=lambda fid: fid == primary_runtime.RUNTIME_ID)
         for fid in fallback_ids:
             fb_runtime = self._registry.get(fid)
             if fb_runtime and self._health.is_available(fid):
@@ -491,6 +503,9 @@ class RuntimeRoutingPolicyEngine:
                 except (RuntimeUnavailableError, RuntimeExecutionError, RuntimePreflightError) as fb_exc:
                     last_exec_error = str(fb_exc)
                     log.warning("Fallback runtime %s also failed: %s", fid, fb_exc)
+
+        if failed_result is not None:
+            return failed_result
 
         # Step 7: Paid escalation — routed through ProviderManager
         if spec.allow_paid_escalation and not self._policy.never_use_paid_providers:

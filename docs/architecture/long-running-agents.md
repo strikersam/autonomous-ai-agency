@@ -44,6 +44,23 @@ side effects the old one already completed.
    finished and pending steps by reference, pending approval, artifacts, models, recovery
    history; no transcript) to the checkpoint mirror, sealed with a sha256.
 
+## A task, when its run is cut short
+
+A board task (`tasks/service.py`) runs in a throwaway workspace. `agent/run_resume.py` saves
+its plan and each applied step, with the file contents, in the same checkpoint store, keyed
+by task id. The next attempt puts them back and goes on with the first unfinished step.
+
+- No brain provider answers: the run stops at that step, and the task waits 2 to 30 minutes
+  between tries for up to `TASK_OUTAGE_WAIT_HOURS`, without using up its retries.
+- The time limit is near: the run stops between steps and is queued again at once.
+- The reviewer model is unreachable: the finished work is kept and only the review is redone.
+- An agent crashes or times out: the next one (`internal_agent`, `hermes`) takes over.
+- Progress is not reused when the task text or discussion changed, a saved file was changed
+  by someone else, or three attempts in a row finished no further step. On another repository
+  revision a step's checks are run again first.
+
+A run that reaches a verdict clears its progress: rework after a FAIL gets a fresh plan.
+
 ## When things fail
 
 | Failure | What happens |

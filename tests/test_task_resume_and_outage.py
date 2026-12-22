@@ -1,0 +1,288 @@
+"""A task survives outages, time limits and crashes, and continues where it stopped."""
+from __future__ import annotations
+
+import asyncio
+import subprocess
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from agent.loop import AgentRunner
+from agent.models import AgentPlan
+from agent.run_resume import MAX_STALLS, RunResume, task_fingerprint
+from packages.config import settings
+from packages.runs import checkpoints
+from runtimes.base import RuntimeExecutionError, TaskResult, TaskSpec
+from runtimes.routing import RoutingDecision, RoutingPolicy, RuntimeRoutingPolicyEngine
+from tasks import outage
+from tasks import service as svc
+from tasks.models import Task, TaskStatus
+
+DOWN = "All 1 brain provider attempt(s) failed: nvidia: nvidia HTTP 429"
+PLAN = AgentPlan(goal="g", steps=[
+    {"id": i, "description": f"write f{i}", "files": [f"f{i}.md"], "type": "create"} for i in (1, 2, 3)])
+
+
+@pytest.fixture(autouse=True)
+def _store():
+    checkpoints.reset()
+    yield
+    checkpoints.reset()
+
+
+def _repo(path):
+    path.mkdir()
+    (path / "README.md").write_text("base\n", encoding="utf-8")
+    for args in (["init", "-q"], ["add", "."],
+                 ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]):
+        subprocess.run(["git", *args], cwd=path, check=True, capture_output=True)
+    return path
+
+
+class _Runner(AgentRunner):
+    """The real loop with scripted planning, steps and judge."""
+
+    def __init__(self, root, *, fail_at=None, judge=None, content="v1", slow=False):
+        super().__init__(ollama_base="http://localhost:1", workspace_root=root)
+        self.planned, self.ran, self.fail_at = 0, [], fail_at
+        self.judge, self.content, self.slow = judge or {"verdict": "APPROVED"}, content, slow
+        self.resume = RunResume("t1", task_fingerprint("title"), root)
+
+    async def _generate_plan(self, *a, **kw):
+        self.planned += 1
+        return PLAN.model_copy(deep=True)
+
+    async def _execute_step(self, goal, step, *a, **kw):
+        self.ran.append(step["id"])
+        base = {"step_id": step["id"], "description": step["description"], "observations": []}
+        if step["id"] == self.fail_at:
+            return {**base, "status": "failed", "issues": [DOWN], "changed_files": []}
+        path = step["files"][0]
+        self.tools.apply_diff(path, self.content)
+        self._applied_content = {**self._applied_content, path: self.content}
+        if self.slow:
+            await asyncio.sleep(1.5)
+        return {**base, "status": "applied", "changed_files": [path]}
+
+    async def _chat_json(self, *a, **kw):
+        if isinstance(self.judge, Exception):
+            raise self.judge
+        return self.judge
+
+    async def go(self, budget=None):
+        with patch("services.workflow_orchestrator.is_legacy_mode", return_value=True):
+            return await self.run(instruction="x", history=[], requested_model=None,
+                                  auto_commit=False, max_steps=30, time_budget_s=budget)
+
+
+async def test_an_outage_stops_the_run_and_the_next_one_continues(tmp_path):
+    first = _Runner(_repo(tmp_path / "a"), fail_at=2)
+    result = await first.go()
+    assert result["interrupted"] == "outage"
+    assert first.ran == [1, 2], "steps after the outage must not burn more calls"
+
+    second = _Runner(_repo(tmp_path / "b"))
+    result = await second.go()
+    assert (second.planned, second.ran) == (0, [2, 3])
+    assert (tmp_path / "b" / "f1.md").read_text(encoding="utf-8") == "v1"
+    assert [s["step_id"] for s in result["steps"]] == [1, 2, 3]
+    assert "interrupted" not in result and result["judge"]["verdict"] == "APPROVED"
+
+    third = _Runner(_repo(tmp_path / "c"))
+    await third.go()
+    assert third.planned == 1, "a judged run must not be resumed"
+
+
+async def test_a_judge_outage_keeps_the_finished_work(tmp_path):
+    first = _Runner(_repo(tmp_path / "a"), judge=RuntimeError(DOWN))
+    assert (await first.go())["interrupted"] == "outage"
+    second = _Runner(_repo(tmp_path / "b"))
+    result = await second.go()
+    assert second.ran == [] and result["judge"]["verdict"] == "APPROVED"
+
+
+async def test_running_out_of_time_continues_later(tmp_path):
+    first = _Runner(_repo(tmp_path / "a"), slow=True)
+    result = await first.go(budget=3)
+    assert result["interrupted"] == "time_budget" and first.ran == [1]
+    second = _Runner(_repo(tmp_path / "b"))
+    await second.go()
+    assert second.ran == [2, 3]
+
+
+async def test_a_file_changed_since_is_never_reverted(tmp_path):
+    await _Runner(_repo(tmp_path / "a"), fail_at=2).go()
+    root = _repo(tmp_path / "b")
+    (root / "f1.md").write_text("someone else's\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
+                   cwd=root, check=True)
+    second = _Runner(root)
+    await second.go()
+    assert second.ran == [1, 2, 3]
+
+
+async def test_a_changed_task_or_repeated_stalls_start_over(tmp_path):
+    await _Runner(_repo(tmp_path / "a"), fail_at=2).go()
+    other = _Runner(_repo(tmp_path / "b"))
+    other.resume = RunResume("t1", task_fingerprint("other title"), tmp_path / "b")
+    await other.go()
+    assert other.planned == 1
+
+    await _Runner(_repo(tmp_path / "c"), fail_at=2).go()
+    root = _repo(tmp_path / "d")
+    for _ in range(MAX_STALLS):  # crashed attempts: restored, then nothing more
+        assert await RunResume("t1", task_fingerprint("title"), root).restore(_Runner(root), 30)
+    assert await RunResume("t1", task_fingerprint("title"), root).restore(_Runner(root), 30) == []
+
+
+async def test_credentials_are_never_saved(tmp_path):
+    secret = "password: 'hunter2hunter2'\nAKIAIOSFODNN7EXAMPLE ghp_" + "a" * 36
+    await _Runner(_repo(tmp_path / "a"), fail_at=2, content=secret).go()
+    assert "ghp_" not in str(await checkpoints.load_latest("task-resume-t1"))
+
+
+def _task() -> Task:
+    return Task(title="t", owner_id="u", status=TaskStatus.IN_PROGRESS)
+
+
+def _coordinator():
+    c = svc.TaskExecutionCoordinator.__new__(svc.TaskExecutionCoordinator)
+    c.workflow = SimpleNamespace(
+        transition=lambda task, status, **kw: setattr(task, "status", status),
+        add_comment=lambda *a, **kw: None)
+    return c
+
+
+def test_an_outage_never_uses_up_the_task(monkeypatch):
+    c, t = _coordinator(), _task()
+    for _ in range(20):
+        c._requeue_or_block_unavailable(t, RuntimeError(DOWN), what="No runtime available")
+        assert t.status == TaskStatus.TODO and t.pending_agent_run
+    assert t.retry_not_before - time.time() <= 1800
+    first = next(e for e in t.execution_log if e.event_type == outage.EVENT)
+    first.timestamp = time.time() - (settings.task_outage_wait_hours + 1) * 3600
+    for _ in range(svc._DISPATCH_RETRY_LIMIT + 1):
+        c._requeue_or_block_unavailable(t, RuntimeError(DOWN), what="No runtime available")
+    assert t.status == TaskStatus.BLOCKED
+
+
+def test_a_task_fault_still_blocks_after_five():
+    c, t = _coordinator(), _task()
+    for _ in range(svc._DISPATCH_RETRY_LIMIT + 1):
+        c._requeue_or_block_unavailable(t, RuntimeError("sandbox broke"), what="x")
+    assert t.status == TaskStatus.BLOCKED
+
+
+async def test_a_run_out_of_time_is_requeued_at_once():
+    c, t = _coordinator(), _task()
+    raw = {"plan": {"steps": [{}, {}]}, "steps": [{"status": "applied"}]}
+    result = TaskResult(runtime_id="hermes", task_id=t.task_id, success=False, output="1/1 steps",
+                        metadata={"interrupted": "time_budget", "raw_result": raw})
+    await c._apply_result(t, None, result)
+    assert t.status == TaskStatus.TODO and t.pending_agent_run and t.retry_not_before is None
+    assert "1 of 2" in t.execution_log[-1].message
+
+
+def test_the_runtime_gets_the_tasks_time_limit():
+    c = _coordinator()
+    c.execution_timeout_s, c.workspace_root = 3600.0, "."
+    spec = c._build_spec(_task(), None, may_ship=False)
+    assert spec.timeout_sec == 3600 and spec.context["resume"]["key"]
+
+
+def _engine(primary, others):
+    adapters = {a.RUNTIME_ID: a for a in [primary, *others]}
+    return RuntimeRoutingPolicyEngine(
+        SimpleNamespace(get=adapters.get), SimpleNamespace(is_available=lambda _id: True),
+        RoutingPolicy(fallback_runtime_ids=["internal_agent", "hermes"]))
+
+
+def _adapter(rid, outcome):
+    execute = AsyncMock(side_effect=outcome) if isinstance(outcome, Exception) else AsyncMock(
+        return_value=TaskResult(runtime_id=rid, task_id="t", success=outcome, output=rid))
+    return SimpleNamespace(RUNTIME_ID=rid, execute=execute, display_name=rid,
+                           readiness_check=AsyncMock(return_value=SimpleNamespace(ready=True)))
+
+
+@pytest.mark.parametrize("primary,outcome,expected", [
+    ("internal_agent", RuntimeExecutionError("internal_agent", "crash"), "hermes"),
+    ("hermes", RuntimeExecutionError("hermes", "crash"), "internal_agent"),
+    ("goose", False, "internal_agent"),
+    ("hermes", False, "hermes"),
+])
+async def test_another_agent_takes_over(primary, outcome, expected):
+    first = _adapter(primary, outcome)
+    others = [_adapter(r, True) for r in ("internal_agent", "hermes") if r != primary]
+    decision = RoutingDecision(task_id="t", task_type="general", selected_runtime_id=primary,
+                               model_used=None, provider_used=None, reason="")
+    with patch("runtimes.routing._governance_check", return_value=None):
+        result = await _engine(first, others)._execute_with_fallback(
+            TaskSpec(task_id="t", instruction="x"), first, decision)
+    assert result.runtime_id == expected
+
+
+async def test_hermes_returns_the_verdict_and_never_the_token(monkeypatch):
+    from services import hermes_server as hs
+
+    monkeypatch.setenv("HERMES_API_KEY", "k")
+    meta = {"github_token": "ghp_x", "raw_result": {"judge": {"verdict": "APPROVED"}},
+            "agent_comment": "report", "interrupted": None}
+    done = TaskResult(runtime_id="internal_agent", task_id="t", success=True, output="o", metadata=meta)
+    execute = "runtimes.adapters.internal_agent.InternalAgentAdapter.execute"
+    with patch(execute, AsyncMock(return_value=done)):
+        body = await hs.run_task(hs.TaskIn(instruction="x"), authorization="Bearer k")
+    assert body["metadata"] == {"raw_result": meta["raw_result"], "agent_comment": "report"}
+    assert "crashed" not in body
+
+    async def never(self, spec):
+        await asyncio.sleep(60)
+
+    with patch(execute, never):
+        body = await hs.run_task(hs.TaskIn(instruction="x", timeout_sec=1), authorization="Bearer k")
+    assert body["crashed"] and "TimeoutError" in body["output"]
+
+
+async def test_capped_blocked_tasks_do_not_hide_one_that_can_run(monkeypatch):
+    from tasks import dispatcher as dsp
+
+    capped = [_task() for _ in range(3)]
+    for t in capped:
+        t.auto_retry_count = dsp._AUTO_RETRY_MAX
+    ready = _task()
+    for t in [*capped, ready]:
+        t.status, t.updated_at = TaskStatus.BLOCKED, 1.0
+    queue = [*capped, ready]
+    retried = []
+    d = dsp.TaskDispatcher.__new__(dsp.TaskDispatcher)
+    d.max_concurrency = 2
+    d.store = SimpleNamespace(update=AsyncMock(),
+                              list_blocked=AsyncMock(side_effect=lambda limit: queue[:limit]))
+    d.coordinator = SimpleNamespace(workflow=SimpleNamespace(
+        retry=lambda task, **kw: retried.append(task.task_id)))
+    await d._auto_retry_blocked()
+    assert retried == [ready.task_id]
+
+
+@pytest.mark.parametrize("role,scope", [("admin", None), ("user", "u1")])
+async def test_doctor_counts_the_companies_the_company_page_shows(role, scope):
+    """The platform's own company belongs to the bootstrap account, not to the admin."""
+    from backend import server
+
+    seen = AsyncMock(return_value=[])
+    with patch.object(server, "get_company_graph_store", return_value=SimpleNamespace(list_companies=seen)):
+        await server.get_doctor_diagnostics(user={"_id": "u1", "id": "u1", "role": role, "email": "a@b.c"})
+    assert seen.await_args.kwargs["owner_id"] == scope
+
+
+async def test_a_failed_restore_takes_back_only_what_it_wrote(tmp_path, monkeypatch):
+    await _Runner(_repo(tmp_path / "a"), fail_at=2).go()
+    root = _repo(tmp_path / "b")
+    (root / "README.md").write_text("uncommitted work\n", encoding="utf-8")
+    runner = _Runner(root)
+    monkeypatch.setattr(RunResume, "_save", AsyncMock(side_effect=[RuntimeError("x"), True, True, True, True]))
+    assert await runner.resume.restore(runner, 30) == []
+    assert not (root / "f1.md").exists()
+    assert (root / "README.md").read_text(encoding="utf-8") == "uncommitted work\n"
