@@ -329,3 +329,53 @@ async def test_a_saved_provider_base_with_a_trailing_slash_gets_one_v1(monkeypat
     base, _headers, _model = await _resolve_with(monkeypatch, [rec])
 
     assert base == NVIDIA[0]
+
+
+async def test_a_saved_base_ending_in_a_slash_does_not_double_the_v1_suffix():
+    """A permitted base ``https://host/v1/`` became ``https://host/v1//v1`` (2026-12-20)."""
+    from backend import server
+
+    async def _endpoint():
+        return None
+
+    rec = {
+        "provider_id": "nvidia-nim", "type": "openai-compatible",
+        "base_url": "https://integrate.api.nvidia.com/v1/",
+        "api_key": "nv", "default_model": "qwen/qwen4-35b-a3b",
+    }
+    with patch.object(server, "_get_provider_policy", return_value={"allow_paid": False, "surfaces": {}}), \
+         patch.object(server, "_list_configured_provider_records", return_value=[rec]), \
+         patch("packages.ai.brain_config.resolve_role_model_sync", return_value="qwen/qwen4-35b-a3b"), \
+         patch("packages.ai.brain.resolve_free_nvidia_brain", return_value=None), \
+         patch.object(live, "live_operator_endpoint", _endpoint):
+        from services.workflow_orchestrator import resolve_provider_for
+
+        base, headers, model = await resolve_provider_for("internal_agent")
+    assert base == "https://integrate.api.nvidia.com/v1"
+    assert headers == {"Authorization": "Bearer nv"}
+    assert model == "qwen/qwen4-35b-a3b"
+
+
+async def test_a_saved_anthropic_record_uses_native_headers_in_the_model_match_branch():
+    """The saved record's key 401s on ``{base}/v1/messages`` when sent as Bearer."""
+    from backend import server
+
+    async def _endpoint():
+        return None
+
+    rec = {
+        "provider_id": "anthropic", "type": "anthropic",
+        "base_url": "https://api.anthropic.com",
+        "api_key": "sk-ant-test", "default_model": "claude-sonnet-5",
+    }
+    with patch.object(server, "_get_provider_policy", return_value={"allow_paid": True, "surfaces": {}}), \
+         patch.object(server, "_list_configured_provider_records", return_value=[rec]), \
+         patch("packages.ai.brain_config.resolve_role_model_sync", return_value="claude-sonnet-5"), \
+         patch("packages.ai.brain.resolve_free_nvidia_brain", return_value=None), \
+         patch.object(live, "live_operator_endpoint", _endpoint):
+        from services.workflow_orchestrator import resolve_provider_for
+
+        base, headers, model = await resolve_provider_for("internal_agent")
+    assert base == "https://api.anthropic.com"
+    assert headers == {"x-api-key": "sk-ant-test", "anthropic-version": "2023-06-01"}
+    assert model == "claude-sonnet-5"

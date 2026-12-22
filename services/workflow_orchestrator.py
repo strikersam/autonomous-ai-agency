@@ -337,7 +337,7 @@ async def resolve_provider_for(
             records = list(await _list_configured_provider_records())
             for rec in records:
                 rec_model = str(rec.get("default_model") or "").strip()
-                rec_base = str(rec.get("base_url") or "").strip()
+                rec_base = str(rec.get("base_url") or "").strip().rstrip("/")
                 rec_key = str(rec.get("api_key") or "").strip()
                 rec_type = str(rec.get("type") or "").lower()
                 if not rec_base or (rec_type != "ollama" and not rec_key):
@@ -346,7 +346,14 @@ async def resolve_provider_for(
                 if rec_model == db_model or (rec_model and db_model and rec_model.split("/")[-1] == db_model.split("/")[-1]):
                     if not rec_base.endswith("/v1") and rec_type != "anthropic":
                         rec_base = f"{rec_base}/v1"
-                    headers = {"Authorization": f"Bearer {rec_key}"} if rec_key else None
+                    # Native Anthropic authenticates with x-api-key, not Bearer; the
+                    # saved record's key otherwise 401s on {base}/v1/messages.
+                    if not rec_key:
+                        headers = None
+                    elif rec_type == "anthropic":
+                        headers = {"x-api-key": rec_key, "anthropic-version": "2023-06-01"}
+                    else:
+                        headers = {"Authorization": f"Bearer {rec_key}"}
                     log.debug("resolve_provider_for(%s): using DB BrainConfig model=%s via %s", surface, db_model, rec.get("provider_id"))
                     return rec_base, headers, db_model
             # No record defaults to that model: serve it from the saved provider's

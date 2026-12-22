@@ -228,6 +228,25 @@ async def test_failover_is_announced_only_when_the_config_was_written(monkeypatc
         mock_notify.assert_called_once_with("cerebras", "nvidia")
 
 
+async def test_a_mirror_only_write_is_not_announced(monkeypatch):
+    """Reads prefer the Mongo document, so a sqlite-only write is reverted.
+
+    ``set_brain_config`` returns the merged config even when the Mongo write
+    failed; announcing that as a switch reported a failover the next read undid.
+    """
+    class _MirrorOnlyStore(_Store):
+        last_mongo_persisted = False
+
+    store = _MirrorOnlyStore(_cfg("cold_start:brain_preference"))
+
+    async def _get_store():
+        return store
+
+    monkeypatch.setattr(_bcs, "get_brain_config_store", _get_store)
+    assert await _bw._persist_preset("nvidia") is False
+    assert len(store.saved) == 1  # the attempt is recorded, the notice is not sent
+
+
 async def test_a_save_that_lands_while_failing_over_is_kept(monkeypatch):
     """The guard is re-checked on the config loaded under the store lock.
 

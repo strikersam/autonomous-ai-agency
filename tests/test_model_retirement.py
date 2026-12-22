@@ -267,8 +267,10 @@ async def test_heal_keeps_the_operator_as_owner_of_their_config(
     async def _get() -> Any:
         return cfg
 
-    async def _set(patch: Any, *, actor: str) -> Any:
+    async def _set(patch: Any, *, actor: str, skip_if: Any = None) -> Any:
         seen.append(actor)
+        if skip_if is not None and skip_if(cfg):
+            return cfg
         return cfg.model_copy(update={"updated_by": actor, "updated_at": "2026-12-20T11:00:00Z"})
 
     monkeypatch.setattr(brain_config, "get_brain_config", _get)
@@ -284,3 +286,37 @@ def test_a_second_heal_does_not_stack_the_suffix() -> None:
     cfg = SimpleNamespace(updated_by="admin@corp.com via auto_model_retirement",
                           updated_at="2026-12-20T11:00:00Z")
     assert mr._heal_actor(cfg) == "admin@corp.com via auto_model_retirement"
+
+
+async def test_a_heal_skips_a_config_saved_after_its_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An admin save between the heal's read and its write must survive (2026-12-20).
+
+    The patch is built from a snapshot; without ``skip_if`` the store merged those
+    stale values into the config the operator had just saved.
+    """
+    from packages.ai import brain_config
+
+    mr._REPLACEMENTS[("nvidia", DEAD)] = LIVE
+    stale = brain_config.BrainConfig(primary_provider="nvidia", planner_model=DEAD,
+                                     updated_by="admin@corp.com",
+                                     updated_at="2026-12-20T10:00:00Z")
+    newer = stale.model_copy(update={"planner_model": "operator-pick",
+                                     "updated_at": "2026-12-20T10:30:00Z"})
+    written: list[Any] = []
+
+    async def _get() -> Any:
+        return stale
+
+    async def _set(patch: Any, *, actor: str, skip_if: Any = None) -> Any:
+        if skip_if is not None and skip_if(newer):
+            return newer
+        written.append(patch)
+        return stale
+
+    monkeypatch.setattr(brain_config, "get_brain_config", _get)
+    monkeypatch.setattr(brain_config, "set_brain_config", _set)
+
+    assert await mr.heal_brain_config() == {}
+    assert written == []

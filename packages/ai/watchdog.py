@@ -140,6 +140,15 @@ async def _persist_preset(new_provider: str) -> bool:
     if applied.updated_by != "brain_watchdog":
         log.warning("Brain watchdog: keeping the Brain config %s saved meanwhile", applied.updated_by)
         return False
+    # Reads prefer the Mongo document, so a write that only reached the sqlite
+    # mirror is reverted when the cache expires. Reporting that as a switch would
+    # announce a failover that does not survive the next read.
+    if getattr(store, "last_mongo_persisted", True) is False:
+        log.warning(
+            "Brain watchdog: failover to %s reached the mirror only — not announced",
+            new_provider,
+        )
+        return False
     log.info("Brain watchdog: persisted failover to %s", new_provider)
     return True
 

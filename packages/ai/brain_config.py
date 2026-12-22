@@ -1089,6 +1089,10 @@ class BrainConfigStore:
         self._cache: BrainConfig | None = None
         self._cache_at: float = 0.0
         self._lock = asyncio.Lock()
+        # Whether the last set_brain_config() reached Mongo, the backend reads
+        # prefer. None until a write happens. A caller that announces a change
+        # must check this: a sqlite-only write is lost on the next cache expiry.
+        self.last_mongo_persisted: bool | None = None
 
     # ── Public API ──────────────────────────────────────────────────────
 
@@ -1158,7 +1162,7 @@ class BrainConfigStore:
             merged.updated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             merged.updated_by = (actor or "unknown")[:200]
 
-            await self._persist_unlocked(merged)
+            self.last_mongo_persisted = await self._persist_unlocked(merged)
             # Refresh cache so the next get() returns the new value immediately.
             self._cache = merged
             self._cache_at = time.monotonic()
@@ -1240,11 +1244,14 @@ class BrainConfigStore:
         # default. A saved UI config (steps 1-2) always wins.
         return recommended_brain_config()
 
-    async def _persist_unlocked(self, cfg: BrainConfig) -> None:
+    async def _persist_unlocked(self, cfg: BrainConfig) -> bool:
         """Persist *cfg* to Mongo (primary) and sqlite (mirror).
 
         Either backend failing is non-fatal — the other still serves reads.
+        Returns whether the Mongo document was written, because reads prefer it:
+        a sqlite-only write is invisible after the cache expires.
         """
+        mongo_written = False
         # 1. Mongo (upsert).
         try:
             from backend.server import get_db
@@ -1258,6 +1265,7 @@ class BrainConfigStore:
                     {"$set": doc},
                     upsert=True,
                 )
+                mongo_written = True
         except Exception as exc:
             log.warning("brain_config_store: Mongo persist failed (%s) — sqlite mirror only", exc)
 
@@ -1267,6 +1275,7 @@ class BrainConfigStore:
             self._save_sqlite_mirror(cfg)
         except Exception as exc:
             log.warning("brain_config_store: sqlite mirror persist failed (%s)", exc)
+        return mongo_written
 
     # ── Sqlite mirror ───────────────────────────────────────────────────
     #
@@ -1374,10 +1383,20 @@ async def get_brain_config() -> BrainConfig:
     return await store.get_brain_config()
 
 
-async def set_brain_config(patch: BrainConfigPatch, *, actor: str) -> BrainConfig:
-    """Convenience wrapper used by the admin API endpoints."""
+async def set_brain_config(
+    patch: BrainConfigPatch,
+    *,
+    actor: str,
+    skip_if: Callable[[BrainConfig], bool] | None = None,
+) -> BrainConfig:
+    """Convenience wrapper used by the admin API endpoints.
+
+    ``skip_if`` is forwarded to the store, which checks it on the config loaded
+    under its lock — a caller holding a snapshot can refuse to overwrite a save
+    that landed after its read.
+    """
     store = await get_brain_config_store()
-    cfg = await store.set_brain_config(patch, actor=actor)
+    cfg = await store.set_brain_config(patch, actor=actor, skip_if=skip_if)
     # Also invalidate the brain_policy resolver cache so the next agent run
     # picks up the new provider/model immediately.
     try:
