@@ -34,8 +34,10 @@ class TaskAutomationService:
         job_tags = list(getattr(job, "tags", []) or [])
         if await self._discard_if_company_gone(job, job_tags):
             return None
+        from tasks.directive_dedupe import duplicate_reason
         from tasks.improvement_throttle import skip_reason
-        reason = await skip_reason(self.store, job.name, job_tags)
+        reason = (await skip_reason(self.store, job.name, job_tags)
+                  or await duplicate_reason(self.store, job.name, job_tags))
         if reason:
             log.info("Scheduler: not creating a task for %s (%s): %s",
                      getattr(job, "job_id", "?"), job.name, reason)

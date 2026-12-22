@@ -374,6 +374,7 @@ class Agency:
         from agent import ceo_playbook
         state_context["learning"] = await ceo_playbook.learning_context()
         # Owner-requested work is never suppressed by what the CEO has learned.
+        from tasks.directive_dedupe import OWNER_REQUESTED_TAG
         owner_requested = {d.directive_id for d in qn_directives}
 
         # ── Company-aware CEO assessment ────────────────────────────
@@ -396,6 +397,8 @@ class Agency:
         }
         deduped: list[AgentDirective] = []
         for directive in (qn_directives + ceo_directives):
+            if directive.directive_id in owner_requested:
+                directive.tags = [*(directive.tags or []), OWNER_REQUESTED_TAG]
             learned = (
                 None if directive.directive_id in owner_requested
                 else ceo_playbook.should_suppress(directive.title)
@@ -797,6 +800,7 @@ class Agency:
     # ── Dispatch ──────────────────────────────────────────────────────────────
 
     def _dispatch_directive(self, directive: AgentDirective) -> None:
+        from tasks.directive_dedupe import OWNER_REQUESTED_TAG
         from packages.scheduler.scheduler import get_scheduler
         try:
             scheduler = get_scheduler()
@@ -834,7 +838,7 @@ class Agency:
             # Forward company tags so the task dispatcher routes to
             # the correct company specialists.
             for tag in (directive.tags or []):
-                if tag.startswith("company:"):
+                if tag.startswith("company:") or tag == OWNER_REQUESTED_TAG:
                     job_tags.append(tag)
             job = scheduler.create(
                 name=f"agency: {_name}",
