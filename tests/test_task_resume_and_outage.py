@@ -32,12 +32,16 @@ def _store():
     checkpoints.reset()
 
 
+def _git(root, *args):
+    argv = ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args]
+    subprocess.run(argv, cwd=root, check=True, capture_output=True)  # nosec - constant git argv, list form (no shell)
+
+
 def _repo(path):
     path.mkdir()
     (path / "README.md").write_text("base\n", encoding="utf-8")
-    for args in (["init", "-q"], ["add", "."],
-                 ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]):
-        subprocess.run(["git", *args], cwd=path, check=True, capture_output=True)
+    for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "base"]):
+        _git(path, *args)
     return path
 
 
@@ -116,9 +120,8 @@ async def test_a_file_changed_since_is_never_reverted(tmp_path):
     await _Runner(_repo(tmp_path / "a"), fail_at=2).go()
     root = _repo(tmp_path / "b")
     (root / "f1.md").write_text("someone else's\n", encoding="utf-8")
-    subprocess.run(["git", "add", "."], cwd=root, check=True)
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
-                   cwd=root, check=True)
+    _git(root, "add", ".")
+    _git(root, "commit", "-qm", "x")
     second = _Runner(root)
     await second.go()
     assert second.ran == [1, 2, 3]
