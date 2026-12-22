@@ -36,6 +36,9 @@ _AUTO_RETRY_BLOCKED_EVERY = int(os.environ.get("TASK_AUTO_RETRY_BLOCKED_EVERY_PO
 # was just blocked moments ago.
 _BLOCKED_COOLDOWN_S = float(os.environ.get("TASK_BLOCKED_COOLDOWN_SEC", "300"))  # 5 min default
 
+# How many BLOCKED tasks one auto-retry pass looks through.
+_BLOCKED_SCAN = 200
+
 # Maximum number of times the dispatcher will auto-retry a BLOCKED task.
 # Beyond this limit the task stays BLOCKED until a human intervenes.
 _AUTO_RETRY_MAX = int(os.environ.get("TASK_AUTO_RETRY_MAX", "5"))
@@ -392,13 +395,17 @@ class TaskDispatcher:
     async def _auto_retry_blocked(self) -> None:
         """Re-queue BLOCKED tasks that have cooled down and are ready for retry."""
         try:
-            blocked_tasks = await self.store.list_blocked(limit=self.max_concurrency)
+            # Oldest first, and tasks at their retry cap stay in the list: a short
+            # fetch returned only those and never reached a task that could run.
+            blocked_tasks = await self.store.list_blocked(limit=_BLOCKED_SCAN)
             if not blocked_tasks:
                 return
 
             now = time.time()
             retried = 0
             for task in blocked_tasks:
+                if retried >= self.max_concurrency:
+                    break
                 # Skip tasks that haven't cooled down yet
                 # task.updated_at may be a float OR an ISO 8601 string (depending
                 # on which code path wrote it); normalise via _ts_to_float so the

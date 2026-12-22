@@ -462,6 +462,9 @@ class LLMRouter:
         # Prefer models that fit the prompt, but keep the rest as a tail: the
         # context manager can shrink the conversation to make a smaller model
         # work when nothing larger is reachable.
+        # Measured with the full output budget: a provider whose reply would have to be
+        # capped (_output_budget) can cut it off, so it only follows the ones that can
+        # give all of it.
         fitting = [c for c in pool if self._usable_window(c) >= needed_context]
         ordered_pool = fitting if fitting else pool
 
@@ -816,10 +819,26 @@ class LLMRouter:
             return tpm
         return window
 
+    @classmethod
+    def _output_budget(cls, request: LLMRequest, candidate: Candidate) -> int:
+        """The output tokens to ask this candidate for.
+
+        The Brain card's budget (up to 32768) is sized for the local model. Sent
+        unchanged, it exceeded Groq's 12k tokens-per-minute limit on its own, so
+        that fallback could only be refused. Output gets what the prompt leaves free, and
+        never less than half the window: a longer prompt is shrunk to make that room.
+        """
+        window = cls._usable_window(candidate)
+        room = max(window // 2, window - request.approx_prompt_tokens())
+        return max(1, min(request.max_tokens, room))
+
     async def _fit_context(self, request: LLMRequest, candidate: Candidate) -> LLMRequest:
-        """Shrink the conversation to this candidate's window if it overflows."""
+        """Cap the output budget and shrink the conversation to this candidate's window."""
         model = candidate.model
         window = self._usable_window(candidate)
+        output = self._output_budget(request, candidate)
+        if output < request.max_tokens:
+            request = replace(request, max_tokens=output)
         if self._context.fits(
             request.messages,
             context_window=window,

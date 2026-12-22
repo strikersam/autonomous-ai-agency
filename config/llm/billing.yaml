@@ -60,6 +60,13 @@ providers:
     # 2.5-pro, 3.x ...) is unknown_billing and needs explicit_paid.
     free_models: [gemini-2.5-flash]
     data_use: "Free-tier prompts and responses are used to improve Google products and may be read by human reviewers."
+  mistral:
+    billing: cloud_free_tier
+    verified_on: "2026-12-22"
+    source: "https://help.mistral.ai/en/articles/450104-how-can-i-try-the-api-for-free-with-the-experiment-plan; operator-confirmed 2026-09-27 that this key is on the free plan (config/llm/providers.yaml)"
+    limits: "Per model, shown in the Mistral admin console; phone number needed, no payment method"
+    # An account moved to the pay-per-use Scale plan is billed: set this back to paid.
+    data_use: "Free-plan prompts may be used to train Mistral models."
   huggingface:
     billing: unknown_billing
     aliases: [huggingface-serverless]
@@ -91,7 +98,6 @@ providers:
   # ── Not verified here: possibly paid, blocked until explicit_paid ───────────
   tokenin:       {billing: unknown_billing}
   omniroute:     {billing: unknown_billing, notes: "Gateway; bill depends on what it fronts."}
-  mistral:       {billing: unknown_billing}
   siliconflow:   {billing: unknown_billing}
   deepseek:      {billing: unknown_billing}
   zhipu:         {billing: unknown_billing}

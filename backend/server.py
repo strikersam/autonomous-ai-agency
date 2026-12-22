@@ -5423,6 +5423,18 @@ async def call_llm(
 # ─── Chat Sessions ──────────────────────────────────────────────────────────────
 
 
+def _client_agent_context(context: Optional[Dict]) -> Optional[Dict]:
+    """The composer's context chips, minus keys only the coordinator may set.
+
+    ``resume`` names a run checkpoint. The task coordinator sets it from the
+    task it is running; a client that supplied its own could select another
+    task's checkpoint, so it never reaches the agent loop from here (CWE-862).
+    """
+    if not context:
+        return context
+    return {k: v for k, v in context.items() if k != "resume"}
+
+
 class ChatMessage(BaseModel):
     content: str
     session_id: Optional[str] = None
@@ -5799,7 +5811,7 @@ async def chat_send(body: ChatMessage, user: dict = Depends(get_current_user)):
                 provider_chain=router.providers[1:],
                 allow_commercial_fallback=policy["allow_commercial_fallback"],
                 workspace_root=workspace_root,
-                context=body.context,
+                context=_client_agent_context(body.context),
                 owner=str(uid),
             )
             heartbeat("verification", f"Judge model: {role_models['judge']}")
@@ -11329,18 +11341,21 @@ async def get_doctor_diagnostics(
 
     # 2. Company graph integrity
     try:
-        # Use the same resolver as company creation so a user whose companies
-        # are owned by `_id` (not email) is matched correctly.
-        user_id = _wfo_resolve_user_id(user)
+        # Same scope as the Company page: an admin sees every company, including the
+        # platform's own, which belongs to the bootstrap account and not to them.
+        user_id = None if _wfo_is_admin(user) else _wfo_resolve_user_id(user)
         store = get_company_graph_store()
         # list_companies returns a plain List[Company] (not a (list, total) tuple).
         companies = await store.list_companies(owner_id=user_id, limit=10)
+        # An admin's scope is every company, but the query above is capped at 10.
+        # Count from the store so the diagnostic does not stop at "10 onboarded".
+        total = await store.count_companies() if user_id is None else len(companies)
         checks.append(_DoctorCheck(
             id="company_graph",
             category="Company",
             label="Company Graph",
-            status="pass" if companies else "warn",
-            detail=f"{len(companies)} company(s) onboarded" if companies else "No companies onboarded yet",
+            status="pass" if total else "warn",
+            detail=f"{total} company(s) onboarded" if total else "No companies onboarded yet",
             explanation="Create a company via the Onboarding flow to start using the platform." if not companies else None,
         ))
     except Exception as exc:

@@ -158,6 +158,10 @@ class Settings:
         # Tasks each usable brain provider carries at once; the dispatcher
         # never runs more than usable providers x this. 0 turns sizing off.
         self.task_slots_per_provider: int = _env_int("TASK_SLOTS_PER_PROVIDER", 1)
+        # How long a task waits for any brain provider before it is parked as BLOCKED.
+        self.task_outage_wait_hours: int = _env_int("TASK_OUTAGE_WAIT_HOURS", 72)
+        # A re-queued task continues from its saved steps (agent/run_resume.py).
+        self.task_resume_raw: str = os.environ.get("TASK_RESUME_ENABLED", "true").strip().lower()
 
         # Free-LLM-API model catalog sync (UNIT 8 — default ON).
         # When ON, the catalog (config/models.yaml) + active BrainConfig are
@@ -613,6 +617,11 @@ class Settings:
         if not math.isfinite(hours):
             hours = 6.0
         return max(0.0, min(hours, 24.0 * 30)) * 3600.0
+
+    @property
+    def task_resume_enabled(self) -> bool:
+        """When True, a re-queued task continues from its last finished step."""
+        return self.task_resume_raw in {"1", "true", "yes", "on"}
 
     @property
     def task_verification_required(self) -> bool:

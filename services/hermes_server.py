@@ -28,6 +28,7 @@ Design notes
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import os
@@ -36,6 +37,7 @@ import uuid
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel
 
 log = logging.getLogger("hermes-server")
@@ -112,6 +114,22 @@ def _resolve_model_preference(requested: str | None) -> str | None:
         return None
 
 
+# What the caller needs from the run besides its text. Never the whole metadata:
+# it carries the request context, which holds the GitHub token.
+_RETURNED_METADATA = (
+    "raw_result", "changed_files", "agent_comment", "task_status", "review_reason", "interrupted",
+)
+
+
+def _returned_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    """The run's verdict, steps and report, so the task can be verified and settled.
+
+    Dropping these left every Hermes task without a verdict or a failure report.
+    """
+    kept = {k: metadata[k] for k in _RETURNED_METADATA if metadata and metadata.get(k) is not None}
+    return jsonable_encoder(kept, custom_encoder={Exception: str})
+
+
 def _one_line(text: str) -> str:
     """Escape control characters and backslashes; keep printable Unicode (``café``)."""
     return "".join(
@@ -172,14 +190,18 @@ async def run_task(
     from services import workflow_orchestrator as _wo
     _bypass_token = _wo._BYPASS.set(True)
     try:
-        result = await InternalAgentAdapter().execute(spec)
+        # A caller that gave up does not stop this handler, so the run ends itself:
+        # otherwise it kept using the brain beside the attempt that replaced it.
+        result = await asyncio.wait_for(InternalAgentAdapter().execute(spec), timeout=spec.timeout_sec)
     except Exception as exc:  # noqa: BLE001 — surface as a failed task, never 500-crash
         _log_task_failure(task_id, exc)
         return {
             "task_id": task_id,
             "status": "failed",
             "success": False,
-            "output": f"Hermes task failed: {exc}",
+            # The run crashed rather than finished: the caller tries another agent.
+            "crashed": True,
+            "output": f"Hermes task failed: {str(exc) or type(exc).__name__}",
             "artifacts": [],
             "elapsed_ms": int((time.monotonic() - t0) * 1000),
         }
@@ -193,5 +215,6 @@ async def run_task(
         "output": result.output or "",
         "artifacts": list(getattr(result, "artifacts", []) or []),
         "model_used": getattr(result, "model_used", None),
+        "metadata": _returned_metadata(getattr(result, "metadata", None)),
         "elapsed_ms": int((time.monotonic() - t0) * 1000),
     }

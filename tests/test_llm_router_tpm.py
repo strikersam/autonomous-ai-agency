@@ -17,6 +17,7 @@ as a permanent payload error rather than the per-minute rate limit it is.
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import replace
 
 import httpx
@@ -304,3 +305,42 @@ async def test_a_tpm_413_rotates_keys_before_leaving_the_provider(router_factory
     assert len(set(keys_tried)) == 2, (
         f"only {len(set(keys_tried))} key(s) tried — a key-scoped failure must rotate"
     )
+
+
+def test_output_budget_leaves_the_prompt_half_of_a_metered_window(router_factory):
+    """The Brain card's 32768 output tokens alone exceed a 4000 TPM budget: sent
+    unchanged, the fallback could only be refused (2026-12-22)."""
+    sent: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)["max_tokens"])
+        return _ok()
+
+    router = router_factory(handler)
+    request = LLMRequest(messages=[{"role": "user", "content": "word " * 3000}], max_tokens=32768,
+                         providers=["metered"])
+    asyncio.run(router.chat(request))
+    assert sent == [2000]
+
+
+def test_a_reply_that_fits_beside_the_prompt_is_not_capped(router_factory):
+    """Ordered as having room, then cut to half the window: the reply was truncated."""
+    router = router_factory(lambda request: _ok())
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], max_tokens=3500)
+    metered = next(c for c in router._candidates(request) if c.provider.id == "metered")
+    assert router._output_budget(request, metered) == 3500
+
+
+def test_output_budget_is_untouched_when_the_window_has_room(router_factory):
+    router = router_factory(lambda request: _ok())
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], max_tokens=32768)
+    roomy = next(c for c in router._candidates(request) if c.provider.id == "roomy")
+    assert router._output_budget(request, roomy) == 32768
+
+
+def test_a_capped_provider_never_goes_before_one_with_room(router_factory):
+    """A capped reply can be cut off, and the agent loop does not retry a budget it
+    believes was 32768 tokens; providers with room for all of it go first."""
+    router = router_factory(lambda request: _ok())
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], max_tokens=32768)
+    assert [c.provider.id for c in router._candidates(request)][0] == "roomy"
