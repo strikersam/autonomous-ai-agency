@@ -754,7 +754,8 @@ _PROVIDER_REGISTRY: list[dict[str, Any]] = [
         "default_model": "nvidia/nemotron-3-ultra-550b-a55b",
         "models": [
             "nvidia/nemotron-3-ultra-550b-a55b",
-            "openai/gpt-oss-20b",
+            "thinkingmachines/inkling-2-small",
+            "poolside/laguna-xs-2.1",
         ],
         "cooldown": 90.0,  # NVIDIA rate limits are ~40 req/min — 90s cooldown
     },

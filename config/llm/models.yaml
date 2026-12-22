@@ -49,9 +49,11 @@ models:
 
   openai/gpt-oss-120b:
     # Served by Groq only since 2026-10-01: NVIDIA NIM answers HTTP 410 for it
-    # (see the removal note below). gpt-oss-20b is still served by both.
+    # (see the removal note below), and since 2026-12-22 for gpt-oss-20b too.
     provider: groq
     display_name: GPT-OSS 120B
+    context_window: 131072          # Groq /v1/models record, 2026-12-22
+    max_output_tokens: 65536
     supports_tools: true            # probed: returned tool_calls[get_weather]
     supports_function_calling: true
     supports_streaming: true
@@ -82,8 +84,10 @@ models:
   # stay for old spend.
 
   openai/gpt-oss-20b:
-    providers: [nvidia, groq]
+    provider: groq
     display_name: GPT-OSS 20B
+    context_window: 131072          # Groq /v1/models record, 2026-12-22
+    max_output_tokens: 65536
     supports_tools: true            # probed: returned tool_calls[get_weather]
     supports_function_calling: true
     supports_streaming: true
@@ -103,6 +107,10 @@ models:
   nvidia/nemotron-3-ultra-550b-a55b:
     provider: nvidia
     display_name: Nemotron 3 Ultra 550B-a55b (NVIDIA NIM)
+    # build.nvidia.com model card: up to 1M. Undeclared it defaulted to 8192, so
+    # every agent prompt counted as too big and conversations were cut to fit.
+    context_window: 1000000
+    max_output_tokens: 32768
     supports_tools: true            # confirmed by probe run 33220369591 (2026-08-28)
     supports_function_calling: true
     supports_streaming: true
@@ -119,19 +127,33 @@ models:
   # Gone (catalogue-probe run 43619238209) and it is absent from the account's
   # /v1/models (scheduled run 43598099666). Do not re-add without a live probe.
 
-  # Mistral Large 4 (1T total / 52B active MoE) on NVIDIA NIM, free tier. Added
-  # 2026-11-14 on probe evidence, not docs: catalogue-probe run 43619238209
-  # answered HTTP 200 and returned tool_calls[get_weather]. A third tool-calling
-  # NVIDIA model, so a per-model 429 on the other two still leaves NVIDIA in the
-  # chain. Latency not measured, hence behind gpt-oss-20b.
-  mistralai/mistral-large-4-1t-a52b:
+  # mistralai/mistral-large-4-1t-a52b and NVIDIA's openai/gpt-oss-20b were removed on
+  # 2026-12-22: both answer HTTP 410 Gone (catalogue-probe run 51163041711), so each
+  # spent an attempt and left nemotron-3-ultra as NVIDIA's only live model.
+
+  # Added 2026-12-22 on probe evidence (runs 51163353161 and 51170313298): HTTP 200
+  # and tool_calls[get_weather] on both. NVIDIA meters 429s per model, so a refusal
+  # on nemotron-3-ultra still leaves these two in the chain.
+  thinkingmachines/inkling-2-small:
     provider: nvidia
-    display_name: Mistral Large 4 (NVIDIA NIM, free)
+    display_name: Inkling 2 Small (NVIDIA NIM, free)
+    context_window: 262144          # conservative: sibling Inkling 2 Mini lists 1M
+    max_output_tokens: 32768
     supports_tools: true            # probed: returned tool_calls[get_weather]
     supports_function_calling: true
     supports_streaming: true
-    priority: 35
-    speed_tier: slow
+    priority: 28
+
+  poolside/laguna-xs-2.1:
+    provider: nvidia
+    display_name: Laguna XS 2.1 (NVIDIA NIM, free)
+    context_window: 262144          # build.nvidia.com model card
+    max_output_tokens: 16384
+    supports_tools: true            # probed: returned tool_calls[get_weather]
+    supports_function_calling: true
+    supports_streaming: true
+    priority: 32
+    speed_tier: fast                # 33B total, 3B active
 
   # moonshotai/kimi-k2-instruct and qwen-qwq-32b were removed on 2026-10-01: Groq
   # answers HTTP 404 and 400 "model unavailable" for them on every attempt. The other

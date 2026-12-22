@@ -408,7 +408,7 @@ class LLMRouter:
         """Build and order the (provider, model) pairs that can serve ``request``."""
         routing = self._config.routing
         allow_paid = bool(request.allow_paid)
-        needed_context = request.approx_prompt_tokens() + request.max_tokens
+        prompt_tokens = request.approx_prompt_tokens()
 
         pinned: ModelConfig | None = None
         if request.model:
@@ -462,7 +462,10 @@ class LLMRouter:
         # Prefer models that fit the prompt, but keep the rest as a tail: the
         # context manager can shrink the conversation to make a smaller model
         # work when nothing larger is reachable.
-        fitting = [c for c in pool if self._usable_window(c) >= needed_context]
+        fitting = [
+            c for c in pool
+            if self._usable_window(c) >= prompt_tokens + self._output_budget(request, c)
+        ]
         ordered_pool = fitting if fitting else pool
 
         context = RoutingContext(
@@ -816,10 +819,23 @@ class LLMRouter:
             return tpm
         return window
 
+    @classmethod
+    def _output_budget(cls, request: LLMRequest, candidate: Candidate) -> int:
+        """The output tokens to ask this candidate for.
+
+        The Brain card's budget (up to 32768) is sized for the local model. Sent
+        unchanged, it exceeded Groq's 12k tokens-per-minute limit on its own, so
+        that fallback could only be refused. At most half the window goes to output.
+        """
+        return max(1, min(request.max_tokens, cls._usable_window(candidate) // 2))
+
     async def _fit_context(self, request: LLMRequest, candidate: Candidate) -> LLMRequest:
-        """Shrink the conversation to this candidate's window if it overflows."""
+        """Cap the output budget and shrink the conversation to this candidate's window."""
         model = candidate.model
         window = self._usable_window(candidate)
+        output = self._output_budget(request, candidate)
+        if output < request.max_tokens:
+            request = replace(request, max_tokens=output)
         if self._context.fits(
             request.messages,
             context_window=window,

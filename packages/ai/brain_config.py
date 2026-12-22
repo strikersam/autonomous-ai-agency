@@ -389,15 +389,11 @@ PROVIDER_CANDIDATES: dict[str, list[str]] = {
         # Promoted to default 2026-10-30: nemotron-3-super retired (HTTP 404,
         # issue #1813). Tool calling confirmed by probe run 33220369591 (2026-08-28).
         "nvidia/nemotron-3-ultra-550b-a55b",
-        # mistralai/mistral-nemotron and openai/gpt-oss-120b removed 2026-10-01:
-        # NVIDIA answers HTTP 410 for both (gpt-oss-120b is still served by Groq).
-        "openai/gpt-oss-20b",
-        # deepseek-ai/deepseek-v4.1-flash removed 2026-09-27: never probed, and
-        # every production attempt timed out. Mirrors config/models.yaml.
-        # nemotron-3-super removed 2026-10-30: HTTP 404 on NIM (issue #1813).
-        # Added 2026-11-14: HTTP 200 + tool_calls on catalogue-probe run
-        # 43619238209. Mirrors config/models.yaml.
-        "mistralai/mistral-large-4-1t-a52b",
+        # openai/gpt-oss-20b and mistralai/mistral-large-4-1t-a52b removed 2026-12-22:
+        # NVIDIA answers HTTP 410 for both. Replaced by two ids that returned
+        # tool_calls on catalogue-probe run 51170313298. Mirrors config/models.yaml.
+        "thinkingmachines/inkling-2-small",
+        "poolside/laguna-xs-2.1",
     ],
     # tokenin.my.id — free frontier gateway. Ordered highest-RPM first so the
     # rotation prefers the models that 429 least; opus is last so it stays a
