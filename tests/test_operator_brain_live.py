@@ -379,3 +379,49 @@ async def test_a_saved_anthropic_record_uses_native_headers_in_the_model_match_b
     assert base == "https://api.anthropic.com"
     assert headers == {"x-api-key": "sk-ant-test", "anthropic-version": "2023-06-01"}
     assert model == "claude-sonnet-5"
+
+
+async def test_a_cold_cache_still_honours_the_saved_planner_model(monkeypatch):
+    """The resolver's sync read answers with the env default while the cache is cold.
+
+    That default can match a record's ``default_model`` and return before the saved
+    config is read, so the operator's pick was ignored until some other path warmed
+    the cache (2026-12-21).
+    """
+    import packages.ai.brain_config as bc
+    from backend import server
+
+    saved = bc.BrainConfig(
+        primary_provider="nvidia",
+        planner_model="qwen/qwen4-35b-a3b",
+        executor_model="qwen/qwen4-35b-a3b",
+        verifier_model="qwen/qwen4-35b-a3b",
+        judge_model="qwen/qwen4-35b-a3b",
+        updated_at="2026-12-21T09:00:00Z",
+        updated_by="admin@corp.com",
+    )
+
+    async def _get_cfg():
+        return saved
+
+    async def _endpoint():
+        return None
+
+    rec = {
+        "provider_id": "nvidia-nim", "type": "openai-compatible",
+        "base_url": "https://integrate.api.nvidia.com/v1",
+        "api_key": "nv", "default_model": "nvidia/nemotron-3-ultra-550b-a55b",
+    }
+    monkeypatch.setattr(bc, "_store", None)  # cold: saved_role_model returns None
+    monkeypatch.setenv("AGENT_PLANNER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
+    monkeypatch.setattr(bc, "get_brain_config", _get_cfg)
+    with patch.object(server, "_get_provider_policy", return_value={"allow_paid": False, "surfaces": {}}), \
+         patch.object(server, "_list_configured_provider_records", return_value=[rec]), \
+         patch("packages.ai.brain.resolve_free_nvidia_brain", return_value=None), \
+         patch.object(live, "live_operator_endpoint", _endpoint):
+        from services.workflow_orchestrator import resolve_provider_for
+
+        base, headers, model = await resolve_provider_for("internal_agent")
+    assert model == "qwen/qwen4-35b-a3b"
+    assert base == "https://integrate.api.nvidia.com/v1"
+    assert headers == {"Authorization": "Bearer nv"}

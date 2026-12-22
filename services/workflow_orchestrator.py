@@ -332,6 +332,20 @@ async def resolve_provider_for(
         from packages.ai.brain_config import resolve_role_model_sync
         role = _SURFACE_ROLE.get(surface, surface)
         db_model = resolve_role_model_sync(role, None)
+        from packages.ai.brain_config import _ROLE_TO_DB_FIELD, get_brain_config
+        if role in _ROLE_TO_DB_FIELD:
+            # resolve_role_model_sync reads the cache without awaiting, so a cold
+            # cache answers with the env/safe default — which can match a record's
+            # default_model in the loop below and return before the saved config is
+            # ever read. Await the store first so the model matched is the one the
+            # operator saved (2026-12-21).
+            saved_cfg = await get_brain_config()
+            if str(getattr(saved_cfg, "updated_at", "") or "").strip():
+                saved_model = str(
+                    getattr(saved_cfg, _ROLE_TO_DB_FIELD[role], "") or ""
+                ).strip()
+                if saved_model:
+                    db_model = saved_model
         if db_model and db_model != "meta/llama-3.3-70b-instruct":
             # DB config returned a non-default model — find the matching provider
             records = list(await _list_configured_provider_records())
@@ -362,7 +376,6 @@ async def resolve_provider_for(
             # was ignored and every task ran on the env default (2026-12-20).
             # Only for a Brain card role: any other surface's model is the safe
             # default, which the operator never paired with the saved provider.
-            from packages.ai.brain_config import _ROLE_TO_DB_FIELD
             picked = None
             if role in _ROLE_TO_DB_FIELD:
                 picked = await _saved_provider_endpoint(records, role, db_model)
