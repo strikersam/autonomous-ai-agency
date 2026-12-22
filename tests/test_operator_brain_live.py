@@ -57,7 +57,7 @@ def _serve(monkeypatch, handler):
 
 
 async def test_live_pc_endpoint_uses_its_url_key_and_model(monkeypatch):
-    seen = _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": []}))
+    seen = _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": [{"name": PC["default_model"]}]}))
     base, headers, model = await live.live_operator_endpoint()
     assert (base, model) == ("https://pc.ngrok-free.dev/v1", "qwen3.6:35b-a3b")
     assert headers == {"Authorization": "Bearer test-proxy-key"}
@@ -79,7 +79,7 @@ async def test_unreachable_pc_is_not_chosen(monkeypatch):
 
 
 async def test_probe_is_cached(monkeypatch):
-    seen = _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": []}))
+    seen = _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": [{"name": PC["default_model"]}]}))
     await live.live_operator_endpoint()
     await live.live_operator_endpoint()
     assert len(seen) == 1
@@ -195,7 +195,7 @@ async def test_coding_agent_calls_the_pc_with_the_pcs_model(monkeypatch, tmp_pat
 
 async def test_limits_stay_on_until_the_pc_has_answered(monkeypatch):
     assert live.local_brain_serving() is False  # never probed
-    _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": []}))
+    _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": [{"name": PC["default_model"]}]}))
     await live.live_operator_endpoint()
     assert live.local_brain_serving() is True
 

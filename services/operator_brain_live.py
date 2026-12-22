@@ -37,16 +37,37 @@ def _auth_headers(brain: dict[str, str]) -> dict[str, str] | None:
     return {"Authorization": f"Bearer {key}"} if key else None
 
 
-async def _answers(root: str, headers: dict[str, str] | None) -> bool:
+def _has_model(body: object, model: str) -> bool:
+    """Whether an ``/api/tags`` *body* lists *model*; True when it cannot tell.
+
+    Ollama answers with an empty list when its models folder was moved, and every
+    call then 404s (2026-12-22). Only a real listing counts as evidence.
+    """
+    entries = body.get("models") if isinstance(body, dict) else None
+    if not model or not isinstance(entries, list):
+        return True
+    names = {str(e.get(k) or "") for e in entries if isinstance(e, dict) for k in ("name", "model")}
+    return model in names or f"{model}:latest" in names
+
+
+async def _answers(root: str, headers: dict[str, str] | None, model: str = "") -> bool:
+    """Whether the brain at *root* is up and has *model* installed."""
     # The URL is the operator's own provider record, the same endpoint the agent
     # is about to call; redirects are not followed.
     try:
         async with httpx.AsyncClient(timeout=_PROBE_TIMEOUT_SEC) as client:
             resp = await client.get(f"{root}/api/tags", headers=headers)
-        return resp.status_code == 200
+        if resp.status_code != 200:
+            return False
+        installed = _has_model(resp.json(), model)
+    except ValueError:
+        return True  # 200 without JSON: not an Ollama listing, so no evidence
     except httpx.HTTPError as exc:
         log.info("operator brain at %s is not answering: %s", root, type(exc).__name__)
         return False
+    if not installed:
+        log.warning("operator brain at %s is up but %s is not installed", root, model)
+    return installed
 
 
 async def live_operator_brain() -> dict[str, str] | None:
@@ -61,7 +82,7 @@ async def live_operator_brain() -> dict[str, str] | None:
     root = _api_root(brain["base_url"])
     probed, ok, at = _probe
     if probed != root or time.time() - at >= _PROBE_TTL_SEC:
-        ok = await _answers(root, _auth_headers(brain))
+        ok = await _answers(root, _auth_headers(brain), str(brain.get("default_model") or ""))
         _probe = (root, ok, time.time())
     return brain if ok else None
 

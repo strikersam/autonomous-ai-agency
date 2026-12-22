@@ -1,0 +1,117 @@
+"""A home PC that is up but lacks its model must not eat the fallback budget.
+
+Regression (2026-12-22): Ollama restarted without Qwen4's files. The probe only
+asked whether Ollama answered, so work still went to the PC; its 404 benched Qwen4
+for 30 minutes and sent the chain through the proxy's whole catalogue
+(``deepseek-r1:671b``, ``claude-3-opus``...), none of which the PC has.
+"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from packages.ai import failover_client as fc
+from packages.ai import model_discovery as md
+from services import operator_brain_live as live
+
+QWEN = "qwen4:35b-a3b-q4_K_M"
+PC = {"provider_id": "ollama-local", "name": "Home PC", "base_url": "https://pc.ngrok-free.dev/v1",
+      "api_key": "test-key", "default_model": QWEN}
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    md.reset_cache()
+    live.reset_probe()
+    monkeypatch.setattr(live, "operator_local_brain", lambda: dict(PC))
+    yield
+    md.reset_cache()
+    live.reset_probe()
+
+
+def _pc(**over):
+    return SimpleNamespace(**{"id": "ollama", "preferred": True, "default_model": QWEN,
+                              "models": [QWEN], **over})
+
+
+def test_the_pc_is_only_asked_for_its_own_model():
+    md._remember("ollama", ["deepseek-r1:671b", "claude-3-opus-20240229", QWEN])
+    md.mark_dead("ollama", QWEN, ttl_sec=1800, strike=False)
+    md.record_attempted("ollama", [QWEN])
+    assert fc._models_to_try(_pc(), "llama3.3:70b") == [QWEN]
+
+
+def test_a_cloud_provider_still_expands_to_what_its_key_serves():
+    md._remember("nvidia", ["served-a", "served-b"])
+    cloud = SimpleNamespace(id="nvidia", preferred=False, default_model="gone", models=["gone"])
+    assert fc._models_to_try(cloud, "gone") == ["served-a", "served-b"]
+
+
+async def test_a_missing_model_costs_one_attempt_and_is_not_benched(monkeypatch):
+    import packages.ai.router  # noqa: F401 - import before httpx is patched
+    from packages.security.bedrock_guard import install_bedrock_http_guard
+    from services import brain_failover as bf
+
+    install_bedrock_http_guard()
+    asked: list[str] = []
+    real = httpx.AsyncClient
+
+    def _missing(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(404, json={"error": f"model '{QWEN}' not found"})
+
+    class _Client(real):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **{**kw, "transport": httpx.MockTransport(_missing)})
+
+    monkeypatch.setattr("services.operator_brain_provider.operator_local_brain", lambda: dict(PC))
+    monkeypatch.setattr(bf, "disabled_providers", lambda force=False: {})
+    disabled: list[str] = []
+    monkeypatch.setattr(fc, "_auto_disable", lambda pid, reason: disabled.append(pid))
+    monkeypatch.setattr(fc.httpx, "AsyncClient", _Client)
+    fm = bf.BrainFailoverManager()
+    provider = next(p for p in fm.get_providers() if p.id == "ollama")
+
+    result, error = await fc._try_provider(
+        provider, {"model": QWEN, "messages": []}, fm, [], 120.0, fc._Budget(6, 180.0))
+
+    assert result is None and QWEN in error
+    assert asked == ["/v1/chat/completions"]  # no listing, no second model
+    assert md.dead_models("ollama") == set() and disabled == []
+
+
+def _tags(monkeypatch, body):
+    import packages.ai.router  # noqa: F401 - import before httpx is patched
+    from packages.security.bedrock_guard import install_bedrock_http_guard
+
+    install_bedrock_http_guard()
+    real = httpx.AsyncClient
+
+    class _Client(real):
+        def __init__(self, *a, **kw):
+            transport = httpx.MockTransport(lambda r: httpx.Response(200, json=body))
+            super().__init__(*a, **{**kw, "transport": transport})
+
+    monkeypatch.setattr(live.httpx, "AsyncClient", _Client)
+
+
+@pytest.mark.parametrize("body, serving", [
+    ({"models": []}, False),
+    ({"models": [{"name": "qwen2.5-coder:7b"}]}, False),
+    ({"models": [{"name": QWEN}]}, True),
+    ({"models": [{"model": QWEN}]}, True),
+    ({"status": "ok"}, True),  # not an Ollama listing: no evidence either way
+    ([], True),
+])
+async def test_the_probe_checks_the_model_is_installed(monkeypatch, body, serving):
+    _tags(monkeypatch, body)
+    assert (await live.live_operator_brain() is not None) is serving
+    assert live.local_brain_serving() is serving
+
+
+async def test_an_untagged_model_matches_its_latest_tag(monkeypatch):
+    monkeypatch.setattr(live, "operator_local_brain", lambda: {**PC, "default_model": "qwen4"})
+    _tags(monkeypatch, {"models": [{"name": "qwen4:latest"}]})
+    assert await live.live_operator_brain() is not None
