@@ -108,7 +108,7 @@ with the Compose file above, put them in `deploy/hoody/.env` and recreate both s
 (Settings → Platform controls) or remove the other providers' keys. The first sandbox
 pulls `python:3.12-bookworm` (about 1 GB). A custom `HOODY_SANDBOX_IMAGE` needs `sh`,
 `bash`, `sleep`, `mkdir`, `mv`, `date`, `dirname`, `cat` and a GNU `timeout` that takes `-k` (BusyBox
-`timeout` does not kill the whole command).
+`timeout` does not kill the whole command), and must run as root.
 
 Each sandbox gets 1 CPU, 512 processes and `HOODY_SANDBOX_MEMORY_MB` of memory (1024 by
 default), and at most `HOODY_MAX_SANDBOXES` (2) run at once. Both are in Settings → Platform
@@ -118,7 +118,7 @@ waits up to 2 minutes, then tries the next provider. **With no other provider it
 a sandbox, on the backend**, so keep a second provider in `SANDBOX_PROVIDER` if that matters.
 
 A sandbox is removed when its task ends. If the backend restarts mid-task, the sandbox
-removes itself `E2B_TIMEOUT_SEC` (660) after the last tool call and frees its slot. **Disk is
+removes itself about `E2B_TIMEOUT_SEC` (660) seconds after the last tool call and frees its slot. **Disk is
 not capped**: one sandbox can fill the 20 GB disk while it runs, and that disk is shared with
 anything else on the box.
 Watch free space (`df -h /`), and list or remove leftovers by hand:

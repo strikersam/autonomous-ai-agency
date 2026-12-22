@@ -229,6 +229,16 @@ async def _remove_quietly(conn: Any, name: str) -> None:
         log.warning("Hoody sandbox: could not remove %s after a failed start: %s", name, exc)
 
 
+async def _ensure_image(conn: Any, image: str) -> None:
+    """Pull *image* if missing, before taking the lock: a first pull takes minutes."""
+    res = await _ssh(conn, ["docker", "image", "inspect", "-f", "{{.Id}}", image], timeout=30)
+    if res.exit_code == 0:
+        return
+    res = await _ssh(conn, ["docker", "pull", "-q", image], timeout=_START_TIMEOUT_SEC)
+    if res.exit_code != 0:
+        raise RuntimeError(f"hoody: docker pull failed: {res.stderr.strip()[:300]}")
+
+
 async def _start(conn: Any, run: list[str], max_sandboxes: int) -> None:
     """Run the ``docker run`` in *run* once a slot is free (``0`` = no cap)."""
     if max_sandboxes <= 0:
@@ -258,10 +268,12 @@ async def open_hoody_sandbox(config: Any) -> HoodySandbox:
             await reap_stale(conn)
         except Exception as exc:  # noqa: BLE001 - reaping is housekeeping, not a gate
             log.warning("Hoody sandbox: stale-container sweep failed: %s", exc)
+        image = config.template or _DEFAULT_IMAGE
+        await _ensure_image(conn, image)
         await _start(conn, [
             "docker", "run", "-d", "--rm", "--name", name,
             "--label", f"{_LABEL}=1", "--label", f"agency.created={int(time.time())}",
-            "--memory", f"{config.memory_mb}m", *_LIMITS, config.template or _DEFAULT_IMAGE,
+            "--memory", f"{config.memory_mb}m", *_LIMITS, image,
             "sh", "-c", _MAIN, "sh", str(config.timeout_sec),
         ], config.max_sandboxes)
     except BaseException:
