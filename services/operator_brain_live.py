@@ -23,13 +23,19 @@ log = logging.getLogger("qwen-proxy")
 
 _PROBE_TTL_SEC = 30.0
 _PROBE_TIMEOUT_SEC = 5.0
-# (api root probed, answered, when) — one operator brain at a time.
-_probe: tuple[str, bool, float] = ("", False, 0.0)
+# ((api root, model) probed, answered, when) — one operator brain at a time.
+_NOT_PROBED: tuple[tuple[str, str], bool, float] = (("", ""), False, 0.0)
+_probe = _NOT_PROBED
 
 
 def _api_root(base_url: str) -> str:
     base = base_url.strip().rstrip("/")
     return base[: -len("/v1")] if base.endswith("/v1") else base
+
+
+def _probe_key(brain: dict[str, str]) -> tuple[str, str]:
+    """What a probe result is about: switching the model at one URL needs a new probe."""
+    return _api_root(brain["base_url"]), str(brain.get("default_model") or "")
 
 
 def _auth_headers(brain: dict[str, str]) -> dict[str, str] | None:
@@ -85,11 +91,12 @@ async def live_operator_brain() -> dict[str, str] | None:
     brain = operator_local_brain()
     if not brain:
         return None
-    root = _api_root(brain["base_url"])
+    key = _probe_key(brain)
     probed, ok, at = _probe
-    if probed != root or time.time() - at >= _PROBE_TTL_SEC:
-        ok = await _answers(root, _auth_headers(brain), str(brain.get("default_model") or ""))
-        _probe = (root, ok, time.time())
+    if probed != key or time.time() - at >= _PROBE_TTL_SEC:
+        root, model = key
+        ok = await _answers(root, _auth_headers(brain), model)
+        _probe = (key, ok, time.time())
     return brain if ok else None
 
 
@@ -112,7 +119,7 @@ def local_brain_serving() -> bool:
     if not brain:
         return False
     probed, ok, _ = _probe
-    return ok and probed == _api_root(brain["base_url"])
+    return ok and probed == _probe_key(brain)
 
 
 def operator_brain_status() -> dict[str, object]:
@@ -131,4 +138,4 @@ def operator_brain_status() -> dict[str, object]:
 def reset_probe() -> None:
     """Forget the cached probe (tests)."""
     global _probe
-    _probe = ("", False, 0.0)
+    _probe = _NOT_PROBED

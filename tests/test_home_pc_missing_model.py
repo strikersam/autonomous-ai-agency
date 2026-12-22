@@ -144,3 +144,18 @@ async def test_untagged_names_and_case(monkeypatch, model, listed, serving):
     monkeypatch.setattr(live, "operator_local_brain", lambda: {**PC, "default_model": model})
     _tags(monkeypatch, {"models": [{"name": n} for n in listed]})
     assert (await live.live_operator_brain() is not None) is serving
+
+
+async def test_changing_the_model_at_the_same_url_probes_again(monkeypatch):
+    """A cached verdict about one model must not answer for another."""
+    brain = {**PC, "default_model": QWEN}
+    monkeypatch.setattr(live, "operator_local_brain", lambda: dict(brain))
+    _tags(monkeypatch, {"models": [{"name": QWEN}]})
+    assert await live.live_operator_brain() is not None and live.local_brain_serving()
+
+    brain["default_model"] = "missing:7b"
+    assert live.local_brain_serving() is False
+    assert await live.live_operator_brain() is None
+
+    brain["default_model"] = QWEN
+    assert await live.live_operator_brain() is not None and live.local_brain_serving()

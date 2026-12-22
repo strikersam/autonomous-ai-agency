@@ -223,13 +223,13 @@ async def test_each_run_probes_the_pc_before_its_first_phase(monkeypatch):
 
 def test_status_names_the_serving_operator_brain_without_secrets(monkeypatch):
     """The Providers screen badges this record; it must never carry the URL or key."""
-    monkeypatch.setattr(live, "_probe", ("https://pc.ngrok-free.dev", True, 0.0))
+    monkeypatch.setattr(live, "_probe", (live._probe_key(PC), True, 0.0))
     status = live.operator_brain_status()
     assert status == {"provider_id": "ollama-local", "serving": True}
 
 
 def test_status_reports_a_brain_that_did_not_answer(monkeypatch):
-    monkeypatch.setattr(live, "_probe", ("https://pc.ngrok-free.dev", False, 0.0))
+    monkeypatch.setattr(live, "_probe", (live._probe_key(PC), False, 0.0))
     assert live.operator_brain_status() == {"provider_id": "ollama-local", "serving": False}
 
 
