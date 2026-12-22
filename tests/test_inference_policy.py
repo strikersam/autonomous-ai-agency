@@ -484,3 +484,14 @@ async def test_the_gateway_client_never_follows_a_redirect_to_another_host():
         assert resp.status_code == 307 and seen == ["localhost"]
     finally:
         await client.aclose()
+
+
+def test_mistral_free_plan_serves_local_first_free_cloud():
+    """Blocked as unknown_billing it left four free clouds that all 429 together."""
+    from packages.ai import inference_policy as ip
+    from packages.config.inference_settings import LOCAL_FIRST_FREE_CLOUD, LOCAL_ONLY
+
+    c = ip.classify("mistral", "https://api.mistral.ai/v1", "mistral-large-latest")
+    assert c.billing == ip.CLOUD_FREE_TIER
+    assert ip.decide(c, LOCAL_FIRST_FREE_CLOUD).allowed
+    assert not ip.decide(c, LOCAL_ONLY).allowed

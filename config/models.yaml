@@ -95,12 +95,13 @@ providers:
       # Tool calling confirmed by probe run 33220369591 (2026-08-28).
       # mistralai/mistral-nemotron and openai/gpt-oss-120b removed 2026-10-01: NVIDIA
       # answers HTTP 410 for both on every attempt (gpt-oss-120b stays on Groq).
-      - openai/gpt-oss-20b
+      # openai/gpt-oss-20b and mistralai/mistral-large-4-1t-a52b removed 2026-12-22:
+      # NVIDIA answers HTTP 410 for both (catalogue-probe run 51163041711).
       # deepseek-ai/deepseek-v4.1-flash removed 2026-09-27: never probed, and
       # every production attempt timed out (5 of 5). Re-add after a live probe.
-      # Added 2026-11-14: HTTP 200 + tool_calls on catalogue-probe run
-      # 43619238209. deepseek-ai/deepseek-v4-pro answered 410 on the same run.
-      - mistralai/mistral-large-4-1t-a52b
+      # Added 2026-12-22: HTTP 200 + tool_calls on run 51170313298.
+      - thinkingmachines/inkling-2-small
+      - poolside/laguna-xs-2.1
 
   # tokenin.my.id — free OpenAI-compatible gateway fronting a rotating pool of
   # frontier models (GPT-5.6, Claude Opus 4.8, Gemini 3.5 Flash, GLM 5.3,
