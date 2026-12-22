@@ -717,6 +717,8 @@ class ProviderInfo:
     # The operator's default self-hosted provider (services.operator_brain_provider):
     # tried before every other tier.
     preferred: bool = False
+    # The operator named the one model this provider runs (their home PC's record).
+    pinned_model: bool = False
 
     @property
     def is_healthy(self) -> bool:
@@ -1198,6 +1200,7 @@ class BrainFailoverManager:
                     if env_model:
                         default_model = env_model
                 name, models, preferred = spec["name"], list(spec["models"]), False
+                pinned_model = False
                 if pid == "ollama":
                     from services.operator_brain_provider import operator_local_brain
 
@@ -1206,6 +1209,7 @@ class BrainFailoverManager:
                         base_url, api_key, name = operator["base_url"], operator["api_key"], operator["name"]
                         default_model = operator["default_model"] or default_model
                         models, preferred = [], True
+                        pinned_model = bool(operator["default_model"])
 
                 old = old_providers.get(pid)
                 if old:
@@ -1218,6 +1222,7 @@ class BrainFailoverManager:
                         default_model=default_model,
                         models=models + ([default_model] if default_model not in models else []),
                         preferred=preferred,
+                        pinned_model=pinned_model,
                         cooldown_seconds=spec["cooldown"],
                         key_env=spec.get("key_env", ""),
                         health=old.health,
@@ -1240,6 +1245,7 @@ class BrainFailoverManager:
                         default_model=default_model,
                         models=models + ([default_model] if default_model not in models else []),
                         preferred=preferred,
+                        pinned_model=pinned_model,
                         cooldown_seconds=spec["cooldown"],
                         key_env=spec.get("key_env", ""),
                     )

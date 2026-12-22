@@ -57,7 +57,7 @@ def _serve(monkeypatch, handler):
 
 
 async def test_live_pc_endpoint_uses_its_url_key_and_model(monkeypatch):
-    seen = _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": []}))
+    seen = _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": [{"name": PC["default_model"]}]}))
     base, headers, model = await live.live_operator_endpoint()
     assert (base, model) == ("https://pc.ngrok-free.dev/v1", "qwen3.6:35b-a3b")
     assert headers == {"Authorization": "Bearer test-proxy-key"}
@@ -79,7 +79,7 @@ async def test_unreachable_pc_is_not_chosen(monkeypatch):
 
 
 async def test_probe_is_cached(monkeypatch):
-    seen = _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": []}))
+    seen = _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": [{"name": PC["default_model"]}]}))
     await live.live_operator_endpoint()
     await live.live_operator_endpoint()
     assert len(seen) == 1
@@ -195,7 +195,7 @@ async def test_coding_agent_calls_the_pc_with_the_pcs_model(monkeypatch, tmp_pat
 
 async def test_limits_stay_on_until_the_pc_has_answered(monkeypatch):
     assert live.local_brain_serving() is False  # never probed
-    _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": []}))
+    _serve(monkeypatch, lambda r: httpx.Response(200, json={"models": [{"name": PC["default_model"]}]}))
     await live.live_operator_endpoint()
     assert live.local_brain_serving() is True
 
@@ -223,13 +223,13 @@ async def test_each_run_probes_the_pc_before_its_first_phase(monkeypatch):
 
 def test_status_names_the_serving_operator_brain_without_secrets(monkeypatch):
     """The Providers screen badges this record; it must never carry the URL or key."""
-    monkeypatch.setattr(live, "_probe", ("https://pc.ngrok-free.dev", True, 0.0))
+    monkeypatch.setattr(live, "_probe", (live._probe_key(PC), True, 0.0))
     status = live.operator_brain_status()
     assert status == {"provider_id": "ollama-local", "serving": True}
 
 
 def test_status_reports_a_brain_that_did_not_answer(monkeypatch):
-    monkeypatch.setattr(live, "_probe", ("https://pc.ngrok-free.dev", False, 0.0))
+    monkeypatch.setattr(live, "_probe", (live._probe_key(PC), False, 0.0))
     assert live.operator_brain_status() == {"provider_id": "ollama-local", "serving": False}
 
 
