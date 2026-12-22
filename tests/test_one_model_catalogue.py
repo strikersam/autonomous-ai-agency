@@ -247,11 +247,20 @@ class TestOneIdCanBelongToSeveralProviders:
 
         return ModelRegistry(reload_config())
 
-    def test_gpt_oss_20b_is_declared_once_for_both_providers(self) -> None:
-        model = self._registry().get("openai/gpt-oss-20b")
-        assert model is not None
-        assert model.provider == "nvidia"                  # primary
-        assert "groq" in model.extra_providers             # and served by groq
+    def test_nvidia_no_longer_offers_the_ids_it_answers_410_for(self) -> None:
+        # 2026-12-22, catalogue-probe run 51163041711. Both spent an attempt per call.
+        reg = self._registry()
+        nvidia_ids = {m.id for m in reg.for_provider("nvidia")}
+        assert not nvidia_ids & {"openai/gpt-oss-20b", "mistralai/mistral-large-4-1t-a52b"}
+        assert reg.get("openai/gpt-oss-20b").provider == "groq"
+
+    def test_nvidia_keeps_several_agent_sized_tool_models(self) -> None:
+        """NVIDIA meters 429s per model, so one live model is no fallback; and an
+        undeclared window defaulted to 8192, too small for any agent prompt."""
+        models = [m for m in self._registry().for_provider("nvidia")
+                  if m.supports_tools and m.is_free]
+        assert len(models) >= 3
+        assert all(m.context_window >= 131072 for m in models)
 
     def test_gpt_oss_120b_is_groq_only_since_nvidia_retired_it(self) -> None:
         # 2026-10-01: NVIDIA answers HTTP 410 for it (every attempt, none
@@ -263,13 +272,19 @@ class TestOneIdCanBelongToSeveralProviders:
         nvidia_ids = {m.id for m in self._registry().for_provider("nvidia")}
         assert "openai/gpt-oss-120b" not in nvidia_ids
 
-    def test_for_provider_binds_the_shared_model_to_each(self) -> None:
-        reg = self._registry()
+    def test_for_provider_binds_a_shared_model_to_each(self) -> None:
+        # No shipped id has two providers since 2026-12-22, so declare one here.
+        from packages.llm.config import ModelConfig, reload_config
+        from packages.llm.registry import ModelRegistry
+
+        config = reload_config()
+        config.models["shared/model"] = ModelConfig(
+            id="shared/model", provider="nvidia", extra_providers=["groq"])
+        reg = ModelRegistry(config)
         for provider in ("nvidia", "groq"):
             ids = {m.id: m for m in reg.for_provider(provider)}
-            assert "openai/gpt-oss-20b" in ids, f"{provider} missing gpt-oss-20b"
             # returned copy is bound to the asked-for provider, so it routes right
-            assert ids["openai/gpt-oss-20b"].provider == provider
+            assert ids["shared/model"].provider == provider
 
     def test_groq_offers_a_live_tool_capable_candidate(self) -> None:
         """Groq's rotation must contain a real, tool-capable model — the three
