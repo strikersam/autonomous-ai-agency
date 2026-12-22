@@ -25,6 +25,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import shlex
 import subprocess  # nosec B404 - constant git argv, list form
 import time
 from pathlib import Path
@@ -160,7 +161,10 @@ class RunResume:
                 log.info("Resume of %s stops before step %s: %s changed since", self.key,
                          saved["result"].get("step_id"), path)
                 return False
-        before = {path: runner._safe_read(path) if (self.root / path).exists() else None for path in files}
+        # A rollback must restore the file byte for byte, so it reads the whole
+        # file: runner._safe_read() stops at 200 000 characters, and writing that
+        # prefix back left a truncated file for the next step.
+        before = {path: self._snapshot(path) for path in files}
         for path, entry in files.items():
             self._before.setdefault(path, before[path])
             await _apply(runner, path, entry["content"])
@@ -180,6 +184,16 @@ class RunResume:
         self.done.add(int(result["step_id"]))
         return True
 
+    def _snapshot(self, path: str) -> str | None:
+        """The file exactly as it is now, for a rollback that restores it verbatim."""
+        try:
+            return (self.root / path).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except (OSError, UnicodeDecodeError):
+            log.warning("Could not snapshot %s for a rollback", path, exc_info=True)
+            return None
+
     async def _original(self, path: str) -> str | None:
         """Digest of *path* as it was when this attempt started (``None``: it did not exist)."""
         if not self.revision:
@@ -188,9 +202,13 @@ class RunResume:
 
     async def _put_back(self, runner: Any, contents: dict[str, str | None]) -> None:
         for path, content in contents.items():
-            await _apply(runner, path, content or "")
             if content is None:
+                # The file did not exist before this attempt. Remove it everywhere,
+                # or the next step still sees the empty file a restore created.
+                await _remove(runner, path)
                 (self.root / path).unlink(missing_ok=True)
+                continue
+            await _apply(runner, path, content)
 
     async def _undo(self, runner: Any) -> None:
         """Take back only the files this restore wrote; the workspace may hold other work."""
@@ -274,6 +292,19 @@ class RunResume:
         from packages.runs import checkpoints
 
         await checkpoints.clear(self.key)
+
+
+async def _remove(runner: Any, path: str) -> None:
+    """Delete *path* from the sandbox when attached, then from the workspace."""
+    if getattr(runner, "_mcp", None) is not None:
+        from agent.mcp_client import MCPUnavailableError
+
+        try:
+            await runner._mcp.call_tool(
+                "run_command", {"cmd": f"rm -f -- {shlex.quote(path)}", "timeout": 30},
+            )
+        except MCPUnavailableError:
+            log.debug("sandbox unavailable while removing %s; using the workspace", path)
 
 
 async def _apply(runner: Any, path: str, content: str) -> None:

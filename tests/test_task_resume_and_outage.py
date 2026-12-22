@@ -167,9 +167,10 @@ def test_an_outage_never_uses_up_the_task(monkeypatch):
     assert t.retry_not_before - time.time() <= 1800
     first = next(e for e in t.execution_log if e.event_type == outage.EVENT)
     first.timestamp = time.time() - (settings.task_outage_wait_hours + 1) * 3600
-    for _ in range(svc._DISPATCH_RETRY_LIMIT + 1):
-        c._requeue_or_block_unavailable(t, RuntimeError(DOWN), what="No runtime available")
-    assert t.status == TaskStatus.BLOCKED
+    # The window is spent: the very next call parks the task instead of handing it
+    # _DISPATCH_RETRY_LIMIT more deferrals on a runtime that is still down.
+    c._requeue_or_block_unavailable(t, RuntimeError(DOWN), what="No runtime available")
+    assert t.status == TaskStatus.BLOCKED and not t.pending_agent_run
 
 
 def test_a_task_fault_still_blocks_after_five():
@@ -275,9 +276,15 @@ async def test_doctor_counts_the_companies_the_company_page_shows(role, scope):
     from backend import server
 
     seen = AsyncMock(return_value=[])
-    with patch.object(server, "get_company_graph_store", return_value=SimpleNamespace(list_companies=seen)):
-        await server.get_doctor_diagnostics(user={"_id": "u1", "id": "u1", "role": role, "email": "a@b.c"})
+    counted = AsyncMock(return_value=11)
+    store = SimpleNamespace(list_companies=seen, count_companies=counted)
+    with patch.object(server, "get_company_graph_store", return_value=store):
+        checks = await server.get_doctor_diagnostics(
+            user={"_id": "u1", "id": "u1", "role": role, "email": "a@b.c"})
     assert seen.await_args.kwargs["owner_id"] == scope
+    graph = next(c for c in checks.checks if c.id == "company_graph")
+    # An admin's page is capped at 10; the diagnostic must not stop there.
+    assert graph.detail == ("11 company(s) onboarded" if role == "admin" else "No companies onboarded yet")
 
 
 async def test_a_failed_restore_takes_back_only_what_it_wrote(tmp_path, monkeypatch):
@@ -289,3 +296,43 @@ async def test_a_failed_restore_takes_back_only_what_it_wrote(tmp_path, monkeypa
     assert await runner.resume.restore(runner, 30) == []
     assert not (root / "f1.md").exists()
     assert (root / "README.md").read_text(encoding="utf-8") == "uncommitted work\n"
+
+
+def test_a_rollback_snapshot_is_never_truncated(tmp_path):
+    """A rollback writes the file back verbatim, so its snapshot must be whole.
+
+    ``runner._safe_read()`` stops at 200 000 characters; restoring that prefix
+    left a truncated file for the next execution step.
+    """
+    root = _repo(tmp_path / "big")
+    body = "x" * 250_000
+    (root / "big.txt").write_text(body, encoding="utf-8")
+    resume = RunResume("t1", "fp", root)
+    assert len(resume._snapshot("big.txt")) == 250_000
+    assert resume._snapshot("missing.txt") is None
+
+
+async def test_a_rejected_restore_removes_the_file_from_the_sandbox_too(tmp_path):
+    """A file the attempt created is deleted everywhere, not left empty in the sandbox."""
+    root = _repo(tmp_path / "sb")
+    (root / "new.md").write_text("", encoding="utf-8")
+    resume = RunResume("t1", "fp", root)
+    calls: list[tuple[str, dict]] = []
+
+    async def _call_tool(name, args):
+        calls.append((name, args))
+        return ""
+
+    runner = SimpleNamespace(_mcp=SimpleNamespace(call_tool=_call_tool),
+                             tools=SimpleNamespace(apply_diff=lambda *a: None))
+    await resume._put_back(runner, {"new.md": None})
+    assert calls and calls[0][0] == "run_command" and "rm -f" in calls[0][1]["cmd"]
+    assert not (root / "new.md").exists()
+
+
+def test_a_client_cannot_name_another_tasks_checkpoint():
+    """``resume`` is the coordinator's key; composer context must not carry it (CWE-862)."""
+    from backend import server
+
+    assert server._client_agent_context({"resume": {"key": "other-task"}, "repo": "x"}) == {"repo": "x"}
+    assert server._client_agent_context(None) is None

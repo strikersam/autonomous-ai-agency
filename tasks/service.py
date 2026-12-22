@@ -1242,7 +1242,24 @@ class TaskExecutionCoordinator:
         brain/connection-error path so both degrade identically instead of one
         re-queueing and the other hard-failing.
         """
-        if outage.is_outage(exc) and outage.defer(task, exc):
+        if outage.is_outage(exc):
+            if outage.defer(task, exc):
+                return
+            # The configured outage window is spent. Ordinary retry accounting
+            # would grant another _DISPATCH_RETRY_LIMIT deferrals on a runtime
+            # that is still down, so park the task now instead.
+            log.error("Task %s blocked: the outage window expired (%s): %s", task.task_id, what, exc)
+            task.error_message = str(exc)
+            # Parked, not queued: the dispatcher must not pick it up again.
+            task.pending_agent_run = False
+            task.retry_not_before = None
+            self.workflow.transition(
+                task,
+                TaskStatus.BLOCKED,
+                actor="system:coordinator",
+                blocked_reason=f"{what}: the outage outlasted the configured wait window: {exc}",
+                message=f"Task blocked — {what.lower()}: the outage outlasted the configured wait window",
+            )
             return
         unavailable_events = 0
         for e in task.execution_log:
