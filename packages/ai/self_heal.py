@@ -1,279 +1,167 @@
-"""packages/ai/self_heal.py — automatic brain self-healing.
+"""packages/ai/self_heal.py — bounded self-healing of the brain config and blocked tasks.
 
-When the active brain provider fails with 410 Gone (model permanently removed)
-or sustained 429 Too Many Requests (rate limited), this module:
-  1. Detects the failure pattern from the brain watchdog's failure log.
-  2. Persists a failover to the next healthy provider (Ollama local first,
-     then any other configured provider).
-  3. Resets the failure counter so the watchdog starts fresh on the new
-     provider.
-  4. Unblocks tasks that were BLOCKED due to "No runtime available" /
-     "brain_unavailable" so they get re-dispatched on the new provider.
+Runs on every ``/api/scheduler/tick`` (about once a minute) and from the admin
+endpoint ``POST /api/scheduler/self-heal``. Each pass:
 
-Called from the /api/scheduler/tick handler (every 1 min) so the system
-self-heals without operator intervention. Also called from the brain
-watchdog after a failover to unblock tasks immediately.
+1. Moves a Brain config *the platform saved* off a provider that has no key or
+   keeps failing. A config a person saved is never changed: per-call failover
+   already routes around a failing provider.
+2. Re-queues tasks blocked because no runtime or brain was available, once a
+   provider can answer again. It spends the dispatcher's own retry budget and
+   cooldown, so the two together never exceed ``TASK_AUTO_RETRY_MAX``. The
+   dispatcher only looks at the few longest-blocked tasks per pass, so tasks
+   behind ones that used up their budget were never reached.
 
-This is the "self-healing mechanism" the operator asked for — no more
-permanently blocked tasks from a dead NVIDIA model or a rate-limit storm.
+Until 2026-12-22 a wrong import made every pass return before doing anything.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
-import os
 import time
 from typing import Any
 
-log = logging.getLogger("self_heal")
+log = logging.getLogger("qwen-proxy")
+
+_ACTOR = "self_heal"
+_FAILURE_THRESHOLD = 3
+_BLOCKED_SCAN_LIMIT = 200
+# A recovered brain is easily rate-limited again: release a few tasks at a time.
+_MAX_UNBLOCK_PER_PASS = 3
+_OUTAGE_WORDS = ("runtime", "brain", "no llm", "unavailable")
+
+
+def _usable(provider: str) -> bool:
+    """Whether *provider* is configured and not failing repeatedly."""
+    from packages.ai.watchdog import _is_provider_actually_available, get_watchdog
+
+    if get_watchdog()._failure_counts.get(provider, 0) >= _FAILURE_THRESHOLD:
+        return False
+    # colibri is a keyless local runtime, so there is no key to look for.
+    return provider == "colibri" or _is_provider_actually_available(provider)
+
+
+def _candidates(active: str) -> list[str]:
+    """Providers to move to, best first, that have a preset and are usable."""
+    from packages.ai.brain import get_brain_preference
+    from packages.ai.brain_config import PROVIDER_PRESETS, RECOMMENDED_PROVIDER_PRIORITY
+
+    order = list(RECOMMENDED_PROVIDER_PRIORITY)
+    if get_brain_preference() == "ollama":
+        order = ["ollama", *(p for p in order if p != "ollama")]
+    return [p for p in order if p != active and PROVIDER_PRESETS.get(p) and _usable(p)]
+
+
+async def _heal_brain(summary: dict[str, Any]) -> None:
+    """Replace a platform-saved Brain config whose provider cannot serve."""
+    from packages.ai.brain_config import (
+        PROVIDER_PRESETS, BrainConfigPatch, get_brain_config, get_brain_config_store,
+    )
+    from packages.ai.watchdog import BrainWatchdog, _operator_chose
+
+    cfg = await get_brain_config()
+    active = BrainWatchdog._normalize_provider(str(cfg.primary_provider))
+    summary.update(brain_checked=True, active_provider=active)
+    if not cfg.updated_at or _operator_chose(cfg) or _usable(active):
+        return
+    candidates = _candidates(active)
+    if not candidates:
+        summary["skipped_reason"] = "no healthy provider available"
+        log.warning("self_heal: %s cannot serve and no other provider is healthy", active)
+        return
+    target = candidates[0]
+    preset = PROVIDER_PRESETS[target]
+    patch = BrainConfigPatch(
+        primary_provider=target,  # type: ignore[arg-type]
+        planner_model=preset.get("planner"), executor_model=preset.get("executor"),
+        verifier_model=preset.get("verifier"), judge_model=preset.get("judge"),
+    )
+    store = await get_brain_config_store()
+    # Re-checked under the store lock: an admin save may land after the read above.
+    applied = await store.set_brain_config(patch, actor=_ACTOR, skip_if=_operator_chose)
+    # Reads prefer Mongo, so a write that only reached the mirror will not survive.
+    persisted = getattr(store, "last_mongo_persisted", True) is not False
+    if applied.updated_by == _ACTOR and persisted:
+        summary["failover_persisted"] = target
+        log.info("self_heal: moved the Brain config from %s to %s", active, target)
+
+
+def _brain_can_answer() -> bool:
+    """Whether at least one provider is switched on and outside its cooldown."""
+    from services.brain_failover import brain_availability_summary
+
+    return int(brain_availability_summary().get("usable") or 0) > 0
+
+
+def _ready_to_retry(task: Any, now: float) -> bool:
+    """Blocked by an outage, within the retry budget, and past its cooldown."""
+    from tasks.dispatcher import _AUTO_RETRY_MAX, blocked_cooldown_s
+    from tasks.store import _ts_to_float
+
+    reason = f"{task.blocked_reason or ''} {task.error_message or ''}".lower()
+    if not any(word in reason for word in _OUTAGE_WORDS):
+        return False
+    if task.auto_retry_count >= _AUTO_RETRY_MAX:
+        return False
+    return now - _ts_to_float(task.updated_at or 0) >= blocked_cooldown_s(task.auto_retry_count)
+
+
+async def _unblock_tasks(summary: dict[str, Any]) -> None:
+    """Re-queue a few tasks that an outage blocked."""
+    from tasks.models import TaskStatus
+    from tasks.service import TaskWorkflowService
+    from tasks.store import get_task_store
+
+    if not _brain_can_answer():
+        return
+    store = get_task_store()
+    workflow = TaskWorkflowService(store=store)
+    now = time.time()
+    blocked = await store.list_blocked(limit=_BLOCKED_SCAN_LIMIT)
+    for seen in [t for t in blocked if _ready_to_retry(t, now)][:_MAX_UNBLOCK_PER_PASS]:
+        # Re-read: the dispatcher or a person may have moved it since the listing.
+        task = await store.get(seen.task_id)
+        if task is None or task.status is not TaskStatus.BLOCKED or not _ready_to_retry(task, now):
+            continue
+        # reset_auto_retry=False: clearing the budget would retry forever.
+        workflow.retry(task, actor="system:self_heal", reset_auto_retry=False)
+        task.status = TaskStatus.TODO
+        task.auto_retry_count += 1
+        task.add_log(
+            f"Unblocked by self-heal (auto-retry #{task.auto_retry_count})",
+            event_type="self_healed", actor="system:self_heal", task_status=TaskStatus.TODO,
+        )
+        await store.update(task)
+        summary["tasks_unblocked"] += 1
+
+
+def _trace(summary: dict[str, Any]) -> None:
+    log.info("self_heal: %s", summary)
+    try:
+        from langfuse_obs import emit_agency_observation
+
+        emit_agency_observation(operation="self_heal", actor="system:self_heal",
+                                status="ok", metadata=summary)
+    except Exception:  # noqa: BLE001 - tracing must never fail a pass
+        log.debug("self_heal: trace not emitted", exc_info=True)
 
 
 async def self_heal_brain_and_unblock_tasks() -> dict[str, Any]:
-    """One-shot self-healing pass.
-
-    1. Checks if the active brain provider is in a failure state
-       (410 Gone / sustained 429 / cooldown).
-    2. If so, persists a failover to the next healthy provider.
-    3. Unblocks tasks that were BLOCKED due to runtime/brain unavailability
-       so they get re-dispatched on the new provider.
-
-    Returns a summary dict with what was done. Safe to call every tick —
-    if the brain is healthy and no tasks are blocked, it's a no-op.
-    """
+    """Run one self-healing pass and return a summary of what it did. Never raises."""
     summary: dict[str, Any] = {
-        "brain_checked": False,
-        "failover_persisted": None,
-        "tasks_unblocked": 0,
-        "skipped_reason": None,
+        "brain_checked": False, "failover_persisted": None,
+        "tasks_unblocked": 0, "skipped_reason": None,
     }
-
-    try:
-        from packages.ai.brain_config import (
-            get_brain_config,
-            get_brain_preference,
-            RECOMMENDED_PROVIDER_PRIORITY,
-            provider_key_present,
-            PROVIDER_PRESETS,
-            BrainConfigPatch,
-            get_brain_config_store,
-        )
-        from packages.ai.brain import resolve_active_brain
-        from packages.ai.watchdog import get_watchdog
-    except ImportError as exc:
-        summary["skipped_reason"] = f"import failed: {exc}"
-        return summary
-
-    # ── Step 1: Check brain health ──────────────────────────────────────
-    cfg = await get_brain_config()
-    watchdog = get_watchdog()
-    preference = get_brain_preference()
-    active_provider = cfg.primary_provider if cfg.updated_at else preference
-
-    summary["brain_checked"] = True
-    summary["active_provider"] = active_provider
-    summary["preference"] = preference
-
-    # PR #963: normalize the provider name before checking failure counts.
-    # The watchdog stores failures under the normalized name (e.g. "nvidia"),
-    # but active_provider might be "nvidia-nim" (DB provider_id). Without
-    # normalization, self_heal never sees the failures → no failover.
-    from packages.ai.watchdog import BrainWatchdog as _BW
-    normalized_active = _BW._normalize_provider(str(active_provider))
-    failure_count = watchdog._failure_counts.get(normalized_active, 0)
-    summary["failure_count"] = failure_count
-    summary["normalized_active"] = normalized_active
-
-    # PR #1046: if the persisted BrainConfig points at a provider that is NOT
-    # in the known-good set (nvidia/cerebras/groq — the ones with API keys on
-    # Render), reset it to the catalogue's NVIDIA preset immediately. This
-    # catches stale configs from UI changes or model catalog refreshes that
-    # left a broken provider/model in the DB.
-    #
-    # Until 2026-09-01 this reset wrote four hardcoded `z-ai/glm-5.2` values.
-    # That id answers 410 and had been removed from every catalogue on
-    # 2026-08-28, so this healer was the thing installing the failure — and
-    # because it runs on a loop rather than only at boot, it re-poisoned the
-    # config within seconds of any fix, then saw the 410s its own write caused
-    # and ran again. Step 2 below has always read PROVIDER_PRESETS; this block
-    # simply did not follow the pattern its own file already used.
-    known_good_providers = {"nvidia", "cerebras", "groq", "colibri"}
-    if cfg.updated_at and normalized_active not in known_good_providers:
-        reset_preset = PROVIDER_PRESETS.get("nvidia") or {}
-        if not reset_preset:
-            # Nothing proven to reset *to*. Writing a guess is what caused the
-            # outage; leaving the row for Step 2's failover search is
-            # recoverable.
-            log.warning(
-                "self_heal: no nvidia preset in the catalogue — leaving %s in place",
-                normalized_active,
-            )
-            summary["reset_reason"] = "no nvidia preset available"
-        else:
-            log.warning(
-                "self_heal: persisted brain provider %s is not in known-good set %s — resetting to nvidia",
-                normalized_active, known_good_providers,
-            )
-            try:
-                store = await get_brain_config_store()
-                patch = BrainConfigPatch(
-                    primary_provider="nvidia",
-                    planner_model=reset_preset.get("planner"),
-                    executor_model=reset_preset.get("executor"),
-                    verifier_model=reset_preset.get("verifier"),
-                    judge_model=reset_preset.get("judge"),
-                )
-                await store.set_brain_config(patch, actor="self_heal_stale_provider_reset")
-                summary["failover_persisted"] = "nvidia"
-                summary["reset_reason"] = f"provider {normalized_active} not in known-good set"
-            except Exception as exc:
-                log.error("self_heal: failed to reset stale brain config: %s", exc)
-        # After reset, the next task dispatch will use nvidia. No need to
-        # continue the failover search below.
-        # Still unblock tasks below.
-
-    # If the active provider has sustained failures, force a failover.
-    # threshold=3 matches the watchdog's max_failures default — by this
-    # point the watchdog has already triggered a failover, but the
-    # persisted config might not have stuck (e.g. BrainConfigStore race).
-    # We re-persist to make sure.
-    if failure_count < 3 and normalized_active in known_good_providers:
-        # Brain is healthy (or failures are transient). Check if there are
-        # blocked tasks to unblock anyway (they might have been blocked
-        # before a previous failover).
-        pass
-    else:
-        log.warning(
-            "self_heal: active provider %s has %d failures — re-persisting failover",
-            active_provider, failure_count,
-        )
-
-    # ── Step 2: Find the best healthy provider ──────────────────────────
-    # Priority: BRAIN_PREFERENCE first, then RECOMMENDED_PROVIDER_PRIORITY.
-    # Skip providers that have active failures or are not actually available.
-    from packages.ai.watchdog import _is_provider_actually_available, BrainWatchdog
-    healthy_provider = None
-    candidates = []
-    if preference == "ollama":
-        candidates = ["ollama"] + [p for p in RECOMMENDED_PROVIDER_PRIORITY if p != "ollama"]
-    else:
-        candidates = list(RECOMMENDED_PROVIDER_PRIORITY)
-
-    for provider in candidates:
-        # Use _is_provider_actually_available instead of provider_key_present
-        # so ollama is only picked if OLLAMA_BASE_URL is set (not just because
-        # it's always "present"). This prevents false failover to an
-        # unreachable ollama on Render free tier.
-        if not _is_provider_actually_available(provider):
-            continue
-        # Skip providers currently in failure state (normalized name)
-        normalized = BrainWatchdog._normalize_provider(provider)
-        if watchdog._failure_counts.get(normalized, 0) >= 3:
-            continue
-        healthy_provider = provider
-        break
-
-    if healthy_provider is None:
-        summary["skipped_reason"] = "no healthy provider available"
-        log.warning("self_heal: no healthy provider available — all providers in failure state or unconfigured")
-    elif healthy_provider != active_provider or failure_count >= 3:
-        # Persist the failover
+    for name, step in (("brain check", _heal_brain), ("task unblock", _unblock_tasks)):
         try:
-            store = await get_brain_config_store()
-            preset = PROVIDER_PRESETS.get(healthy_provider, {})
-            patch = BrainConfigPatch(
-                primary_provider=healthy_provider,  # type: ignore[arg-type]
-                planner_model=preset.get("planner"),
-                executor_model=preset.get("executor"),
-                verifier_model=preset.get("verifier"),
-                judge_model=preset.get("judge"),
-            )
-            await store.set_brain_config(patch, actor="self_heal")
-            summary["failover_persisted"] = healthy_provider
-            log.info("self_heal: persisted failover %s -> %s", active_provider, healthy_provider)
-
-            # Reset the watchdog failure count for the new provider so it
-            # starts fresh
-            watchdog._failure_counts[healthy_provider] = 0
-        except Exception as exc:
-            summary["skipped_reason"] = f"failover persist failed: {exc}"
-            log.error("self_heal: failed to persist failover: %s", exc)
-
-    # ── Step 3: Unblock tasks that were BLOCKED due to runtime/brain unavailability ──
-    try:
-        from tasks.store import get_task_store, TaskStore
-        from tasks.models import TaskStatus
-        store = get_task_store()
-        # Find BLOCKED tasks whose blocked_reason mentions runtime/brain unavailable
-        if store._mode == "mongo":
-            cursor = store._collection.find(
-                {"status": TaskStatus.BLOCKED.value},
-                {"_id": 0},
-            )
-            blocked_docs = await cursor.to_list(length=500)
-        else:
-            blocked_docs = [
-                v for v in store._mem.values()
-                if v.get("status") == TaskStatus.BLOCKED.value
-            ]
-
-        for doc in blocked_docs:
-            blocked_reason = (doc.get("blocked_reason") or "").lower()
-            error_message = (doc.get("error_message") or "").lower()
-            # Only unblock tasks that were blocked due to runtime/brain issues,
-            # NOT tasks blocked for other reasons (e.g. approval gate, code error)
-            if not any(kw in blocked_reason + " " + error_message for kw in
-                       ("runtime", "brain", "no llm", "unavailable", "no runtime")):
-                continue
-
-            task_id = doc.get("task_id") or doc.get("_id")
-            if not task_id:
-                continue
-
-            # Re-queue the task
-            from tasks.models import Task
-            task = Task.model_validate(doc)
-            task.status = TaskStatus.TODO
-            task.pending_agent_run = True
-            task.blocked_reason = None
-            task.error_message = None
-            task.add_log(
-                "Task unblocked by self_heal — re-dispatching on new brain provider",
-                event_type="self_healed",
-                actor="system:self_heal",
-                task_status=TaskStatus.TODO,
-            )
-            await store.update(task)
-            summary["tasks_unblocked"] += 1
-            log.info("self_heal: unblocked task %s (was: %s)", task_id, blocked_reason[:80])
-
-    except Exception as exc:
-        summary["skipped_reason"] = f"task unblock failed: {exc}"
-        log.error("self_heal: failed to unblock tasks: %s", exc)
-
+            await step(summary)
+        except Exception:  # noqa: BLE001 - one failing step must not stop the other
+            summary["skipped_reason"] = f"{name} failed"
+            log.exception("self_heal: %s failed", name)
     if summary["failover_persisted"] or summary["tasks_unblocked"]:
-        log.info("self_heal: %s", summary)
-        # Langfuse trace: self-healing action
-        try:
-            from langfuse_obs import emit_agency_observation
-            emit_agency_observation(
-                operation="self_heal",
-                actor="system:self_heal",
-                status="ok",
-                metadata=summary,
-            )
-        except Exception:
-            pass
-
+        _trace(summary)
     return summary
 
 
 async def _self_heal_tick() -> None:
-    """Background tick that runs self_heal_brain_and_unblock_tasks().
-
-    Called from the scheduler tick handler every minute. Catches all
-    exceptions so it never breaks the tick.
-    """
-    try:
-        await self_heal_brain_and_unblock_tasks()
-    except Exception as exc:
-        log.error("self_heal tick failed: %s", exc)
+    """Self-healing pass for the scheduler tick; the pass itself never raises."""
+    await self_heal_brain_and_unblock_tasks()
