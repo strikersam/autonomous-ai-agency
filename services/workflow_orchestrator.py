@@ -222,6 +222,71 @@ async def _resolve_brain_provider(
     )
 
 
+# Surfaces that are not a Brain card role but run the agent loop. The internal
+# agent passes the resolved model as the loop's requested model, so it must be
+# the operator's pick; its first call is the plan, hence the planner's model.
+_SURFACE_ROLE = {"internal_agent": "planner"}
+_PAID_TYPES = ("anthropic", "emergent-anthropic")
+
+
+def _endpoint_for_saved_provider(
+    records: list[dict], provider: str, model: str, *, allow_paid: bool = False,
+) -> tuple[str, dict[str, str] | None, str] | None:
+    """The saved Brain provider's record, serving *model*; None when it has none.
+
+    Record ids are slugs (``nvidia-nim``) where BrainConfig names the provider
+    (``nvidia``), so a record matches on its id, its ``<provider>-`` prefix or
+    its type. A paid record is skipped unless *allow_paid*.
+    """
+    provider = str(provider or "").strip().lower()
+    if not provider:
+        return None
+    for rec in records:
+        rec_id = str(rec.get("provider_id") or "").strip().lower()
+        rec_type = str(rec.get("type") or "").strip().lower()
+        if not (rec_id == provider or rec_id.startswith(f"{provider}-") or rec_type == provider):
+            continue
+        if rec_type in _PAID_TYPES and not allow_paid:
+            continue
+        rec_base = str(rec.get("base_url") or "").strip().rstrip("/")
+        rec_key = str(rec.get("api_key") or "").strip()
+        if not rec_base or (rec_type != "ollama" and not rec_key):
+            continue
+        if not rec_base.endswith("/v1") and rec_type != "anthropic":
+            rec_base = f"{rec_base}/v1"
+        if not rec_key:
+            headers = None
+        elif rec_type == "anthropic":
+            headers = {"x-api-key": rec_key, "anthropic-version": "2023-06-01"}
+        else:
+            headers = {"Authorization": f"Bearer {rec_key}"}
+        return rec_base, headers, model
+    return None
+
+
+async def _saved_provider_endpoint(
+    records: list[dict], role: str, cached_model: str,
+) -> tuple[str, dict[str, str] | None, str] | None:
+    """*role*'s saved model on the saved primary provider, read from one config.
+
+    The cached role model can predate a save the awaited read sees, so an
+    operator-saved config supplies both halves of the pair.
+    """
+    from backend.server import _get_provider_policy
+    from packages.ai.brain_config import get_brain_config
+
+    saved = await get_brain_config()
+    model = cached_model
+    if str(getattr(saved, "updated_at", "") or "").strip():
+        model = str(getattr(saved, f"{role}_model", "") or "").strip() or cached_model
+    try:
+        allow_paid = bool((await _get_provider_policy()).get("allow_paid", False))
+    except Exception:
+        allow_paid = False
+    return _endpoint_for_saved_provider(records, saved.primary_provider, model,
+                                        allow_paid=allow_paid)
+
+
 async def resolve_provider_for(
     surface: str,
 ) -> tuple[str, dict | None, str | None]:
@@ -265,13 +330,28 @@ async def resolve_provider_for(
     )
     try:
         from packages.ai.brain_config import resolve_role_model_sync
-        db_model = resolve_role_model_sync(surface, None)
+        role = _SURFACE_ROLE.get(surface, surface)
+        db_model = resolve_role_model_sync(role, None)
+        from packages.ai.brain_config import _ROLE_TO_DB_FIELD, get_brain_config
+        if role in _ROLE_TO_DB_FIELD:
+            # resolve_role_model_sync reads the cache without awaiting, so a cold
+            # cache answers with the env/safe default — which can match a record's
+            # default_model in the loop below and return before the saved config is
+            # ever read. Await the store first so the model matched is the one the
+            # operator saved (2026-12-21).
+            saved_cfg = await get_brain_config()
+            if str(getattr(saved_cfg, "updated_at", "") or "").strip():
+                saved_model = str(
+                    getattr(saved_cfg, _ROLE_TO_DB_FIELD[role], "") or ""
+                ).strip()
+                if saved_model:
+                    db_model = saved_model
         if db_model and db_model != "meta/llama-3.3-70b-instruct":
             # DB config returned a non-default model — find the matching provider
             records = list(await _list_configured_provider_records())
             for rec in records:
                 rec_model = str(rec.get("default_model") or "").strip()
-                rec_base = str(rec.get("base_url") or "").strip()
+                rec_base = str(rec.get("base_url") or "").strip().rstrip("/")
                 rec_key = str(rec.get("api_key") or "").strip()
                 rec_type = str(rec.get("type") or "").lower()
                 if not rec_base or (rec_type != "ollama" and not rec_key):
@@ -280,9 +360,29 @@ async def resolve_provider_for(
                 if rec_model == db_model or (rec_model and db_model and rec_model.split("/")[-1] == db_model.split("/")[-1]):
                     if not rec_base.endswith("/v1") and rec_type != "anthropic":
                         rec_base = f"{rec_base}/v1"
-                    headers = {"Authorization": f"Bearer {rec_key}"} if rec_key else None
+                    # Native Anthropic authenticates with x-api-key, not Bearer; the
+                    # saved record's key otherwise 401s on {base}/v1/messages.
+                    if not rec_key:
+                        headers = None
+                    elif rec_type == "anthropic":
+                        headers = {"x-api-key": rec_key, "anthropic-version": "2023-06-01"}
+                    else:
+                        headers = {"Authorization": f"Bearer {rec_key}"}
                     log.debug("resolve_provider_for(%s): using DB BrainConfig model=%s via %s", surface, db_model, rec.get("provider_id"))
                     return rec_base, headers, db_model
+            # No record defaults to that model: serve it from the saved provider's
+            # record. Without this a Brain-card pick the record doesn't default to
+            # (qwen/qwen4-35b-a3b on NVIDIA, whose env default is nemotron-3-ultra)
+            # was ignored and every task ran on the env default (2026-12-20).
+            # Only for a Brain card role: any other surface's model is the safe
+            # default, which the operator never paired with the saved provider.
+            picked = None
+            if role in _ROLE_TO_DB_FIELD:
+                picked = await _saved_provider_endpoint(records, role, db_model)
+            if picked is not None:
+                log.debug("resolve_provider_for(%s): using DB BrainConfig model=%s",
+                          surface, picked[2])
+                return picked
             # Model not found in provider records — try brain_policy as fallback
     except Exception:
         pass

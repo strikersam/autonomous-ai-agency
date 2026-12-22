@@ -236,3 +236,192 @@ def test_status_reports_a_brain_that_did_not_answer(monkeypatch):
 def test_status_without_an_operator_brain(monkeypatch):
     monkeypatch.setattr(live, "operator_local_brain", lambda: None)
     assert live.operator_brain_status() == {"provider_id": None, "serving": False}
+
+
+def _saved_brain(monkeypatch, **fields):
+    """Hold *fields* as the operator's saved BrainConfig in the real store's cache."""
+    import time
+
+    import packages.ai.brain_config as brain_config
+
+    cfg = brain_config.BrainConfig(updated_by="admin@corp.com",
+                                   updated_at="2026-12-20T10:00:00Z", **fields)
+    store = brain_config.BrainConfigStore()
+    store._cache, store._cache_at = cfg, time.monotonic()
+    monkeypatch.setattr(brain_config, "_store", store)
+    return cfg
+
+
+async def _resolve_with(monkeypatch, records, surface="internal_agent", allow_paid=False):
+    """resolve_provider_for(*surface*) with no live PC and only *records* configured."""
+    import packages.config.inference_settings as inference_settings
+    from backend import server
+
+    async def _no_pc():
+        return None
+
+    monkeypatch.setattr(inference_settings, "privacy_mode",
+                        lambda: inference_settings.LOCAL_FIRST_FREE_CLOUD)
+    monkeypatch.setattr(live, "live_operator_endpoint", _no_pc)
+    with patch.object(server, "_get_provider_policy",
+                      return_value={"allow_paid": allow_paid, "surfaces": {}}), \
+         patch.object(server, "_list_configured_provider_records", return_value=records):
+        from services.workflow_orchestrator import resolve_provider_for
+
+        return await resolve_provider_for(surface)
+
+
+_NVIDIA_RECORD = {
+    "provider_id": "nvidia-nim", "type": "openai-compatible",
+    "base_url": "https://integrate.api.nvidia.com", "api_key": "nv",
+    "default_model": NVIDIA[2],
+}
+
+
+async def test_saved_brain_model_runs_on_its_provider_when_no_record_defaults_to_it(monkeypatch):
+    """A Brain-card model the NVIDIA record doesn't default to is still the one sent (2026-12-20).
+
+    NVIDIA's record defaulted to the degraded nemotron-3-ultra; the operator picked
+    qwen/qwen4-35b-a3b. Matching on the record's default model only fell through to
+    the env NVIDIA default, and every task blocked at planning. The saved config sits
+    in the real store, so the internal agent's surface must reach the planner's pick
+    through the real role resolver.
+    """
+    _saved_brain(monkeypatch, primary_provider="nvidia", planner_model="qwen/qwen4-35b-a3b")
+
+    base, headers, model = await _resolve_with(monkeypatch, [dict(_NVIDIA_RECORD)])
+
+    assert model == "qwen/qwen4-35b-a3b"
+    assert base == NVIDIA[0]
+    assert headers == NVIDIA[1]
+
+
+async def test_a_surface_without_a_brain_role_is_not_bound_to_the_saved_provider(monkeypatch):
+    """The CEO surface has no Brain card role: its safe-default model is nobody's pick."""
+    import packages.ai.brain as brain_policy
+
+    _saved_brain(monkeypatch, primary_provider="groq", planner_model="qwen/qwen4-35b-a3b")
+    monkeypatch.setattr(brain_policy, "resolve_free_nvidia_brain", lambda: NVIDIA)
+    groq = {"provider_id": "groq", "type": "openai-compatible",
+            "base_url": "https://api.groq.com/openai", "api_key": "gq", "default_model": "x"}
+
+    assert await _resolve_with(monkeypatch, [groq], surface="ceo") == NVIDIA
+
+
+async def test_a_saved_paid_provider_is_skipped_unless_paid_is_allowed(monkeypatch):
+    """The paid kill-switch wins over the saved Brain provider too."""
+    _saved_brain(monkeypatch, primary_provider="anthropic", planner_model="claude-x")
+    claude = {"provider_id": "anthropic", "type": "anthropic",
+              "base_url": "https://api.anthropic.com/", "api_key": "ak", "default_model": "y"}
+
+    blocked = await _resolve_with(monkeypatch, [dict(claude)])
+    allowed = await _resolve_with(monkeypatch, [dict(claude)], allow_paid=True)
+
+    assert blocked[0] != "https://api.anthropic.com"
+    assert allowed == ("https://api.anthropic.com",
+                       {"x-api-key": "ak", "anthropic-version": "2023-06-01"}, "claude-x")
+
+
+async def test_a_saved_provider_base_with_a_trailing_slash_gets_one_v1(monkeypatch):
+    _saved_brain(monkeypatch, primary_provider="nvidia", planner_model="qwen/qwen4-35b-a3b")
+    rec = dict(_NVIDIA_RECORD, base_url="https://integrate.api.nvidia.com/v1/")
+
+    base, _headers, _model = await _resolve_with(monkeypatch, [rec])
+
+    assert base == NVIDIA[0]
+
+
+async def test_a_saved_base_ending_in_a_slash_does_not_double_the_v1_suffix():
+    """A permitted base ``https://host/v1/`` became ``https://host/v1//v1`` (2026-12-20)."""
+    from backend import server
+
+    async def _endpoint():
+        return None
+
+    rec = {
+        "provider_id": "nvidia-nim", "type": "openai-compatible",
+        "base_url": "https://integrate.api.nvidia.com/v1/",
+        "api_key": "nv", "default_model": "qwen/qwen4-35b-a3b",
+    }
+    with patch.object(server, "_get_provider_policy", return_value={"allow_paid": False, "surfaces": {}}), \
+         patch.object(server, "_list_configured_provider_records", return_value=[rec]), \
+         patch("packages.ai.brain_config.resolve_role_model_sync", return_value="qwen/qwen4-35b-a3b"), \
+         patch("packages.ai.brain.resolve_free_nvidia_brain", return_value=None), \
+         patch.object(live, "live_operator_endpoint", _endpoint):
+        from services.workflow_orchestrator import resolve_provider_for
+
+        base, headers, model = await resolve_provider_for("internal_agent")
+    assert base == "https://integrate.api.nvidia.com/v1"
+    assert headers == {"Authorization": "Bearer nv"}
+    assert model == "qwen/qwen4-35b-a3b"
+
+
+async def test_a_saved_anthropic_record_uses_native_headers_in_the_model_match_branch():
+    """The saved record's key 401s on ``{base}/v1/messages`` when sent as Bearer."""
+    from backend import server
+
+    async def _endpoint():
+        return None
+
+    rec = {
+        "provider_id": "anthropic", "type": "anthropic",
+        "base_url": "https://api.anthropic.com",
+        "api_key": "sk-ant-test", "default_model": "claude-sonnet-5",
+    }
+    with patch.object(server, "_get_provider_policy", return_value={"allow_paid": True, "surfaces": {}}), \
+         patch.object(server, "_list_configured_provider_records", return_value=[rec]), \
+         patch("packages.ai.brain_config.resolve_role_model_sync", return_value="claude-sonnet-5"), \
+         patch("packages.ai.brain.resolve_free_nvidia_brain", return_value=None), \
+         patch.object(live, "live_operator_endpoint", _endpoint):
+        from services.workflow_orchestrator import resolve_provider_for
+
+        base, headers, model = await resolve_provider_for("internal_agent")
+    assert base == "https://api.anthropic.com"
+    assert headers == {"x-api-key": "sk-ant-test", "anthropic-version": "2023-06-01"}
+    assert model == "claude-sonnet-5"
+
+
+async def test_a_cold_cache_still_honours_the_saved_planner_model(monkeypatch):
+    """The resolver's sync read answers with the env default while the cache is cold.
+
+    That default can match a record's ``default_model`` and return before the saved
+    config is read, so the operator's pick was ignored until some other path warmed
+    the cache (2026-12-21).
+    """
+    import packages.ai.brain_config as bc
+    from backend import server
+
+    saved = bc.BrainConfig(
+        primary_provider="nvidia",
+        planner_model="qwen/qwen4-35b-a3b",
+        executor_model="qwen/qwen4-35b-a3b",
+        verifier_model="qwen/qwen4-35b-a3b",
+        judge_model="qwen/qwen4-35b-a3b",
+        updated_at="2026-12-21T09:00:00Z",
+        updated_by="admin@corp.com",
+    )
+
+    async def _get_cfg():
+        return saved
+
+    async def _endpoint():
+        return None
+
+    rec = {
+        "provider_id": "nvidia-nim", "type": "openai-compatible",
+        "base_url": "https://integrate.api.nvidia.com/v1",
+        "api_key": "nv", "default_model": "nvidia/nemotron-3-ultra-550b-a55b",
+    }
+    monkeypatch.setattr(bc, "_store", None)  # cold: saved_role_model returns None
+    monkeypatch.setenv("AGENT_PLANNER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
+    monkeypatch.setattr(bc, "get_brain_config", _get_cfg)
+    with patch.object(server, "_get_provider_policy", return_value={"allow_paid": False, "surfaces": {}}), \
+         patch.object(server, "_list_configured_provider_records", return_value=[rec]), \
+         patch("packages.ai.brain.resolve_free_nvidia_brain", return_value=None), \
+         patch.object(live, "live_operator_endpoint", _endpoint):
+        from services.workflow_orchestrator import resolve_provider_for
+
+        base, headers, model = await resolve_provider_for("internal_agent")
+    assert model == "qwen/qwen4-35b-a3b"
+    assert base == "https://integrate.api.nvidia.com/v1"
+    assert headers == {"Authorization": "Bearer nv"}

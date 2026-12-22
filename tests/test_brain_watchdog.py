@@ -74,8 +74,9 @@ class TestBrainWatchdog:
             result = wd.record_failure("cerebras")
 
         assert result == "nvidia"
-        mock_persist.assert_called_once_with("nvidia")
-        mock_notify.assert_called_once_with("cerebras", "nvidia")
+        mock_persist.assert_called_once_with("cerebras", "nvidia")
+        # Announced from the persist task once the write lands (tested below).
+        mock_notify.assert_not_called()
         assert wd._failure_counts["cerebras"] == 0
 
     @patch.object(BrainWatchdog, "_persist_failover")
@@ -121,3 +122,174 @@ class TestBrainWatchdog:
         assert s["failure_counts"]["nvidia"] == 2
         assert s["max_failures"] == 5
         assert s["failover_count"] == 0
+
+
+# ── An operator's saved Brain config survives a failover (2026-12-20) ───────
+
+class _Store:
+    """In-memory stand-in for BrainConfigStore."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.saved = []
+
+    async def get_brain_config(self):
+        return self.cfg
+
+    async def set_brain_config(self, patch, actor, skip_if=None):
+        if skip_if is not None and skip_if(self.cfg):
+            return self.cfg
+        self.saved.append((patch, actor))
+        return self.cfg.model_copy(update={"updated_by": actor})
+
+
+def _cfg(updated_by: str, updated_at: str = "2026-12-20T13:40:00Z"):
+    return _bcs.BrainConfig(
+        primary_provider="nvidia",
+        planner_model="qwen/qwen4-35b-a3b",
+        executor_model="qwen/qwen4-35b-a3b",
+        verifier_model="qwen/qwen4-35b-a3b",
+        judge_model="qwen/qwen4-35b-a3b",
+        updated_at=updated_at,
+        updated_by=updated_by,
+    )
+
+
+async def _persist(monkeypatch, cfg, provider="nvidia"):
+    store = _Store(cfg)
+
+    async def _get_store():
+        return store
+
+    monkeypatch.setattr(_bcs, "get_brain_config_store", _get_store)
+    wrote = await _bw._persist_preset(provider)
+    return wrote, store
+
+
+async def test_failover_keeps_a_config_the_operator_saved(monkeypatch):
+    """An admin's pick must not be replaced by a preset whose model may be down."""
+    wrote, store = await _persist(monkeypatch, _cfg("admin@llmrelay.local"))
+    assert wrote is False
+    assert store.saved == []
+
+
+@pytest.mark.parametrize("actor", [
+    "brain_watchdog", "cold_start:brain_preference", "startup_migration_safe_default",
+    "self_heal", "auto_model_retirement",
+])
+async def test_failover_still_replaces_a_config_the_platform_saved(monkeypatch, actor):
+    wrote, store = await _persist(monkeypatch, _cfg(actor))
+    assert wrote is True
+    patch_, by = store.saved[0]
+    assert by == "brain_watchdog"
+    assert patch_.primary_provider == "nvidia"
+    assert patch_.planner_model == _bcs.PROVIDER_PRESETS["nvidia"]["planner"]
+
+
+@pytest.mark.parametrize("actor", ["systems-team@corp.com", "self_healer@corp.com", "service:telegram"])
+async def test_a_person_whose_name_starts_like_an_automatic_actor_is_still_a_person(monkeypatch, actor):
+    wrote, store = await _persist(monkeypatch, _cfg(actor))
+    assert wrote is False
+    assert store.saved == []
+
+
+async def test_failover_writes_when_nothing_was_ever_saved(monkeypatch):
+    wrote, store = await _persist(monkeypatch, _cfg("", updated_at=""))
+    assert wrote is True
+    assert len(store.saved) == 1
+
+
+@pytest.mark.parametrize("actor", ["system_admin@corp.com", "self_heal_ops@corp.com", "cold_start:x@corp.com"])
+async def test_an_email_is_a_person_even_with_an_automatic_actor_prefix(monkeypatch, actor):
+    """An admin email is saved as updated_by, so any address is the operator's pick."""
+    wrote, store = await _persist(monkeypatch, _cfg(actor))
+    assert wrote is False
+    assert store.saved == []
+
+
+@pytest.mark.parametrize("written, notified", [(True, True), (False, False)])
+async def test_failover_is_announced_only_when_the_config_was_written(monkeypatch, written, notified):
+    """A kept operator config means the agency did not switch, so saying it did is false."""
+    import asyncio
+
+    async def _fake_persist(provider):
+        assert provider == "nvidia"
+        return written
+
+    monkeypatch.setattr(_bw, "_persist_preset", _fake_persist)
+    wd = BrainWatchdog(max_failures=1)
+    with patch.object(BrainWatchdog, "_notify_failover") as mock_notify, \
+            patch.object(_bw, "_is_provider_actually_available", side_effect=lambda p: p == "nvidia"):
+        assert wd.record_failure("cerebras") == "nvidia"
+        for _ in range(3):
+            await asyncio.sleep(0)
+    assert mock_notify.called is notified
+    if notified:
+        mock_notify.assert_called_once_with("cerebras", "nvidia")
+
+
+async def test_a_mirror_only_write_is_not_announced(monkeypatch):
+    """Reads prefer the Mongo document, so a sqlite-only write is reverted.
+
+    ``set_brain_config`` returns the merged config even when the Mongo write
+    failed; announcing that as a switch reported a failover the next read undid.
+    """
+    class _MirrorOnlyStore(_Store):
+        last_mongo_persisted = False
+
+    store = _MirrorOnlyStore(_cfg("cold_start:brain_preference"))
+
+    async def _get_store():
+        return store
+
+    monkeypatch.setattr(_bcs, "get_brain_config_store", _get_store)
+    assert await _bw._persist_preset("nvidia") is False
+    assert len(store.saved) == 1  # the attempt is recorded, the notice is not sent
+
+
+async def test_a_save_that_lands_while_failing_over_is_kept(monkeypatch):
+    """The guard is re-checked on the config loaded under the store lock.
+
+    The fast check reads the cache, which can still hold a platform-saved config
+    while an admin save is persisting; the write must not then replace that save.
+    """
+    store = _bcs.BrainConfigStore()
+    platform = _cfg("cold_start:brain_preference")
+    operator = _cfg("admin@llmrelay.local")
+    persisted = []
+
+    async def _load():
+        return operator  # what the admin's save left on disk
+
+    async def _persist_doc(cfg):
+        persisted.append(cfg)
+
+    import time as _t
+    store._cache, store._cache_at = platform, _t.monotonic()  # stale view
+    monkeypatch.setattr(store, "_load_unlocked", _load)
+    monkeypatch.setattr(store, "_persist_unlocked", _persist_doc)
+
+    async def _get_store():
+        return store
+
+    monkeypatch.setattr(_bcs, "get_brain_config_store", _get_store)
+    assert await _bw._persist_preset("nvidia") is False
+    assert persisted == []
+    assert (await store.get_brain_config()).updated_by == "admin@llmrelay.local"
+
+
+async def test_store_write_without_a_guard_is_unchanged(monkeypatch):
+    store = _bcs.BrainConfigStore()
+    persisted = []
+
+    async def _load():
+        return _cfg("admin@llmrelay.local")
+
+    async def _persist_doc(cfg):
+        persisted.append(cfg)
+
+    monkeypatch.setattr(store, "_load_unlocked", _load)
+    monkeypatch.setattr(store, "_persist_unlocked", _persist_doc)
+    applied = await store.set_brain_config(_bcs.BrainConfigPatch(primary_provider="groq"), actor="self_heal")
+    assert applied.primary_provider == "groq" and applied.updated_by == "self_heal"
+    assert len(persisted) == 1
