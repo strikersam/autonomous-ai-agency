@@ -391,6 +391,12 @@ def _models_to_try(provider: Any, provider_model: str) -> list[str]:
     on a second HTTP round trip. When nothing has been discovered yet this
     returns exactly the static ordering it always did.
     """
+    if getattr(provider, "pinned_model", False):
+        # The operator picked the one model their PC runs. Its proxy's
+        # /v1/models lists every id the proxy knows, not what is installed, so
+        # expanding to it asks the PC for a dozen models it has never had.
+        return [getattr(provider, "default_model", "") or provider_model]
+
     from packages.ai.model_discovery import attempted, cached_models, dead_models
 
     static = [provider_model] + [m for m in provider.models if m != provider_model]
@@ -814,6 +820,14 @@ async def _try_provider(
                 f"{provider.id} {resp.status_code} out of credit/quota: "
                 f"{resp.text[:120]}"
             )
+
+        if resp.status_code == 404 and getattr(provider, "pinned_model", False):
+            # The PC is up without its model (a moved or half-updated install).
+            # A dead mark or a status-coded cooldown would outlast the repair, so
+            # record a plain failure (short cooldown) and move on.
+            fm.record_failure(provider.id, "model_missing")
+            log.warning("brain_failover: %s does not have %s installed", provider.id, try_model)
+            return None, f"{provider.id} does not have {try_model} installed"
 
         if resp.status_code == 404:
             # A bare 404 on chat-completions means this id does not exist for
