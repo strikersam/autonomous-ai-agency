@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `27e3a59e`
+- Built from commit: `7e891592`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1304,16 +1304,16 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `What this document is for` --references--> `validate()`  [INFERRED]
-  docs/QUICK_NOTE_CONTEXT_RULEBOOK.md → .github/scripts/context_rules.py
-- `SELF-CONTAINED AGENT PROMPT (paste to run cold)` --references--> `allow_paid()`  [INFERRED]
-  docs/context/free-brain-provider-policy.md → .github/scripts/provider_policy.py
-- `What this does not do` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/architecture.md → .github/scripts/provider_policy.py
-- `Per-agent policies` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/configuration.md → .github/scripts/provider_policy.py
-- `Cheap tiers` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/providers.md → .github/scripts/provider_policy.py
+- `Files that change` --references--> `GateReport`  [INFERRED]
+  docs/plans/2026-10-08-agent-pr-quality-plan.md → agent/pr_gate.py
+- `Scope: what was checked` --references--> `MCPClient`  [INFERRED]
+  docs/research/mcp-secret-audit-2026-12.md → agent/mcp_client.py
+- `Demo from the UI` --references--> `Initiative`  [INFERRED]
+  docs/seo-audit.md → agents/portfolio.py
+- `(2) & (3): Company creation flow / non-admin gate placement` --references--> `Company`  [INFERRED]
+  docs/architecture/onboarding-flow-fixes-plan-2026-06-13.md → models/company_graph.py
+- ``models/company_graph.py`` --references--> `Company`  [INFERRED]
+  docs/plans/onboarding-gate-admin-setting.md → models/company_graph.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5873,7 +5873,7 @@ Cohesion: 0.01
 Nodes (119): get_skill_registry_safe(), account_lifecycle(), AccountLifecycleResponse, _ask_llm_for_questions(), _ask_llm_for_tasks(), auto_recommend_skills(), cancel_onboarding(), CompanyProfileSummary (+111 more)
 
 ## Knowledge Gaps
-- **30 isolated node(s):** `DEBIAN_FRONTEND`, `react-app`, `ADR-0008`, `ADR-0008`, `OPENAI_API_BASE` (+25 more)
+- **30 isolated node(s):** `ADR-0008`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE`, `OPENAI_API_KEY` (+25 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 14422 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **205 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
@@ -5881,16 +5881,16 @@ Nodes (119): get_skill_registry_safe(), account_lifecycle(), AccountLifecycleRes
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Completed Task Archive — October 2026` connect `ProviderRouter` to `Completed Task Archive — October 2026`, `seo_api.py`, `PortfolioManager`, `AdminScreen.jsx`, `harness_routing.py`, `_env_int`, `AgentRunner`, `telegram_bot.py`, `MCPClient`, `services/self_heal.py`, `tasks/service.py`, `Completed Task Archive — October 2026`, `cost_tracker.py`, `NotificationDispatcher`, `_process_callback`, `KnowledgeScreen.jsx`, `company_api.py`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
-- **What connects `DEBIAN_FRONTEND`, `react-app`, `ADR-0008` to the rest of the system?**
+  _High betweenness centrality (0.029) - this node is a cross-community bridge._
+- **What connects `ADR-0008`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.014679218967921896 - nodes in this community are weakly interconnected._
-- **Why does `WorkspaceTools` connect `WorkspaceTools` to `typing`, `Agent Governance Guide`, `bounty/sandbox.py`, `AgentRunner`, `loop.py`, `Conflicts and Stale Facts`, `ContextPruner`, `.get_answer`, `RepowiseIntelligence`, `.search_codebase`, `.get_decision_flownodes`, `capability_registry.py`, `4. Troubleshooting`, `workspaces.py`, `UserMemoryStore`, `Migration Notes`, `Docker AI Governance Audit — Final Report`, `workspaces.py`, `MCPClient`, `AgentPlan`?**
-  _High betweenness centrality (0.015) - this node is a cross-community bridge._
+- **Why does `listCompanies()` connect `AdminScreen.jsx` to `api.js`, `Glyph`, `ProviderRouter`, `WorkspaceTools`, `KnowledgeScreen.jsx`?**
+  _High betweenness centrality (0.021) - this node is a cross-community bridge._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.0100968567251462 - nodes in this community are weakly interconnected._
 - **Why does `AgentRunner` connect `AgentRunner` to `backend/server.py`, `typing`, `Agent Governance Guide`, `WorkflowOrchestrator`, `ContextManager`, `Universality: case-coverage matrix`, `run_code`, `proxy.py`, `RepoConnection`, `WorkspaceTools`, `CEODispatcher`, `write_gate.py`, `loop.py`, `Competitor Analysis — Autonomous AI Agency`, `.delegate`, `e2b.py`, `brain_config.py`, `ContextPruner`, `1. Capability-by-capability`, `direct_chat.py`, `failover_client.py`, `TokenBudget`, `workflow_orchestrator.py`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `AgentJobRequest`, `ReactScratchpad`, `Session Log`, `GitHubTools`, `Any`, `PolicyEngine`, `ceo_dispatcher.py`, `Security Analysis — local-llm-server`, `UserMemoryStore`, `empirical_verify.py`, `Agency Core — Progress & Resume Log`, `pr_gate.py`, `SkillRegistry`, `E2BSandboxSession`, `internal_agent.py`, `AgentPlan`, `verification_strategies.py`, `EvidenceReport`?**
-  _High betweenness centrality (0.013) - this node is a cross-community bridge._
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.043462947309101156 - nodes in this community are weakly interconnected._
