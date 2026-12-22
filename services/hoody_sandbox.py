@@ -174,9 +174,18 @@ class HoodySandbox:
         raise NotImplementedError("Hoody sandboxes have no public preview route")
 
     async def kill(self) -> None:
-        """Remove the container; raise if Docker reports the removal failed."""
+        """Remove the container; raise if it could not be removed."""
         try:
-            await _remove(self._conn, [self.sandbox_id])
+            try:
+                await _remove(self._conn, [self.sandbox_id])
+            except Exception as exc:  # noqa: BLE001 - removal is idempotent, so try once more
+                log.warning("Hoody sandbox: removing %s failed, retrying on a new connection: %s",
+                            self.sandbox_id, exc)
+                self._conn.close()
+                await _remove(self._conn, [self.sandbox_id])
+        except Exception as exc:
+            log.warning("Hoody sandbox: %s was left to expire by itself: %s", self.sandbox_id, exc)
+            raise
         finally:
             self._conn.close()
 
@@ -219,7 +228,37 @@ async def _connect(config: Any) -> Any:
         client_keys=[asyncssh.import_private_key(config.api_key)],
         known_hosts=asyncssh.import_known_hosts(f"{pattern} {config.ssh_host_key}\n"),
         connect_timeout=20,
+        # Agents idle for minutes on model replies; gateways drop silent connections.
+        keepalive_interval=15, keepalive_count_max=3,
     )
+
+
+class _Link:
+    """The SSH connection of one sandbox, reopened on use if it has dropped."""
+
+    def __init__(self, config: Any, conn: Any) -> None:
+        self._config, self._conn = config, conn
+        self._lock = asyncio.Lock()
+
+    async def create_process(self, command: str, **kwargs: Any) -> Any:
+        import asyncssh
+
+        conn = self._conn
+        if not conn.is_closed():
+            try:
+                return await conn.create_process(command, **kwargs)
+            except asyncssh.ChannelOpenError as exc:
+                if exc.code != asyncssh.OPEN_CONNECT_FAILED:
+                    raise  # the command may have been sent; do not run it twice
+                log.info("Hoody sandbox: SSH channel refused; reconnecting: %s", exc)
+        async with self._lock:
+            if self._conn is conn:  # else another command already reconnected
+                conn.close()
+                self._conn = await _connect(self._config)
+        return await self._conn.create_process(command, **kwargs)
+
+    def close(self) -> None:
+        self._conn.close()
 
 
 async def _remove_quietly(conn: Any, name: str) -> None:
@@ -261,7 +300,7 @@ async def _start(conn: Any, run: list[str], max_sandboxes: int) -> None:
 
 async def open_hoody_sandbox(config: Any) -> HoodySandbox:
     """Start a sandbox container on the Hoody box for *config* (provider ``hoody``)."""
-    conn = await _connect(config)
+    conn = _Link(config, await _connect(config))
     name = f"agency-sbx-{uuid.uuid4().hex[:12]}"
     try:
         try:

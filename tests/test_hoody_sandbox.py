@@ -120,6 +120,9 @@ class _FakeConn:
     def close(self) -> None:
         self.closed = True
 
+    def is_closed(self) -> bool:
+        return self.closed
+
     async def create_process(self, command, **_):  # noqa: ANN001
         self.commands.append(command)
         if "docker run" in command and self.run_error is not None:
@@ -172,6 +175,33 @@ async def test_interrupted_start_removes_the_container_by_name(monkeypatch, erro
     name = run.split("--name ")[1].split()[0]
     assert conn.commands[-1] == f"docker rm -f {name}"
     assert conn.closed
+
+
+@pytest.mark.skipif(not _docker_up(), reason="needs a Docker daemon")
+async def test_a_dropped_connection_neither_loses_nor_leaks_the_sandbox(ssh_box):
+    """Production left 16 of 17 sandboxes running after their tasks (2026-12-22)."""
+    sb = await hoody_sandbox.open_hoody_sandbox(ssh_box[0])
+    await sb.files.write("/home/user/repo/kept.txt", "still here")
+    sb._conn._conn.abort()
+    await asyncio.sleep(0.2)
+    assert await sb.files.read("/home/user/repo/kept.txt") == "still here"
+    sb._conn._conn.abort()
+    await asyncio.sleep(0.2)
+    await sb.kill()
+    left = await hoody_sandbox._ssh(sb._conn, [
+        "docker", "ps", "-aq", "--filter", f"name={sb.sandbox_id}"])
+    sb._conn.close()
+    assert left.stdout.strip() == ""
+
+
+async def test_removal_is_retried_on_a_new_connection(monkeypatch):
+    first, second = _FakeConn(rm_status=1), _FakeConn()
+
+    async def _fake_connect(_config):  # noqa: ANN001
+        return second
+    monkeypatch.setattr(hoody_sandbox, "_connect", _fake_connect)
+    await hoody_sandbox.HoodySandbox(hoody_sandbox._Link(None, first), "agency-sbx-x").kill()
+    assert first.closed and second.commands == ["docker rm -f agency-sbx-x"] and second.closed
 
 
 @pytest.mark.skipif(not _docker_up(), reason="needs a Docker daemon")
