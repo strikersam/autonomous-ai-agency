@@ -59,10 +59,25 @@ def is_outage_text(text: Any) -> bool:
     return any(marker in lowered for marker in OUTAGE_MARKERS)
 
 
+def is_outage_error(exc: BaseException) -> bool:
+    """True when *exc* is the failover chain giving up. A ``ValueError`` (invalid JSON or
+    fields) quotes what a model wrote, so its text proves nothing."""
+    return not isinstance(exc, ValueError) and is_outage_text(exc)
+
+
 def is_outage_step(result: dict[str, Any]) -> bool:
-    """True when a step failed because no brain answered, not because of the work."""
-    return result.get("status") == "failed" and any(
-        is_outage_text(issue) for issue in result.get("issues") or [])
+    """True when a step failed because no brain answered, not because of the work.
+
+    The loop marks it where the call failed: ``issues`` also holds test output and model
+    text, which can quote the same words (this repository tests its own failover).
+    """
+    return result.get("status") == "failed" and result.get("outage") is True
+
+
+def outage_step(step: dict[str, Any], exc: BaseException) -> dict[str, Any]:
+    """The result of a step whose model call found no provider."""
+    return {"step_id": step["id"], "description": step["description"], "status": "failed",
+            "issues": [str(exc)], "changed_files": [], "observations": [], "outage": True}
 
 
 def task_fingerprint(*parts: Any) -> str:
@@ -90,6 +105,16 @@ def _slim(result: dict[str, Any]) -> dict[str, Any]:
         if isinstance(obs, dict):
             observations.append({**obs, "result": str(obs.get("result", ""))[:MAX_OBSERVATION_CHARS]})
     return {**result, "observations": observations}
+
+
+def _keep_fingerprints(result: dict[str, Any], saved: dict[str, Any]) -> dict[str, Any]:
+    """Undo redaction of content digests: a path such as ``token.py`` blanked its digest."""
+    if "file_fingerprints" in result:
+        saved["file_fingerprints"] = result["file_fingerprints"]
+    for raw, kept in zip(result.get("check_results") or [], saved.get("check_results") or []):
+        if isinstance(raw, dict) and "fingerprints" in raw:
+            kept["fingerprints"] = raw["fingerprints"]
+    return saved
 
 
 class RunResume:
@@ -130,11 +155,12 @@ class RunResume:
             origin = (await asyncio.to_thread(_git, self.root, "remote", "get-url", "origin") or "").strip()
             self.fingerprint = task_fingerprint(self.fingerprint, re.sub(r"//[^/@]*@", "//", origin))
             state = await self._load()
-            if state is None:
+            if state is None or await self._sandbox_differs(runner):
                 return []
             # Counted before anything is written, so progress that cannot be restored is
             # dropped after MAX_STALLS attempts even when each of them ends right here.
-            await checkpoints.save({**state, "stalls": int(state.get("stalls") or 0) + 1})
+            if not await checkpoints.save({**state, "stalls": int(state.get("stalls") or 0) + 1}):
+                return []  # an attempt that cannot be counted could repeat for ever
             self.plan = AgentPlan(**state["plan"])
             self.stalls = int(state.get("stalls") or 0) + 1
             same_revision = bool(self.revision) and state.get("revision") == self.revision
@@ -163,6 +189,15 @@ class RunResume:
                 return None
             return state
         return None
+
+    async def _sandbox_differs(self, runner: Any) -> bool:
+        """True when an attached sandbox holds another commit than the workspace checked here."""
+        if getattr(runner, "_mcp", None) is None:
+            return False
+        raw = json.loads(await runner._mcp.call_tool("run_command", {"cmd": "git rev-parse HEAD", "timeout": 30}))
+        head = str(raw.get("stdout") or "").strip()
+        # A sandbox filled from this workspace has no commit of its own to compare.
+        return raw.get("exit_code") == 0 and bool(head) and head != self.revision
 
     async def _restore_step(self, runner: Any, saved: dict[str, Any], same_revision: bool) -> bool:
         files: dict[str, dict[str, Any]] = saved.get("files") or {}
@@ -241,10 +276,17 @@ class RunResume:
 
     async def planned(self, plan: AgentPlan) -> None:
         """Save a fresh plan: planning alone takes minutes on a slow model."""
+        from packages.runs.redaction import redact_value
+
         self._forget()
         self.plan = plan
         ids = [step.id for step in plan.steps]
         self._contiguous = len(ids) == len(set(ids))  # step ids are how progress is matched
+        if not self._contiguous or redact_value(plan.model_dump()) != plan.model_dump():
+            # Repeated ids would skip a step; a redacted plan would ask for something else.
+            self.plan, self._contiguous = None, False
+            log.info("The plan of %s cannot be resumed; an interrupted run starts over", self.key)
+            return
         await self._save()
 
     async def record(self, runner: Any, result: dict[str, Any]) -> None:
@@ -271,26 +313,31 @@ class RunResume:
 
         if result.get("status") != "applied":
             return None
-        applied = getattr(runner, "_applied_content", {}) or {}
         files: dict[str, dict[str, Any]] = {}
         for path in dict.fromkeys(result.get("changed_files") or []):
-            content = applied.get(path)
+            content = await self._current(runner, path)
             if content is None or redact_text(content) != content:
                 log.info("Step %s of %s is not resumable: %s", result.get("step_id"), self.key,
                          "contents unknown" if content is None else "contents look like a credential")
                 return None
             files[path] = {"content": content, "base": await self._original(path)}
-        return {"result": redact_value(_slim(result)), "files": files}
+        return {"result": _keep_fingerprints(result, redact_value(_slim(result))), "files": files}
+
+    async def _current(self, runner: Any, path: str) -> str | None:
+        """What the step really left in *path*: a tool or command may have edited it last."""
+        if getattr(runner, "_mcp", None) is None:
+            return self._snapshot(path)
+        from agent.write_gate import _current_text
+
+        return await _current_text(runner, path)
 
     async def _save(self) -> bool:
         from packages.runs import checkpoints
 
         if self.plan is None:
             return False
-        from packages.runs.redaction import redact_value
-
         state = {"schema": SCHEMA, "session_id": self.key, "fingerprint": self.fingerprint,
-                 "revision": self.revision, "plan": redact_value(self.plan.model_dump()),
+                 "revision": self.revision, "plan": self.plan.model_dump(),
                  "steps": self.steps, "stalls": self.stalls, "saved_at": time.time()}
         if len(json.dumps(state, default=str).encode("utf-8")) > MAX_STATE_BYTES:
             log.info("Progress of %s is too large to save", self.key)

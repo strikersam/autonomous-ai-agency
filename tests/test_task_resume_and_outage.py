@@ -62,7 +62,7 @@ class _Runner(AgentRunner):
         self.ran.append(step["id"])
         base = {"step_id": step["id"], "description": step["description"], "observations": []}
         if step["id"] == self.fail_at:
-            return {**base, "status": "failed", "issues": [DOWN], "changed_files": []}
+            return {**base, "status": "failed", "issues": [DOWN], "outage": True, "changed_files": []}
         path = step["files"][0]
         self.tools.apply_diff(path, self.content)
         self._applied_content = {**self._applied_content, path: self.content}
@@ -410,3 +410,133 @@ async def test_saved_edits_do_not_move_to_another_checkout(tmp_path):
         _git(root, "remote", "add", "origin", url)
         runner = _Runner(root)
         assert len(await runner.resume.restore(runner, 30)) == kept
+
+
+async def test_a_later_edit_by_a_tool_is_what_gets_restored(tmp_path):
+    """The save took the loop's own write and missed an ``edit_file`` made after it."""
+    class Edits(_Runner):
+        async def _execute_step(self, goal, step, *a, **kw):
+            result = await super()._execute_step(goal, step, *a, **kw)
+            if step["id"] == 1:
+                (self.resume.root / "f1.md").write_text("edited later", encoding="utf-8")
+            return result
+
+    await Edits(_repo(tmp_path / "a"), fail_at=2).go()
+    await _Runner(_repo(tmp_path / "b")).go()
+    assert (tmp_path / "b" / "f1.md").read_text(encoding="utf-8") == "edited later"
+
+
+async def test_a_plan_with_repeated_step_ids_is_never_resumed(tmp_path):
+    class Repeated(_Runner):
+        async def _generate_plan(self, *a, **kw):
+            plan = await super()._generate_plan(*a, **kw)
+            plan.steps[1].id = 1
+            return plan
+
+    await Repeated(_repo(tmp_path / "a"), fail_at=3).go()
+    second = Repeated(_repo(tmp_path / "b"))
+    await second.go()
+    assert second.ran == [1, 1, 3], "every planned step runs"
+
+
+async def test_test_output_that_quotes_an_outage_is_no_outage(tmp_path):
+    class Quotes(_Runner):
+        async def _execute_step(self, goal, step, *a, **kw):
+            return {**await super()._execute_step(goal, step, *a, **kw), "status": "failed", "issues": [f"E {DOWN}"]}
+
+    result = await Quotes(_repo(tmp_path / "a")).go()
+    assert "interrupted" not in result
+    assert not outage.result_is_outage(f"report: {DOWN}", {"raw_result": result})
+    assert outage.result_is_outage(DOWN, {})
+
+
+async def test_an_outage_raised_inside_a_step_is_no_stall(tmp_path):
+    class Raises(_Runner):
+        async def _execute_step(self, goal, step, *a, **kw):
+            if step["id"] == 2:
+                raise RuntimeError(DOWN)
+            return await super()._execute_step(goal, step, *a, **kw)
+
+    for attempt in range(MAX_STALLS + 2):
+        assert (await Raises(_repo(tmp_path / f"a{attempt}")).go())["interrupted"] == "outage"
+    last = _Runner(_repo(tmp_path / "z"))
+    await last.go()
+    assert last.ran == [2, 3]
+
+
+async def test_an_old_outage_does_not_shorten_the_wait_of_a_new_one():
+    c, t = _coordinator(), _task()
+    c._requeue_or_block_unavailable(t, RuntimeError(DOWN), what="x")
+    t.execution_log[-1].timestamp = time.time() - (settings.task_outage_wait_hours + 1) * 3600
+    failed = TaskResult(runtime_id="hermes", task_id=t.task_id, success=False, output="tests failed",
+                        metadata={"raw_result": {"steps": [{"status": "failed", "issues": ["x"]}]}})
+    c._maybe_retry = lambda *a, **kw: False
+    await c._apply_result(t, None, failed)
+    t.status = TaskStatus.IN_PROGRESS
+    c._requeue_or_block_unavailable(t, RuntimeError(DOWN), what="x")
+    assert t.status == TaskStatus.TODO and t.pending_agent_run
+
+
+async def test_a_command_line_agent_leaves_time_for_the_next_one():
+    first, second = _adapter("goose", RuntimeExecutionError("goose", "Timeout")), _adapter("internal_agent", True)
+    decision = RoutingDecision(task_id="t", task_type="general", selected_runtime_id="goose",
+                               model_used=None, provider_used=None, reason="")
+    spec = TaskSpec(task_id="t", instruction="x", timeout_sec=3600, context={"time_budget_deadline": 1.0})
+    with patch("runtimes.routing._governance_check", return_value=None):
+        result = await _engine(first, [second])._execute_with_fallback(spec, first, decision)
+    assert result.runtime_id == "internal_agent"
+    assert first.execute.await_args.args[0].timeout_sec == 1800
+
+
+def test_a_hermes_reply_can_always_be_encoded():
+    import json
+
+    from services.hermes_server import _returned_metadata
+
+    loop: dict = {"text": "\ud800", "raw": b"\xff", ("a", 1): {1, 2}, "nan": float("nan"), "exc": ValueError("x")}
+    loop["self"] = loop
+    json.dumps(_returned_metadata({"raw_result": loop}), allow_nan=False, ensure_ascii=False).encode("utf-8")
+
+
+async def test_a_newer_sandbox_is_never_overwritten(tmp_path):
+    await _Runner(_repo(tmp_path / "a"), fail_at=2).go()
+    runner = _Runner(_repo(tmp_path / "b"))
+    call = AsyncMock(return_value='{"exit_code": 0, "stdout": "0123abc\\n"}')
+    runner._mcp = SimpleNamespace(call_tool=call)
+    assert await runner.resume.restore(runner, 30) == []
+    assert [c.args[0] for c in call.await_args_list] == ["run_command"]
+
+
+def test_digests_survive_redaction_for_a_path_named_token(tmp_path):
+    from agent.run_resume import _keep_fingerprints
+    from packages.runs.redaction import redact_value
+
+    result = {"file_fingerprints": {"auth/token": "abc"}, "check_results": [{"fingerprints": {"auth/token": "abc"}}]}
+    assert _keep_fingerprints(result, redact_value(result)) == result
+
+
+async def test_a_hermes_crash_is_raised_so_another_agent_can_take_over(monkeypatch):
+    import httpx
+
+    from runtimes.adapters.hermes import HermesAdapter
+
+    reply = httpx.Response(200, json={"task_id": "t", "status": "failed", "crashed": True, "output": "boom"})
+    monkeypatch.setattr(httpx.AsyncClient, "post", AsyncMock(return_value=reply))
+    with pytest.raises(RuntimeExecutionError, match="boom"):
+        await HermesAdapter().execute(TaskSpec(task_id="t", instruction="x"))
+
+
+def test_both_built_in_agents_are_fallbacks():
+    from runtimes.manager import get_runtime_manager
+
+    assert {"internal_agent", "hermes"} <= set(get_runtime_manager()._router._policy.fallback_runtime_ids)
+
+
+async def test_nothing_is_restored_when_the_attempt_cannot_be_counted(tmp_path, monkeypatch):
+    """Storage that can be read but not written would defeat the MAX_STALLS limit."""
+    await _Runner(_repo(tmp_path / "a"), fail_at=2).go()
+    monkeypatch.setattr(checkpoints, "save", AsyncMock(return_value=False))
+    root = _repo(tmp_path / "b")
+    runner = _Runner(root)
+    assert await runner.resume.restore(runner, 30) == [] and runner.resume.plan is None
+    assert not (root / "f1.md").exists()

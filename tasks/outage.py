@@ -13,7 +13,7 @@ import logging
 import time
 from typing import Any
 
-from agent.run_resume import is_outage_text
+from agent.run_resume import OUTAGE, is_outage_step, is_outage_text
 from tasks.models import Task, TaskStatus
 
 log = logging.getLogger("qwen-proxy")
@@ -36,10 +36,26 @@ def is_outage(exc: BaseException) -> bool:
     return isinstance(exc, BrainOutage) or is_outage_text(exc)
 
 
+def result_is_outage(output: str | None, metadata: dict[str, Any]) -> bool:
+    """True when a failed result means no provider answered.
+
+    The agent loop says so itself; its report also quotes test output, so the text is only
+    read for agents that return nothing else.
+    """
+    raw = metadata.get("raw_result")
+    if metadata.get("interrupted"):
+        return metadata["interrupted"] == OUTAGE
+    if isinstance(raw, dict) and raw.get("steps"):
+        return any(isinstance(s, dict) and is_outage_step(s) for s in raw["steps"])
+    return is_outage_text(output)
+
+
 def _entries(task: Task, event_type: str, resets: frozenset[str]) -> list[Any]:
     found: list[Any] = []
     for entry in task.execution_log:
-        if entry.event_type in resets:
+        # A run that failed on its own merits still proves that a provider answered.
+        worked = event_type == EVENT and (entry.metadata or {}).get("brain_answered")
+        if entry.event_type in resets or worked:
             found = []
         elif entry.event_type == event_type:
             found.append(entry)

@@ -951,6 +951,10 @@ class AgentRunner:
                 try:
                     async with _timed_phase("execute_step", step_id=step_data["id"]):
                         result = await self._execute_step(plan.goal, step_data, requested_model, user_id, memory_store)
+                except Exception as exc:
+                    if resume is None or not run_resume.is_outage_error(exc):
+                        raise
+                    result = run_resume.outage_step(step_data, exc)
                 finally:
                     _cm_metrics.end_step(cm_token, result.get("status", "error") if isinstance(result, dict) else "error")
                 # Sub-agent condensed summary: trim step results before storing so
@@ -1081,7 +1085,7 @@ class AgentRunner:
                         judge = raw
                         break
                     except Exception as exc:  # noqa: BLE001 - retried, then BLOCKED below
-                        judge_outage = run_resume.is_outage_text(exc)
+                        judge_outage = run_resume.is_outage_error(exc)
                         continue
                 if not judge and judge_outage and resume is not None:
                     # The work is done and saved; only its review is missing.
@@ -1532,6 +1536,7 @@ class AgentRunner:
                         "status": "failed",
                         "failure_phase": "tool_selection",
                         "issues": [f"Tool selection failed after {max_tool_retries} attempts: {exc}"],
+                        "outage": run_resume.is_outage_error(exc),
                         "changed_files": changed_files,
                         "observations": observations,
                         "models": {"executor": executor_model, "verifier": verifier_model},
@@ -1824,6 +1829,7 @@ class AgentRunner:
                                 "status": "failed",
                                 "failure_phase": "verification",
                                 "issues": feedback_issues,
+                                "outage": run_resume.is_outage_error(verif_exc),
                                 "changed_files": changed_files,
                                 "observations": observations,
                                 "models": {"executor": executor_model, "verifier": verifier_model},

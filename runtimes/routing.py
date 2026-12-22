@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, TYPE_CHECKING
 
 from runtimes.base import (
@@ -44,6 +44,14 @@ log = logging.getLogger("qwen-proxy")
 # These run the built-in agent loop, which already retried and explained a failure;
 # starting the same loop again on the same brain would only repeat it.
 _RUNS_AGENT_LOOP = frozenset({"internal_agent", "hermes", "e2b"})
+
+
+def _primary_spec(spec: "TaskSpec", runtime_id: str) -> "TaskSpec":
+    """Half of a board task's time for a command-line agent, so that one that hangs still
+    leaves the built-in agent time to take over. The built-in loop paces itself."""
+    if runtime_id in _RUNS_AGENT_LOOP or "time_budget_deadline" not in (spec.context or {}):
+        return spec
+    return replace(spec, timeout_sec=max(60, spec.timeout_sec // 2))
 
 
 def _governance_identity(spec: "TaskSpec", runtime: "RuntimeAdapter") -> Any:
@@ -453,7 +461,7 @@ class RuntimeRoutingPolicyEngine:
             report = await primary_runtime.readiness_check(spec)
             if not report.ready:
                 raise RuntimePreflightError(primary_runtime.RUNTIME_ID, report)
-            result = await primary_runtime.execute(spec)
+            result = await primary_runtime.execute(_primary_spec(spec, primary_runtime.RUNTIME_ID))
             decision.model_used = result.model_used
             decision.provider_used = result.provider_used
             if result.success or primary_runtime.RUNTIME_ID in _RUNS_AGENT_LOOP:
