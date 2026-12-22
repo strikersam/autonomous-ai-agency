@@ -76,6 +76,17 @@ async def test_a_platform_config_moves_off_a_provider_that_cannot_serve(env):
     assert (await self_heal.self_heal_brain_and_unblock_tasks())["failover_persisted"] == "groq"
 
 
+async def test_a_long_provider_name_matches_its_failure_count(env, monkeypatch):
+    """Failures are counted under "nvidia" while a record may say "nvidia-nim" (PR #963)."""
+    env.cfg = _cfg("nvidia-nim", "brain_watchdog")
+    counter = watchdog.BrainWatchdog(max_failures=99)  # only self-heal acts here
+    monkeypatch.setattr(watchdog, "get_watchdog", lambda: counter)
+    for _ in range(3):
+        counter.record_failure("nvidia-nim")
+    summary = await self_heal.self_heal_brain_and_unblock_tasks()
+    assert (summary["active_provider"], summary["failover_persisted"]) == ("nvidia", "groq")
+
+
 async def test_it_does_not_undo_the_watchdogs_failover(env):
     """The watchdog zeroes the failed provider's count, so NVIDIA looks healthy again."""
     env.cfg = _cfg("groq", "brain_watchdog")
@@ -112,3 +123,18 @@ async def test_requeues_are_limited_per_pass_and_wait_for_a_brain(env):
     env.usable = 1
     summary = await self_heal.self_heal_brain_and_unblock_tasks()
     assert summary["tasks_unblocked"] == self_heal._MAX_UNBLOCK_PER_PASS
+
+
+async def test_a_task_claimed_since_the_listing_is_left_alone(env, monkeypatch):
+    task_id = await _blocked(env.tasks, "claimed")
+    stale = await env.tasks.list_blocked(limit=10)
+    task = await env.tasks.get(task_id)
+    task.status = TaskStatus.IN_PROGRESS
+    await env.tasks.update(task)
+
+    async def _stale(**_):
+        return stale
+
+    monkeypatch.setattr(env.tasks, "list_blocked", _stale)
+    assert (await self_heal.self_heal_brain_and_unblock_tasks())["tasks_unblocked"] == 0
+    assert (await env.tasks.get(task_id)).status is TaskStatus.IN_PROGRESS

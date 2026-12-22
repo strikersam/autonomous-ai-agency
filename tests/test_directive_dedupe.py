@@ -1,12 +1,13 @@
 """CEO directives reworded every cycle must not each become a task (2026-12-22)."""
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
 
 from tasks.automation import TaskAutomationService
-from tasks.directive_dedupe import OWNER_REQUESTED_TAG, same_work
+from tasks.directive_dedupe import LLM_DIRECTIVE_TAG, repeats_llm_directive, same_work
 from tasks.models import Task, TaskStatus
 from tasks.store import TaskStore
 
@@ -27,7 +28,18 @@ class _Job:
     ("Fix issue #41", "Fix issue #42", False),
     ("Add test coverage for a.py", "Add test coverage for b.py", False),
     ("Evaluate Ollama v0.40.22-rc1 release", "Evaluate Ollama v0.40.25-rc0 release", False),
+    ("Evaluate Ollama v0.40.25-rc0 for platform upgrade", "Evaluate Ollama v0.40.25-rc0 for local-llm-server", True),
+    ("Remove TODO marker in log_watcher.py:487", "Resolve TODO/FIXME marker in log_watcher.py:487", True),
     ("Fix login bug on web", "Fix login bug on mobile", False),
+    ("Health: Autonomous AI Agency (self)", "Improve: Autonomous AI Agency (self)", False),
+    ("Enable rate limiting on proxy", "Disable rate limiting on proxy", False),
+    ("Add dark mode to dashboard", "Remove dark mode from dashboard", False),
+    ("Improve test coverage for router", "Improve test coverage for scheduler", False),
+    ("Security: SQL injection in login handler", "Security: SQL injection in search handler", False),
+    ("Document auth router endpoints", "Test auth router endpoints", False),
+    ("Diagnose Telegram webhook error", "Fix Telegram webhook error", False),
+    ("Fix crash in handler.rs parser", "Fix crash in lexer.rs parser", False),
+    ("Fix C++ build", "Fix C build", False),
     ("", "", False),
     ("Fix", "Resolve", False),
 ])
@@ -35,7 +47,7 @@ def test_same_work(a, b, same):
     assert same_work(a, b) is same and same_work(b, a) is same
 
 
-async def _run(store, name=REWORDED, tags=("agency", "dev")):
+async def _run(store, name=REWORDED, tags=("agency", "dev", LLM_DIRECTIVE_TAG)):
     return await TaskAutomationService(store=store).handle_scheduled_job(_Job(name, list(tags)))
 
 
@@ -65,23 +77,47 @@ async def test_it_may_return_a_day_after_the_last_one_ended(status):
     assert await _run(store) is not None
 
 
-async def test_owner_requests_other_companies_and_other_jobs_are_never_skipped():
+async def test_only_llm_directives_of_the_same_company_are_skipped():
     store = TaskStore()
     await _existing(store, TaskStatus.TODO)
-    assert await _run(store, tags=("agency", "dev", OWNER_REQUESTED_TAG)) is not None
-    assert await _run(store, tags=("agency", "dev", "company:acme")) is not None
+    assert await _run(store, tags=("agency", "dev")) is not None  # owner request or periodic job
+    assert await _run(store, tags=("agency", "dev", LLM_DIRECTIVE_TAG, "company:acme")) is not None
     assert await _run(store, tags=("company-agency",)) is not None
 
 
-def test_the_agency_forwards_the_owner_tag_to_the_job(monkeypatch):
+async def test_a_periodic_job_is_never_skipped_even_with_the_same_title():
+    store = TaskStore()
+    title = "agency: Health: Autonomous AI Agency (self)"
+    for _ in range(2):
+        assert await _run(store, title, ("agency", "scout", "company:self")) is not None
+
+
+def _llm(*titles):
+    from agent.agency import _parse_ceo_directives
+
+    return _parse_ceo_directives(json.dumps([{"role": "dev", "title": t, "instruction": "x"} for t in titles]), 1)
+
+
+def test_two_rewordings_in_one_cycle_are_one_directive():
+    first, again, other = _llm("Fix Telegram webhook config error in llm-wiki",
+                               "Fix llm-wiki Telegram webhook Render env error", "Add dark mode")
+    assert repeats_llm_directive(again, [first])
+    assert not repeats_llm_directive(other, [first])
+    again.tags = []  # not written by the LLM
+    assert not repeats_llm_directive(again, [first])
+
+
+def test_the_agency_forwards_the_llm_tag_to_the_job(monkeypatch):
     from types import SimpleNamespace
 
-    from agent.agency import Agency, AgentDirective, AgentRole
+    from agent.agency import Agency
+    from agent.ceo_playbook import role_of
 
     created = {}
     scheduler = SimpleNamespace(create=lambda **kw: created.update(kw) or SimpleNamespace(job_id="j"))
     monkeypatch.setattr("packages.scheduler.scheduler.get_scheduler", lambda: scheduler)
-    directive = AgentDirective(directive_id="d", role=list(AgentRole)[0], title="Ship it",
-                               instruction="x", tags=[OWNER_REQUESTED_TAG, "other"])
+    directive = _llm("Ship it")[0]
+    directive.tags.append("other")
     Agency._dispatch_directive(SimpleNamespace(), directive)
-    assert OWNER_REQUESTED_TAG in created["tags"] and "other" not in created["tags"]
+    assert LLM_DIRECTIVE_TAG in created["tags"] and "other" not in created["tags"]
+    assert role_of(SimpleNamespace(tags=created["tags"])) == "dev"

@@ -374,7 +374,7 @@ class Agency:
         from agent import ceo_playbook
         state_context["learning"] = await ceo_playbook.learning_context()
         # Owner-requested work is never suppressed by what the CEO has learned.
-        from tasks.directive_dedupe import OWNER_REQUESTED_TAG
+        from tasks.directive_dedupe import repeats_llm_directive
         owner_requested = {d.directive_id for d in qn_directives}
 
         # ── Company-aware CEO assessment ────────────────────────────
@@ -397,13 +397,11 @@ class Agency:
         }
         deduped: list[AgentDirective] = []
         for directive in (qn_directives + ceo_directives):
-            if directive.directive_id in owner_requested:
-                directive.tags = [*(directive.tags or []), OWNER_REQUESTED_TAG]
             learned = (
                 None if directive.directive_id in owner_requested
                 else ceo_playbook.should_suppress(directive.title)
             )
-            if directive.title in recent_titles:
+            if directive.title in recent_titles or repeats_llm_directive(directive, deduped):
                 log.debug(
                     "Agency: skipping duplicate directive '%s' (already pending/running)",
                     directive.title,
@@ -800,7 +798,7 @@ class Agency:
     # ── Dispatch ──────────────────────────────────────────────────────────────
 
     def _dispatch_directive(self, directive: AgentDirective) -> None:
-        from tasks.directive_dedupe import OWNER_REQUESTED_TAG
+        from tasks.directive_dedupe import LLM_DIRECTIVE_TAG
         from packages.scheduler.scheduler import get_scheduler
         try:
             scheduler = get_scheduler()
@@ -838,7 +836,7 @@ class Agency:
             # Forward company tags so the task dispatcher routes to
             # the correct company specialists.
             for tag in (directive.tags or []):
-                if tag.startswith("company:") or tag == OWNER_REQUESTED_TAG:
+                if tag.startswith("company:") or tag == LLM_DIRECTIVE_TAG:
                     job_tags.append(tag)
             job = scheduler.create(
                 name=f"agency: {_name}",
@@ -1174,6 +1172,8 @@ def _build_ceo_prompt(state: dict[str, Any], cycle: int) -> str:
 def _parse_ceo_directives(
     text: str, cycle: int
 ) -> list[AgentDirective]:
+    from tasks.directive_dedupe import LLM_DIRECTIVE_TAG
+
     directives: list[AgentDirective] = []
     try:
         start = text.find("[")
@@ -1195,6 +1195,7 @@ def _parse_ceo_directives(
                 instruction=str(item.get("instruction", "")),
                 priority=int(item.get("priority", 5)),
                 preferred_runtime=prefs[0],
+                tags=[LLM_DIRECTIVE_TAG],
             ))
     except Exception as exc:
         log.debug("Agency: failed to parse CEO JSON response: %s", exc)

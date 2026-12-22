@@ -78,7 +78,9 @@ async def _heal_brain(summary: dict[str, Any]) -> None:
     store = await get_brain_config_store()
     # Re-checked under the store lock: an admin save may land after the read above.
     applied = await store.set_brain_config(patch, actor=_ACTOR, skip_if=_operator_chose)
-    if applied.updated_by == _ACTOR:
+    # Reads prefer Mongo, so a write that only reached the mirror will not survive.
+    persisted = getattr(store, "last_mongo_persisted", True) is not False
+    if applied.updated_by == _ACTOR and persisted:
         summary["failover_persisted"] = target
         log.info("self_heal: moved the Brain config from %s to %s", active, target)
 
@@ -115,7 +117,11 @@ async def _unblock_tasks(summary: dict[str, Any]) -> None:
     workflow = TaskWorkflowService(store=store)
     now = time.time()
     blocked = await store.list_blocked(limit=_BLOCKED_SCAN_LIMIT)
-    for task in [t for t in blocked if _ready_to_retry(t, now)][:_MAX_UNBLOCK_PER_PASS]:
+    for seen in [t for t in blocked if _ready_to_retry(t, now)][:_MAX_UNBLOCK_PER_PASS]:
+        # Re-read: the dispatcher or a person may have moved it since the listing.
+        task = await store.get(seen.task_id)
+        if task is None or task.status is not TaskStatus.BLOCKED or not _ready_to_retry(task, now):
+            continue
         # reset_auto_retry=False: clearing the budget would retry forever.
         workflow.retry(task, actor="system:self_heal", reset_auto_retry=False)
         task.status = TaskStatus.TODO
