@@ -385,3 +385,28 @@ async def test_the_direct_run_endpoint_drops_a_client_resume_key(monkeypatch):
     body = api.RunTaskBody(instruction="x", context={"resume": {"key": "other-task"}, "repo": "x"})
     await api.run_task_on_runtime("hermes", body, user={})
     assert adapter.execute.await_args.args[0].context == {"repo": "x"}
+
+
+async def test_progress_that_cannot_be_restored_is_kept_then_dropped(tmp_path, monkeypatch):
+    """A failed undo ends the run without erasing the save, and cannot repeat for ever."""
+    await _Runner(_repo(tmp_path / "a"), fail_at=2).go()
+    for attempt in range(MAX_STALLS):
+        runner = _Runner(_repo(tmp_path / f"b{attempt}"))
+        monkeypatch.setattr(runner.resume, "_restore_step", AsyncMock(side_effect=OSError("disk")))
+        monkeypatch.setattr(runner.resume, "_put_back", AsyncMock(side_effect=OSError("disk")))
+        with pytest.raises(RuntimeError):
+            await runner.resume.restore(runner, 30)
+    last = _Runner(_repo(tmp_path / "c"))
+    assert await last.resume.restore(last, 30) == [] and last.resume.plan is None
+
+
+async def test_saved_edits_do_not_move_to_another_checkout(tmp_path):
+    """Same request, but the clone failed and the run fell back to a different repository."""
+    first = _repo(tmp_path / "a")
+    _git(first, "remote", "add", "origin", "https://user:old@host/one.git")
+    await _Runner(first, fail_at=2).go()
+    for name, url, kept in (("b", "https://host/other.git", 0), ("c", "https://user:new@host/one.git", 1)):
+        root = _repo(tmp_path / name)
+        _git(root, "remote", "add", "origin", url)
+        runner = _Runner(root)
+        assert len(await runner.resume.restore(runner, 30)) == kept

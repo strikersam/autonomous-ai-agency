@@ -25,6 +25,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import shlex
 import subprocess  # nosec B404 - constant git argv, list form
 import time
@@ -121,11 +122,19 @@ class RunResume:
 
     async def restore(self, runner: Any, max_steps: int) -> list[dict[str, Any]]:
         """Put finished steps back and return their results; sets ``plan`` when one is reused."""
+        from packages.runs import checkpoints
+
         try:
             self.revision = ((await asyncio.to_thread(_git, self.root, "rev-parse", "HEAD")) or "").strip() or None
+            # The clone can fail and leave another checkout here: bind to what it really is.
+            origin = (await asyncio.to_thread(_git, self.root, "remote", "get-url", "origin") or "").strip()
+            self.fingerprint = task_fingerprint(self.fingerprint, re.sub(r"//[^/@]*@", "//", origin))
             state = await self._load()
             if state is None:
                 return []
+            # Counted before anything is written, so progress that cannot be restored is
+            # dropped after MAX_STALLS attempts even when each of them ends right here.
+            await checkpoints.save({**state, "stalls": int(state.get("stalls") or 0) + 1})
             self.plan = AgentPlan(**state["plan"])
             self.stalls = int(state.get("stalls") or 0) + 1
             same_revision = bool(self.revision) and state.get("revision") == self.revision
@@ -220,9 +229,9 @@ class RunResume:
         try:
             await self._put_back(runner, self._before)
         except Exception as exc:
-            # Going on would mix half-restored files into new work. Drop the saved
-            # progress and end the run: the next attempt gets a clean workspace.
-            await self.clear()
+            # Going on would mix half-restored files into new work, so the run ends here.
+            # The saved progress stays: the next attempt has a clean workspace, and a
+            # replacement attempt may already own it.
             raise RuntimeError(f"could not undo a partial resume of {self.key}") from exc
 
     def _forget(self) -> None:
