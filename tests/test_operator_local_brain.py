@@ -126,67 +126,6 @@ def test_offline_tunnel_fails_over_without_benching_the_model(monkeypatch):
     assert failures == ["network_error"] and dead == [] and disabled == []
 
 
-def _call_home_pc(monkeypatch, response, *, served=(), dead=()):
-    """One ``_try_provider`` call to the operator's PC; returns what was sent and recorded."""
-    from packages.ai import failover_client as fc
-    import packages.ai.model_discovery as discovery
-    import packages.ai.router  # noqa: F401 - import before httpx is patched
-    from packages.security.bedrock_guard import install_bedrock_http_guard
-
-    install_bedrock_http_guard()  # wraps the real AsyncClient, not the stub below
-    seen = SimpleNamespace(sent=[], dead=[], disabled=[], failures=[])
-
-    class _Client:
-        def __init__(self, *a, **k):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return False
-
-        async def post(self, *a, **k):
-            seen.sent.append(k["json"]["model"])
-            return response
-
-    monkeypatch.setattr(fc.httpx, "AsyncClient", _Client)
-    monkeypatch.setattr(fc, "_auto_disable", lambda pid, why: seen.disabled.append(pid))
-    monkeypatch.setattr(fc, "_provider_keys", lambda p: [])
-    monkeypatch.setattr(discovery, "mark_dead", lambda *a, **k: seen.dead.append(a))
-    monkeypatch.setattr(discovery, "cached_models", lambda pid: list(served))
-    monkeypatch.setattr(discovery, "dead_models", lambda pid: set(dead))
-    fm = SimpleNamespace(
-        record_failure=lambda pid, kind, *a: seen.failures.append((kind, *a)),
-        record_success=lambda *a, **k: None,
-        resolve_model=lambda provider, model: model)
-    provider = SimpleNamespace(
-        id="ollama", kind="openai", type="openai-compatible", api_key="k-home",
-        base_url=_TUNNEL, models=["qwen4:35b"], default_model="qwen4:35b", preferred=True)
-    seen.result, seen.error = asyncio.run(fc._try_provider(
-        provider, {"model": "nvidia/other", "messages": []}, fm, [], 5.0,
-        fc._Budget(6, 60.0)))
-    return seen
-
-
-def test_a_404_from_the_home_pc_neither_benches_nor_walks_its_aliases(monkeypatch):
-    """2026-12-22: after a reboot Ollama 404'd qwen4 once while loading; the model was
-    benched for 30 min and every call then tried ids the PC only aliases."""
-    seen = _call_home_pc(
-        monkeypatch, httpx.Response(404, text="model 'qwen4:35b' not found"),
-        served=["claude-opus-4-8", "gemma4:27b", "qwen4:35b"])
-    assert seen.result is None and "not ready" in seen.error
-    assert seen.sent == ["qwen4:35b"]
-    assert seen.dead == [] and seen.disabled == []
-    assert seen.failures == [("model_not_ready", 503)]
-
-
-def test_the_home_pc_is_always_sent_the_operators_model(monkeypatch):
-    ok = httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}]})
-    seen = _call_home_pc(monkeypatch, ok, served=["gemma4:27b"], dead=["qwen4:35b"])
-    assert seen.sent == ["qwen4:35b"] and seen.result.text == "hi"
-
-
 def test_operator_brain_read_is_not_done_on_the_event_loop(monkeypatch):
     obp.reset_cache()
     reads: list[str] = []

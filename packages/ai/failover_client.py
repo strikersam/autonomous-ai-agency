@@ -426,17 +426,6 @@ def _models_to_try(provider: Any, provider_model: str) -> list[str]:
     return sorted(ordered, key=lambda m: m in fresh)
 
 
-def _operator_model(provider: Any) -> str:
-    """The one model the operator chose for their own PC, or ``""`` for any other provider.
-
-    The PC's proxy lists aliases for models that are not installed, so discovery
-    sent it a dozen ids that could only 404 (2026-12-22).
-    """
-    if not getattr(provider, "preferred", False):
-        return ""
-    return str(getattr(provider, "default_model", "") or "")
-
-
 async def _disable_unless_key_serves_other_models(
     provider: Any, tried: list[str]
 ) -> None:
@@ -644,12 +633,8 @@ async def _try_provider(
     # sent, and slicing it in two places is how the two drift apart.
     # Filter first, then cap: capping first could fill all three slots with forbidden
     # models and never reach a permitted one further down the list.
-    operator_model = _operator_model(provider)
     models_to_try = [
-        m for m in (
-            [operator_model] if operator_model
-            else _models_to_try(provider, fm.resolve_model(provider, requested_model))
-        )
+        m for m in _models_to_try(provider, fm.resolve_model(provider, requested_model))
         if inference_policy.permits(str(provider.id), base_url, m)
     ][:_MAX_MODELS_PER_PROVIDER]
     if not models_to_try:
@@ -829,14 +814,6 @@ async def _try_provider(
                 f"{provider.id} {resp.status_code} out of credit/quota: "
                 f"{resp.text[:120]}"
             )
-
-        if resp.status_code == 404 and operator_model:
-            # Ollama answers 404 for an installed model while it is still loading
-            # its list after a reboot. Benching the model for 30 minutes, or
-            # switching the PC off, outlasts the few seconds it needs: rest the
-            # provider briefly (the 5xx window) and use the cloud meanwhile.
-            fm.record_failure(provider.id, "model_not_ready", 503)
-            return None, f"{provider.id} {try_model} not ready (404)"
 
         if resp.status_code == 404:
             # A bare 404 on chat-completions means this id does not exist for
