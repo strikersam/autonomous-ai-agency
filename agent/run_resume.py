@@ -1,0 +1,327 @@
+"""agent/run_resume.py — let a re-queued task continue from its last finished step.
+
+A task run plans, then works through its steps in a throwaway workspace. When the
+brain went away, the time ran out or the process died, that workspace was deleted
+and the next attempt planned and redid everything. ``RunResume`` saves the plan and
+every applied step (with the exact file contents it produced) in the shared run
+checkpoint store (``packages/runs/checkpoints.py``), and puts them back before the
+next attempt's first step.
+
+Saved work is only reused when it is still true:
+
+* same task text and discussion (``fingerprint``), so a follow-up or a failed
+  verification always gets a fresh plan;
+* each file is still what it was when the run started, so another change to it is
+  never reverted;
+* on a different revision of the repository the step's checks are run again, and a
+  step that no longer passes is redone along with everything after it.
+
+Contents that look like they hold a credential are never saved: that step and the
+ones after it are simply redone. Nothing here raises into the agent loop.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import shlex
+import subprocess  # nosec B404 - constant git argv, list form
+import time
+from pathlib import Path
+from typing import Any
+
+from agent.models import AgentPlan
+
+log = logging.getLogger("qwen-proxy")
+
+SCHEMA = 1
+MAX_STATE_BYTES = 2_000_000
+MAX_OBSERVATION_CHARS = 4_000
+# Attempts that ended without finishing one more step, and not because of an outage.
+MAX_STALLS = 3
+OUTAGE = "outage"
+TIME_BUDGET = "time_budget"
+
+# Phrases the brain failover raises (packages/ai/failover_client.py), never loose
+# words a model could have written.
+OUTAGE_MARKERS = (
+    "all brain providers exhausted",
+    "brain provider attempt(s) failed",
+    "all configured llm providers failed",
+)
+
+
+def is_outage_text(text: Any) -> bool:
+    """True when *text* carries the failover chain's own "no provider answered" error."""
+    lowered = str(text or "").lower()
+    return any(marker in lowered for marker in OUTAGE_MARKERS)
+
+
+def is_outage_step(result: dict[str, Any]) -> bool:
+    """True when a step failed because no brain answered, not because of the work."""
+    return result.get("status") == "failed" and any(
+        is_outage_text(issue) for issue in result.get("issues") or [])
+
+
+def task_fingerprint(*parts: Any) -> str:
+    """Digest of what the task asks for; a change means the old plan is out of date."""
+    return hashlib.sha256(json.dumps(parts, default=str).encode("utf-8")).hexdigest()
+
+
+def _digest(content: str | None) -> str | None:
+    return None if content is None else hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _git(root: Path, *args: str) -> str | None:
+    try:
+        proc = subprocess.run(  # nosec B603 B607 - constant git argv, list form (no shell)
+            ["git", *args], cwd=root, capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.decode("utf-8", errors="replace") if proc.returncode == 0 else None
+
+
+def _slim(result: dict[str, Any]) -> dict[str, Any]:
+    """The step result without bulky tool output (the judge reads the findings)."""
+    observations = []
+    for obs in result.get("observations") or []:
+        if isinstance(obs, dict):
+            observations.append({**obs, "result": str(obs.get("result", ""))[:MAX_OBSERVATION_CHARS]})
+    return {**result, "observations": observations}
+
+
+class RunResume:
+    """Saved progress of one task, bound to the workspace of the current attempt."""
+
+    def __init__(self, key: str, fingerprint: str, root: str | Path) -> None:
+        self.key = f"task-resume-{key}"
+        self.fingerprint = fingerprint
+        self.root = Path(root)
+        self.revision: str | None = None
+        self.plan: AgentPlan | None = None
+        self.steps: list[dict[str, Any]] = []
+        self.done: set[int] = set()
+        self.restored = 0
+        self.stalls = 0
+        self._contiguous = True
+        self._before: dict[str, str | None] = {}  # files a restore wrote, as they were
+
+    @classmethod
+    def from_context(cls, context: dict[str, Any], root: str | Path) -> "RunResume | None":
+        """The resume handle the task coordinator asked for, or ``None``."""
+        info = context.get("resume")
+        if not isinstance(info, dict) or not info.get("key"):
+            return None
+        return cls(str(info["key"]), str(info.get("fingerprint") or ""), root)
+
+    # ── restore ──────────────────────────────────────────────────────────────
+
+    async def restore(self, runner: Any, max_steps: int) -> list[dict[str, Any]]:
+        """Put finished steps back and return their results; sets ``plan`` when one is reused."""
+        try:
+            self.revision = ((await asyncio.to_thread(_git, self.root, "rev-parse", "HEAD")) or "").strip() or None
+            state = await self._load()
+            if state is None:
+                return []
+            self.plan = AgentPlan(**state["plan"])
+            self.stalls = int(state.get("stalls") or 0) + 1
+            same_revision = bool(self.revision) and state.get("revision") == self.revision
+            for saved in state.get("steps") or []:
+                if len(self.steps) >= max_steps or not await self._restore_step(runner, saved, same_revision):
+                    break
+            self.restored = len(self.steps)
+            await self._save()
+            log.info("Resuming %s: %d of %d step(s) already done", self.key, self.restored,
+                     len(self.plan.steps))
+            return [saved["result"] for saved in self.steps]
+        except Exception:
+            log.warning("Resume of %s failed; starting over", self.key, exc_info=True)
+            await self._undo(runner)
+            self._forget()
+            return []
+
+    async def _load(self) -> dict[str, Any] | None:
+        from packages.runs import checkpoints
+
+        for state in await checkpoints.load_latest(self.key):
+            if state.get("schema") != SCHEMA or state.get("fingerprint") != self.fingerprint:
+                return None  # another version of the task: its older copies are stale too
+            if int(state.get("stalls") or 0) >= MAX_STALLS:
+                log.info("Resume of %s dropped: %d attempts without progress", self.key, MAX_STALLS)
+                return None
+            return state
+        return None
+
+    async def _restore_step(self, runner: Any, saved: dict[str, Any], same_revision: bool) -> bool:
+        files: dict[str, dict[str, Any]] = saved.get("files") or {}
+        known = {path for step in self.steps for path in step["files"]}
+        for path, entry in files.items():
+            if path not in known and await self._original(path) != entry.get("base"):
+                log.info("Resume of %s stops before step %s: %s changed since", self.key,
+                         saved["result"].get("step_id"), path)
+                return False
+        # A rollback must restore the file byte for byte, so it reads the whole
+        # file: runner._safe_read() stops at 200 000 characters, and writing that
+        # prefix back left a truncated file for the next step.
+        before = {path: self._snapshot(path) for path in files}
+        for path, entry in files.items():
+            self._before.setdefault(path, before[path])
+            await _apply(runner, path, entry["content"])
+        result = dict(saved["result"])
+        if files and not same_revision:
+            issues = await runner._empirical_verify_async(list(files))
+            if issues:
+                log.info("Resume of %s redoes step %s: its checks no longer pass", self.key, result.get("step_id"))
+                await self._put_back(runner, before)
+                return False
+            result["executed_checks"] = list(getattr(runner, "_last_executed_checks", []))
+        runner._applied_content = {**(getattr(runner, "_applied_content", {}) or {}),
+                                   **{path: entry["content"] for path, entry in files.items()}}
+        if files and not same_revision:
+            result.update(runner._step_evidence(list(files)))
+        self.steps.append({"result": result, "files": files})
+        self.done.add(int(result["step_id"]))
+        return True
+
+    def _snapshot(self, path: str) -> str | None:
+        """The file exactly as it is now, for a rollback that restores it verbatim."""
+        try:
+            return (self.root / path).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except (OSError, UnicodeDecodeError):
+            log.warning("Could not snapshot %s for a rollback", path, exc_info=True)
+            return None
+
+    async def _original(self, path: str) -> str | None:
+        """Digest of *path* as it was when this attempt started (``None``: it did not exist)."""
+        if not self.revision:
+            raise ValueError("workspace has no git revision to compare against")
+        return _digest(await asyncio.to_thread(_git, self.root, "show", f"{self.revision}:{path}"))
+
+    async def _put_back(self, runner: Any, contents: dict[str, str | None]) -> None:
+        for path, content in contents.items():
+            if content is None:
+                # The file did not exist before this attempt. Remove it everywhere,
+                # or the next step still sees the empty file a restore created.
+                await _remove(runner, path)
+                (self.root / path).unlink(missing_ok=True)
+                continue
+            await _apply(runner, path, content)
+
+    async def _undo(self, runner: Any) -> None:
+        """Take back only the files this restore wrote; the workspace may hold other work."""
+        runner._applied_content = {}
+        try:
+            await self._put_back(runner, self._before)
+        except Exception:
+            log.warning("Could not undo a partial resume of %s", self.key, exc_info=True)
+
+    def _forget(self) -> None:
+        self.plan, self.steps, self.done, self.restored, self.stalls = None, [], set(), 0, 0
+
+    # ── save ─────────────────────────────────────────────────────────────────
+
+    async def planned(self, plan: AgentPlan) -> None:
+        """Save a fresh plan: planning alone takes minutes on a slow model."""
+        self._forget()
+        self.plan = plan
+        ids = [step.id for step in plan.steps]
+        self._contiguous = len(ids) == len(set(ids))  # step ids are how progress is matched
+        await self._save()
+
+    async def record(self, runner: Any, result: dict[str, Any]) -> None:
+        """Save an applied step. Steps after one that could not be saved are not saved."""
+        if not self._contiguous:
+            return
+        self._contiguous = False
+        try:
+            entry = await self._entry(runner, result)
+            if entry is None:
+                return
+            self.steps.append(entry)
+            self.stalls = 0
+            if not await self._save():
+                self.steps.pop()
+                return
+            self.done.add(int(result["step_id"]))
+            self._contiguous = True
+        except Exception:
+            log.warning("Could not save step progress of %s", self.key, exc_info=True)
+
+    async def _entry(self, runner: Any, result: dict[str, Any]) -> dict[str, Any] | None:
+        from packages.runs.redaction import redact_text, redact_value
+
+        if result.get("status") != "applied":
+            return None
+        applied = getattr(runner, "_applied_content", {}) or {}
+        files: dict[str, dict[str, Any]] = {}
+        for path in dict.fromkeys(result.get("changed_files") or []):
+            content = applied.get(path)
+            if content is None or redact_text(content) != content:
+                log.info("Step %s of %s is not resumable: %s", result.get("step_id"), self.key,
+                         "contents unknown" if content is None else "contents look like a credential")
+                return None
+            files[path] = {"content": content, "base": await self._original(path)}
+        return {"result": redact_value(_slim(result)), "files": files}
+
+    async def _save(self) -> bool:
+        from packages.runs import checkpoints
+
+        if self.plan is None:
+            return False
+        from packages.runs.redaction import redact_value
+
+        state = {"schema": SCHEMA, "session_id": self.key, "fingerprint": self.fingerprint,
+                 "revision": self.revision, "plan": redact_value(self.plan.model_dump()),
+                 "steps": self.steps, "stalls": self.stalls, "saved_at": time.time()}
+        if len(json.dumps(state, default=str).encode("utf-8")) > MAX_STATE_BYTES:
+            log.info("Progress of %s is too large to save", self.key)
+            return False
+        return await checkpoints.save(state)
+
+    async def interrupted(self, reason: str) -> None:
+        """The run stopped early; an outage is not the plan's fault, so it is no stall."""
+        if reason == OUTAGE:
+            self.stalls = 0
+            await self._save()
+
+    async def clear(self) -> None:
+        """The run reached a verdict: the next attempt starts from a fresh plan."""
+        from packages.runs import checkpoints
+
+        await checkpoints.clear(self.key)
+
+
+async def _remove(runner: Any, path: str) -> None:
+    """Delete *path* from the sandbox when attached, then from the workspace."""
+    if getattr(runner, "_mcp", None) is not None:
+        from agent.mcp_client import MCPUnavailableError
+
+        try:
+            await runner._mcp.call_tool(
+                "run_command", {"cmd": f"rm -f -- {shlex.quote(path)}", "timeout": 30},
+            )
+        except MCPUnavailableError:
+            log.debug("sandbox unavailable while removing %s; using the workspace", path)
+
+
+async def _apply(runner: Any, path: str, content: str) -> None:
+    """Write *content* where the edits live: the sandbox when attached, else the workspace."""
+    if getattr(runner, "_mcp", None) is not None:
+        from agent.mcp_client import MCPUnavailableError
+
+        try:
+            await runner._mcp.call_tool("apply_diff", {"path": path, "new_content": content})
+        except MCPUnavailableError:
+            log.debug("sandbox unavailable while restoring %s; using the workspace", path)
+    await asyncio.to_thread(runner.tools.apply_diff, path, content)
+
+
+def interrupted_result(plan: AgentPlan, steps: list[dict[str, Any]], commits: list[str],
+                       summary: str, report: str, reason: str) -> dict[str, Any]:
+    """An unfinished run: no verdict and no pull request, only what is done so far."""
+    return {"goal": plan.goal, "plan": plan.model_dump(), "steps": steps, "commits": commits,
+            "summary": summary, "report": report, "judge": {}, "ui_evidence": [], "pr_url": None,
+            "pr_blockers": [], "time_budget_exceeded": reason == TIME_BUDGET, "interrupted": reason}

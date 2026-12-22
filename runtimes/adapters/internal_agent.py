@@ -23,6 +23,7 @@ from typing import Any
 
 from agent.delegation import task_meta as delegation_task_meta
 from agent.loop import AgentRunner
+from agent.run_resume import RunResume
 from packages.ai.router import ProviderConfig, _normalize_nvidia_base_url
 from runtimes.adapters.delivery import assess_delivery, clone_repo_workspace
 from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline
@@ -437,6 +438,8 @@ class InternalAgentAdapter(RuntimeAdapter):
             owner=spec.context.get("user_email"),
         )
 
+        runner.resume = RunResume.from_context(spec.context, worktree_path)
+
         started = time.perf_counter()
 
         # ── E2B sandbox attach (roadmap ★5) ────────────────────────────────
@@ -605,7 +608,9 @@ class InternalAgentAdapter(RuntimeAdapter):
             steps_ok
             and (bool(unique_files or applied_steps) or (not steps and len(output_text.strip()) > 20))
             and judge_verdict != "BLOCKED"
+            and not result.get("interrupted")
         )
+        metadata["interrupted"] = result.get("interrupted")
 
         # Clean up the isolated worktree once the agent is done.
         if _sync_harness:

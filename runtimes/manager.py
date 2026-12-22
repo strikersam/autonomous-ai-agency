@@ -243,7 +243,7 @@ def _build_default_manager() -> RuntimeManager:
             if (_env_flag("RUNTIME_DOCKER_ENABLED") or _env_flag("AGENT_MODE_DOCKER"))
             else "internal_agent",
         ),
-        fallback_runtime_ids=["internal_agent"],
+        fallback_runtime_ids=["internal_agent", "hermes"],
         task_type_runtime_overrides={
             k: v
             for k, v in {

@@ -249,6 +249,10 @@ class HermesAdapter(RuntimeAdapter):
         if data.get("status") in ("queued", "running"):
             data = await self._poll_task(client, data["task_id"], spec.timeout_sec)
 
+        if data.get("crashed"):
+            # Raised, not returned, so the router hands the task to the next agent.
+            raise RuntimeExecutionError(self.RUNTIME_ID, str(data.get("output") or "crashed"), spec.task_id)
+
         return TaskResult(
             runtime_id=self.RUNTIME_ID,
             task_id=spec.task_id,

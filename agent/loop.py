@@ -20,6 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
+from agent import run_resume
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -474,6 +475,9 @@ class AgentRunner:
         # MCP client — injected after construction when an MCP sidecar is
         # available.  None means fall back to local WorkspaceTools for all ops.
         self._mcp = None
+        # Saved progress of the task this run continues (agent/run_resume.py);
+        # set by the runtime adapter, None for chats and one-off runs.
+        self.resume: Any = None
         # Repository context for auto-push + PR (Direct Chat / managed agents)
         self.repo_url = repo_url
         self.base_branch = base_branch
@@ -800,10 +804,18 @@ class AgentRunner:
                 except Exception:  # nosec B110 -- KPI tracking is best-effort
                     pass
 
-            async with _timed_phase("planning", session_id=session_id):
-                plan = await self._generate_plan(
-                    instruction, effective_history, requested_model, max_steps, user_id, memory_store
-                )
+            resume = getattr(self, "resume", None)
+            if resume is not None:
+                step_results = await resume.restore(self, max_steps)
+                plan = resume.plan
+                commits = await self._commit_restored(resume, plan) if auto_commit else commits
+            if plan is None:
+                async with _timed_phase("planning", session_id=session_id):
+                    plan = await self._generate_plan(
+                        instruction, effective_history, requested_model, max_steps, user_id, memory_store
+                    )
+                if resume is not None:
+                    await resume.planned(plan)
             self._log_event(session_id, "step_start", {"goal": plan.goal, "steps": len(plan.steps)})
 
             # ── Durable checkpoint: snapshot agent state after planning ──
@@ -897,11 +909,15 @@ class AgentRunner:
             _run_start_time = self._run_started
             _time_budget_s = self._run_budget_s
             time_budget_exceeded = False
+            interrupted: str | None = None
+            restored = len(step_results)
             # Code Mode A/B seed: a run with no session id still needs its own
             # seed, or step N of every such run would land in the same arm.
             cm_seed = session_id or f"run-{uuid.uuid4().hex}"
 
             for step in plan.steps[:max_steps]:
+                if resume is not None and step.id in resume.done:
+                    continue
                 # Time-budget check: stop early to avoid the hard task-execution
                 # timeout. This gives the agent time to commit what it has and
                 # produce a report instead of being killed mid-step. Projecting
@@ -910,9 +926,11 @@ class AgentRunner:
                 # alone would start a step that cannot finish in time.
                 if _time_budget_s > 0:
                     elapsed = time.perf_counter() - _run_start_time
-                    avg_step = elapsed / len(step_results) if step_results else 0.0
+                    ran = len(step_results) - restored
+                    avg_step = elapsed / ran if ran else 0.0
                     if elapsed + avg_step > _time_budget_s * 0.8:
                         time_budget_exceeded = True
+                        interrupted = run_resume.TIME_BUDGET if resume is not None else None
                         log.warning(
                             "Agent time budget %.0fs exceeded 80%% (%.0fs elapsed) — "
                             "stopping after %d/%d steps",
@@ -940,6 +958,12 @@ class AgentRunner:
                 condensed = ContextManager.condense_step_result(result)
                 self._log_event(session_id, "step_complete", condensed)
                 step_results.append(result)
+                if resume is not None:
+                    if run_resume.is_outage_step(result):
+                        # No brain: every later step would fail the same way.
+                        interrupted = run_resume.OUTAGE
+                        break
+                    await resume.record(self, result)
 
                 # ── Durable checkpoint: snapshot after each step ──
                 if session_id and checkpoint_agent_state is not None:
@@ -1020,6 +1044,9 @@ class AgentRunner:
                     )
                     break
 
+            if interrupted:
+                return await self._interrupted(resume, plan, step_results, commits, interrupted)
+
             # A5: Publish run complete event on the inter-agent message bus
             try:
                 from services.agent_bus import get_agent_bus
@@ -1045,6 +1072,7 @@ class AgentRunner:
                         "content": await self._judge_brief(plan, step_results, commits),
                     },
                 ]
+                judge_outage = False
                 for _ in range(3):
                     try:
                         raw = await self._chat_json(judge_model, judge_messages, role="judge")
@@ -1052,8 +1080,13 @@ class AgentRunner:
                             continue
                         judge = raw
                         break
-                    except Exception:  # nosec B110 -- KPI tracking is best-effort
+                    except Exception as exc:  # noqa: BLE001 - retried, then BLOCKED below
+                        judge_outage = run_resume.is_outage_text(exc)
                         continue
+                if not judge and judge_outage and resume is not None:
+                    # The work is done and saved; only its review is missing.
+                    return await self._interrupted(
+                        resume, plan, step_results, commits, run_resume.OUTAGE)
                 # If all judge attempts failed, mark the run as BLOCKED so callers
                 # can surface a clear failure rather than returning an empty verdict.
                 if not judge:
@@ -1113,6 +1146,8 @@ class AgentRunner:
                         commits, self._current_session_id, plan.goal, plan=plan, judge=judge
                     )
 
+            if resume is not None:
+                await resume.clear()
             summary = self._build_summary(plan.goal, step_results, commits, pr_url)
             self._log_event(session_id, "assistant_message", {"summary": summary})
 
@@ -1196,6 +1231,23 @@ class AgentRunner:
                     log.debug("Error checkpoint failed (non-fatal)", exc_info=True)
             # Clear the ephemeral session marker to avoid accidental cross-session writes
             self._current_session_id = None
+
+    async def _commit_restored(self, resume: Any, plan: Any) -> list[str]:
+        """Commit the restored steps, as the attempt that did them would have."""
+        if plan is None:
+            return []
+        await self._sync_sandbox_to_host()
+        files = sorted({path for saved in resume.steps for path in saved["files"]})
+        commit = self._commit_step(f"{plan.goal[:100]} (steps done earlier)", files) if files else None
+        return [commit] if commit else []
+
+    async def _interrupted(self, resume: Any, plan: Any, steps: list[dict[str, Any]],
+                           commits: list[str], reason: str) -> dict[str, Any]:
+        """End a run that will be continued: progress is saved, nothing is judged or shipped."""
+        await resume.interrupted(reason)
+        summary = self._build_summary(plan.goal, steps, commits, None)
+        report = self._build_report(plan.goal, steps, commits, None)
+        return run_resume.interrupted_result(plan, steps, commits, summary, report, reason)
 
     def _normalize_plan_response(self, raw: dict[str, Any], instruction: str) -> dict[str, Any]:
         """Normalise a raw planner JSON response into a consistent plan dict.

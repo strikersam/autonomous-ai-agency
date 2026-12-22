@@ -1249,6 +1249,27 @@ _AGENT_LOOP: tuple[ControlSpec, ...] = (
         minimum=0,
         maximum=16,
     ),
+    _number(
+        "TASK_OUTAGE_WAIT_HOURS",
+        "Wait for a brain provider (h)",
+        "agent_loop",
+        "72",
+        "When no brain provider answers, a task stays queued and tries again every "
+        "2 to 30 minutes for this long, without using up its retries. After that it "
+        "is marked blocked.",
+        live=True,
+        minimum=1,
+        maximum=720,
+    ),
+    _toggle(
+        "TASK_RESUME_ENABLED",
+        "Continue tasks from their last finished step",
+        "agent_loop",
+        "true",
+        "A task cut short by an outage, its time limit or a restart keeps its plan and "
+        "finished steps, and the next run goes on from there. Off: every run starts over.",
+        live=True,
+    ),
     _toggle(
         "TASK_QUEUE_BACKPRESSURE",
         "Queue backpressure",
