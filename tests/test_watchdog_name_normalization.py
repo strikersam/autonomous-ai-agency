@@ -3,11 +3,10 @@
 Verifies the watchdog normalizes provider names so "nvidia-nim" and "nvidia"
 map to the same failure counter. This was the root cause of self-healing
 not kicking in: agent/loop.py recorded failures under "nvidia-nim" but
-self_heal checked "nvidia" — they never matched.
+self_heal checked "nvidia" — they never matched. The self-heal side is covered by
+tests/test_self_heal_pass.py::test_a_long_provider_name_matches_its_failure_count.
 """
 from __future__ import annotations
-
-import inspect
 
 
 def test_normalize_provider_strips_suffixes():
@@ -70,11 +69,3 @@ def test_is_provider_actually_available_true_for_ollama_with_url():
         assert _is_provider_actually_available("ollama") is True
     finally:
         os.environ.pop("OLLAMA_BASE_URL", None)
-
-
-def test_self_heal_uses_normalized_names():
-    """self_heal must normalize active_provider before checking failure counts."""
-    from packages.ai import self_heal
-    src = inspect.getsource(self_heal)
-    assert "_normalize_provider" in src
-    assert "normalized_active" in src
