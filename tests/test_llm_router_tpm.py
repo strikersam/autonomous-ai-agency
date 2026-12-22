@@ -328,3 +328,11 @@ def test_output_budget_is_untouched_when_the_window_has_room(router_factory):
     request = LLMRequest(messages=[{"role": "user", "content": "hi"}], max_tokens=32768)
     roomy = next(c for c in router._candidates(request) if c.provider.id == "roomy")
     assert router._output_budget(request, roomy) == 32768
+
+
+def test_a_capped_provider_never_goes_before_one_with_room(router_factory):
+    """A capped reply can be cut off, and the agent loop does not retry a budget it
+    believes was 32768 tokens; providers with room for all of it go first."""
+    router = router_factory(lambda request: _ok())
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], max_tokens=32768)
+    assert [c.provider.id for c in router._candidates(request)][0] == "roomy"

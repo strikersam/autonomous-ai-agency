@@ -408,7 +408,7 @@ class LLMRouter:
         """Build and order the (provider, model) pairs that can serve ``request``."""
         routing = self._config.routing
         allow_paid = bool(request.allow_paid)
-        prompt_tokens = request.approx_prompt_tokens()
+        needed_context = request.approx_prompt_tokens() + request.max_tokens
 
         pinned: ModelConfig | None = None
         if request.model:
@@ -462,10 +462,10 @@ class LLMRouter:
         # Prefer models that fit the prompt, but keep the rest as a tail: the
         # context manager can shrink the conversation to make a smaller model
         # work when nothing larger is reachable.
-        fitting = [
-            c for c in pool
-            if self._usable_window(c) >= prompt_tokens + self._output_budget(request, c)
-        ]
+        # Measured with the full output budget: a provider whose reply would have to be
+        # capped (_output_budget) can cut it off, so it only follows the ones that can
+        # give all of it.
+        fitting = [c for c in pool if self._usable_window(c) >= needed_context]
         ordered_pool = fitting if fitting else pool
 
         context = RoutingContext(
