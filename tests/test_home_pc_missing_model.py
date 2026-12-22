@@ -101,8 +101,12 @@ async def test_a_missing_model_costs_one_attempt_and_is_not_benched(monkeypatch)
     assert result is None and QWEN in error
     assert asked == ["/v1/chat/completions"]  # no listing, no second model
     assert md.dead_models("ollama") == set() and disabled == []
-    after = next(p for p in fm.get_providers() if p.id == "ollama")
-    assert after.cooldown_until - time.time() <= 15  # a repaired PC is back within seconds
+    resting = fm.next_provider(requested_model=QWEN)
+    assert resting is None or resting.id != "ollama"
+    clock = time.time
+    monkeypatch.setattr(bf.time, "time", lambda: clock() + 15)
+    back = fm.next_provider(requested_model=QWEN)  # a repaired PC is chosen again within seconds
+    assert back is not None and back.id == "ollama"
 
 
 def _tags(monkeypatch, body):
