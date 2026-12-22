@@ -7,6 +7,7 @@ for 30 minutes and sent the chain through the proxy's whole catalogue
 """
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -32,7 +33,7 @@ def _fresh(monkeypatch):
 
 
 def _pc(**over):
-    return SimpleNamespace(**{"id": "ollama", "preferred": True, "default_model": QWEN,
+    return SimpleNamespace(**{"id": "ollama", "preferred": True, "pinned_model": True, "default_model": QWEN,
                               "models": [QWEN], **over})
 
 
@@ -47,6 +48,25 @@ def test_a_cloud_provider_still_expands_to_what_its_key_serves():
     md._remember("nvidia", ["served-a", "served-b"])
     cloud = SimpleNamespace(id="nvidia", preferred=False, default_model="gone", models=["gone"])
     assert fc._models_to_try(cloud, "gone") == ["served-a", "served-b"]
+
+
+def test_a_pc_without_a_configured_model_still_discovers():
+    """A blank default_model leaves discovery as the only way to find a servable id."""
+    md._remember("ollama", ["my-vllm-model"])
+    pc = _pc(pinned_model=False, default_model="preset", models=["preset"])
+    assert fc._models_to_try(pc, "preset") == ["my-vllm-model"]
+
+
+@pytest.mark.parametrize("default_model, pinned", [(QWEN, True), ("", False)])
+def test_the_registry_pins_only_a_model_the_operator_set(monkeypatch, default_model, pinned):
+    from services import brain_failover as bf
+
+    monkeypatch.setattr("services.operator_brain_provider.operator_local_brain",
+                        lambda: {**PC, "default_model": default_model})
+    fm = bf.BrainFailoverManager()
+    for _ in range(2):  # first build, then the rebuild that keeps health
+        fm._last_registry_build = 0.0
+        assert next(p for p in fm.get_providers() if p.id == "ollama").pinned_model is pinned
 
 
 async def test_a_missing_model_costs_one_attempt_and_is_not_benched(monkeypatch):
@@ -68,6 +88,7 @@ async def test_a_missing_model_costs_one_attempt_and_is_not_benched(monkeypatch)
 
     monkeypatch.setattr("services.operator_brain_provider.operator_local_brain", lambda: dict(PC))
     monkeypatch.setattr(bf, "disabled_providers", lambda force=False: {})
+    monkeypatch.setattr("packages.ai.inference_policy.permits", lambda *a, **k: True)
     disabled: list[str] = []
     monkeypatch.setattr(fc, "_auto_disable", lambda pid, reason: disabled.append(pid))
     monkeypatch.setattr(fc.httpx, "AsyncClient", _Client)
@@ -80,6 +101,8 @@ async def test_a_missing_model_costs_one_attempt_and_is_not_benched(monkeypatch)
     assert result is None and QWEN in error
     assert asked == ["/v1/chat/completions"]  # no listing, no second model
     assert md.dead_models("ollama") == set() and disabled == []
+    after = next(p for p in fm.get_providers() if p.id == "ollama")
+    assert after.cooldown_until - time.time() <= 15  # a repaired PC is back within seconds
 
 
 def _tags(monkeypatch, body):
@@ -111,7 +134,13 @@ async def test_the_probe_checks_the_model_is_installed(monkeypatch, body, servin
     assert live.local_brain_serving() is serving
 
 
-async def test_an_untagged_model_matches_its_latest_tag(monkeypatch):
-    monkeypatch.setattr(live, "operator_local_brain", lambda: {**PC, "default_model": "qwen4"})
-    _tags(monkeypatch, {"models": [{"name": "qwen4:latest"}]})
-    assert await live.live_operator_brain() is not None
+@pytest.mark.parametrize("model, listed, serving", [
+    ("qwen4", ["qwen4:latest"], True),
+    ("qwen3.6-35b", ["qwen3.6:35b"], True),  # an alias the operator's proxy resolves
+    ("qwen3.6-35b", [], False),
+    (QWEN.upper(), [QWEN], True),
+])
+async def test_untagged_names_and_case(monkeypatch, model, listed, serving):
+    monkeypatch.setattr(live, "operator_local_brain", lambda: {**PC, "default_model": model})
+    _tags(monkeypatch, {"models": [{"name": n} for n in listed]})
+    assert (await live.live_operator_brain() is not None) is serving

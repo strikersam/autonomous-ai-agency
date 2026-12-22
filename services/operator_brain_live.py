@@ -41,13 +41,17 @@ def _has_model(body: object, model: str) -> bool:
     """Whether an ``/api/tags`` *body* lists *model*; True when it cannot tell.
 
     Ollama answers with an empty list when its models folder was moved, and every
-    call then 404s (2026-12-22). Only a real listing counts as evidence.
+    call then 404s (2026-12-22). An untagged name that is not listed may be an
+    alias the operator's proxy resolves (``qwen3.6-35b``), so it is no evidence.
     """
     entries = body.get("models") if isinstance(body, dict) else None
     if not model or not isinstance(entries, list):
         return True
-    names = {str(e.get(k) or "") for e in entries if isinstance(e, dict) for k in ("name", "model")}
-    return model in names or f"{model}:latest" in names
+    if not entries:
+        return False
+    wanted = model.lower()
+    names = {str(e.get(k) or "").lower() for e in entries if isinstance(e, dict) for k in ("name", "model")}
+    return ":" not in wanted or wanted in names
 
 
 async def _answers(root: str, headers: dict[str, str] | None, model: str = "") -> bool:
@@ -59,12 +63,14 @@ async def _answers(root: str, headers: dict[str, str] | None, model: str = "") -
             resp = await client.get(f"{root}/api/tags", headers=headers)
         if resp.status_code != 200:
             return False
-        installed = _has_model(resp.json(), model)
-    except ValueError:
-        return True  # 200 without JSON: not an Ollama listing, so no evidence
     except httpx.HTTPError as exc:
         log.info("operator brain at %s is not answering: %s", root, type(exc).__name__)
         return False
+    try:
+        body = resp.json()
+    except ValueError:
+        return True  # 200 without JSON: not an Ollama listing, so no evidence
+    installed = _has_model(body, model)
     if not installed:
         log.warning("operator brain at %s is up but %s is not installed", root, model)
     return installed

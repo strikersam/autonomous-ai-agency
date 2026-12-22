@@ -391,8 +391,8 @@ def _models_to_try(provider: Any, provider_model: str) -> list[str]:
     on a second HTTP round trip. When nothing has been discovered yet this
     returns exactly the static ordering it always did.
     """
-    if getattr(provider, "preferred", False):
-        # The operator's own PC runs the one model they configured. Its proxy's
+    if getattr(provider, "pinned_model", False):
+        # The operator picked the one model their PC runs. Its proxy's
         # /v1/models lists every id the proxy knows, not what is installed, so
         # expanding to it asks the PC for a dozen models it has never had.
         return [getattr(provider, "default_model", "") or provider_model]
@@ -821,11 +821,11 @@ async def _try_provider(
                 f"{resp.text[:120]}"
             )
 
-        if resp.status_code == 404 and local:
+        if resp.status_code == 404 and getattr(provider, "pinned_model", False):
             # The PC is up without its model (a moved or half-updated install).
-            # Benching the model would outlast the repair, so only move on; the
-            # probe stops choosing the PC until the model is listed again.
-            fm.record_failure(provider.id, "model_missing", resp.status_code)
+            # A dead mark or a status-coded cooldown would outlast the repair, so
+            # record a plain failure (short cooldown) and move on.
+            fm.record_failure(provider.id, "model_missing")
             log.warning("brain_failover: %s does not have %s installed", provider.id, try_model)
             return None, f"{provider.id} does not have {try_model} installed"
 

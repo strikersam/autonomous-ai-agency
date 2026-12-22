@@ -1,17 +1,17 @@
 # Graph Report - qwen-server  (2026-12-22)
 
 ## Corpus Check
-- 1382 files · ~1,551,172 words
+- 1382 files · ~1,551,223 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 133 file(s) not represented in the graph (top: (none) 99, .bat 5, .toml 4)
 
 ## Summary
-- 28863 nodes · 56263 edges · 1352 communities (1107 shown, 245 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3298 edges (avg confidence: 0.91)
+- 28863 nodes · 56260 edges · 1352 communities (1107 shown, 245 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3295 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `27e3a59e`
+- Built from commit: `62b844e0`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1295,16 +1295,16 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `3a. Apply the slop-gate to the sibling auto-PR scripts ✅  (size: S)` --references--> `_select_brain()`  [INFERRED]
-  docs/plans/autonomy-uplift-roadmap.md → .github/scripts/autonomous_fix.py
-- `What this document is for` --references--> `validate()`  [INFERRED]
-  docs/QUICK_NOTE_CONTEXT_RULEBOOK.md → .github/scripts/context_rules.py
-- `SELF-CONTAINED AGENT PROMPT (paste to run cold)` --references--> `allow_paid()`  [INFERRED]
-  docs/context/free-brain-provider-policy.md → .github/scripts/provider_policy.py
-- `What this does not do` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/architecture.md → .github/scripts/provider_policy.py
-- `Per-agent policies` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/configuration.md → .github/scripts/provider_policy.py
+- `Transport notes` --references--> `RenderMCPClient`  [INFERRED]
+  docs/render-mcp.md → packages/integrations/render_mcp.py
+- `TD-009 [LOW] — 50+ Env Vars with Inconsistent Defaults` --references--> `Settings`  [INFERRED]
+  audit/technical-debt.md → packages/config/settings.py
+- `Step 1.2: Centralize configuration` --references--> `Settings`  [INFERRED]
+  REWRITE_PLAN.md → packages/config/settings.py
+- `(2) & (3): Company creation flow / non-admin gate placement` --references--> `Company`  [INFERRED]
+  docs/architecture/onboarding-flow-fixes-plan-2026-06-13.md → models/company_graph.py
+- ``models/company_graph.py`` --references--> `Company`  [INFERRED]
+  docs/plans/onboarding-gate-admin-setting.md → models/company_graph.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5740,24 +5740,24 @@ Cohesion: 0.33
 Nodes (5): AI Engineering Insights Skill, Key Design Choices, Module: `agents/ai_insights.py`, References, What's Unique About the DX Report
 
 ## Knowledge Gaps
-- **30 isolated node(s):** `DEBIAN_FRONTEND`, `react-app`, `ADR-0008`, `ADR-0008`, `OPENAI_API_BASE` (+25 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 14398 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **30 isolated node(s):** `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008`, `OPENAI_API_BASE`, `OPENAI_API_KEY` (+25 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 14399 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **245 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `Glyph`, `_env_int`, `ai/router.py`, `probe_catalogues.py`, `tasks/service.py`, `telegram_bot.py`, `get_task_store`, `web_reach.py`, `harness_routing.py`, `AgentRunner`, `portfolio_intelligence.py`, `company_api.py`, `MCPClient`, `cost_tracker.py`, `delegate_seo_findings`, `KnowledgeScreen.jsx`, `_process_callback`, `loop.py`?**
-  _High betweenness centrality (0.021) - this node is a cross-community bridge._
-- **What connects `DEBIAN_FRONTEND`, `react-app`, `ADR-0008` to the rest of the system?**
+- **Why does `services` connect `services` to `ollama`, `dashboard-backend`, `jcode`, `mcp-server`, `ngrok`, `task-harness`, `goose`, `hermes`, `cloudflared`, `mongo`, `ollama`, `opencode`?**
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.00808818300343724 - nodes in this community are weakly interconnected._
-- **Why does `WorkspaceTools` connect `WorkspaceTools` to `typing`, `Docker AI Governance Audit — Final Report`, `.get_answer`, `Conflicts and Stale Facts`, `json`, `.search_codebase`, `bounty/sandbox.py`, `.get_decision_flownodes`, `RepowiseIntelligence`, `UserMemoryStore`, `agent/models.py`, `WorkspaceManager`, `AgentRunner`, `MCPClient`, `capability_registry.py`, `ContextPruner`, `loop.py`?**
-  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `AgentSessionStore`, `user_token_quota.py`, `ceo_dispatcher.py`, `coordinator.py`, `_register_builtin_tools`, `proxy.py`, `tasks/service.py`, `Any`, `Competitor Analysis — Autonomous AI Agency`, `failover_client.py`, `backend/server.py`, `capability_registry.py`, `workflow_orchestrator.py`, `WorkspaceTools`, `UserMemoryStore`, `ContextPruner`, `call_llm`, `loop.py`, `CEODispatcher`, `TokenBudget`, `Universality: case-coverage matrix`, `RepoConnection`, `Killer TODO Roadmap — local-llm-server`, `agent/code_mode_connectors.py`, `AgentJobRequest`, `Agency Core — Progress & Resume Log`, `empirical_verify.py`, `MCPUnavailableError`, `GitHubTools`, `enforcement.py`, `1. Capability-by-capability`, `agent/models.py`, `direct_chat.py`, `Evidence-driven verification`, `pr_gate.py`, `json`, `ReactScratchpad`?**
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **Should `DurableLedger` be split into smaller, more focused modules?**
   _Cohesion score 0.038222646918299095 - nodes in this community are weakly interconnected._
-- **Why does `AgentRunner` connect `AgentRunner` to `AgentSessionStore`, `user_token_quota.py`, `ceo_dispatcher.py`, `coordinator.py`, `_register_builtin_tools`, `proxy.py`, `tasks/service.py`, `Any`, `Competitor Analysis — Autonomous AI Agency`, `failover_client.py`, `backend/server.py`, `capability_registry.py`, `workflow_orchestrator.py`, `WorkspaceTools`, `UserMemoryStore`, `ContextPruner`, `call_llm`, `loop.py`, `CEODispatcher`, `TokenBudget`, `Universality: case-coverage matrix`, `RepoConnection`, `Killer TODO Roadmap — local-llm-server`, `agent/code_mode_connectors.py`, `AgentJobRequest`, `Agency Core — Progress & Resume Log`, `empirical_verify.py`, `MCPUnavailableError`, `GitHubTools`, `enforcement.py`, `1. Capability-by-capability`, `agent/models.py`, `direct_chat.py`, `Evidence-driven verification`, `pr_gate.py`, `json`, `ReactScratchpad`?**
-  _High betweenness centrality (0.014) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `Glyph`, `_env_int`, `ai/router.py`, `probe_catalogues.py`, `tasks/service.py`, `telegram_bot.py`, `get_task_store`, `web_reach.py`, `harness_routing.py`, `AgentRunner`, `portfolio_intelligence.py`, `company_api.py`, `MCPClient`, `cost_tracker.py`, `delegate_seo_findings`, `KnowledgeScreen.jsx`, `_process_callback`, `loop.py`?**
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **Should `WorkflowEngine` be split into smaller, more focused modules?**
   _Cohesion score 0.083710407239819 - nodes in this community are weakly interconnected._
