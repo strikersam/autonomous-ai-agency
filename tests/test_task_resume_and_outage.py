@@ -321,7 +321,7 @@ async def test_a_rejected_restore_removes_the_file_from_the_sandbox_too(tmp_path
 
     async def _call_tool(name, args):
         calls.append((name, args))
-        return ""
+        return '{"exit_code": 0}'
 
     runner = SimpleNamespace(_mcp=SimpleNamespace(call_tool=_call_tool),
                              tools=SimpleNamespace(apply_diff=lambda *a: None))
@@ -336,3 +336,52 @@ def test_a_client_cannot_name_another_tasks_checkpoint():
 
     assert server._client_agent_context({"resume": {"key": "other-task"}, "repo": "x"}) == {"repo": "x"}
     assert server._client_agent_context(None) is None
+
+
+async def test_a_failed_sandbox_delete_is_not_ignored(tmp_path):
+    resume = RunResume("t1", "fp", _repo(tmp_path / "sb"))
+    runner = SimpleNamespace(_mcp=SimpleNamespace(call_tool=AsyncMock(return_value='{"exit_code": 1}')),
+                             tools=SimpleNamespace(apply_diff=lambda *a: None))
+    with pytest.raises(RuntimeError):
+        await resume._put_back(runner, {"new.md": None})
+
+
+def test_an_unreadable_file_is_not_taken_for_a_missing_one(tmp_path):
+    """``None`` makes a rollback delete the file."""
+    root = _repo(tmp_path / "r")
+    (root / "logo.bin").write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(UnicodeDecodeError):
+        RunResume("t1", "fp", root)._snapshot("logo.bin")
+
+
+async def test_a_rollback_keeps_the_line_endings(tmp_path):
+    root = _repo(tmp_path / "r")
+    (root / "dos.txt").write_bytes(b"a\r\nb\r\n")
+    resume, runner = RunResume("t1", "fp", root), _Runner(root)
+    before = {"dos.txt": resume._snapshot("dos.txt")}
+    (root / "dos.txt").write_text("changed", encoding="utf-8")
+    await resume._put_back(runner, before)
+    assert (root / "dos.txt").read_bytes() == b"a\r\nb\r\n"
+
+
+def test_saved_edits_are_bound_to_their_repository_and_branch(tmp_path):
+    def fingerprint(**target):
+        context = {"resume": {"key": "t1", "fingerprint": "fp"}, **target}
+        return RunResume.from_context(context, tmp_path).fingerprint
+
+    one = fingerprint(repo_url="https://x/a", base_branch="main")
+    assert one == fingerprint(repo_url="https://x/a", base_branch="main")
+    assert one != fingerprint(repo_url="https://x/b", base_branch="main")
+    assert one != fingerprint(repo_url="https://x/a", base_branch="dev")
+
+
+async def test_the_direct_run_endpoint_drops_a_client_resume_key(monkeypatch):
+    from runtimes import api
+
+    adapter = SimpleNamespace(readiness_check=AsyncMock(return_value=SimpleNamespace(ready=True)),
+                              execute=AsyncMock(return_value=SimpleNamespace(as_dict=dict)))
+    monkeypatch.setattr(api, "get_runtime_manager",
+                        lambda: SimpleNamespace(_registry=SimpleNamespace(get=lambda _id: adapter)))
+    body = api.RunTaskBody(instruction="x", context={"resume": {"key": "other-task"}, "repo": "x"})
+    await api.run_task_on_runtime("hermes", body, user={})
+    assert adapter.execute.await_args.args[0].context == {"repo": "x"}

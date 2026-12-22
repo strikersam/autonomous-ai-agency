@@ -113,7 +113,9 @@ class RunResume:
         info = context.get("resume")
         if not isinstance(info, dict) or not info.get("key"):
             return None
-        return cls(str(info["key"]), str(info.get("fingerprint") or ""), root)
+        # Edits belong to the repository and branch they were made for.
+        target = task_fingerprint(info.get("fingerprint"), context.get("repo_url"), context.get("base_branch"))
+        return cls(str(info["key"]), target, root)
 
     # ── restore ──────────────────────────────────────────────────────────────
 
@@ -185,13 +187,14 @@ class RunResume:
         return True
 
     def _snapshot(self, path: str) -> str | None:
-        """The file exactly as it is now, for a rollback that restores it verbatim."""
+        """The file exactly as it is now, for a rollback that restores it verbatim.
+
+        ``None`` means it does not exist, and a rollback deletes it. A file that cannot be
+        read therefore raises: the restore stops before it has written anything there.
+        """
         try:
-            return (self.root / path).read_text(encoding="utf-8")
+            return (self.root / path).read_bytes().decode("utf-8")
         except FileNotFoundError:
-            return None
-        except (OSError, UnicodeDecodeError):
-            log.warning("Could not snapshot %s for a rollback", path, exc_info=True)
             return None
 
     async def _original(self, path: str) -> str | None:
@@ -209,14 +212,18 @@ class RunResume:
                 (self.root / path).unlink(missing_ok=True)
                 continue
             await _apply(runner, path, content)
+            (self.root / path).write_bytes(content.encode("utf-8"))  # keep the line endings
 
     async def _undo(self, runner: Any) -> None:
         """Take back only the files this restore wrote; the workspace may hold other work."""
         runner._applied_content = {}
         try:
             await self._put_back(runner, self._before)
-        except Exception:
-            log.warning("Could not undo a partial resume of %s", self.key, exc_info=True)
+        except Exception as exc:
+            # Going on would mix half-restored files into new work. Drop the saved
+            # progress and end the run: the next attempt gets a clean workspace.
+            await self.clear()
+            raise RuntimeError(f"could not undo a partial resume of {self.key}") from exc
 
     def _forget(self) -> None:
         self.plan, self.steps, self.done, self.restored, self.stalls = None, [], set(), 0, 0
@@ -300,11 +307,14 @@ async def _remove(runner: Any, path: str) -> None:
         from agent.mcp_client import MCPUnavailableError
 
         try:
-            await runner._mcp.call_tool(
+            raw = await runner._mcp.call_tool(
                 "run_command", {"cmd": f"rm -f -- {shlex.quote(path)}", "timeout": 30},
             )
         except MCPUnavailableError:
             log.debug("sandbox unavailable while removing %s; using the workspace", path)
+            return
+        if json.loads(raw).get("exit_code"):  # a failed command is an answer, not an exception
+            raise RuntimeError(f"could not remove {path} from the sandbox")
 
 
 async def _apply(runner: Any, path: str, content: str) -> None:
