@@ -145,6 +145,8 @@ class E2BConfig:
     provider: str = PROVIDER_E2B
     api_url: str | None = None
     ssh_host_key: str | None = None  # hoody only: the pinned server host key
+    memory_mb: int = 1024  # hoody only: memory cap of each sandbox
+    max_sandboxes: int = 2  # hoody only: sandboxes running at once (0 = no cap)
 
     def __repr__(self) -> str:  # pragma: no cover - defensive
         # Never leak the key in reprs that might end up in logs.
@@ -162,6 +164,21 @@ def _env_truthy(name: str, default: bool = False) -> bool:
     if not raw:
         return default
     return raw in _TRUTHY
+
+
+def _env_int(name: str, default: int, minimum: int) -> int:
+    """An integer env var; a malformed or too-low value is reported, not used."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = minimum - 1
+    if value < minimum:
+        log.warning("%s must be a whole number >= %d; using %d", name, minimum, default)
+        return default
+    return value
 
 
 def _env_falsy(name: str) -> bool:
@@ -249,6 +266,8 @@ def _provider_config(provider: str, timeout_sec: int, metadata: dict[str, Any] |
             provider=provider,
             api_url=(os.environ.get("HOODY_SSH_HOST") or "").strip() or None,
             ssh_host_key=(os.environ.get("HOODY_SSH_HOST_KEY") or "").strip() or None,
+            memory_mb=_env_int("HOODY_SANDBOX_MEMORY_MB", 1024, 128),
+            max_sandboxes=_env_int("HOODY_MAX_SANDBOXES", 2, 0),
         )
     else:
         # Empty = the provider's default image.

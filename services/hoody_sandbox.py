@@ -5,12 +5,15 @@ installs Docker and puts the ``agency`` SSH user in the ``docker`` group). The
 backend connects with ``asyncssh`` and drives the container with ``docker exec``,
 so nothing needs to be installed on the box beyond what the bootstrap already set up.
 
-Isolation and disk (the box has 20 GB):
+Isolation and capacity (the box is small, so sandboxes must not starve it):
 
 * every container gets memory, CPU and process caps and ``no-new-privileges``;
-* ``--rm`` deletes its filesystem when it is killed;
-* each open also removes sandbox containers older than ``_MAX_AGE_SEC``, so a
-  backend that died mid-task cannot fill the disk with leaked sandboxes.
+* at most ``config.max_sandboxes`` run at once, counted on the box itself so every
+  backend process shares the cap; an open waits for a slot, then gives up;
+* a container exits by itself ``config.timeout_sec`` after the last keepalive, so
+  one orphaned by a backend restart frees its slot;
+* ``--rm`` deletes its filesystem when it stops, and each open also removes
+  sandbox containers older than ``_MAX_AGE_SEC``.
 
 The SSH host key is pinned (``HOODY_SSH_HOST_KEY``); without it the provider
 refuses to connect rather than trust whatever answers on that address.
@@ -35,8 +38,27 @@ _LABEL = "agency.sandbox"
 _DEFAULT_IMAGE = "python:3.12-bookworm"  # Python, git, curl and bash; about 1 GB
 _MAX_AGE_SEC = 2 * 3600  # far past one task attempt (600 s by default)
 _START_TIMEOUT_SEC = 600  # the first open pulls the image
-_LIMITS = ("--memory", "2g", "--cpus", "1", "--pids-limit", "512",
-           "--security-opt", "no-new-privileges")
+_LIMITS = ("--cpus", "1", "--pids-limit", "512", "--security-opt", "no-new-privileges")
+_SLOT_WAIT_SEC = 120  # how long an open waits for a free slot
+_SLOT_POLL_SEC = 3
+_BUSY_EXIT = 75  # EX_TEMPFAIL, from _ADMIT when no slot is free
+
+# Counting and starting under one non-blocking lock: two opens that both counted
+# before either started would overshoot the cap. $1 = cap, $2 = label, rest = command.
+_ADMIT = f"""max=$1; label=$2; shift 2
+exec 9>"${{HOME:-/tmp}}/.agency-sandbox.lock" || exit 1
+flock -n 9 || exit {_BUSY_EXIT}
+running=$(docker ps -q --filter "label=$label") || exit 1
+[ "$(printf %s "$running" | grep -c .)" -lt "$max" ] || exit {_BUSY_EXIT}
+exec "$@"
+"""
+
+# The deadline is replaced with mv, so the container's main loop never reads a
+# half-written file. $1 = seconds from now.
+_DEADLINE = "/run/agency-deadline"
+_EXTEND = f'echo $(( $(date +%s) + $1 )) > {_DEADLINE}.new && mv {_DEADLINE}.new {_DEADLINE}'
+_MAIN = (f'mkdir -p {_WORKDIR} && {_EXTEND} && '
+         f'while [ "$(date +%s)" -lt "$(cat {_DEADLINE})" ]; do sleep 5; done')
 
 
 @dataclass(frozen=True)
@@ -142,7 +164,11 @@ class HoodySandbox:
         self.files = _Files(conn, name)
 
     async def set_timeout(self, timeout_sec: int) -> None:
-        """No idle clock to refresh: the container lives until ``kill`` or the age reaper."""
+        """Keep the container alive for *timeout_sec* more seconds."""
+        res = await _ssh(self._conn, ["docker", "exec", self.sandbox_id, "sh", "-c",
+                                      _EXTEND, "sh", str(int(timeout_sec))], timeout=30)
+        if res.exit_code != 0:
+            raise RuntimeError(f"hoody: keepalive failed: {res.stderr.strip()[:200]}")
 
     def get_host(self, port: int) -> str:
         raise NotImplementedError("Hoody sandboxes have no public preview route")
@@ -203,6 +229,26 @@ async def _remove_quietly(conn: Any, name: str) -> None:
         log.warning("Hoody sandbox: could not remove %s after a failed start: %s", name, exc)
 
 
+async def _start(conn: Any, run: list[str], max_sandboxes: int) -> None:
+    """Run the ``docker run`` in *run* once a slot is free (``0`` = no cap)."""
+    if max_sandboxes <= 0:
+        res = await _ssh(conn, run, timeout=_START_TIMEOUT_SEC)
+    else:
+        argv = ["sh", "-c", _ADMIT, "sh", str(max_sandboxes), _LABEL, *run]
+        give_up = time.monotonic() + _SLOT_WAIT_SEC
+        while True:
+            res = await _ssh(conn, argv, timeout=_START_TIMEOUT_SEC)
+            if res.exit_code != _BUSY_EXIT:
+                break
+            if time.monotonic() >= give_up:
+                raise RuntimeError(
+                    f"hoody: all {max_sandboxes} sandbox slots stayed busy for {_SLOT_WAIT_SEC}s "
+                    "(HOODY_MAX_SANDBOXES)")
+            await asyncio.sleep(_SLOT_POLL_SEC)
+    if res.exit_code != 0:
+        raise RuntimeError(f"hoody: docker run failed: {res.stderr.strip()[:300]}")
+
+
 async def open_hoody_sandbox(config: Any) -> HoodySandbox:
     """Start a sandbox container on the Hoody box for *config* (provider ``hoody``)."""
     conn = await _connect(config)
@@ -212,14 +258,12 @@ async def open_hoody_sandbox(config: Any) -> HoodySandbox:
             await reap_stale(conn)
         except Exception as exc:  # noqa: BLE001 - reaping is housekeeping, not a gate
             log.warning("Hoody sandbox: stale-container sweep failed: %s", exc)
-        res = await _ssh(conn, [
+        await _start(conn, [
             "docker", "run", "-d", "--rm", "--name", name,
             "--label", f"{_LABEL}=1", "--label", f"agency.created={int(time.time())}",
-            *_LIMITS, config.template or _DEFAULT_IMAGE,
-            "sh", "-c", f"mkdir -p {_WORKDIR} && exec sleep infinity",
-        ], timeout=_START_TIMEOUT_SEC)
-        if res.exit_code != 0:
-            raise RuntimeError(f"hoody: docker run failed: {res.stderr.strip()[:300]}")
+            "--memory", f"{config.memory_mb}m", *_LIMITS, config.template or _DEFAULT_IMAGE,
+            "sh", "-c", _MAIN, "sh", str(config.timeout_sec),
+        ], config.max_sandboxes)
     except BaseException:
         # Docker may have created the container even though we never saw the reply
         # (cancellation, a dropped channel): remove it by name, best-effort.
