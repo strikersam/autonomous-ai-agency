@@ -317,10 +317,18 @@ def test_output_budget_leaves_the_prompt_half_of_a_metered_window(router_factory
         return _ok()
 
     router = router_factory(handler)
-    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], max_tokens=32768,
+    request = LLMRequest(messages=[{"role": "user", "content": "word " * 3000}], max_tokens=32768,
                          providers=["metered"])
     asyncio.run(router.chat(request))
     assert sent == [2000]
+
+
+def test_a_reply_that_fits_beside_the_prompt_is_not_capped(router_factory):
+    """Ordered as having room, then cut to half the window: the reply was truncated."""
+    router = router_factory(lambda request: _ok())
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], max_tokens=3500)
+    metered = next(c for c in router._candidates(request) if c.provider.id == "metered")
+    assert router._output_budget(request, metered) == 3500
 
 
 def test_output_budget_is_untouched_when_the_window_has_room(router_factory):

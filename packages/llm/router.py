@@ -825,9 +825,12 @@ class LLMRouter:
 
         The Brain card's budget (up to 32768) is sized for the local model. Sent
         unchanged, it exceeded Groq's 12k tokens-per-minute limit on its own, so
-        that fallback could only be refused. At most half the window goes to output.
+        that fallback could only be refused. Output gets what the prompt leaves free, and
+        never less than half the window: a longer prompt is shrunk to make that room.
         """
-        return max(1, min(request.max_tokens, cls._usable_window(candidate) // 2))
+        window = cls._usable_window(candidate)
+        room = max(window // 2, window - request.approx_prompt_tokens())
+        return max(1, min(request.max_tokens, room))
 
     async def _fit_context(self, request: LLMRequest, candidate: Candidate) -> LLMRequest:
         """Cap the output budget and shrink the conversation to this candidate's window."""
