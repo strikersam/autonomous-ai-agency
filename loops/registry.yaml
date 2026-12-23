@@ -312,7 +312,7 @@ loops:
 
   - id: daily-industry-update
     name: Daily Industry Update
-    summary: "Meant to collect the day's AI and industry news. Not working: the backend has no such feature yet."
+    summary: "Meant to collect the day's AI and industry news. Not working: the backend does not offer it yet."
     pattern: learn-scan
     level: L3
     trigger: schedule
@@ -439,7 +439,7 @@ loops:
 
   - id: daily-digest
     name: Daily Digest
-    summary: "Writes a short report of the day's activity."
+    summary: "Meant to send a short report of the day's activity. Not working: the backend does not offer it yet."
     pattern: daily-triage
     level: L3
     trigger: schedule
