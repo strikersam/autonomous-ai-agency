@@ -456,7 +456,28 @@ def test_a_run_delivers_a_file_the_executor_chose(repo, monkeypatch):
     seen: dict[str, Any] = {}
     monkeypatch.setattr(pr_gate, "run_pr_gate", lambda *_a, **kw: seen.update(kw) or pr_gate.GateReport())
     assert asyncio.run(runner._pr_blockers(result["steps"], plan)) == []
-    assert seen["planned_files"] == ["big.py", "app.py"]
+    assert seen["planned_files"] == ["big.py"] and seen["chosen_files"] == ["app.py"]
+    unrelated = [{"status": "failed", "resolved_files": ["a.py"], "changed_files": []},
+                 {"status": "applied", "resolved_files": ["b.py"], "changed_files": ["a.py"]}]
+    asyncio.run(runner._pr_blockers(unrelated, plan))
+    assert seen["chosen_files"] == []
+
+
+def test_a_chosen_file_is_in_scope_but_may_not_be_removed(tmp_path, monkeypatch):
+    from agent import pr_gate
+
+    monkeypatch.setattr(pr_gate, "_numstat", lambda ctx: {"old.py": (0, 90)})
+
+    def blockers(**files: Any) -> list[str]:
+        ctx = pr_gate._Ctx(tmp_path, ["old.py"], "remove dead code", files.get("planned", ["x.py"]), "base",
+                           pr_gate.GateReport(), files.get("chosen", []))
+        pr_gate._check_scope(ctx)
+        pr_gate._check_destructive(ctx)
+        return ctx.report.blockers
+
+    assert blockers(planned=["old.py"]) == []
+    only = blockers(chosen=["old.py"])
+    assert len(only) == 1 and "removes far more" in only[0]
 
 
 def test_github_reads_use_the_repo_name_the_tools_advertise(repo):

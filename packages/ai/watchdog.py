@@ -268,14 +268,13 @@ class BrainWatchdog:
         try:
             from telegram_service import NotificationDispatcher
             dispatcher = NotificationDispatcher()
-            dispatcher.dispatch(
+            dispatcher.send_manual_notification(
                 f"Brain watchdog: FAILOVER {old} -> {new} "
                 f"after {self.max_failures} consecutive failures. "
-                f"The agency is now using {new}.",
-                channel="telegram",
+                f"The agency is now using {new}."
             )
         except Exception as exc:
-            log.debug("Brain watchdog: Telegram notify failed (non-fatal): %s", exc)
+            log.warning("Brain watchdog: Telegram notify failed (non-fatal): %s", exc)
 
     @property
     def failover_log(self) -> list[dict[str, Any]]:

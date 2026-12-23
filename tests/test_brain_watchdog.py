@@ -293,3 +293,13 @@ async def test_store_write_without_a_guard_is_unchanged(monkeypatch):
     applied = await store.set_brain_config(_bcs.BrainConfigPatch(primary_provider="groq"), actor="self_heal")
     assert applied.primary_provider == "groq" and applied.updated_by == "self_heal"
     assert len(persisted) == 1
+
+
+def test_the_failover_notice_really_goes_out(monkeypatch):
+    """It called a method NotificationDispatcher does not have, so Telegram never heard of a switch."""
+    import telegram_service
+
+    sent: list[str] = []
+    monkeypatch.setattr(telegram_service.NotificationDispatcher, "_notify_telegram", lambda self, m: sent.append(m))
+    BrainWatchdog(max_failures=3)._notify_failover("ollama", "nvidia")
+    assert len(sent) == 1 and "ollama -> nvidia" in sent[0]

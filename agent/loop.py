@@ -3521,13 +3521,12 @@ class AgentRunner:
         from agent.pr_gate import GateReport, resolve_base, run_pr_gate
 
         self._gate_report = GateReport()
-        changed = [
-            f for step in step_results if step.get("status") == "applied"
-            for f in (step.get("changed_files") or [])
-        ]
+        applied = [step for step in step_results if step.get("status") == "applied"]
+        changed = [f for step in applied for f in (step.get("changed_files") or [])]
+        # A file the executor chose for a placeholder counts only for the step that changed it.
+        chosen = [f for step in applied for f in (step.get("resolved_files") or [])
+                  if f in (step.get("changed_files") or [])]
         planned = [f for s in plan.steps for f in s.files] if plan else None
-        if planned:  # plus the files the executor chose where the plan had only a placeholder
-            planned += [f for step in step_results for f in step.get("resolved_files") or []]
         try:
             base = None
             if commits:
@@ -3536,7 +3535,7 @@ class AgentRunner:
                     return ["Could not find the commit this work started from, so its size could not be checked."]
             self._gate_report = await asyncio.to_thread(
                 run_pr_gate, self.tools.root, changed,
-                goal=plan.goal if plan else "", planned_files=planned, base_ref=base,
+                goal=plan.goal if plan else "", planned_files=planned, base_ref=base, chosen_files=chosen,
             )
             self._gate_base = base
             return self._gate_report.blockers
