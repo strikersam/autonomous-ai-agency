@@ -47,7 +47,8 @@ MAX_OBSERVATION_CHARS = 4_000
 # Attempts that ended without finishing one more step, and not because of an outage.
 MAX_STALLS = 3
 # Leftovers of running tools, for a repository that does not ignore them.
-_CACHES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules"})
+_CACHES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules",
+                     ".coverage", ".hypothesis", ".tox", ".nyc_output", ".eslintcache", ".DS_Store"})
 OUTAGE = "outage"
 TIME_BUDGET = "time_budget"
 
@@ -142,6 +143,7 @@ class RunResume:
         self._bound = False  # the run edits the checkout that the fingerprint names
         self._before: dict[str, str | None] = {}  # files a restore wrote, as they were
         self._tree: str | None = None  # git tree of the working files after the last step
+        self._indexed = False
         self._index = f"task-resume-{uuid.uuid4().hex}.index"
         self._scratch = tempfile.mkdtemp(prefix="task-resume-")
         weakref.finalize(self, shutil.rmtree, self._scratch, True)
@@ -231,7 +233,10 @@ class RunResume:
 
     async def _working_tree(self, runner: Any) -> str | None:
         """Tree id of every file that is not ignored, or ``None`` when git cannot tell."""
-        if await self._git_in(runner, "add", "-A") is None:
+        if not self._indexed:
+            # From an empty index, ``add`` would skip a tracked file that .gitignore also names.
+            self._indexed = await self._git_in(runner, "read-tree", "HEAD") is not None
+        if not self._indexed or await self._git_in(runner, "add", "-A") is None:
             return None
         return (await self._git_in(runner, "write-tree") or "").strip() or None
 
@@ -248,7 +253,7 @@ class RunResume:
         changes: dict[str, str] = {}
         for line in out.splitlines():
             meta, _, path = line.partition("\t")
-            if not path or _CACHES & set(path.split("/")):
+            if not path or any(p in _CACHES or p.startswith(".coverage.") for p in path.split("/")):
                 continue
             old_mode, new_mode, _, _, status = meta.lstrip(":").split()
             # Only text can be put back: no link (it may lead outside the workspace),
@@ -396,7 +401,9 @@ class RunResume:
         for path in dict.fromkeys([*(result.get("changed_files") or []), *changes]):
             content = None if changes.get(path) == "D" else await self._current(runner, path)
             # Empty and not seen by git: absent, or ignored. The sandbox cannot say which.
-            unknown = path not in changes and not content
+            # A sandbox decodes bytes that are not text into U+FFFD: that is not the file.
+            unknown = (path not in changes and not content) or (
+                content is not None and ("\ufffd" in content or "\0" in content))
             if unknown or (content is not None and redact_text(content) != content):
                 log.info("Step %s of %s is not resumable: %s", result.get("step_id"), self.key,
                          "contents unknown" if unknown else "contents look like a credential")

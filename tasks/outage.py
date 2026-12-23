@@ -106,7 +106,11 @@ def continue_later(task: Task, done: int, total: int) -> bool:
     earlier = _entries(task, CONTINUED, _RESETS)
     if len(earlier) >= MAX_CONTINUATIONS:
         return False
-    if len(earlier) >= MAX_IDLE and done <= int((earlier[-MAX_IDLE].metadata or {}).get("done", -1)):
+    counts = [int((entry.metadata or {}).get("done", 0)) for entry in earlier] + [done]
+    idle = 0
+    for before, now in zip(counts, counts[1:]):
+        idle = idle + 1 if now <= before else 0
+    if idle >= MAX_IDLE:
         return False  # its steps cannot be saved or need more than one run: this would repeat for ever
     _requeue(task, 0)
     task.add_log(

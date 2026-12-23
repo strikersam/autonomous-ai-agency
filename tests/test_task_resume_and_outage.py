@@ -639,6 +639,10 @@ async def test_a_restored_file_keeps_its_bytes(tmp_path):
     assert (root / "dos.bat").read_bytes() == b"a\r\nb\r\n"
     with pytest.raises(ValueError):
         await resume._write(runner, "../outside.txt", "x")
+    (tmp_path / "keep.txt").write_text("mine", encoding="utf-8")
+    with pytest.raises(ValueError):
+        await resume._write(runner, "../keep.txt", None)
+    assert (tmp_path / "keep.txt").exists()
 
 
 async def test_an_outage_on_the_last_tool_call_of_a_step_is_an_outage(tmp_path, monkeypatch):
@@ -695,6 +699,9 @@ def test_a_run_that_never_gets_further_is_not_continued_for_ever():
     assert [outage.continue_later(task, 2, 5) for _ in range(4)] == [True, True, True, False]
     moving = Task(owner_id="o", title="t")
     assert all(outage.continue_later(moving, done, 9) for done in range(6))
+    # Starting over once (its files changed on the base branch) is not standing still.
+    restarted = Task(owner_id="o", title="t")
+    assert all(outage.continue_later(restarted, done, 9) for done in (4, 5, 6, 1, 3, 7))
 
 
 async def test_a_half_finished_task_goes_before_new_ones_of_its_priority():
@@ -772,3 +779,42 @@ async def test_an_agent_that_timed_out_is_stopped_before_the_next_one_starts(tmp
     with pytest.raises(RuntimeExecutionError):
         await _Hangs({}).execute(TaskSpec(task_id="t", instruction="x", workspace_path=str(tmp_path)))
     assert procs[0].returncode is not None
+
+
+async def _tracking(root):
+    runner = _Runner(root)
+    await runner.resume.restore(runner, 30)
+    await runner.resume.planned(PLAN.model_copy(deep=True), runner)
+    return runner
+
+
+async def test_a_tracked_file_that_gitignore_names_is_compared_too(tmp_path):
+    root = _repo(tmp_path / "r")
+    (root / "gen.md").write_text("old\n", encoding="utf-8")
+    (root / ".gitignore").write_text("gen.md\n", encoding="utf-8")
+    _git(root, "add", "-f", ".")
+    _git(root, "commit", "-qm", "tracked and ignored")
+    runner = await _tracking(root)
+    (root / "gen.md").write_bytes(b"new\n")
+    await runner.resume.record(runner, {"step_id": 1, "status": "applied", "changed_files": []})
+    assert runner.resume.steps[0]["files"]["gen.md"]["content"] == "new\n"
+
+
+async def test_a_coverage_file_left_by_a_check_does_not_stop_saving(tmp_path):
+    root = _repo(tmp_path / "r")
+    runner = await _tracking(root)
+    for name in (".coverage", ".coverage.host.1"):
+        (root / name).write_bytes(b"SQLite\x00\xff")
+    await runner.resume.record(runner, {"step_id": 1, "status": "applied", "changed_files": []})
+    assert [step["files"] for step in runner.resume.steps] == [{}]
+
+
+@pytest.mark.parametrize("content", ["\ufffdPNG", "SQLite\0"])
+async def test_a_binary_file_is_never_saved_as_text(tmp_path, monkeypatch, content):
+    """A sandbox returns undecodable bytes as U+FFFD; putting that back would corrupt the file."""
+    root = _repo(tmp_path / "r")
+    runner = await _tracking(root)
+    (root / "logo.png").write_bytes(b"\x89PNG")
+    monkeypatch.setattr(runner.resume, "_current", AsyncMock(return_value=content))
+    await runner.resume.record(runner, {"step_id": 1, "status": "applied", "changed_files": []})
+    assert runner.resume.steps == []

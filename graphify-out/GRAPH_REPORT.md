@@ -1,7 +1,7 @@
 # Graph Report - qwen-server-gate  (2026-12-23)
 
 ## Corpus Check
-- 1385 files · ~1,557,609 words
+- 1385 files · ~1,557,709 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `698823e5`
+- Built from commit: `80c46add`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1301,8 +1301,6 @@
 10. `TaskWorkflowService` - 72 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `9. Which runtime adapters run without paid third-party services?` --references--> `RuntimeCapability`  [INFERRED]
-  docs/research/local-first-durable-agency-audit.md → runtimes/base.py
 - `Prime Agent runtime — opt-in external executor` --references--> `RuntimeManager`  [INFERRED]
   docs/configuration-reference.md → runtimes/manager.py
 - `Transport notes` --references--> `RenderMCPClient`  [INFERRED]
@@ -1311,6 +1309,8 @@
   docs/architecture/autonomous-sdlc-loop.md → packages/bounty/github_client.py
 - `Files that change` --references--> `GateReport`  [INFERRED]
   docs/plans/2026-10-08-agent-pr-quality-plan.md → agent/pr_gate.py
+- `A0. Fix live scanner crashes on real-world sites (`services/scanner.py`) — do first` --references--> `DetectedSystem`  [INFERRED]
+  docs/architecture/onboarding-flow-fixes-plan-2026-06-13.md → models/company_graph.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5826,17 +5826,17 @@ Nodes (6): _accumulate_usage(), _assistant_messages(), _iter_events(), _message_
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `RuntimeManager` connect `runtimes/manager.py` to `Worker Service — Operations Runbook`, `TaskSpec`, `Prime Agent Runtime`, `tasks/service.py`, `Configuration Reference`, `services/background.py`, `Pending Activities — Implementation Playbook`, `runtimes/api.py`?**
-  _High betweenness centrality (0.018) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `._dispatch_tool`, `_env_int`, `gateway.py`, `get_task_store`, `_resume_approved_run`, `NotificationDispatcher`, `company_api.py`, `tasks/service.py`, `ProviderRouter`, `KnowledgeScreen.jsx`, `harness_routing.py`, `MCPClient`, `prompts.py`, `telegram_bot.py`, `seo_api.py`, `PortfolioManager`?**
+  _High betweenness centrality (0.042) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.009391668979126199 - nodes in this community are weakly interconnected._
-- **Why does `B. Make runtime activation non-blocking (`runtimes/control.py`,` connect `runtimes/api.py` to `company_api.py`, `OnboardingScreen.jsx`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `axios` connect `frontend/package.json` to `api.js`?**
+  _High betweenness centrality (0.026) - this node is a cross-community bridge._
 - **Should `runtimes/manager.py` be split into smaller, more focused modules?**
   _Cohesion score 0.03103448275862069 - nodes in this community are weakly interconnected._
-- **Why does `Settings` connect `Settings` to `typing`, `_env_int`, `._truthy`, `.agent_empirical_verify`, `.task_resume_enabled`, `guard_enabled`, `Phase 1: Foundation (Weeks 1-2)`, `ui_evidence.py`, `.governance_auto_approve`, `.model_auto_heal_enabled`, `.provider_auto_disable_reprobe_sec`, `.verification_policy_enforced`, `.browser_automation_enabled`, `.agent_sandbox_install_deps`, `.web_reach_enabled`, `.agent_tool_output_offload`, `protected_identities`, `.code_graph_enabled`, `resolve_provider_for`, `.improvement_test_scan_enabled`, `.agency_review_autopilot`, `Technical Debt Register — local-llm-server`, `.agency_state_persistence_enabled`, `.agent_max_explore_calls`, `.browserbase_connect_url`, `.anthropic_default_effort_value`, `.governance_baseline_enforced`, `.is_self_repo_auto_commit_enabled`, `.role_reasoning_effort_enabled`, `mcp_server/skills.py`, `.is_render_ops_enabled`?**
-  _High betweenness centrality (0.016) - this node is a cross-community bridge._
+- **Why does `CompanyGraphPanel()` connect `KnowledgeScreen.jsx` to `Completed Task Archive — October 2026`, `fmtErr`, `WorkspaceTools`?**
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
 - **Should `hashlib` be split into smaller, more focused modules?**
   _Cohesion score 0.017738659444820584 - nodes in this community are weakly interconnected._
