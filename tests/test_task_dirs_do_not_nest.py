@@ -126,3 +126,126 @@ def test_app_startup_clears_leftovers(app_dir):
         while old.exists() and time.time() < deadline:
             time.sleep(0.05)
     assert not old.exists()
+
+
+# ── a temporary folder that is too small (production 2026-12-23) ──────────────
+
+@pytest.fixture
+def disks(tmp_path, monkeypatch):
+    """An app folder with room and a separate temporary folder; sizes can be changed."""
+    app, tmp = tmp_path / "app", tmp_path / "tmp"
+    app.mkdir(), tmp.mkdir()
+    free = {str(app): 50 * 1024 ** 3, str(tmp): 80 * 1024 ** 2}
+    monkeypatch.setattr(wb.shutil, "disk_usage", lambda path: type("Usage", (), {"free": free[str(path)]})())
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp))
+    monkeypatch.setattr(wb, "_usual_temp_dirs", lambda: [str(tmp)])
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", "/unset-after-the-test")
+    monkeypatch.delenv("GIT_CEILING_DIRECTORIES")
+    return app, tmp, free
+
+
+def test_leftovers_are_cleared_wherever_an_earlier_start_made_them(disks):
+    app, tmp, _free = disks
+    wb.use_roomy_temp_dir(str(app))
+    places = (app, tmp, app / "llm-task-tmp")
+    for place in places:
+        (place / "llm-task-copy-old").mkdir()
+        _age(place / "llm-task-copy-old", 48)
+    _age(app / "llm-task-tmp", 48)
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 3
+    assert not [place for place in places if (place / "llm-task-copy-old").exists()]
+    assert (app / "llm-task-tmp").is_dir()
+
+
+def test_the_app_disk_folder_is_cleared_when_it_is_not_in_use(disks):
+    app, tmp, free = disks
+    (app / "llm-task-tmp" / "llm-task-copy-old").mkdir(parents=True)
+    _age(app / "llm-task-tmp" / "llm-task-copy-old", 48)
+    free[str(tmp)] = 5 * 1024 ** 3
+    assert wb.use_roomy_temp_dir(str(app)) == str(tmp)
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 1
+
+
+def test_a_full_disk_does_not_stop_startup(disks, monkeypatch):
+    app, _tmp, _free = disks
+
+    def nothing_usable():
+        raise FileNotFoundError("No usable temporary directory found")
+
+    (app / "llm-task-copy-old").mkdir()
+    _age(app / "llm-task-copy-old", 48)
+    (app / "llm-task-tmp").write_text("cannot be made")
+    monkeypatch.setattr(wb.tempfile, "gettempdir", nothing_usable)
+    assert wb.use_roomy_temp_dir(str(app)) is None
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 1
+
+
+@pytest.mark.parametrize("ceiling", [None, "", "/somewhere/else"])
+def test_task_folders_do_not_use_the_apps_pytest_or_git_settings(disks, monkeypatch, ceiling):
+    import subprocess  # nosec B404 - fixed argv, list form, no shell
+    import sys
+
+    app, _tmp, _free = disks
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    if ceiling is not None:
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", ceiling)
+    (app / "pytest.ini").write_text("[pytest]\naddopts = --no-such-option\n")
+    wb._git(str(app), "init", "-q")
+    wb.use_roomy_temp_dir(str(app))
+    task = tempfile.mkdtemp(prefix="llm-task-clone-")
+    (app / "llm-task-tmp" / os.path.basename(task) / "test_x.py").write_text("def test_x(): pass\n")
+    ran = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],  # nosec B603 - fixed argv
+                         cwd=task, capture_output=True, text=True)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    wb._git(str(app), "rev-parse", "--show-toplevel")  # the app is a repository ...
+    with pytest.raises(subprocess.CalledProcessError):  # ... and a task folder is not part of it
+        wb._git(task, "rev-parse", "--show-toplevel")
+
+
+def test_the_app_disk_folder_itself_is_never_a_leftover(disks):
+    app, _tmp, _free = disks
+    (app / "llm-task-tmp").mkdir()
+    _age(app / "llm-task-tmp", 48)
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 0
+    assert (app / "llm-task-tmp").is_dir()
+
+
+def test_a_folder_that_takes_no_new_files_is_not_used(disks, monkeypatch):
+    app, tmp, _free = disks
+    (app / "llm-task-tmp").mkdir()
+    (app / "llm-task-tmp" / "pytest.ini").write_text("[pytest]\n")  # an existing file stays writable
+
+    def no_new_files(*_args, **_kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(wb.tempfile, "TemporaryFile", no_new_files)
+    assert wb.use_roomy_temp_dir(str(app)) == str(tmp)
+
+
+def test_a_full_temp_folder_that_python_skipped_is_still_cleared(disks, monkeypatch):
+    app, tmp, _free = disks
+    (tmp / "llm-task-copy-old").mkdir()
+    _age(tmp / "llm-task-copy-old", 48)
+    monkeypatch.setattr(tempfile, "tempdir", str(app))  # Python's choice when tmp is full
+    wb.use_roomy_temp_dir(str(app))
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 1
+
+
+def test_python_still_tells_us_where_it_looks_for_a_temp_folder():
+    assert tempfile._candidate_tempdir_list()
+
+
+def test_app_startup_clears_the_apps_own_folder_wherever_it_is_started_from(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from backend import server
+
+    cleaned = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(wb, "remove_leftover_task_dirs", lambda **kwargs: cleaned.append(kwargs["app_dir"]))
+    with TestClient(server.app):
+        deadline = time.time() + 10
+        while not cleaned and time.time() < deadline:
+            time.sleep(0.05)
+    assert cleaned == [os.path.dirname(os.path.dirname(os.path.realpath(server.__file__)))]

@@ -2001,7 +2001,8 @@ async def lifespan(app_: "FastAPI"):
     try:
         from runtimes.adapters.workspace_baseline import remove_leftover_task_dirs
 
-        extra_tasks.append(asyncio.create_task(asyncio.to_thread(remove_leftover_task_dirs)))
+        extra_tasks.append(asyncio.create_task(asyncio.to_thread(
+            remove_leftover_task_dirs, app_dir=str(Path(__file__).resolve().parent.parent))))
     except Exception as exc:  # pragma: no cover - defensive
         log.warning("Leftover task folder cleanup not started (non-fatal): %s", exc)
 
