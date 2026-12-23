@@ -296,6 +296,20 @@ loops:
     gate: none
     purpose: Sweep the CEO ledger — close finished goals, re-drive stalled ones, abandon spent ones.
 
+  - id: disk-guard
+    name: Disk Guard
+    summary: "Deletes leftover task folders and holds back new tasks when the disk is nearly full."
+    pattern: infra-heartbeat
+    level: L3
+    trigger: daemon
+    cadence: every 10 min
+    runs_per_day: 144
+    cost: low
+    source: services/disk_guard.py
+    self_heal: true
+    gate: none
+    purpose: Keep task folders from filling the host's disk, which stops the site.
+
   - id: ephemeral-company-reaper
     name: Ephemeral Company Reaper
     summary: "Removes temporary guest companies once they expire."

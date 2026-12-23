@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import logging
 import re
-import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -30,6 +29,7 @@ from packages.bounty.solver import ChatFn, solve
 from packages.bounty.triage import TriageInput, already_paid, triage
 from packages.bounty.workspace import clone, commit_and_push, inspect_patch
 from packages.config.bounty_settings import BountySettings
+from packages.task_dirs import TaskDir
 
 log = logging.getLogger("qwen-proxy")
 
@@ -170,7 +170,7 @@ async def attempt(gh: GitHubClient, settings: BountySettings, item: TriageInput,
     record = HuntRecord(bounty=bounty, agent_id=verdict.agent_id, state=BountyState.FAILED,
                         score=verdict.score, reasons=list(verdict.reasons))
     diff = test_log = ""
-    with tempfile.TemporaryDirectory(prefix="llm-task-bounty-") as tmp:
+    with TaskDir("llm-task-bounty-") as tmp:
         workdir = Path(tmp) / "repo"
         try:
             result, patch, base = await _solve_in(workdir, gh, item, settings, chat, verdict.agent_id)

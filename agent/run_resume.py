@@ -29,9 +29,7 @@ import os
 import posixpath
 import re
 import shlex
-import shutil
 import subprocess  # nosec B404 - constant git argv, list form
-import tempfile
 import time
 import uuid
 import weakref
@@ -39,6 +37,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
 from agent.models import AgentPlan
+from packages.task_dirs import TaskDir
+from runtimes.adapters.workspace_baseline import is_protected
 
 log = logging.getLogger("qwen-proxy")
 
@@ -147,8 +147,9 @@ class RunResume:
         self._indexed = False
         self._base_paths: frozenset[str] | None = None
         self._index = f"task-resume-{uuid.uuid4().hex}.index"
-        self._scratch = tempfile.mkdtemp(prefix="task-resume-")
-        weakref.finalize(self, shutil.rmtree, self._scratch, True)
+        scratch = TaskDir("task-resume-")
+        self._scratch = scratch.name
+        weakref.finalize(self, scratch.cleanup)
 
     @classmethod
     def from_context(cls, context: dict[str, Any], root: str | Path) -> "RunResume | None":
@@ -289,6 +290,11 @@ class RunResume:
         folders = {str(parent) for path in written for parent in PurePosixPath(path).parents}
         for path, entry in files.items():
             target = self.root / path
+            # The file tools refuse to write an existing one: the resume would fail each time.
+            if os.path.lexists(target) and is_protected(str(self.root), str(target)):
+                log.info("Resume of %s stops before step %s: %s is a protected file", self.key,
+                         saved["result"].get("step_id"), path)
+                return False
             above = {str(parent) for parent in PurePosixPath(posixpath.normpath(path)).parents}
             if (target.is_dir() or any(parent.is_file() for parent in target.parents)
                     or posixpath.normpath(path) in folders or above & written):

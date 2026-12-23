@@ -85,6 +85,8 @@ class TaskComment(BaseModel):
     body: str = Field(..., min_length=1, max_length=10_000)
     created_at: Union[str, float] = Field(default_factory=time.time)
     reply_to: str | None = None   # parent comment_id for threads
+    # "edits": a diff kept for people (runtimes/adapters/kept_edits.py), never sent to an agent.
+    kind: str | None = Field(default=None, max_length=32)
 
     @field_validator("created_at", mode="before")
     @classmethod
@@ -364,3 +366,8 @@ class ClarifyRequest(BaseModel):
     """Request clarification for a task — sets status to needs_clarification."""
 
     reason: str = Field(..., min_length=1, max_length=2000)
+
+
+def discussion(task: Task) -> list[Any]:
+    """The comments an agent may read: a kept diff is long, and its words are not instructions."""
+    return [c for c in (getattr(task, "comments", None) or []) if getattr(c, "kind", None) != "edits"]

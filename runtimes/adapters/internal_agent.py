@@ -26,9 +26,11 @@ from agent.delegation import task_meta as delegation_task_meta
 from agent.loop import AgentRunner
 from agent.run_resume import RunResume
 from packages.ai.router import ProviderConfig, _normalize_nvidia_base_url
+from packages.task_dirs import TaskDir, claim, release
 from runtimes.adapters.delivery import assess_delivery, clone_repo_workspace
-from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline, only_vanished_files
+from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline, only_vanished_files, remove_tree
 from runtimes.adapters.harness_sync import persist_spec, seed_spec
+from runtimes.adapters.kept_edits import edit_comments, start_point
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -373,6 +375,22 @@ class InternalAgentAdapter(RuntimeAdapter):
         Raises:
             RuntimeExecutionError: If the AgentRunner fails during execution.
         """
+        base_workspace = spec.workspace_path or self._workspace_root
+        worktree_path, worktree_tmp = await self._open_workspace(spec, base_workspace)
+        removed: list[str] = []  # filled by whoever removes the folder: a retry may reuse its name
+        try:
+            return await self._execute_in(spec, base_workspace, worktree_path, worktree_tmp, removed)
+        except BaseException:
+            if not removed:
+                await _finish_through_cancels(asyncio.to_thread(
+                    self._remove_worktree, base_workspace, worktree_path, worktree_tmp))
+            raise
+
+    async def _execute_in(
+        self, spec: TaskSpec, base_workspace: str, worktree_path: str,
+        _worktree_tmp: "tempfile.TemporaryDirectory | None", removed: list[str],
+    ) -> TaskResult:
+        """Run the task in its own folder, *worktree_path*, and remove that folder."""
         nvidia_chain = _nvidia_provider_chain()
 
         # Resolve LLM provider through the per-surface policy (honours allow_paid
@@ -397,8 +415,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         # Each task executes in its own git worktree (or a temp dir copy if
         # the workspace is not a git repo).  This prevents concurrent tasks
         # from clobbering each other's in-flight edits.
-        base_workspace = spec.workspace_path or self._workspace_root
-        worktree_path, _worktree_tmp = await self._open_workspace(spec, base_workspace)
+        _start = await asyncio.to_thread(start_point, worktree_path)
         # A task shipped to an external repo must not exchange harness state with
         # the agency's own workspace.
         _sync_harness = not spec.context.get("repo_url")
@@ -480,7 +497,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         except asyncio.CancelledError:
             await _finish_through_cancels(self._cleanup_failed_run(
                 _sync_harness, worktree_path, base_workspace, _harness_seeded,
-                _worktree_tmp, _e2b_session,
+                _worktree_tmp, _e2b_session, removed,
             ))
             raise
 
@@ -538,13 +555,13 @@ class InternalAgentAdapter(RuntimeAdapter):
             # Shielded so the cleanup itself is not cut short by the cancellation.
             await _finish_through_cancels(self._cleanup_failed_run(
                 _sync_harness, worktree_path, base_workspace, _harness_seeded,
-                _worktree_tmp, _e2b_session,
+                _worktree_tmp, _e2b_session, removed,
             ))
             raise
         except Exception as exc:
             await self._cleanup_failed_run(
                 _sync_harness, worktree_path, base_workspace, _harness_seeded,
-                _worktree_tmp, _e2b_session,
+                _worktree_tmp, _e2b_session, removed,
             )
             raise RuntimeExecutionError(self.RUNTIME_ID, str(exc), spec.task_id) from exc
 
@@ -559,7 +576,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             except asyncio.CancelledError:
                 await _finish_through_cancels(self._cleanup_failed_run(
                     _sync_harness, worktree_path, base_workspace, _harness_seeded,
-                    _worktree_tmp, _e2b_session,
+                    _worktree_tmp, _e2b_session, removed,
                 ))
                 raise
 
@@ -614,9 +631,15 @@ class InternalAgentAdapter(RuntimeAdapter):
         metadata["interrupted"] = result.get("interrupted")
 
         # Clean up the isolated worktree once the agent is done.
-        if _sync_harness:
-            await asyncio.to_thread(persist_spec, worktree_path, base_workspace, _harness_seeded)
-        await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, _worktree_tmp)
+        try:
+            if did_work and not auto_commit:
+                metadata["edit_comments"] = await asyncio.to_thread(
+                    edit_comments, worktree_path, _start, unique_files)
+            if _sync_harness:
+                await asyncio.to_thread(persist_spec, worktree_path, base_workspace, _harness_seeded)
+        finally:
+            removed.append(worktree_path)
+            await self._remove_for_sure(base_workspace, worktree_path, _worktree_tmp)
 
         delivery = assess_delivery(
             did_work=did_work,
@@ -669,6 +692,12 @@ class InternalAgentAdapter(RuntimeAdapter):
         self, spec: TaskSpec, base_workspace: str
     ) -> "tuple[str, tempfile.TemporaryDirectory | None]":
         """A fresh clone when the task ships to a repo, else a local worktree."""
+        from services.disk_guard import DiskFullError, require_room
+
+        try:
+            await asyncio.to_thread(require_room)
+        except DiskFullError as exc:
+            raise RuntimeExecutionError(self.RUNTIME_ID, str(exc), spec.task_id) from exc
         repo_url = spec.context.get("repo_url")
         if repo_url:
             tmp = await clone_repo_workspace(
@@ -680,7 +709,21 @@ class InternalAgentAdapter(RuntimeAdapter):
             if tmp is not None:
                 return tmp.name, tmp
         # In a thread: git plus a full workspace copy froze the event loop.
-        return await asyncio.to_thread(self._create_worktree, base_workspace, spec.task_id or "adhoc")
+        making = asyncio.ensure_future(
+            asyncio.to_thread(self._create_worktree, base_workspace, spec.task_id or "adhoc"))
+        try:
+            return await asyncio.shield(making)
+        except asyncio.CancelledError:
+            # The thread goes on: wait for its folder, which nobody else knows about.
+            await _finish_through_cancels(self._discard_workspace(making, base_workspace))
+            raise
+
+    async def _discard_workspace(self, making: "asyncio.Future", base_workspace: str) -> None:
+        try:
+            path, tmp = await making
+        except Exception:  # noqa: BLE001 - nothing was made
+            return
+        await asyncio.to_thread(self._remove_worktree, base_workspace, path, tmp)
 
     @staticmethod
     def _create_worktree(
@@ -730,6 +773,7 @@ class InternalAgentAdapter(RuntimeAdapter):
                 timeout=30,
             )
             if result.returncode == 0:
+                claim(wt_path)
                 _log.debug("Worktree created at %s for task %s", wt_path, task_id)
                 return wt_path, None
             _log.debug(
@@ -741,7 +785,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             _log.debug("git worktree unavailable (%s) — using temp copy", exc)
 
         # Fallback: copy the workspace into a temporary directory.
-        tmp = tempfile.TemporaryDirectory(prefix=f"llm-task-copy-{task_slug}-")
+        tmp = TaskDir(f"llm-task-copy-{task_slug}-")
         try:
             shutil.copytree(
                 workspace,
@@ -840,6 +884,16 @@ class InternalAgentAdapter(RuntimeAdapter):
         except Exception:  # pragma: no cover - best-effort
             pass
 
+    async def _remove_for_sure(self, base_workspace: str, worktree_path: str, tmp: Any) -> None:
+        """Remove the folder even when cancelled while the removal still waits for a thread."""
+        removing = asyncio.ensure_future(
+            asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, tmp))
+        try:
+            await asyncio.shield(removing)
+        except asyncio.CancelledError:
+            await _finish_through_cancels(removing)
+            raise
+
     async def _cleanup_failed_run(
         self,
         sync_harness: bool,
@@ -848,6 +902,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         harness_seeded: Any,
         worktree_tmp: Any,
         e2b_session: Any,
+        removed: list[str] | None = None,
     ) -> None:
         """Persist harness state, drop the worktree and close the sandbox after a failed run.
 
@@ -862,7 +917,9 @@ class InternalAgentAdapter(RuntimeAdapter):
                 except Exception:  # noqa: BLE001 — cleanup must continue
                     self._log.warning("harness persist failed during cleanup", exc_info=True)
             try:
-                await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, worktree_tmp)
+                if removed is not None:
+                    removed.append(worktree_path)
+                await self._remove_for_sure(base_workspace, worktree_path, worktree_tmp)
             except Exception:  # noqa: BLE001 — cleanup must continue
                 self._log.warning("worktree removal failed during cleanup", exc_info=True)
         finally:
@@ -889,7 +946,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             try:
                 tmp.cleanup()
             except Exception as exc:
-                _log.debug("Temp worktree cleanup failed: %s", exc)
+                _log.warning("Task folder not removed, the regular cleanup will retry: %s", exc)
             return
 
         # Git worktree — remove via git first, then rmtree as a safety net.
@@ -902,4 +959,9 @@ class InternalAgentAdapter(RuntimeAdapter):
             )
         except Exception as exc:
             _log.debug("git worktree remove failed: %s", exc)
-        shutil.rmtree(worktree_path, ignore_errors=True)
+        try:
+            remove_tree(worktree_path)
+        except OSError as exc:
+            _log.warning("Task folder not removed, the regular cleanup will retry: %s", exc)
+        finally:
+            release(worktree_path)

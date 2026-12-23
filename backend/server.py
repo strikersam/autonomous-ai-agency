@@ -1996,15 +1996,14 @@ async def lifespan(app_: "FastAPI"):
     except Exception as exc:  # pragma: no cover - defensive
         log.warning("Could not schedule deferred startup cleanup: %s", exc)
 
-    # Task folders a killed process left behind fill the disk, and a full disk
-    # stops the host from starting the app at all. In a thread: they can be big.
+    # Leftover task folders fill the disk, and a full disk stops the host from starting
+    # the app at all. Cleans at startup and then regularly, in a thread: they can be big.
     try:
-        from runtimes.adapters.workspace_baseline import remove_leftover_task_dirs
+        from services.disk_guard import disk_guard_loop
 
-        extra_tasks.append(asyncio.create_task(asyncio.to_thread(
-            remove_leftover_task_dirs, app_dir=str(Path(__file__).resolve().parent.parent))))
+        extra_tasks.append(asyncio.create_task(disk_guard_loop()))
     except Exception as exc:  # pragma: no cover - defensive
-        log.warning("Leftover task folder cleanup not started (non-fatal): %s", exc)
+        log.warning("Disk guard not started (non-fatal): %s", exc)
 
     # One-shot boot purge (PURGE_BACKLOG_ON_BOOT nonce) — background task so
     # draining a large Mongo backlog never blocks startup or the health check.
@@ -10902,6 +10901,18 @@ async def _langfuse_doctor_check() -> _DoctorCheck:
     return _check("pass", f"Keys accepted; {counts}.")
 
 
+async def _disk_doctor_check() -> _DoctorCheck:
+    """Disk use against the plan and the task folder budget. Never raises."""
+    from services import disk_guard
+
+    try:
+        status, detail = await asyncio.to_thread(disk_guard.health)
+    except Exception:  # noqa: BLE001 — a diagnostic must never 500
+        log.exception("Doctor disk check failed")
+        status, detail = "warn", "Could not measure the disk; see server logs."
+    return _DoctorCheck(id="disk", category="Storage", label="Disk space", status=status, detail=detail)
+
+
 async def _run_durability_doctor_check() -> _DoctorCheck:
     """Whether runs survive a restart, from the run capabilities. Never raises."""
     from packages.runs import api as runs_api
@@ -11025,6 +11036,7 @@ async def get_doctor_report(user: Optional[dict] = Depends(get_optional_user)) -
 
     # ── 3. Langfuse: keys accepted and exports landing, not merely keys set ──
     checks.append(await _langfuse_doctor_check())
+    checks.append(await _disk_doctor_check())
     # ── 3b. Durable runs: do runs survive a restart on this deploy ──
     checks.append(await _run_durability_doctor_check())
 
@@ -11279,6 +11291,7 @@ async def get_public_doctor() -> _DoctorReport:
 
     # 4b. Langfuse — so a broken trace export is visible without logging in
     checks.append(await _langfuse_doctor_check())
+    checks.append(await _disk_doctor_check())
 
     # 5. Feature gate status
     workflow_mode = os.environ.get("AGENCY_WORKFLOW_MODE", "orchestrator")

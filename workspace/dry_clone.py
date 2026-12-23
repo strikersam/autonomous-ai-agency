@@ -1,9 +1,8 @@
 from __future__ import annotations
-import tempfile
-import shutil
-import os
 import subprocess
 from typing import Optional
+
+from packages.task_dirs import TaskDir
 
 
 def dry_clone_repo(repo_url: str, token: Optional[str] = None, timeout: int = 20) -> dict:
@@ -22,12 +21,12 @@ def dry_clone_repo(repo_url: str, token: Optional[str] = None, timeout: int = 20
         return {"ok": False, "error": "no_repo_url"}
     tmpdir = None
     try:
-        tmpdir = tempfile.mkdtemp(prefix="llm-task-preflight-")
+        tmpdir = TaskDir("llm-task-preflight-")
         auth_url = repo_url
         if token and repo_url.startswith("https://"):
             auth_url = repo_url.replace("https://", f"https://{token}@")
         # Use --no-checkout and --depth=1 to minimize network/data
-        cmd = ["git", "clone", "--no-checkout", "--depth", "1", auth_url, tmpdir]
+        cmd = ["git", "clone", "--no-checkout", "--depth", "1", auth_url, tmpdir.name]
         proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
         if proc.returncode == 0:
             return {"ok": True, "error": None}
@@ -36,8 +35,8 @@ def dry_clone_repo(repo_url: str, token: Optional[str] = None, timeout: int = 20
     except Exception as e:
         return {"ok": False, "error": str(e)}
     finally:
-        if tmpdir and os.path.exists(tmpdir):
+        if tmpdir:
             try:
-                shutil.rmtree(tmpdir)
-            except Exception:
-                pass
+                tmpdir.cleanup()
+            except OSError:
+                pass  # the regular cleanup removes it

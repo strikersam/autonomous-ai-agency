@@ -1963,6 +1963,48 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         live=True,
         requires=("AGENCY_ALTARE_TOKEN",),
     ),
+    _toggle(
+        "DISK_GUARD_ENABLED",
+        "Disk protection",
+        "platform_ops",
+        "true",
+        "Regularly deletes task folders that nothing uses any more, and holds back new "
+        "tasks while the disk is nearly full. Off: only the cleanup at startup runs, and "
+        "a full disk can stop the site.",
+        live=True,
+        risk=RISK_MEDIUM,
+    ),
+    _number(
+        "DISK_GUARD_INTERVAL_SEC",
+        "Disk cleanup interval (s)",
+        "platform_ops",
+        "600",
+        "Seconds between two cleanups of leftover task folders.",
+        live=True,
+        minimum=60,
+        maximum=86400,
+    ),
+    _number(
+        "TASK_DISK_BUDGET_MB",
+        "Disk space for task folders (MB)",
+        "platform_ops",
+        "5120",
+        "The most all task folders together may use. Above it, new tasks are refused.",
+        live=True,
+        minimum=256,
+        maximum=1048576,
+    ),
+    _number(
+        "APP_DISK_LIMIT_MB",
+        "Disk size of the hosting plan (MB)",
+        "platform_ops",
+        "0",
+        "New tasks are held back once the app uses 85% of this. 0 = automatic: "
+        "15360 (15 GB) on Altare, no limit elsewhere. Change it when you change plan.",
+        live=True,
+        minimum=0,
+        maximum=104857600,
+    ),
     _number(
         "ALTARE_OPS_INTERVAL_SECONDS",
         "Altare ops interval (s)",
