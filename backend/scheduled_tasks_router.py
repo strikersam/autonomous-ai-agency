@@ -25,12 +25,14 @@ from packages.runs.models import TERMINAL_STATES, RunRecord, RunState
 from packages.runs.store import get_run_store
 from packages.runs.tree import cancel_tree
 from tasks.api import _invalidate_task_caches, _user_id
+from tasks.models import Task, TaskStatus
 from tasks.store import get_task_store
 
 log = logging.getLogger("qwen-proxy")
 
 _ACTIVE_STATES = tuple(s for s in RunState if s not in TERMINAL_STATES)
-_PER_STATE_LIMIT = 100
+_WAITING_STATES = frozenset({RunState.QUEUED, RunState.RETRYING})
+_PER_STATE_LIMIT = 200
 _MAX_IN_FLIGHT = 200
 _DEFAULT_REASON = "stopped from the scheduled tasks view"
 
@@ -91,11 +93,11 @@ async def _active_runs() -> list[RunRecord]:
     for state in _ACTIVE_STATES:
         runs.extend(await store.list(state=state, limit=_PER_STATE_LIMIT))
     runs.sort(key=lambda r: r.updated_at, reverse=True)
-    return runs[:_MAX_IN_FLIGHT]
+    return runs
 
 
-async def _task_title(task_id: str | None) -> tuple[str | None, bool]:
-    """The task's title, and whether the task is gone (not merely unreadable)."""
+async def _task(task_id: str | None) -> tuple[Task | None, bool]:
+    """The task, and whether it is gone (not merely unreadable)."""
     if not task_id:
         return None, False
     try:
@@ -103,17 +105,21 @@ async def _task_title(task_id: str | None) -> tuple[str | None, bool]:
     except Exception:
         log.warning("scheduled tasks: could not read task %s", task_id, exc_info=True)
         return None, False
-    return (task.title, False) if task is not None else (None, True)
+    return task, task is None
 
 
 async def _in_flight() -> list[InFlightRun]:
     out: list[InFlightRun] = []
     for run in await _active_runs():
-        title, missing = await _task_title(run.task_id)
+        if len(out) == _MAX_IN_FLIGHT:
+            break
+        task, missing = await _task(run.task_id)
+        if task is not None and task.status == TaskStatus.FAILED and run.state in _WAITING_STATES:
+            continue  # kept so a retry can resume it; nothing is waiting to happen
         # A workflow step's run is stored before its task is, so absence proves nothing there.
         missing = missing and not run.parent_run_id
         out.append(InFlightRun(
-            run_id=run.run_id, task_id=run.task_id, task_title=title, task_missing=missing,
+            run_id=run.run_id, task_id=run.task_id, task_title=task.title if task is not None else None, task_missing=missing,
             state=run.state, owner_id=run.owner_id, initiated_by=run.initiated_by,
             agent_id=run.agent_id, cancel_requested=run.cancel_requested,
             created_at=run.created_at, updated_at=run.updated_at,

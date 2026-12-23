@@ -101,6 +101,15 @@ def test_only_a_deleted_task_is_reported_missing(env):
     assert rows == {gone.run_id: True, unnamed.run_id: False, step.run_id: False}
 
 
+def test_a_failed_tasks_kept_run_is_not_listed_as_waiting(env):
+    waiting = _seed(env, RunState.RETRYING, title="open")
+    kept = _seed(env, RunState.RETRYING, title="failed")
+    task = asyncio.run(env.tasks.get(kept.task_id))
+    task.status = TaskStatus.FAILED
+    asyncio.run(env.tasks.update(task))
+    assert [r["run_id"] for r in env.get(BASE).json()["in_flight"]] == [waiting.run_id]
+
+
 def test_every_loop_has_a_plain_summary():
     assert [l.id for l in load_registry_sync().loops if not l.summary] == []
 

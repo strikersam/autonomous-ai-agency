@@ -45,11 +45,9 @@ async def test_a_due_run_does_not_reopen_a_closed_task(tmp_path, status):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("status, expected", [
-    (TaskStatus.WONT_DO, RunState.CANCELLED), (TaskStatus.DONE, RunState.SUCCEEDED),
-    (TaskStatus.FAILED, RunState.FAILED), (None, RunState.CANCELLED)])
+@pytest.mark.parametrize("status", [TaskStatus.WONT_DO, TaskStatus.DONE, None])
 @pytest.mark.parametrize("state", [RunState.QUEUED, RunState.RETRYING])
-async def test_a_leftover_run_is_settled_like_its_task(tmp_path, status, expected, state):
+async def test_a_leftover_run_is_cancelled(tmp_path, status, state):
     async with sqlite_pair(tmp_path) as (store, _):
         task_id = (await _task(store, status)).task_id if status else "task_deleted"
         runs = task_binding.run_store_for(store)
@@ -58,7 +56,9 @@ async def test_a_leftover_run_is_settled_like_its_task(tmp_path, status, expecte
         report = await RecoveryService(store).tick(now=time.time() + LATER)
 
         assert report.settled == [run.run_id]
-        assert (await runs.get(run.run_id)).state is expected
+        stored = await runs.get(run.run_id)
+        # Never through "running": no agent worked, and the page would say one did.
+        assert stored.state is RunState.CANCELLED and stored.started_at is None
         if status:
             assert (await store.get(task_id)).status is status
 
@@ -73,13 +73,15 @@ async def test_waiting_runs_that_are_still_wanted_are_left_alone(tmp_path):
                                            dispatch={"kind": "composition"}))
         child = await runs.create(RunRecord(task_id="derived-id", root_run_id=root.run_id,
                                             parent_run_id=root.run_id, state=RunState.RETRYING))
+        failed = await runs.create(RunRecord(  # a retry resumes this run
+            task_id=(await _task(store, TaskStatus.FAILED)).task_id, state=RunState.RETRYING))
         closed = await runs.create(RunRecord(
             task_id=(await _task(store, TaskStatus.WONT_DO)).task_id, state=RunState.RETRYING))
         service = RecoveryService(store)
 
         assert (await service.tick()).settled == []  # just changed: its writer may still be busy
         assert (await service.tick(now=time.time() + LATER)).settled == [closed.run_id]
-        for run in (open_run, child):
+        for run in (open_run, child, failed):
             assert (await runs.get(run.run_id)).state is RunState.RETRYING
 
 
@@ -89,7 +91,7 @@ async def test_a_run_whose_task_is_retried_meanwhile_is_not_settled(tmp_path, mo
     """A dispatcher takes the lease some time before it writes its token to the run."""
     async with sqlite_pair(tmp_path) as (store, _):
         runs = task_binding.run_store_for(store)
-        task = await _task(store, TaskStatus.FAILED)
+        task = await _task(store, TaskStatus.WONT_DO)
         run = await runs.create(RunRecord(task_id=task.task_id, state=RunState.RETRYING))
         service = RecoveryService(store)
         composition_owned = service._composition_owned
@@ -111,7 +113,7 @@ async def test_a_run_whose_task_is_retried_meanwhile_is_not_settled(tmp_path, mo
 async def test_settling_gives_the_task_lease_back(tmp_path):
     async with sqlite_pair(tmp_path) as (store, _):
         runs = task_binding.run_store_for(store)
-        task = await _task(store, TaskStatus.FAILED)
+        task = await _task(store, TaskStatus.WONT_DO)
         run = await runs.create(RunRecord(task_id=task.task_id, state=RunState.RETRYING))
         service = RecoveryService(store)
 
