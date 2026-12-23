@@ -353,3 +353,20 @@ def test_tracked_generated_pages_are_not_seeded(tmp_path: Path) -> None:
     _git(str(tmp_path), "init", "-q")
     _git(str(tmp_path), "add", "-Af")
     assert _names(pack_seed(str(tmp_path))[0]) == {"a.py"}
+
+
+def test_a_link_out_of_the_workspace_into_a_secret_folder_is_left_out(tmp_path: Path) -> None:
+    app = tmp_path / ".data" / "app"
+    app.mkdir(parents=True)
+    (tmp_path / ".data" / "env").write_text("TOKEN=x")
+    (tmp_path / "shared.txt").write_text("x")
+    (app / "a.py").write_text("x")
+    (app / "same.py").symlink_to("a.py")
+    (app / "secret.txt").symlink_to(tmp_path / ".data" / "env")
+    (app / "shared.txt").symlink_to(tmp_path / "shared.txt")
+    wanted = {"a.py", "same.py", "shared.txt"}
+    assert _names(pack_seed(str(app))[0]) == wanted
+    path, tmp = InternalAgentAdapter._create_worktree(str(app), "t3")
+    assert tmp is not None
+    with tmp:
+        assert set(os.listdir(path)) - {".git"} == wanted
