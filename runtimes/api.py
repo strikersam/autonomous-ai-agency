@@ -309,7 +309,8 @@ async def run_task_on_runtime(
         workspace_path=body.workspace_path,
         model_preference=body.model_preference,
         timeout_sec=body.timeout_sec,
-        context=body.context,
+        # ``resume`` names a task's saved progress; only the task coordinator may set it.
+        context={k: v for k, v in body.context.items() if k != "resume"},
         tool_allowlist=body.tool_allowlist,
     )
 

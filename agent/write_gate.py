@@ -311,4 +311,7 @@ async def gated_write(runner: Any, tool: str, args: dict[str, Any], *, goal: str
         result = await runner._run_tool(tool, args, user_id=user_id, memory_store=memory_store)
     failed = isinstance(result, str) and result.startswith(("[tool error", "[governance]"))
     errored = isinstance(result, dict) and result.get("error")
+    if not (failed or errored):
+        # The step's evidence is bound to these bytes, as for the loop's own writes.
+        runner._applied_content = {**(getattr(runner, "_applied_content", None) or {}), path: new}
     return GateOutcome(result, None if failed or errored else path)

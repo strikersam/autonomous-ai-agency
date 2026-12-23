@@ -27,7 +27,7 @@ import shutil
 import time
 from typing import Any, AsyncIterator
 
-from runtimes.tracking import spawn_process
+from runtimes.tracking import spawn_process, terminate_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -270,7 +270,9 @@ class TaskHarnessAdapter(RuntimeAdapter):
                         str(event.get("message") or "task harness stream error"),
                         spec.task_id,
                     )
-            stderr = await proc.stderr.read() if proc.stderr else b""
+            # Bounded: a process that the harness left behind can hold stderr open for ever.
+            stderr = await asyncio.wait_for(
+                proc.stderr.read(), timeout=float(spec.timeout_sec)) if proc.stderr else b""
             await asyncio.wait_for(proc.wait(), timeout=5.0)
             if proc.returncode != 0:
                 raise RuntimeExecutionError(
@@ -279,7 +281,7 @@ class TaskHarnessAdapter(RuntimeAdapter):
                     spec.task_id,
                 )
         except asyncio.TimeoutError as exc:
-            proc.kill()
+            await terminate_process(proc, self.CANCEL_GRACE_SEC)  # its whole group, not only the leader
             raise RuntimeExecutionError(
                 self.RUNTIME_ID, f"Timeout after {spec.timeout_sec}s", spec.task_id
             ) from exc

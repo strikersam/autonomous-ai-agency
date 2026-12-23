@@ -31,7 +31,7 @@ import shutil
 import time
 from typing import Any
 
-from runtimes.tracking import spawn_process
+from runtimes.tracking import spawn_process, terminate_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -190,7 +190,7 @@ class ClaudeCodeAdapter(RuntimeAdapter):
                     timeout=float(spec.timeout_sec or self._timeout),
                 )
             except asyncio.TimeoutError as exc:
-                proc.kill()
+                await terminate_process(proc, self.CANCEL_GRACE_SEC)  # its whole group, not only the leader
                 raise RuntimeExecutionError(
                     self.RUNTIME_ID,
                     f"Claude Code task timed out after {spec.timeout_sec}s",

@@ -808,14 +808,14 @@ class AgentRunner:
             if resume is not None:
                 step_results = await resume.restore(self, max_steps)
                 plan = resume.plan
-                commits = await self._commit_restored(resume, plan) if auto_commit else commits
+                commits = self._commit_restored(resume, plan) if auto_commit else commits
             if plan is None:
                 async with _timed_phase("planning", session_id=session_id):
                     plan = await self._generate_plan(
                         instruction, effective_history, requested_model, max_steps, user_id, memory_store
                     )
                 if resume is not None:
-                    await resume.planned(plan)
+                    await resume.planned(plan, self)
             self._log_event(session_id, "step_start", {"goal": plan.goal, "steps": len(plan.steps)})
 
             # ── Durable checkpoint: snapshot agent state after planning ──
@@ -951,6 +951,10 @@ class AgentRunner:
                 try:
                     async with _timed_phase("execute_step", step_id=step_data["id"]):
                         result = await self._execute_step(plan.goal, step_data, requested_model, user_id, memory_store)
+                except Exception as exc:
+                    if resume is None or not run_resume.is_outage_error(exc):
+                        raise
+                    result = run_resume.outage_step(step_data, exc)
                 finally:
                     _cm_metrics.end_step(cm_token, result.get("status", "error") if isinstance(result, dict) else "error")
                 # Sub-agent condensed summary: trim step results before storing so
@@ -1081,7 +1085,7 @@ class AgentRunner:
                         judge = raw
                         break
                     except Exception as exc:  # noqa: BLE001 - retried, then BLOCKED below
-                        judge_outage = run_resume.is_outage_text(exc)
+                        judge_outage = run_resume.is_outage_error(exc)
                         continue
                 if not judge and judge_outage and resume is not None:
                     # The work is done and saved; only its review is missing.
@@ -1232,14 +1236,16 @@ class AgentRunner:
             # Clear the ephemeral session marker to avoid accidental cross-session writes
             self._current_session_id = None
 
-    async def _commit_restored(self, resume: Any, plan: Any) -> list[str]:
-        """Commit the restored steps, as the attempt that did them would have."""
+    def _commit_restored(self, resume: Any, plan: Any) -> list[str]:
+        """Commit each restored step on its own, as the attempt that did it would have."""
         if plan is None:
             return []
-        await self._sync_sandbox_to_host()
-        files = sorted({path for saved in resume.steps for path in saved["files"]})
-        commit = self._commit_step(f"{plan.goal[:100]} (steps done earlier)", files) if files else None
-        return [commit] if commit else []
+        titles = {step.id: step.description for step in plan.steps}
+        # A sandbox run never deletes from the host copy what a command deleted in the sandbox.
+        sandbox = getattr(self._mcp, "extract_changes_to_worktree", None) is not None
+        shas = [self._commit_step(titles.get(step_id, "restored step"), reported)
+                for step_id, reported in resume.replay(keep_deleted=sandbox) if reported]
+        return [sha for sha in shas if sha]
 
     async def _interrupted(self, resume: Any, plan: Any, steps: list[dict[str, Any]],
                            commits: list[str], reason: str) -> dict[str, Any]:
@@ -1515,6 +1521,7 @@ class AgentRunner:
             except Exception as exc:
                 tool_retry_count += 1
                 pending_selection_error = str(exc) or type(exc).__name__
+                selection_outage = run_resume.is_outage_error(exc)
                 if _cm_metrics.current() is not None:
                     _cm_metrics.current().selection_errors += 1
                 error_msg = f"tool selection failed: {exc}"
@@ -1532,6 +1539,7 @@ class AgentRunner:
                         "status": "failed",
                         "failure_phase": "tool_selection",
                         "issues": [f"Tool selection failed after {max_tool_retries} attempts: {exc}"],
+                        "outage": run_resume.is_outage_error(exc),
                         "changed_files": changed_files,
                         "observations": observations,
                         "models": {"executor": executor_model, "verifier": verifier_model},
@@ -1640,6 +1648,7 @@ class AgentRunner:
                     "Tool selection budget ended with an unresolved model response error: "
                     f"{pending_selection_error}"
                 ],
+                "outage": selection_outage,
                 "changed_files": changed_files,
                 "observations": observations,
                 "models": {"executor": executor_model, "verifier": verifier_model},
@@ -1824,6 +1833,7 @@ class AgentRunner:
                                 "status": "failed",
                                 "failure_phase": "verification",
                                 "issues": feedback_issues,
+                                "outage": run_resume.is_outage_error(verif_exc),
                                 "changed_files": changed_files,
                                 "observations": observations,
                                 "models": {"executor": executor_model, "verifier": verifier_model},

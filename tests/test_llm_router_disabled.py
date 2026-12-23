@@ -184,6 +184,18 @@ async def test_re_enabling_a_provider_puts_it_back_in_rotation(router_factory):
     assert seen[0] == "alpha.test"
 
 
+def test_a_slow_refresh_does_not_undo_a_newer_switch(router_factory, monkeypatch):
+    """The background refresh read storage before the operator flipped the switch."""
+    def slow_read():
+        bf.set_provider_enabled("alpha", True)  # flipped while the read was under way
+        return {"alpha": "disabled by operator"}
+
+    bf.set_provider_enabled("alpha", False)
+    monkeypatch.setattr(bf, "_disabled_from_mongo", slow_read)
+    assert "alpha" not in bf._refresh_disabled_cache()
+    assert "alpha" not in bf._DISABLED_CACHE[0]
+
+
 # ── Writing the switch ───────────────────────────────────────────────────────
 
 
