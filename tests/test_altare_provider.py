@@ -179,10 +179,10 @@ def test_echoed_model_not_allowed_token_does_not_hide_a_funds_refusal():
     assert not is_model_not_allowed(403, "model_not_allowed")  # unparsed text
 
 
-def _key_seen_by_a_fresh_process(**env: str) -> str:
+def _key_seen_by_a_fresh_process(suffix: str = "", **env: str) -> str:
     code = (
         "import os; from packages.ai.brain_config import PROVIDER_KEY_ENV as k; "
-        "print(os.environ.get(k['altare'], ''))"
+        f"print(os.environ.get(k['altare'] + '{suffix}', ''))"
     )
     base = {k: v for k, v in os.environ.items() if "ALTARE" not in k}
     done = subprocess.run(  # nosec B603 - our own interpreter, fixed code
@@ -195,6 +195,12 @@ def test_old_key_name_still_works_and_the_new_one_wins():
     assert _key_seen_by_a_fresh_process(ALTARE_API_KEY="old") == "old"
     assert _key_seen_by_a_fresh_process(ALTARE_API_KEY="old", AGENCY_ALTARE_API_KEY="new") == "new"
     assert _key_seen_by_a_fresh_process() == ""
+
+
+def test_old_backup_keys_stay_in_rotation_unless_the_new_name_is_used():
+    assert _key_seen_by_a_fresh_process("_2", ALTARE_API_KEY="a", ALTARE_API_KEY_2="b") == "b"
+    assert _key_seen_by_a_fresh_process("_POOL", ALTARE_API_KEY_POOL="a,b") == "a,b"
+    assert _key_seen_by_a_fresh_process("_2", AGENCY_ALTARE_API_KEY="new", ALTARE_API_KEY_2="b") == ""
 
 
 def test_operator_secrets_avoid_the_prefix_altare_refuses():

@@ -1,7 +1,7 @@
 # Graph Report - autonomous-ai-agency  (2026-12-23)
 
 ## Corpus Check
-- 1390 files · ~1,562,722 words
+- 1390 files · ~1,562,758 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 55 file(s) not represented in the graph (top: (none) 21, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `326446aa`
+- Built from commit: `c30bfeb6`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -5845,16 +5845,16 @@ Nodes (67): account_lifecycle(), AccountLifecycleResponse, _ask_llm_for_question
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Completed Task Archive — October 2026` connect `ProviderRouter` to `unsafe_target_reason`, `PortfolioManager`, `NotificationDispatcher`, `RepoConnection`, `_env_int`, `Completed Task Archive — October 2026`, `loop.py`, `gateway.py`, `seo_api.py`, `services/self_heal.py`, `_process_callback`, `company_api.py`, `Completed Task Archive — October 2026`, `tasks/service.py`, `get_task_store`, `AdminScreen.jsx`, `telegram_bot.py`, `MCPClient`, `KnowledgeScreen.jsx`?**
-  _High betweenness centrality (0.033) - this node is a cross-community bridge._
+  _High betweenness centrality (0.034) - this node is a cross-community bridge._
 - **What connects `ADR-0008`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.021670802315963605 - nodes in this community are weakly interconnected._
-- **Why does `CompanyGraphPanel()` connect `KnowledgeScreen.jsx` to `ProviderRouter`, `WorkspaceTools`, `AdminScreen.jsx`?**
+- **Why does `listCompanies()` connect `AdminScreen.jsx` to `api.js`, `Glyph`, `ProviderRouter`, `WorkspaceTools`, `KnowledgeScreen.jsx`?**
   _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.010686081898378212 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `AdminScreen.jsx` to `api.js`, `Glyph`, `ProviderRouter`, `WorkspaceTools`, `KnowledgeScreen.jsx`?**
+- **Why does `CompanyGraphPanel()` connect `KnowledgeScreen.jsx` to `ProviderRouter`, `WorkspaceTools`, `AdminScreen.jsx`?**
   _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.014557929026492548 - nodes in this community are weakly interconnected._

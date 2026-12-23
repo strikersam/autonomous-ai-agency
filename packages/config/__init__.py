@@ -5,10 +5,14 @@ No module reads `os.environ` directly (except this one).
 """
 import os
 
-# Altare, which hosts the backend, refuses app variables named ALTARE*. The key's
-# first name still works on every other host.
-if not os.environ.get("AGENCY_ALTARE_API_KEY") and os.environ.get("ALTARE_API_KEY"):
-    os.environ["AGENCY_ALTARE_API_KEY"] = os.environ["ALTARE_API_KEY"]
+# Altare, which hosts the backend, refuses app variables named ALTARE*. The first
+# names of the key and its backups (NAME_2 … NAME_10, NAME_S, NAME_POOL) still work
+# on every other host, unless a new name is set.
+_KEY_SUFFIXES = ("", *(f"_{n}" for n in range(2, 11)), "_S", "_POOL")
+if not any(os.environ.get(f"AGENCY_ALTARE_API_KEY{s}") for s in _KEY_SUFFIXES):
+    for _suffix in _KEY_SUFFIXES:
+        if os.environ.get(f"ALTARE_API_KEY{_suffix}"):
+            os.environ[f"AGENCY_ALTARE_API_KEY{_suffix}"] = os.environ[f"ALTARE_API_KEY{_suffix}"]
 
 from packages.config.settings import settings  # noqa: E402 - reads the environment
 
