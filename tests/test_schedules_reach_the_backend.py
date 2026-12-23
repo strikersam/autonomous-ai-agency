@@ -69,7 +69,7 @@ def test_the_digest_is_never_sent_twice_or_shown(tmp_path, code, curl_exit, body
     fakes = (f"curl() {{ printf '%s' '{body}' > resp.json; printf '%s' '{code}'; return {curl_exit}; }}\n"
              "sleep() { echo slept; }\n"
              f"DIGEST_SECRET=hidden-value BASE_URL={url} DRY_RUN=false GITHUB_RUN_ID=1\n")
-    script = fakes + _digest_script().replace("/tmp/digest_resp.json", "resp.json")
+    script = fakes + re.sub(r"/\w+/digest_resp\.json", "resp.json", _digest_script())
     done = subprocess.run([shutil.which("bash"), "-e", "-c", script], cwd=tmp_path,  # nosec B603
                           capture_output=True, text=True, timeout=60, check=False)
     assert (done.returncode == 0) is ok, done.stdout + done.stderr
