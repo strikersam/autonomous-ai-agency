@@ -13,7 +13,7 @@ import logging
 import time
 from typing import Any
 
-from agent.run_resume import is_outage_text
+from agent.run_resume import OUTAGE, is_outage_step, is_outage_text
 from tasks.models import Task, TaskStatus
 
 log = logging.getLogger("qwen-proxy")
@@ -21,6 +21,7 @@ log = logging.getLogger("qwen-proxy")
 EVENT = "brain_outage"
 CONTINUED = "run_continued"
 MAX_CONTINUATIONS = 20
+MAX_IDLE = 3  # continuations in a row that finished no further step
 _BASE_S = 120.0
 _MAX_S = 1800.0
 # Events after which an earlier outage or continuation no longer counts.
@@ -36,10 +37,26 @@ def is_outage(exc: BaseException) -> bool:
     return isinstance(exc, BrainOutage) or is_outage_text(exc)
 
 
+def result_is_outage(output: str | None, metadata: dict[str, Any]) -> bool:
+    """True when a failed result means no provider answered.
+
+    The agent loop says so itself; its report also quotes test output, so the text is only
+    read for agents that return nothing else.
+    """
+    raw = metadata.get("raw_result")
+    if metadata.get("interrupted"):
+        return metadata["interrupted"] == OUTAGE
+    if isinstance(raw, dict) and raw.get("steps"):
+        return any(isinstance(s, dict) and is_outage_step(s) for s in raw["steps"])
+    return is_outage_text(output)
+
+
 def _entries(task: Task, event_type: str, resets: frozenset[str]) -> list[Any]:
     found: list[Any] = []
     for entry in task.execution_log:
-        if entry.event_type in resets:
+        # A run that failed on its own merits still proves that a provider answered.
+        worked = event_type == EVENT and (entry.metadata or {}).get("brain_answered")
+        if entry.event_type in resets or worked:
             found = []
         elif entry.event_type == event_type:
             found.append(entry)
@@ -74,13 +91,30 @@ def defer(task: Task, exc: BaseException) -> bool:
     return True
 
 
+def is_continuation(doc: dict[str, Any]) -> bool:
+    """True for a stored task whose last run ended with saved steps left to continue."""
+    for entry in reversed(doc.get("execution_log") or []):
+        if entry.get("event_type") == CONTINUED:
+            return True
+        if entry.get("event_type") in ("execution_context", "runtime_retry_reset"):
+            return False  # a newer run started; a deferral before it starts logs neither
+    return False
+
+
 def continue_later(task: Task, done: int, total: int) -> bool:
     """Queue a run that ran out of time to go on from its saved steps; False at the cap."""
-    if len(_entries(task, CONTINUED, _RESETS)) >= MAX_CONTINUATIONS:
+    earlier = _entries(task, CONTINUED, _RESETS)
+    if len(earlier) >= MAX_CONTINUATIONS:
         return False
+    counts = [int((entry.metadata or {}).get("done", 0)) for entry in earlier] + [done]
+    idle = 0
+    for before, now in zip(counts, counts[1:]):
+        idle = idle + 1 if now <= before else 0
+    if idle >= MAX_IDLE:
+        return False  # its steps cannot be saved or need more than one run: this would repeat for ever
     _requeue(task, 0)
     task.add_log(
         f"Time for this run is up with {done} of {total} step(s) done; the next run continues from there",
-        event_type=CONTINUED, actor="system:coordinator", task_status=task.status,
+        event_type=CONTINUED, actor="system:coordinator", task_status=task.status, metadata={"done": done},
     )
     return True

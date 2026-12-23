@@ -11,6 +11,7 @@ import pytest
 
 import tasks.service as svc
 from services.freestyle_sandbox import FreestyleApiError
+from tasks import outage
 
 
 @pytest.mark.parametrize(
@@ -77,13 +78,13 @@ def test_a_permanent_status_wins_over_transient_wording() -> None:
 
 
 def test_failed_result_text_is_capacity_only_for_failover_phrases() -> None:
-    assert svc._is_capacity_result(
-        "Tool selection failed after 3 attempts: All brain providers exhausted. Last error: x"
+    assert outage.result_is_outage(
+        "Tool selection failed after 3 attempts: All brain providers exhausted. Last error: x", {}
     )
-    assert svc._is_capacity_result("All 1 brain provider attempt(s) failed: nvidia: nvidia HTTP 429")
-    assert not svc._is_capacity_result("the README mentions a rate limit of 5 requests")
-    assert not svc._is_capacity_result("tests failed: 2 assertions")
-    assert not svc._is_capacity_result(None)
+    assert outage.result_is_outage("All 1 brain provider attempt(s) failed: nvidia: nvidia HTTP 429", {})
+    assert not outage.result_is_outage("the README mentions a rate limit of 5 requests", {})
+    assert not outage.result_is_outage("tests failed: 2 assertions", {})
+    assert not outage.result_is_outage(None, {})
 
 
 async def test_failed_result_from_brain_capacity_is_requeued_not_failed() -> None:

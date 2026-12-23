@@ -266,7 +266,7 @@ export default function BrainCard() {
           </select>
           {keyMissing && (
             <div style={{ marginTop: 6, fontSize:13, color: 'var(--warning)', fontVariantNumeric:'tabular-nums' }}>
-              <Glyph g="⚠"/> {selectedProvider.toUpperCase()}_API_KEY is not set on the server. Apply will be rejected until the key is configured.
+              <Glyph g="⚠"/> {providerMeta.key_env_var || 'The API key'} is not set on the server. Apply will be rejected until the key is configured.
             </div>
           )}
           {selectedProvider === 'ollama' && (

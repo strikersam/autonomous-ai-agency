@@ -293,6 +293,7 @@ def _tracked_stream(fn: Any) -> Any:
             async for chunk in fn(self, spec):
                 yield chunk
         except Exception as exc:
+            await asyncio.shield(terminate_process(entry.process, self.CANCEL_GRACE_SEC))
             if not entry.cancel_requested:
                 state, detail = "finished", f"error: {type(exc).__name__}"
                 raise
@@ -325,11 +326,17 @@ def _tracked(fn: Any) -> Any:
         try:
             result = await fn(self, spec)
         except asyncio.CancelledError:
-            await asyncio.shield(terminate_process(entry.process, self.CANCEL_GRACE_SEC))
-            tracker.end(entry, "cancelled")
+            try:
+                await asyncio.shield(terminate_process(entry.process, self.CANCEL_GRACE_SEC))
+            finally:  # a second cancel must not leave the task registered as running
+                tracker.end(entry, "cancelled")
             raise
         except Exception as exc:
-            tracker.end(entry, "finished", f"error: {type(exc).__name__}")
+            # A timeout leaves the agent running; the next agent must not share the task with it.
+            try:
+                await asyncio.shield(terminate_process(entry.process, self.CANCEL_GRACE_SEC))
+            finally:
+                tracker.end(entry, "finished", f"error: {type(exc).__name__}")
             raise
         if entry.cancel_requested:  # the stopped process let execute return normally
             tracker.end(entry, "cancelled")

@@ -317,9 +317,9 @@ def _specs() -> list[MCPServerSpec]:
             category="infrastructure",
             transport="stdio",
             command="altr mcp",
-            requires=("ALTARE_TOKEN",),
+            requires=("AGENCY_ALTARE_TOKEN",),
             is_configured=lambda: (
-                (True, "") if settings.altare_token else (False, "ALTARE_TOKEN is not set")
+                (True, "") if settings.altare_token else (False, "AGENCY_ALTARE_TOKEN is not set")
             ),
             probe=_probe_altare,
         ),

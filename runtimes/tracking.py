@@ -27,6 +27,9 @@ MAX_ARTIFACT_FILE_BYTES = 10 * 1024 * 1024
 _SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv"})
 _MAX_REMEMBERED = 256
 
+# Windows has no SIGKILL; there terminate() already ends the process outright.
+_SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
 
 @dataclass
 class RuntimeTaskStatus:
@@ -76,12 +79,20 @@ async def spawn_process(*cmd: str, **kwargs: Any) -> asyncio.subprocess.Process:
     ``setsid`` (or otherwise leaves the group) escapes it and keeps running.
     """
     kwargs.setdefault("start_new_session", True)
-    return await asyncio.create_subprocess_exec(*cmd, **kwargs)
+    proc = await asyncio.create_subprocess_exec(*cmd, **kwargs)
+    if kwargs["start_new_session"] and hasattr(os, "killpg") and isinstance(
+            proc, asyncio.subprocess.Process):
+        # Its pid names the group. Noted now: once the leader is reaped, the group cannot
+        # be looked up any more, although its other members may still be running.
+        proc.owns_group = True  # type: ignore[attr-defined]
+    return proc
 
 
 def _leads_own_group(proc: Any) -> bool:
     """True when *proc* is a process group leader other than ours (``spawn_process``)."""
     pid = getattr(proc, "pid", None)
+    if not hasattr(os, "getpgid"):  # Windows has no process groups
+        return False
     try:
         return isinstance(pid, int) and pid > 1 and os.getpgid(pid) == pid \
             and pid != os.getpgrp()
@@ -93,7 +104,7 @@ def _signal_tree(proc: Any, sig: int, group: bool) -> None:
     """Signal the whole group when *group*, else only *proc*. May raise ProcessLookupError."""
     if group:
         os.killpg(proc.pid, sig)  # the group outlives its reaped leader while members live
-    elif sig == signal.SIGKILL:
+    elif sig == _SIGKILL:
         proc.kill()
     else:
         proc.terminate()
@@ -101,9 +112,11 @@ def _signal_tree(proc: Any, sig: int, group: bool) -> None:
 
 async def terminate_process(proc: Any, grace: float) -> None:
     """SIGTERM *proc*'s process group, then SIGKILL after *grace* seconds. Never raises."""
-    if proc is None or getattr(proc, "returncode", None) is not None:
+    if proc is None:
         return
-    group = _leads_own_group(proc)
+    group = getattr(proc, "owns_group", None) is True or _leads_own_group(proc)
+    if getattr(proc, "returncode", None) is not None and not group:
+        return
     try:
         _signal_tree(proc, signal.SIGTERM, group)
         try:
@@ -111,7 +124,7 @@ async def terminate_process(proc: Any, grace: float) -> None:
         except asyncio.TimeoutError:
             log.warning("runtime process %s ignored SIGTERM for %.1fs; killing", proc.pid, grace)
         if group or proc.returncode is None:
-            _signal_tree(proc, signal.SIGKILL, group)  # also reaps grandchildren
+            _signal_tree(proc, _SIGKILL, group)  # also reaps grandchildren
         await proc.wait()
     except ProcessLookupError:
         pass

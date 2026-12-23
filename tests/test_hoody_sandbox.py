@@ -120,6 +120,8 @@ class _FakeConn:
     def close(self) -> None:
         self.closed = True
 
+    drop = close
+
     def is_closed(self) -> bool:
         return self.closed
 
@@ -188,10 +190,30 @@ async def test_a_dropped_connection_neither_loses_nor_leaks_the_sandbox(ssh_box)
     sb._conn._conn.abort()
     await asyncio.sleep(0.2)
     await sb.kill()
-    left = await hoody_sandbox._ssh(sb._conn, [
+    conn = await hoody_sandbox._connect(ssh_box[0])
+    left = await hoody_sandbox._ssh(conn, [
         "docker", "ps", "-aq", "--filter", f"name={sb.sandbox_id}"])
-    sb._conn.close()
+    conn.close()
     assert left.stdout.strip() == ""
+
+
+async def test_a_command_after_close_fails_instead_of_reconnecting(monkeypatch):
+    late = _FakeConn()
+
+    async def _slow_connect(_config):  # noqa: ANN001
+        await asyncio.sleep(0.05)
+        return late
+    monkeypatch.setattr(hoody_sandbox, "_connect", _slow_connect)
+    link = hoody_sandbox._Link(None, _FakeConn())
+    link.drop()
+    racing = asyncio.create_task(link.create_process("true"))
+    await asyncio.sleep(0.01)
+    link.close()
+    with pytest.raises(ConnectionError):
+        await racing
+    assert late.closed and late.commands == []
+    with pytest.raises(ConnectionError):
+        await link.create_process("true")
 
 
 async def test_removal_is_retried_on_a_new_connection(monkeypatch):

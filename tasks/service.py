@@ -10,7 +10,7 @@ import asyncio
 from typing import Any
 
 from agents.store import AgentDefinition, AgentStore, get_agent_store
-from agent.run_resume import OUTAGE, TIME_BUDGET, task_fingerprint
+from agent.run_resume import TIME_BUDGET, task_fingerprint
 from packages.config import settings
 from runtimes.base import RuntimeUnavailableError, TaskResult, TaskSpec
 from runtimes.manager import RuntimeManager, get_runtime_manager
@@ -785,13 +785,6 @@ def _is_brain_connection_error(exc: BaseException) -> bool:
 
 
 _TRANSIENT_CLIENT_STATUSES = frozenset({408, 425, 429})
-# Failed results (not exceptions) carry only text, so match the exact phrases the
-# brain failover raises, never loose words a model could have written.
-_CAPACITY_RESULT_MARKERS = (
-    "all brain providers exhausted",
-    "brain provider attempt(s) failed",
-    "all configured llm providers failed",
-)
 
 
 def _is_transient_status(status: int) -> bool:
@@ -799,10 +792,6 @@ def _is_transient_status(status: int) -> bool:
     return status in _TRANSIENT_CLIENT_STATUSES or 500 <= status <= 599
 
 
-def _is_capacity_result(output: str | None) -> bool:
-    """True when a failed result's text says the brain had no capacity."""
-    text = (output or "").lower()
-    return any(marker in text for marker in _CAPACITY_RESULT_MARKERS)
 _TRANSIENT_MARKERS = (
     "rate limit", "rate-limit", "too many requests",
     "overloaded", "service unavailable", "bad gateway", "gateway timeout",
@@ -1752,6 +1741,7 @@ class TaskExecutionCoordinator:
 
     async def _apply_result(self, task: Task, agent: AgentDefinition | None, result: TaskResult) -> None:
         metadata = result.metadata or {}
+        no_brain = not result.success and outage.result_is_outage(result.output, metadata)
         actor = f"agent:{agent.agent_id}" if agent else f"runtime:{result.runtime_id}"
         task.add_log(
             "Execution completed" if result.success else "Execution failed",
@@ -1767,6 +1757,7 @@ class TaskExecutionCoordinator:
                 "artifacts": result.artifacts,
                 "tool_calls": result.tool_calls,
                 "execution_time_ms": result.execution_time_ms,
+                "brain_answered": not no_brain,
             },
         )
 
@@ -1777,7 +1768,7 @@ class TaskExecutionCoordinator:
             if outage.continue_later(task, done, len(planned)):
                 return
 
-        if not result.success and (metadata.get("interrupted") == OUTAGE or _is_capacity_result(result.output)):
+        if no_brain:
             # The run failed because every brain provider was rate-limited, not
             # because of the task. Some runtimes report that as a failed result
             # instead of raising, so it needs the same capped re-queue.

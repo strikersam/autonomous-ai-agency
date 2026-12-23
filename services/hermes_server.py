@@ -31,13 +31,13 @@ from __future__ import annotations
 import asyncio
 import hmac
 import logging
+import math
 import os
 import time
 import uuid
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException
-from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel
 
 log = logging.getLogger("hermes-server")
@@ -126,8 +126,29 @@ def _returned_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
 
     Dropping these left every Hermes task without a verdict or a failure report.
     """
-    kept = {k: metadata[k] for k in _RETURNED_METADATA if metadata and metadata.get(k) is not None}
-    return jsonable_encoder(kept, custom_encoder={Exception: str})
+    return {k: _json_safe(metadata[k]) for k in _RETURNED_METADATA if metadata and metadata.get(k) is not None}
+
+
+def _json_safe(value: Any, depth: int = 0) -> Any:
+    """*value* as plain JSON. A reply that cannot be encoded reads as a crash, and the
+    finished task would be run a second time."""
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="replace")
+    if isinstance(value, str):
+        return value.encode("utf-8", errors="replace").decode("utf-8")
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if depth > 20:
+        return "[truncated]"
+    if isinstance(value, dict):
+        return {_json_safe(str(k)): _json_safe(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_json_safe(v, depth + 1) for v in value]
+    if isinstance(value, BaseModel):
+        return _json_safe(value.model_dump(), depth + 1)
+    return _json_safe(str(value))
 
 
 def _one_line(text: str) -> str:
@@ -212,7 +233,7 @@ async def run_task(
         "task_id": task_id,
         "status": "done" if result.success else "failed",
         "success": bool(result.success),
-        "output": result.output or "",
+        "output": _json_safe(result.output or ""),
         "artifacts": list(getattr(result, "artifacts", []) or []),
         "model_used": getattr(result, "model_used", None),
         "metadata": _returned_metadata(getattr(result, "metadata", None)),

@@ -644,7 +644,7 @@ def _start_autonomy_loops(scheduler: "AgentScheduler") -> list:
         from packages.config import settings as _settings
         from services.altare_ops import altare_ops_loop
         if not _settings.altare_token:
-            log.info("Altare ops monitor disabled (set ALTARE_TOKEN to enable)")
+            log.info("Altare ops monitor disabled (set AGENCY_ALTARE_TOKEN to enable)")
         elif _altare_ops_task is None or _altare_ops_task.done():
             _altare_ops_task = asyncio.get_running_loop().create_task(altare_ops_loop())
             tasks.append(_altare_ops_task)
