@@ -24,6 +24,7 @@ from agent import run_resume
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
+from agent.native_tool_calls import parse_native_tool_call
 from agent.replay_guard import run_recorded
 from agent.write_gate import (
     PROPOSAL_TOOLS,
@@ -2944,7 +2945,7 @@ class AgentRunner:
         attempts = 1
         for _ in range(3):
             try:
-                parsed = self._extract_json(raw)
+                parsed = self._extract_reply(raw, role)
                 if not isinstance(parsed, dict):
                     raise ValueError("Model did not return a JSON object")
                 return parsed
@@ -2967,7 +2968,7 @@ class AgentRunner:
                     )
                 attempts += 1
         try:
-            parsed = self._extract_json(raw)
+            parsed = self._extract_reply(raw, role)
             if not isinstance(parsed, dict):
                 raise ValueError("not a JSON object")
             return parsed
@@ -3009,6 +3010,14 @@ class AgentRunner:
     # gpt-oss on Bedrock writes its reasoning inline as <reasoning>…</reasoning>
     # ahead of the answer, sometimes unclosed when it runs out of tokens.
     _REASONING_RE = re.compile(r"<reasoning>.*?(?:</reasoning>|\Z)", re.S)
+
+    def _extract_reply(self, raw: str, role: str | None) -> Any:
+        """The JSON in *raw*; for a tool choice, also one in the model's native format."""
+        if role == "executor":
+            call = parse_native_tool_call(raw)
+            if call is not None:
+                return call
+        return self._extract_json(raw)
 
     def _extract_json(self, raw: str) -> Any:
         raw = self._REASONING_RE.sub("", raw or "").strip()
