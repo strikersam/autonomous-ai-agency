@@ -14,6 +14,8 @@ import os
 import shutil
 import stat
 import subprocess  # nosec B404 - fixed git argv, list form, no shell
+import tempfile
+import time
 from pathlib import Path, PurePath
 
 log = logging.getLogger("qwen-proxy")
@@ -44,7 +46,17 @@ TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 EXCLUDED_NAMES = tuple(pattern.rstrip("/").lower() for pattern in BASELINE_EXCLUDES)
 # RepowiseIntelligence writes thousands of generated pages here; git ignores it too.
 GENERATED_DIR = ".Codex"
-_COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", GENERATED_DIR)
+# Folders one run makes under the temporary folder and removes itself when it ends.
+# Give any new one the "llm-task-" prefix: these are left out of copies and cleaned up.
+TASK_DIRS = ("llm-task-*", "task-resume-*")
+# A git worktree: registered with git, and removed through it.
+_WORKTREE_DIR = "llm-task-wt-*"
+# On Altare the temporary folder is the app folder, so each copy also held every earlier
+# task folder, nested ever deeper, until the disk was full and the site went down.
+# The longest TASK_EXECUTION_TIMEOUT_SEC allowed is 24 h; a folder's own time does not
+# change with edits deeper inside, so a younger one may still be in use by another process.
+LEFTOVER_AGE_S = 25 * 3600
+_COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", ".venv", GENERATED_DIR)
 
 
 def is_special(path: str) -> bool:
@@ -83,14 +95,47 @@ def is_protected(root: str, path: str) -> bool:
     return any(is_excluded(os.path.relpath(p, root)) for p in (named, real))
 
 
+def _is_task_dir(path: str) -> bool:
+    """True for a task folder; a project's own file may have a name like that."""
+    name = os.path.basename(path)
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in TASK_DIRS) and os.path.isdir(path)
+
+
 def copy_ignore(root: str, directory: str, names: list[str]) -> set[str]:
     """``shutil.copytree`` ignore callback, bound to *root*: bulky dirs, secrets and links to them, pipes."""
     return {
         name for name in names
         if _name_excluded(name) or any(fnmatch.fnmatchcase(name, skip) for skip in _COPY_SKIP)
+        or _is_task_dir(os.path.join(directory, name))
         or is_special(os.path.join(directory, name))
         or os.path.islink(os.path.join(directory, name)) and is_protected(root, os.path.join(directory, name))
     }
+
+
+def remove_leftover_task_dirs(max_age_s: float = LEFTOVER_AGE_S) -> int:
+    """Delete task folders a killed process left in the temporary folder; return how many."""
+    removed = 0
+    try:
+        entries = list(os.scandir(tempfile.gettempdir()))
+    except OSError as exc:
+        log.warning("Could not look for leftover task folders: %s", exc)
+        return 0
+    for entry in entries:
+        if fnmatch.fnmatchcase(entry.name, _WORKTREE_DIR) or not any(
+                fnmatch.fnmatchcase(entry.name, pattern) for pattern in TASK_DIRS):
+            continue
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            if time.time() - entry.stat(follow_symlinks=False).st_mtime < max_age_s:
+                continue
+            shutil.rmtree(entry.path)
+            removed += 1
+        except OSError as exc:
+            log.warning("Could not remove leftover task folder %s: %s", entry.name, exc)
+    if removed:
+        log.info("Removed %d leftover task folder(s)", removed)
+    return removed
 
 
 def only_vanished_files(exc: Exception) -> bool:
