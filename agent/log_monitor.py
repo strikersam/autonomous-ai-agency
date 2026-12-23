@@ -77,7 +77,7 @@ _OPERATIONAL_PATTERNS: tuple[str, ...] = (
 # 2026-10-15 and sent agents hunting for a hermes_server package that does not
 # exist. Matched case-insensitively against the first line only: a traceback
 # below it can carry a real bug's exception, which must still be seen.
-TASK_OUTCOME_PATTERNS: tuple[str, ...] = ("hermes_server: task ",)
+_TASK_OUTCOME_PATTERNS: tuple[str, ...] = ("hermes_server: task ",)
 
 
 class _ErrorCaptureHandler(logging.Handler):
@@ -157,7 +157,7 @@ class LogMonitor:
         # that keep this from becoming the storm this branch guards against.
         msg_l = (message or "").lower()
         first_line = msg_l.split("\n", 1)[0]
-        if any(p in first_line for p in TASK_OUTCOME_PATTERNS):
+        if any(p in first_line for p in _TASK_OUTCOME_PATTERNS):
             return
         if any(p in msg_l for p in _OPERATIONAL_PATTERNS):
             _record_operational(logger_name, message)

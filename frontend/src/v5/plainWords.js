@@ -7,13 +7,14 @@
  */
 const capital = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
-/** A task title without internal ids and prefixes. */
-export function plainTitle(title) {
+/** A task title without internal ids and prefixes; *missing* when the task was deleted. */
+export function plainTitle(title, missing = false) {
   const raw = (title || '').trim();
-  if (!raw) return 'A task that no longer exists';
-  if (/^fix alert: hermes_server: task /i.test(raw)) return 'Look into an agency task that failed';
+  if (!raw) return missing ? 'A task that no longer exists' : 'Agency work without a name';
+  if (/^fix alert: (hermes_server: task |error executing task |task task_)/i.test(raw)) return 'Look into an agency task that failed';
   if (/^fix alert: brain_failover:.*exhausted/i.test(raw)) return 'Look into an outage of the AI models';
-  if (/^fix alert: agency tick error/i.test(raw)) return 'Look into an agency cycle that took too long';
+  if (/^fix alert: agency tick error: cycle exceeded/i.test(raw)) return 'Look into an agency cycle that took too long';
+  if (/^fix alert: agency tick error/i.test(raw)) return 'Look into an agency cycle that failed';
   const routine = raw.match(/^company:([^:]+):([a-z0-9-]+)$/i);
   if (routine) return `${capital(routine[2].replace(/-/g, ' '))} for ${routine[1]}`;
   const marker = raw.match(/^fix: code marker in (?:\.\/)?(\S+)/i);
@@ -42,22 +43,6 @@ export const plainState = (state) => STATES[state] || capital(String(state || 'u
 
 /** True while an agent is doing something, as opposed to waiting. */
 export const isWorking = (state) => ['starting', 'running', 'verifying'].includes(state);
-
-/** Who started a run: the agency, a schedule or a person. */
-export function plainStarter(who) {
-  const raw = who || '';
-  if (!raw) return 'Unknown';
-  if (raw.startsWith('system:')) return 'The agency';
-  if (raw.startsWith('scheduler:')) return 'A schedule';
-  const name = raw.replace(/^user:/, '');
-  return /^[0-9a-f-]{16,}$/i.test(name) ? 'A person' : name;
-}
-
-/** A loop name without the "(in-agent)" style note about where it runs. */
-export const plainLoopName = (name) => (name || '').replace(/\s*\([^)]*\)\s*$/, '');
-
-const GATES = { none: 'No', telegram: 'Yes, on Telegram', human: 'Yes' };
-export const plainGate = (gate) => GATES[gate] || gate;
 
 /** "5 minutes ago" from epoch seconds. */
 export function plainAgo(epochSeconds, now = Date.now()) {

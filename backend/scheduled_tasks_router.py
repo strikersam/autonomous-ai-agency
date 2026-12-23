@@ -41,6 +41,7 @@ class InFlightRun(BaseModel):
     run_id: str
     task_id: str | None
     task_title: str | None
+    task_missing: bool = Field(default=False, description="True when the task was deleted.")
     state: RunState
     owner_id: str | None
     initiated_by: str | None
@@ -93,22 +94,24 @@ async def _active_runs() -> list[RunRecord]:
     return runs[:_MAX_IN_FLIGHT]
 
 
-async def _task_title(task_id: str | None) -> str | None:
+async def _task_title(task_id: str | None) -> tuple[str | None, bool]:
+    """The task's title, and whether the task is gone (not merely unreadable)."""
     if not task_id:
-        return None
+        return None, False
     try:
         task = await get_task_store().get(task_id)
     except Exception:
         log.warning("scheduled tasks: could not read task %s", task_id, exc_info=True)
-        return None
-    return task.title if task is not None else None
+        return None, False
+    return (task.title, False) if task is not None else (None, True)
 
 
 async def _in_flight() -> list[InFlightRun]:
     out: list[InFlightRun] = []
     for run in await _active_runs():
+        title, missing = await _task_title(run.task_id)
         out.append(InFlightRun(
-            run_id=run.run_id, task_id=run.task_id, task_title=await _task_title(run.task_id),
+            run_id=run.run_id, task_id=run.task_id, task_title=title, task_missing=missing,
             state=run.state, owner_id=run.owner_id, initiated_by=run.initiated_by,
             agent_id=run.agent_id, cancel_requested=run.cancel_requested,
             created_at=run.created_at, updated_at=run.updated_at,

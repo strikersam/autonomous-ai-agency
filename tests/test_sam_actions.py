@@ -246,9 +246,13 @@ def test_distinct_parenthesised_details_keep_distinct_fingerprints() -> None:
     assert c.fingerprint() != d.fingerprint()
 
 
-def test_an_agency_tasks_own_failure_is_not_a_fix_task() -> None:
+@pytest.mark.parametrize("line", [
+    "hermes_server: task task_a1dfd4aca2b35f50 failed: RuntimeExecutionError: Runtime",
+    "Error executing task task_a1dfd4aca2b35f50: Runtime 'internal_agent' execution error",
+    "Task task_a1dfd4aca2b35f50 Execution timed out after 600s",
+])
+def test_an_agency_tasks_own_failure_is_not_a_fix_task(line: str) -> None:
     """2026-12-23: each failed fix task raised an alert that queued the next one."""
-    line = "hermes_server: task task_a1dfd4aca2b35f50 failed: RuntimeExecutionError: Runtime"
     alert = sam_actions.SamAlert(title=line, message=line, kind="error", severity="error")
 
     assert alert.is_task_outcome and not alert.fixable
@@ -256,7 +260,8 @@ def test_an_agency_tasks_own_failure_is_not_a_fix_task() -> None:
 
 def test_an_error_that_only_mentions_a_task_stays_fixable() -> None:
     for message in ("scheduler: task store failed: KeyError: 'owner_id'",
-                    "Traceback in handler: hermes_server: task lookup crashed"):
+                    "Traceback in handler: hermes_server: task lookup crashed",
+                    "TaskDispatcher: task task_a1dfd4aca2b35f50 crashed: KeyError"):
         alert = sam_actions.SamAlert(title=message, message=message, kind="error", severity="error")
         assert not alert.is_task_outcome and alert.fixable, message
 

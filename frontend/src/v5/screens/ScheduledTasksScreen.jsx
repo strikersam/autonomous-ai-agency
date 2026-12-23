@@ -10,7 +10,7 @@
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { fmtErr, getScheduledTasks, stopScheduledRun } from '../../api';
-import { isWorking, plainAgo, plainGate, plainLoopName, plainStarter, plainState, plainTitle } from '../plainWords';
+import { isWorking, plainAgo, plainState, plainTitle } from '../plainWords';
 
 const CARD = {
   borderRadius: 12, padding: 14, marginBottom: 14,
@@ -19,6 +19,8 @@ const CARD = {
 };
 const TH = { textAlign: 'left', padding: '6px 8px', fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 };
 const TD = { padding: '6px 8px', fontSize: 13, verticalAlign: 'top' };
+const TITLE_TD = { ...TD, overflowWrap: 'anywhere', minWidth: 120 };
+const runTitle = (run) => plainTitle(run.task_title, run.task_missing);
 const BTN = {
   borderRadius: 8, padding: '4px 10px', fontSize: 13, cursor: 'pointer',
   border: '1px solid color-mix(in oklab, var(--ink) 15%, transparent)',
@@ -47,17 +49,15 @@ function LoopsTable({ loops }) {
   return (
     <div style={{ overflowX: 'auto' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-        <thead><tr><th style={TH}>What it does</th><th style={TH}>When</th><th style={TH}>Asks you first</th></tr></thead>
+        <thead><tr><th style={TH}>What it does</th><th style={TH}>When</th></tr></thead>
         <tbody>
           {loops.map((l) => (
             <tr key={l.id} data-testid={`loop-${l.id}`}>
-              <td style={TD}>
-                <div>{plainLoopName(l.name)}</div>
-                {l.purpose && <div style={NOTE}>{l.purpose}</div>}
-                <Details lines={[l.name !== plainLoopName(l.name) && l.name, l.source, `Level ${l.level}, ${l.trigger}`]} />
+              <td style={TITLE_TD}>
+                <div>{l.summary || l.name}</div>
+                <Details lines={[l.summary && l.name, l.purpose, l.source, `Level ${l.level}, ${l.trigger}, gate: ${l.gate}`]} />
               </td>
               <td style={TD}>{l.cadence}</td>
-              <td style={TD}>{plainGate(l.gate)}</td>
             </tr>
           ))}
         </tbody>
@@ -70,7 +70,7 @@ function StopControl({ run, confirming, busy, onAsk, onCancel, onConfirm }) {
   if (run.cancel_requested) return <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Stop requested</span>;
   if (!confirming) return <button type="button" style={BTN} onClick={onAsk} disabled={busy}>Stop</button>;
   return (
-    <span role="group" aria-label={`Confirm stop of ${plainTitle(run.task_title)}`} style={{ display: 'inline-flex', gap: 6 }}>
+    <span role="group" aria-label={`Confirm stop of ${runTitle(run)}`} style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 6 }}>
       <button type="button" style={DANGER_BTN} onClick={onConfirm} disabled={busy}>Confirm stop</button>
       <button type="button" style={BTN} onClick={onCancel} disabled={busy}>Keep running</button>
     </span>
@@ -82,16 +82,15 @@ function RunsTable({ runs, empty, confirmId, busy, setConfirmId, onStop }) {
   return (
     <div style={{ overflowX: 'auto' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-        <thead><tr><th style={TH}>Task</th><th style={TH}>Status</th><th style={TH}>Started by</th><th style={TH} /></tr></thead>
+        <thead><tr><th style={TH}>Task</th><th style={TH}>Status</th><th style={TH} /></tr></thead>
         <tbody>
           {runs.map((r) => (
             <tr key={r.run_id} data-testid={`run-${r.run_id}`}>
-              <td style={TD}>
-                <div>{plainTitle(r.task_title)}</div>
-                <Details lines={[r.task_title !== plainTitle(r.task_title) && r.task_title, r.task_id, r.run_id]} />
+              <td style={TITLE_TD}>
+                <div>{runTitle(r)}</div>
+                <Details lines={[r.task_title !== runTitle(r) && r.task_title, r.task_id, r.run_id, r.initiated_by && `Started by ${r.initiated_by}`]} />
               </td>
               <td style={TD}><div>{plainState(r.state)}</div><div style={NOTE}>{plainAgo(r.updated_at)}</div></td>
-              <td style={TD}>{plainStarter(r.initiated_by || r.owner_id)}</td>
               <td style={TD}>
                 <StopControl run={r} busy={busy} confirming={confirmId === r.run_id}
                   onAsk={() => setConfirmId(r.run_id)} onCancel={() => setConfirmId(null)}
@@ -125,7 +124,7 @@ export default function ScheduledTasksScreen() {
   useEffect(() => { load(); }, [load]);
 
   const handleStop = async (run) => {
-    const title = plainTitle(run.task_title);
+    const title = runTitle(run);
     setBusy(true);
     setError('');
     setNotice('');

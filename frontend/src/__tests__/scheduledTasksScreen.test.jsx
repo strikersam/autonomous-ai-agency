@@ -45,6 +45,14 @@ test('lists scheduled loops and in-flight runs', async () => {
   expect(screen.getByText('every 2 min')).toBeInTheDocument();
 });
 
+test('a schedule is described in plain words', async () => {
+  const loop = { ...view().loops[0], summary: 'Plans the next piece of work.', purpose: 'Drive one tick' };
+  getScheduledTasks.mockResolvedValue({ data: view({ loops: [loop] }) });
+  render(<ScheduledTasksScreen />);
+  expect(await screen.findByText('Plans the next piece of work.')).toBeInTheDocument();
+  expect(screen.getByText('Drive one tick').closest('details')).not.toHaveAttribute('open');
+});
+
 test('stop needs a confirm step before the request is sent', async () => {
   getScheduledTasks.mockResolvedValue({ data: view() });
   stopScheduledRun.mockResolvedValue({ data: { run_id: 'run_abc', state: 'running', settled: false, cancel_requested: true, flagged: ['run_abc'] } });
@@ -85,7 +93,8 @@ test('shows plain words, with ids only under Details', async () => {
   const run = { ...view().in_flight[0], initiated_by: 'system:dispatcher', updated_at: Date.now() / 1000 - 300 };
   getScheduledTasks.mockResolvedValue({ data: view({ in_flight: [
     { ...run, run_id: 'run_1', task_title: raw },
-    { ...run, run_id: 'run_2', task_title: null, state: 'retrying' },
+    { ...run, run_id: 'run_2', task_title: null, task_missing: true, state: 'retrying' },
+    { ...run, run_id: 'run_3', task_id: null, task_title: null },
   ] }) });
   render(<ScheduledTasksScreen />);
 
@@ -93,8 +102,9 @@ test('shows plain words, with ids only under Details', async () => {
   expect(working).toHaveTextContent('Look into an agency task that failed');
   expect(working).toHaveTextContent('Working on it');
   expect(working).toHaveTextContent('5 minutes ago');
-  expect(working).toHaveTextContent('The agency');
   expect(screen.getByText('run_1').closest('details')).not.toHaveAttribute('open');
+  expect(working).toHaveTextContent('Agency work without a name');
+  expect(working).not.toHaveTextContent('no longer exists');
   const waiting = screen.getByRole('region', { name: 'Waiting' });
   expect(waiting).toHaveTextContent('A task that no longer exists');
   expect(waiting).toHaveTextContent('Waiting to try again');
@@ -105,7 +115,9 @@ test.each([
   ['company:local-llm-server:website-health-scan', 'Website health scan for local-llm-server'],
   ['[portfolio] Evaluate: Ollama v0.40.22 released', 'Evaluate: Ollama v0.40.22 released'],
   ['fix: Code marker in ./log_watcher.py:487 [todo_fixme]', 'Resolve a code note in log_watcher.py:487'],
-  ['Fix alert: Task task_b193e24653109583 Execution timed out', 'Fix alert: a task Execution timed out'],
+  ['Fix alert: Task task_b193e24653109583 Execution timed out', 'Look into an agency task that failed'],
+  ['Fix alert: Agency tick error: cycle exceeded 300s and was cancelled', 'Look into an agency cycle that took too long'],
+  ['Fix alert: Agency tick error: KeyError: x', 'Look into an agency cycle that failed'],
   ['Write the report', 'Write the report'],
 ])('plain title of %s', (raw, plain) => {
   expect(plainTitle(raw)).toBe(plain);

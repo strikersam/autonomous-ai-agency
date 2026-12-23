@@ -22,8 +22,6 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from agent.log_monitor import TASK_OUTCOME_PATTERNS
-
 log = logging.getLogger("qwen-proxy")
 
 _ALERT_TERMS = ("alert", "notification", "error", "warning", "bell")
@@ -54,6 +52,9 @@ _CAPACITY_ALERT_MARKERS = (
     # failover_client's own log line: "brain_failover: all N provider(s) exhausted".
     "provider(s) exhausted", "blocked by inference policy",
 )
+# A task's own failure, as the runtime and the coordinator log it. One failed task
+# writes several of these, and any that queued a fix task would keep the loop going.
+_TASK_OUTCOME = re.compile(r"(?:hermes_server: task |error executing task |task task_)", re.IGNORECASE)
 _FEED_LIMIT = 50
 _DEFECT_WORDING = re.compile(r"\b(expected|assert\w*|should|got)\b", re.IGNORECASE)
 _QUOTED = re.compile(r'"[^"\n]*"')
@@ -90,7 +91,7 @@ class SamAlert:
 
         Queueing a fix task for one loops: that task fails too and raises the next alert.
         """
-        return any(text.lower().startswith(TASK_OUTCOME_PATTERNS) for text in (self.title, self.message))
+        return any(_TASK_OUTCOME.match(text) for text in (self.title, self.message))
 
     @property
     def fixable(self) -> bool:

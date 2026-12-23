@@ -81,3 +81,36 @@ async def test_waiting_runs_that_are_still_wanted_are_left_alone(tmp_path):
         assert (await service.tick(now=time.time() + LATER)).settled == [closed.run_id]
         for run in (open_run, child):
             assert (await runs.get(run.run_id)).state is RunState.RETRYING
+
+
+@pytest.mark.anyio
+async def test_a_run_claimed_meanwhile_is_not_settled(tmp_path, monkeypatch):
+    async with sqlite_pair(tmp_path) as (store, _):
+        runs = task_binding.run_store_for(store)
+        run = await runs.create(RunRecord(
+            task_id=(await _task(store, TaskStatus.FAILED)).task_id, state=RunState.RETRYING))
+        service = RecoveryService(store)
+
+        async def claimed_right_after_the_check(task_id, now):
+            await runs.update(run.run_id, {"lease_token": 7})
+            return False
+
+        monkeypatch.setattr(service, "_lease_live", claimed_right_after_the_check)
+        assert (await service.tick(now=time.time() + LATER)).settled == []
+        assert (await runs.get(run.run_id)).state is RunState.RETRYING
+
+
+@pytest.mark.anyio
+async def test_a_leftover_behind_a_full_page_is_reached(tmp_path, monkeypatch):
+    monkeypatch.setattr("packages.runs.recovery._SCAN_LIMIT", 2)
+    async with sqlite_pair(tmp_path) as (store, _):
+        runs = task_binding.run_store_for(store)
+        old = await runs.create(RunRecord(task_id="gone", state=RunState.RETRYING, created_at=1.0))
+        for _n in range(3):
+            await runs.create(RunRecord(
+                task_id=(await _task(store, TaskStatus.TODO)).task_id, state=RunState.RETRYING))
+        service = RecoveryService(store)
+
+        settled = [r for _n in range(3) for r in (await service.tick(now=time.time() + LATER)).settled]
+
+        assert settled == [old.run_id]

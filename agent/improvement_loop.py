@@ -38,7 +38,7 @@ _MARKER_PATTERN = r"#[[:space:]]*(FIXME|TODO|HACK|XXX)[[:space:]]*[:(]"
 # Not this repo's code: tests hold markers as fixtures, the rest is installed
 # packages and the checkouts agents work in, which can sit inside the repo root.
 _SCAN_EXCLUDED_DIRS = ("tests", ".venv", "venv", "site-packages", "node_modules",
-                       "llm-task-clone-*", "llm-task-copy-*")
+                       "llm-task-*")
 _CRITICAL_CRON = "* * * * *"    # fires within 60 s — for test failures
 _LOW_CRON = "0 9 * * *"         # daily at 9 am — for low-priority issues
 

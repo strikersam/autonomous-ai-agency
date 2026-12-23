@@ -110,6 +110,7 @@ class LoopSpec(BaseModel):
         default="none", description="Human-approval gate guarding risky/​outward actions."
     )
     purpose: str = Field(default="", description="One-line description of intent.")
+    summary: str = Field(default="", description="The intent in plain words, for the dashboard.")
 
     @field_validator("id")
     @classmethod

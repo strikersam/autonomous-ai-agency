@@ -41,7 +41,7 @@ from packages.config import runs_settings
 from packages.runs.lease import RunLease, remaining_s
 from packages.runs.models import TERMINAL_STATES, RunRecord, RunState
 from packages.runs.operations import TOO_EARLY, UNKNOWN, OperationLedger, ReconcileResult
-from packages.runs.store import RunStore
+from packages.runs.store import FencedOut, RunStore
 from packages.runs.task_binding import final_state, run_store_for, walk
 
 log = logging.getLogger("qwen-proxy")
@@ -89,6 +89,7 @@ class RecoveryService:
         self._lease = RunLease(getattr(task_store, "_db", None))
         self._ledger = OperationLedger(self._runs)
         self._clock = clock
+        self._leftover_skip = 0  # where the next leftover pass starts reading
         self.holder = holder or f"recovery-{os.getpid()}-{uuid.uuid4().hex[:8]}"
 
     async def tick(self, now: float | None = None) -> RecoveryReport:
@@ -302,7 +303,12 @@ class RecoveryService:
 
     async def _settle_leftovers(self, now: float, report: RecoveryReport) -> None:
         ttl = runs_settings.lease_ttl_s()
-        for run in await self._scan((RunState.QUEUED, RunState.RETRYING)):
+        # One page per tick, so older runs are reached behind a full page of wanted ones.
+        pages = [await self._runs.list(state=state, limit=_SCAN_LIMIT, skip=self._leftover_skip)
+                 for state in (RunState.QUEUED, RunState.RETRYING)]
+        more = any(len(page) == _SCAN_LIMIT for page in pages)
+        self._leftover_skip = self._leftover_skip + _SCAN_LIMIT if more else 0
+        for run in [r for page in pages for r in page]:
             if not run.task_id or run.updated_at > now - ttl:
                 continue
             task = await self._tasks.get(run.task_id)
@@ -312,8 +318,12 @@ class RecoveryService:
                 continue
             state, reason = (RunState.CANCELLED, "task deleted") if task is None else final_state(task)
             try:
-                await walk(self._runs, run.run_id, state, token=None, reason=reason, actor=ACTOR)
+                # A dispatcher that claimed the task meanwhile wrote its own lease token.
+                await walk(self._runs, run.run_id, state, token=None, reason=reason, actor=ACTOR,
+                           expect={"lease_token": run.lease_token})
                 report.settled.append(run.run_id)
+            except FencedOut:
+                continue
             except Exception:
                 log.warning("run recovery: could not settle run %s", run.run_id, exc_info=True)
 
