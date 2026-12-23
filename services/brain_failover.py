@@ -261,7 +261,8 @@ def disabled_providers(force: bool = False) -> dict[str, str]:
 def _refresh_disabled_cache() -> dict[str, str]:
     """Read the kill-switch set (blocking) and update the cache; never raises."""
     global _DISABLED_CACHE
-    cached = _DISABLED_CACHE[0]
+    before = _DISABLED_CACHE
+    cached = before[0]
     out = _disabled_from_mongo()
     if out is None:
         try:
@@ -269,7 +270,9 @@ def _refresh_disabled_cache() -> dict[str, str]:
         except Exception as exc:  # noqa: BLE001
             log.debug("brain_failover: disabled-provider read failed: %s", exc)
             return _without_expired(cached)
-    _DISABLED_CACHE = (out, time.time())
+    # A switch flipped while storage was being read is newer than what was read.
+    if _DISABLED_CACHE is before:
+        _DISABLED_CACHE = (out, time.time())
     return _without_expired(out)
 
 
