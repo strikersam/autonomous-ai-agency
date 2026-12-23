@@ -185,7 +185,7 @@ def _key_seen_by_a_fresh_process(**env: str) -> str:
         "print(os.environ.get(k['altare'], ''))"
     )
     base = {k: v for k, v in os.environ.items() if "ALTARE" not in k}
-    done = subprocess.run(
+    done = subprocess.run(  # nosec B603 - our own interpreter, fixed code
         [sys.executable, "-c", code], env={**base, **env}, capture_output=True, text=True, check=True,
     )
     return done.stdout.strip().splitlines()[-1] if done.stdout.strip() else ""
@@ -205,3 +205,10 @@ def test_operator_secrets_avoid_the_prefix_altare_refuses():
     names |= {r for s in _specs() if s.server_id == "altare" for r in s.requires}
     names |= {r for c in CONTROLS if c.key.startswith("ALTARE") for r in c.requires}
     assert names == {"AGENCY_ALTARE_API_KEY", "AGENCY_ALTARE_TOKEN"}
+
+
+def test_auth_failure_names_the_variable_to_check():
+    from services.brain_liveness import _describe_http_status
+
+    assert "check AGENCY_ALTARE_API_KEY" in _describe_http_status(401, "", "altare")
+    assert "check GROQ_API_KEY" in _describe_http_status(401, "", "groq")

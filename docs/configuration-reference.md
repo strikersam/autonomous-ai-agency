@@ -152,7 +152,7 @@ and on a per-model `429` the failover chain rotates to the next model in
 | `TOKENIN_MODEL` | `myt/glm-5.3-free` | Default model for the `router.from_env` path when no model is requested. Role presets and the full failover list live in `config/models.yaml`. |
 | `TOKENIN_KEY_ROTATION` | `false` | Opt-in per-key rotation across `TOKENIN_API_KEY`, `_2`, `_3`… (see `<PROVIDER>_KEY_ROTATION` below). |
 | `AGENCY_ALTARE_API_KEY` | (unset) | **Secret, env-only.** `alt_inf_…` key for the Altare AI Platform (inference.altare.global). Makes the `altare` brain provider selectable (paid tier: it joins automatic failover only when paid providers are allowed). Billed by Token Plan or API credit. |
-| `ALTARE_BASE_URL` | `https://inference.altare.global/v1` | Base URL override for the Altare provider. |
+| `ALTARE_BASE_URL` | `https://inference.altare.global/v1` | Base URL override for the Altare provider. Altare itself refuses this name and `ALTARE_DEFAULT_MODEL` on apps it hosts. |
 | `SUBQ_API_KEY` | (unset) | **Secret, env-only.** Key from console.subq.ai. Makes the `subq` brain provider (SubQ Savant 1.4, 4M-token context) selectable, and adds it last in the free failover block. Free on the $0 Start tier (250 RPM); buying credits raises limits. |
 | `SUBQ_BASE_URL` | `https://api.subq.ai/v1` | Base URL override for the SubQ provider. |
 | `SUBQ_DEFAULT_MODEL` | `subq-savant-1.4` | SubQ's `default_model` in the LLM gateway (`config/llm/providers.yaml`). |

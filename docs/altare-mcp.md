@@ -13,7 +13,8 @@ the same self-healing path the [Render monitor](render-mcp.md) uses.
 3. Add it to the backend app as `AGENCY_ALTARE_TOKEN`. Saving redeploys the app.
 
 Altare reserves every variable name that starts with `ALTARE` and refuses to save it,
-which is why ours start with `AGENCY_`. `AGENCY_ALTARE_TOKEN` is not
+which is why the ones you set start with `AGENCY_`. `ALTARE_OPS_ENABLED` and
+`ALTARE_OPS_INTERVAL_SECONDS` are changed in Settings → Platform controls instead. `AGENCY_ALTARE_TOKEN` is not
 `AGENCY_ALTARE_API_KEY`: the latter is a key for Altare's model API.
 
 ## What it does
