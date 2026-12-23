@@ -2949,10 +2949,13 @@ class AgentRunner:
                     raise ValueError("Model did not return a JSON object")
                 return parsed
             except Exception:  # nosec B110 -- reprompt on any parse/shape failure
-                if "{" not in self._REASONING_RE.sub("", raw or ""):
-                    # Only reasoning, no answer: there is nothing to reformat, and
-                    # asking for "a JSON object" from it made the model invent one.
-                    raw = await self._chat_text(model, messages, role=role)
+                answer = self._THINKING_RE.sub("", raw or "").strip()
+                if not self._JSON_START_RE.search(answer):
+                    # Nothing to reformat, and asking for "a JSON object" from it
+                    # made the model invent one: re-ask the original question.
+                    raw = await self._chat_text(
+                        model, self._json_reask_messages(messages, answer), role=role,
+                    )
                 else:
                     raw = await self._chat_text(
                         model,
@@ -2977,6 +2980,31 @@ class AgentRunner:
                 f"Model did not return a JSON object after {attempts} attempts; "
                 f"last raw output (truncated to 200 chars): {snippet!r}"
             ) from exc
+
+    _THINKING_RE = re.compile(r"<(reasoning|think)>.*?(?:</\1>|\Z)", re.S)
+    # A brace that opens an object. A bare "{" also occurs in prose ("{service}").
+    _JSON_START_RE = re.compile(r"\{\s*[\"']")
+
+    @staticmethod
+    def _json_reask_messages(
+        messages: list[dict[str, str]], answer: str
+    ) -> list[dict[str, str]]:
+        """The original question again, naming the format error if the reply was prose.
+
+        An unchanged prompt got the same prose back on every retry, so a planner that
+        started investigating instead of planning failed the whole task.
+        """
+        if not answer:
+            return messages
+        return [
+            *messages,
+            {"role": "assistant", "content": answer[:2000]},
+            {"role": "user", "content": (
+                "That reply was not a JSON object, so it could not be used. Do not investigate or explain. "
+                "Answer the request above now with only the JSON object in the format the "
+                "instructions define, starting with { and ending with }."
+            )},
+        ]
 
     # gpt-oss on Bedrock writes its reasoning inline as <reasoning>…</reasoning>
     # ahead of the answer, sometimes unclosed when it runs out of tokens.
