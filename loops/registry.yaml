@@ -58,7 +58,7 @@ loops:
   # ── Self-healing loops ──────────────────────────────────────────────────
   - id: autonomous-fix
     name: Autonomous Fix
-    summary: "Looks for failing checks and opens a pull request with a fix."
+    summary: "Looks for pull requests with failing checks and adds a fix to them."
     pattern: ci-sweeper
     level: L3
     trigger: schedule
@@ -86,7 +86,7 @@ loops:
 
   - id: openclaw-auto-fix
     name: OpenClaw Auto-Fix
-    summary: "Repairs parts of the platform that are known to break easily."
+    summary: "Scans the code for security problems and drafts a pull request for the one kind it can fix."
     pattern: ci-sweeper
     level: L3
     trigger: schedule
@@ -128,7 +128,7 @@ loops:
 
   - id: altare-ops-monitor
     name: Altare Platform Monitor (MCP)
-    summary: "Watches the Altare hosting and repairs deploys that failed or got stuck."
+    summary: "Watches the Altare hosting and creates a repair task when a deploy fails or gets stuck."
     pattern: self-heal
     level: L3
     trigger: daemon
@@ -256,7 +256,7 @@ loops:
 
   - id: improvement-loop
     name: Improvement Loop (in-agent)
-    summary: "Suggests small improvements to the code."
+    summary: "Finds small improvements to the code and creates tasks for them."
     pattern: daily-triage
     level: L3
     trigger: daemon
@@ -312,7 +312,7 @@ loops:
 
   - id: daily-industry-update
     name: Daily Industry Update
-    summary: "Collects the day's AI and industry news."
+    summary: "Meant to collect the day's AI and industry news. Not working: the backend has no such feature yet."
     pattern: learn-scan
     level: L3
     trigger: schedule
@@ -340,7 +340,7 @@ loops:
 
   - id: user-research-scan
     name: Weekly User-Research Scan
-    summary: "Looks for user feedback in the project and its issues."
+    summary: "Looks through the code for unfinished spots and opens an issue with suggestions."
     pattern: learn-scan
     level: L3
     trigger: schedule
@@ -355,7 +355,7 @@ loops:
   # ── Triage / orchestration loops ────────────────────────────────────────
   - id: agency-cycle
     name: Agency Cycle
-    summary: "Plans the agency's work and hands it to the agents."
+    summary: "Runs the tests and a security scan, then has an agent fix the tests that fail."
     pattern: daily-triage
     level: L3
     trigger: schedule
@@ -469,7 +469,7 @@ loops:
   # ── Revenue ─────────────────────────────────────────────────────────────
   - id: bounty-hunter
     name: Bounty Hunter
-    summary: "Finds paid open source work, solves it, and claims it once you approve."
+    summary: "Finds paid open source work, solves it, and claims it once you approve. Off unless you turn it on."
     pattern: issue-triage
     level: L2
     trigger: schedule
@@ -545,7 +545,7 @@ loops:
   # ── Quality / safety gate loops ─────────────────────────────────────────
   - id: nightly-regression
     name: Nightly Regression
-    summary: "Runs every test each night and reports failures."
+    summary: "Clicks through the website in a real browser each night, tests Telegram approvals, and reports failures."
     pattern: ci-sweeper
     level: L3
     trigger: schedule
@@ -587,11 +587,11 @@ loops:
 
   - id: keepalive
     name: Keep-alive Heartbeat
-    summary: "Pings the backend so it does not go to sleep."
+    summary: "Pings the backend during the day so it does not go to sleep."
     pattern: infra-heartbeat
     level: L3
     trigger: schedule
-    cadence: every 5 min
+    cadence: every 5 min, 06:00-21:59 UTC
     runs_per_day: 288
     cost: low
     source: .github/workflows/keepalive.yml
@@ -644,7 +644,7 @@ loops:
 
   - id: catalogue-probe
     name: Provider Catalogue Probe
-    summary: "Checks each day that every AI model in use still answers."
+    summary: "Checks each day that the main model of NVIDIA, Cerebras, Groq and Anthropic still answers."
     pattern: infra-heartbeat
     level: L1
     trigger: schedule
