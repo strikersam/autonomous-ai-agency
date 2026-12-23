@@ -449,6 +449,11 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     # Savant 1.4 lists Free for input, cached input and output on its models
     # page. Its earlier list price was $0.10 / $0.50 per 1M; update if billed.
     "subq-savant-1.4": (0.0, 0.0),
+    # --- Cloudflare Workers AI (added 2026-12-23) ---
+    # Free within the daily allowance; past it the free plan refuses the call.
+    "@cf/openai/gpt-oss-120b": (0.0, 0.0),
+    "@cf/zai-org/glm-4.7-flash": (0.0, 0.0),
+    "@cf/google/gemma-4-26b-a4b-it": (0.0, 0.0),
 }
 
 

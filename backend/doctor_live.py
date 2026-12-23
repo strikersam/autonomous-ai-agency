@@ -45,6 +45,7 @@ _ADVICE: dict[str, str] = {
     "not_configured": "No API key set for this provider.",
     "policy_blocked": "Not sent: the inference privacy mode does not allow this provider.",
 }
+_CLOUDFLARE_ADVICE = "Needs both CLOUDFLARE_API_TOKEN and a valid CLOUDFLARE_ACCOUNT_ID."
 _UNPROBED = ("not_configured", "policy_blocked")
 
 
@@ -112,7 +113,8 @@ async def _probe_one(
         model=model, key_present=key_present, in_chain=info is not None,
     )
     if not key_present and info is None:
-        return LiveProbe(**base, verdict="not_configured", detail=_ADVICE["not_configured"])
+        advice = _CLOUDFLARE_ADVICE if pid == "cloudflare" else _ADVICE["not_configured"]
+        return LiveProbe(**base, verdict="not_configured", detail=advice)
     # A probe is a real request: it obeys the same privacy mode as agency traffic.
     if spec.get("policy_allowed") is False:
         return LiveProbe(**base, verdict="policy_blocked", detail=_ADVICE["policy_blocked"])
@@ -183,12 +185,13 @@ def _default_sources() -> tuple[list[dict[str, Any]], list[Any], Callable[[str],
 
 def _resolve_spec(spec: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
     """Copy *spec* with its configured URL and the privacy-mode verdict for a probe."""
-    from packages.ai.brain_config import env_value
+    from packages.ai.brain_config import env_value, with_cloudflare_account
 
     pid = str(spec["id"])
     info = chain.get(pid)
     url = (getattr(info, "base_url", "") if info is not None else "") or (
-        env_value(spec.get("base_url_env")) or str(spec.get("default_base_url") or ""))
+        with_cloudflare_account(
+            env_value(spec.get("base_url_env")) or str(spec.get("default_base_url") or "")))
     model = str(getattr(info, "default_model", "") or spec.get("default_model") or "")
 
     def check() -> bool:

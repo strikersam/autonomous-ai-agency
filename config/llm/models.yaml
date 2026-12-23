@@ -2149,6 +2149,45 @@ models:
     priority: 99                    # explicit-only until probed on this account
 
 
+  # ── Cloudflare Workers AI (free daily allowance) ───────────────────────────
+  # Added 2026-12-23 from developers.cloudflare.com/workers-ai/models.
+  "@cf/openai/gpt-oss-120b":
+    provider: cloudflare
+    display_name: GPT-OSS 120B (Cloudflare)
+    context_window: 128000
+    max_output_tokens: 8192         # ours; the daily allowance is small
+    supports_tools: true            # per Cloudflare docs, not probed here
+    supports_function_calling: true
+    supports_streaming: true
+    input_cost_per_1m: 0.0
+    output_cost_per_1m: 0.0
+    priority: 99                    # explicit-only until probed on this account
+
+  "@cf/zai-org/glm-4.7-flash":
+    provider: cloudflare
+    display_name: GLM-4.7 Flash (Cloudflare)
+    context_window: 131072
+    max_output_tokens: 8192         # ours; the daily allowance is small
+    supports_tools: true            # per Cloudflare docs, not probed here
+    supports_function_calling: true
+    supports_streaming: true
+    input_cost_per_1m: 0.0
+    output_cost_per_1m: 0.0
+    priority: 99                    # explicit-only until probed on this account
+
+  "@cf/google/gemma-4-26b-a4b-it":
+    provider: cloudflare
+    display_name: Gemma 4 26B (Cloudflare)
+    context_window: 256000
+    max_output_tokens: 8192         # ours; the daily allowance is small
+    supports_tools: true            # per Cloudflare docs, not probed here
+    supports_function_calling: true
+    supports_streaming: true
+    supports_images: true
+    input_cost_per_1m: 0.0
+    output_cost_per_1m: 0.0
+    priority: 99                    # explicit-only until probed on this account
+
   # ── SubQ (free tier, api.subq.ai) ──────────────────────────────────────────
   # Added 2026-12-18 from docs.subq.ai (Models page). Not yet probed from this
   # repo, so explicit-only (priority 99). Temperature is fixed at 1 and
