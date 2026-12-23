@@ -226,18 +226,21 @@ def test_a_full_disk_does_not_stop_startup(disks, monkeypatch):
 
 
 def test_task_folders_do_not_use_the_apps_pytest_or_git_settings(disks):
-    import subprocess
+    import subprocess  # nosec B404 - fixed argv, list form, no shell
     import sys
 
     app, _tmp, _free = disks
     (app / "pytest.ini").write_text("[pytest]\naddopts = --no-such-option\n")
-    subprocess.run(["git", "init", "-q", str(app)], check=True)
+    wb._git(str(app), "init", "-q")
     wb.use_roomy_temp_dir(str(app))
     task = tempfile.mkdtemp(prefix="llm-task-clone-")
     (app / "llm-task-tmp" / os.path.basename(task) / "test_x.py").write_text("def test_x(): pass\n")
-    ran = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=task, capture_output=True, text=True)
+    ran = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],  # nosec B603 - fixed argv
+                         cwd=task, capture_output=True, text=True)
     assert ran.returncode == 0, ran.stdout + ran.stderr
-    assert subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=task, capture_output=True).returncode != 0
+    wb._git(str(app), "rev-parse", "--show-toplevel")  # the app is a repository ...
+    with pytest.raises(subprocess.CalledProcessError):  # ... and a task folder is not part of it
+        wb._git(task, "rev-parse", "--show-toplevel")
 
 
 def test_the_app_disk_folder_itself_is_never_a_leftover(disks):
