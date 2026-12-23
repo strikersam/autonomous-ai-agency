@@ -1,0 +1,256 @@
+"""A plan step changes a real file, by a small edit, built on the file as it is now.
+
+Production 2026-12-23: every task that wrote code failed on one of these. Plans named
+``<module identified in steps 2-3>``; a reply naming ``/app/log_watcher.py`` ended the step;
+CHANGELOG.md (1.5 million characters) had to be returned whole in a 4,000-token reply; and
+``append`` read only its first 200,000 characters, so it would have cut off the rest.
+"""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent import step_files
+from agent.loop import AgentRunner
+from agent.prompts import build_execution_prompt, build_planning_prompt, build_verification_prompt
+
+FINISH = {"tool": "finish", "args": {"reason": "done"}}
+PASS = {"status": "pass", "issues": []}
+EDIT = "FILE: {path}\nACTION: edit\n<<<<<<< SEARCH\n{old}\n=======\n{new}\n>>>>>>> REPLACE"
+
+
+class Model:
+    """Scripted brain: tool choices, the file question, verdicts and text replies."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, texts: list[str] = (), files: Any = None,
+                 tools: list[dict] = (), verdict: dict | None = None) -> None:
+        self.texts, self.tools = list(texts), list(tools)
+        self.files, self.verdict = files, verdict or PASS
+        self.prompts: list[str] = []
+        self.asked = 0
+        this = self
+
+        async def chat_json(_self: object, _model: str, messages: list, role: str | None = None) -> dict:
+            head = str(messages[0]["content"])
+            if head.startswith("Check syntax and logic"):
+                this.prompts.append(messages[1]["content"])
+                return this.verdict
+            if head.startswith("Name the files"):
+                this.asked += 1
+                this.prompts.append(messages[1]["content"])
+                if isinstance(this.files, Exception):
+                    raise this.files
+                return {"files": this.files or []}
+            return this.tools.pop(0) if this.tools else FINISH
+
+        async def chat_text(_self: object, _model: str, messages: list, role: str | None = None) -> str:
+            this.prompts.append(messages[-1]["content"])
+            return this.texts.pop(0)
+
+        monkeypatch.setattr(AgentRunner, "_chat_json", chat_json)
+        monkeypatch.setattr(AgentRunner, "_chat_text", chat_text)
+
+
+def _runner(tmp_path: Path, **files: str) -> tuple[AgentRunner, Path]:
+    root = tmp_path / "repo"
+    root.mkdir()
+    for name, text in {"notes.txt": "one\ntwo\n", **files}.items():
+        (root / name).write_text(text, encoding="utf-8")
+    return AgentRunner(ollama_base="http://localhost:11434", workspace_root=root), root
+
+
+def _step(runner: AgentRunner, files: list[str], kind: str = "edit") -> dict[str, Any]:
+    step = {"id": 5, "description": "apply the fix", "files": files, "type": kind}
+    return asyncio.run(runner._execute_step(goal="fix it", step=step, requested_model=None))
+
+
+# ── which file ───────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("name", [
+    "<module identified in steps 2-3>", "<package>/ chosen in step 4", "tests/", "TBD", "", "src/*.py",
+    "the file from step 2"])
+def test_a_description_is_not_a_file(tmp_path: Path, name: str) -> None:
+    assert step_files.is_placeholder(name, tmp_path)
+
+
+def test_real_names_are_kept_even_when_unusual(tmp_path: Path) -> None:
+    (tmp_path / "my notes.txt").write_text("x")
+    names = ["agent/loop.py", "my notes.txt", "app/[id]/page.tsx", ".gitignore", "Makefile", "new/file.py"]
+    assert step_files.real_targets(names, tmp_path) == names
+
+
+def test_known_roots_are_removed_and_nothing_else_is(tmp_path: Path) -> None:
+    for named in ("/app/a/b.py", "/home/user/repo/a/b.py", f"{tmp_path.as_posix()}/a/b.py", "`./a/b.py`"):
+        assert step_files.repo_relative(named, tmp_path) == "a/b.py"
+    for outside in ("/etc/passwd", "../x.py", "/application/x.py", "/app/../etc/passwd"):
+        assert not step_files.repo_relative(outside, tmp_path).startswith("a/")
+        with pytest.raises(ValueError, match="traversal"):
+            AgentRunner(ollama_base="http://x", workspace_root=tmp_path).tools._resolve_path(
+                step_files.repo_relative(outside, tmp_path))
+
+
+def test_a_placeholder_is_resolved_from_what_earlier_steps_found(tmp_path, monkeypatch) -> None:
+    runner, root = _runner(tmp_path)
+    runner._earlier_steps = [{"step_id": 2, "description": "find it", "status": "applied",
+                              "observations": [{"tool": "finish", "result": "the module is notes.txt"}]}]
+    model = Model(monkeypatch, [EDIT.format(path="notes.txt", old="two", new="2")], files=["notes.txt"])
+    result = _step(runner, ["<module identified in steps 2-3>"])
+    assert result["status"] == "applied" and result["changed_files"] == ["notes.txt"]
+    assert (root / "notes.txt").read_text() == "one\n2\n"
+    assert "the module is notes.txt" in model.prompts[0]
+
+
+@pytest.mark.parametrize("answer", [[], ["<still unknown>"], ValueError("not JSON")])
+def test_a_step_nobody_can_place_writes_nothing_and_is_not_done(tmp_path, monkeypatch, answer) -> None:
+    runner, root = _runner(tmp_path)
+    Model(monkeypatch, files=answer)
+    result = _step(runner, ["<module>"], "create")
+    assert result["status"] == "skipped" and not result["changed_files"]
+    assert [p.name for p in root.iterdir() if p.is_file()] == ["notes.txt"]
+
+
+def test_an_outage_while_asking_is_still_an_outage(tmp_path, monkeypatch) -> None:
+    runner, _ = _runner(tmp_path)
+    Model(monkeypatch, files=RuntimeError("All brain providers exhausted"))
+    with pytest.raises(RuntimeError, match="exhausted"):
+        _step(runner, ["<module>"])
+
+
+def test_a_reply_naming_the_app_folder_means_the_target(tmp_path, monkeypatch) -> None:
+    for number, base in enumerate(("/app/", "/workspace/repo/")):
+        home = tmp_path / str(number)
+        home.mkdir()
+        runner, root = _runner(home)
+        Model(monkeypatch, [f"FILE: {base}notes.txt\nACTION: replace\n```text\nnew\n```"])
+        assert _step(runner, ["/app/notes.txt"])["status"] == "applied"
+        assert (root / "notes.txt").read_text() == "new\n"
+
+
+def test_tool_paths_under_the_app_folder_are_read(tmp_path, monkeypatch) -> None:
+    runner, _ = _runner(tmp_path)
+    Model(monkeypatch, tools=[{"tool": "read_file", "args": {"path": "/app/notes.txt"}}])
+    result = _step(runner, [], "analyze")
+    assert result["observations"][0]["result"] == "one\ntwo\n"
+
+
+def test_a_file_the_tool_loop_already_changed_is_not_written_again(tmp_path, monkeypatch) -> None:
+    runner, root = _runner(tmp_path)
+    Model(monkeypatch, tools=[{"tool": "edit_file", "args": {
+        "path": "notes.txt", "old_string": "two", "new_string": "2"}}])  # no text reply is scripted
+    result = _step(runner, ["notes.txt"])
+    assert result["status"] == "applied" and result["changed_files"] == ["notes.txt"]
+    assert (root / "notes.txt").read_text() == "one\n2\n"
+
+
+def test_a_rejected_tool_edit_does_not_count_as_the_change(tmp_path, monkeypatch) -> None:
+    runner, root = _runner(tmp_path)
+    Model(monkeypatch, [EDIT.format(path="notes.txt", old="two", new="2")] * 5,
+          tools=[{"tool": "edit_file", "args": {"path": "notes.txt", "old_string": "two", "new_string": "2"}}],
+          verdict={"status": "fail", "issues": ["wrong"]})
+    assert _step(runner, ["notes.txt"])["status"] == "failed"
+    assert (root / "notes.txt").read_text() == "one\ntwo\n"
+
+
+# ── how it is changed ────────────────────────────────────────────────────────
+
+def test_a_huge_file_is_edited_in_place(tmp_path, monkeypatch) -> None:
+    body = "# Changelog\n\n## Unreleased\n" + "".join(f"- entry {i}\n" for i in range(60_000))
+    runner, root = _runner(tmp_path, **{"CHANGELOG.md": body})
+    model = Model(monkeypatch, [EDIT.format(path="CHANGELOG.md", old="## Unreleased", new="## Unreleased\n- new")])
+    assert _step(runner, ["CHANGELOG.md"])["status"] == "applied"
+    assert (root / "CHANGELOG.md").read_text() == body.replace("## Unreleased\n", "## Unreleased\n- new\n")
+    assert max(map(len, model.prompts)) < 40_000
+    assert "+- new" in model.prompts[-1]  # the Verifier sees the change, not only the file's start
+
+
+def test_append_keeps_the_whole_of_a_huge_file(tmp_path, monkeypatch) -> None:
+    body = "line of text\n" * 40_000
+    runner, root = _runner(tmp_path, **{"log.md": body})
+    Model(monkeypatch, ["FILE: log.md\nACTION: append\n```text\nlast\n```"])
+    assert _step(runner, ["log.md"])["status"] == "applied"
+    assert (root / "log.md").read_text().startswith(body) and (root / "log.md").read_text().endswith("last\n")
+
+
+def test_a_file_shown_in_part_is_never_replaced(tmp_path, monkeypatch) -> None:
+    body = "line of text\n" * 4_000
+    runner, root = _runner(tmp_path, **{"big.md": body})
+    model = Model(monkeypatch, ["FILE: big.md\nACTION: replace\n```text\nshort\n```"] * 5)
+    result = _step(runner, ["big.md"])
+    assert result["status"] == "failed" and "too long to replace" in result["issues"][0]
+    assert (root / "big.md").read_text() == body
+    assert "too long to replace" in model.prompts[1]
+
+
+@pytest.mark.parametrize("old,why", [("missing", "not in the file"), ("same", "more than once"), (" ", "is empty")])
+def test_an_edit_that_cannot_be_placed_says_why(old: str, why: str) -> None:
+    _, content, issue = step_files.apply_edit_reply(EDIT.format(path="a", old=old, new="x"), "same\nsame\n")
+    assert content is None and why in issue
+
+
+def test_edits_apply_in_order_and_incomplete_blocks_are_refused() -> None:
+    first = EDIT.format(path="a.py", old="x = 1", new="x = 2")
+    second = "\n<<<<<<< SEARCH\ny = 1\n=======\n>>>>>>> REPLACE"
+    assert step_files.apply_edit_reply(first + second, "x = 1\ny = 1\nz = 1\n") == ("a.py", "x = 2\nz = 1\n", "")
+    assert step_files.apply_edit_reply(first.replace(">>>>>>> REPLACE", ""), "x = 1\n")[1] is None
+
+
+def test_an_edit_to_another_file_is_refused(tmp_path, monkeypatch) -> None:
+    runner, root = _runner(tmp_path, **{"other.txt": "one\n"})
+    Model(monkeypatch, [EDIT.format(path="other.txt", old="one", new="1")] * 5)
+    assert _step(runner, ["notes.txt"])["status"] == "failed"
+    assert (root / "other.txt").read_text() == "one\n"
+
+
+def test_an_edit_builds_on_the_sandbox_copy(tmp_path, monkeypatch) -> None:
+    runner, _ = _runner(tmp_path)
+    box = {"notes.txt": "one\ntwo\nthree from step 1\n"}
+
+    class Sandbox:
+        async def call_tool(self, name: str, args: dict[str, Any]) -> str:
+            if name == "read_file":
+                return box[args["path"]]
+            assert name == "apply_diff"
+            box[args["path"]] = args["new_content"]
+            return "ok"
+
+    runner._mcp = Sandbox()
+    Model(monkeypatch, [EDIT.format(path="notes.txt", old="two", new="2")])
+    assert _step(runner, ["notes.txt"])["status"] == "applied"
+    assert box["notes.txt"] == "one\n2\nthree from step 1\n"
+
+
+# ── prompts ──────────────────────────────────────────────────────────────────
+
+def test_prompts_show_the_file_and_cap_huge_tool_results() -> None:
+    text = str(build_execution_prompt(
+        goal="g", step={"id": 1}, target_file="a.py", context_items=[{"tool": "read_file", "result": "z" * 900_000}],
+        feedback_issues=[], current_content="value = 41"))
+    assert "value = 41" in text and "ACTION: edit" in text and len(text) < 20_000
+    assert "never write a description" in build_planning_prompt("t", [])[0]["content"]
+
+
+def test_the_verifier_reads_a_short_file_whole_and_a_long_one_as_a_diff() -> None:
+    def view(old: str, new: str) -> str:
+        return build_verification_prompt(goal="g", step={}, target_file="a", original_content=old,
+                                         new_content=new, syntax_issues=[])[1]["content"]
+    assert "New content: b" in view("a", "b")
+    long = "same\n" * 5_000
+    assert "+changed at the end" in view(long, long + "changed at the end\n")
+
+
+def test_github_read_tools_accept_owner_slash_repo(tmp_path, monkeypatch) -> None:
+    runner, _ = _runner(tmp_path)
+    seen: list[tuple] = []
+
+    async def record(*args: Any) -> str:
+        seen.append(args)
+        return "ok"
+
+    monkeypatch.setattr(runner.github, "list_branches", record)
+    monkeypatch.setattr(runner.github, "read_repo_file", record)
+    asyncio.run(runner._dispatch_tool("github_list_branches", {"repo_name": "o/r"}))
+    asyncio.run(runner._dispatch_tool("github_read_repo_file", {"repo_name": "o/r", "path": "a"}))
+    assert seen == [("o", "r"), ("o", "r", "a", "main")]

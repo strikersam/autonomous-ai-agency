@@ -27,12 +27,14 @@ from agent.models import AgentPlan, ToolCall, VerificationResult
 from agent.native_tool_calls import parse_native_tool_call
 from agent.replay_guard import run_recorded
 from agent.write_gate import (
+    PREVIEW_MAX_CHARS,
     PROPOSAL_TOOLS,
     WRITE_TOOLS,
     code_mode_writes_enabled,
     gated_write,
     queue_proposal,
 )
+from agent import step_files
 from agent.token_budget import BudgetExceededError, TokenBudget
 from agent.truncation_guard import TruncatedResponseError, is_truncated, require_complete
 from packages.governance.audit import scrub
@@ -44,6 +46,7 @@ from packages.ai.user_token_quota import (
 from agent.prompts import (
     build_compaction_prompt,
     build_execution_prompt,
+    build_format_repair_prompt,
     build_planning_prompt,
     build_tool_prompt,
     build_verification_prompt,
@@ -946,6 +949,7 @@ class AgentRunner:
                         break
 
                 step_data = step.model_dump()
+                self._earlier_steps = step_results
                 self._log_event(session_id, "step_start", {"step_id": step_data["id"], "description": step_data["description"]})
                 cm_token = _cm_metrics.begin_step(_cm_metrics.assign_arm(cm_seed, step_data["id"]))
                 result = {}
@@ -1426,9 +1430,10 @@ class AgentRunner:
         context_items: list[dict[str, Any]] = []
         changed_files: list[str] = []
         retries = 0
-        target_files = list(step.get("files") or [])
+        named_files = list(step.get("files") or [])
+        target_files = step_files.real_targets(named_files, self.tools.root)
 
-        if not target_files and step.get("type") == "create":
+        if not named_files and step.get("type") == "create":
             target_files = [f"generated/step_{step['id']}.txt"]
         elif not target_files and step.get("type") == "github":
             target_files = ["github_operation"]
@@ -1519,6 +1524,7 @@ class AgentRunner:
                         executor_model, tool_messages, role="executor"
                     )
                 call = self._coerce_tool_call(tool_call)
+                call.args = step_files.with_repo_path(call.args, self.tools.root)
             except Exception as exc:
                 tool_retry_count += 1
                 pending_selection_error = str(exc) or type(exc).__name__
@@ -1655,7 +1661,12 @@ class AgentRunner:
                 "models": {"executor": executor_model, "verifier": verifier_model},
             }
 
-        if not target_files and step.get("type") not in ("github", "analyze"):
+        # A file the tool loop already changed passed the same gate (agent/write_gate.py).
+        target_files = [f for f in target_files if f not in changed_files]
+        if not target_files and not changed_files and step.get("type") not in ("github", "analyze"):
+            target_files = await self._ask_for_targets(executor_model, goal, step, observations)
+
+        if not target_files and not changed_files and not named_files and step.get("type") not in ("github", "analyze"):
             # Route search_code through _mcp (E2B sandbox) when attached so
             # the agent sees the sandbox's files, not the host worktree's.
             from agent.mcp_client import MCPUnavailableError as _MCPUnavail
@@ -1678,7 +1689,7 @@ class AgentRunner:
                 search_hits = self.tools.search_code(step["description"], limit=3)
                 target_files = [hit["path"] for hit in search_hits if isinstance(hit.get("path"), str)]
 
-        if not target_files and step.get("type") not in ("github", "analyze"):
+        if not target_files and not changed_files and step.get("type") not in ("github", "analyze"):
             return {
                 "step_id": step["id"],
                 "description": step["description"],
@@ -1714,7 +1725,7 @@ class AgentRunner:
                     "observations": observations,
                     "models": {"executor": executor_model, "verifier": verifier_model},
                 }
-            original_content = self._safe_read(target_file)
+            original_content = await self._current_content(target_file)
             retries = 0
             feedback_issues: list[str] = []
             pending_fixes: list[str] = []
@@ -1729,47 +1740,15 @@ class AgentRunner:
                             target_file=target_file,
                             context_items=context_items,
                             feedback_issues=feedback_issues,
+                            current_content=original_content,
+                            earlier_steps=step_files.earlier_findings(getattr(self, "_earlier_steps", [])),
                         ),
                     )
-                parsed = self._parse_execution_response(response, target_file)
-                if not parsed:
-                    repaired = await self._chat_text(
-                        executor_model,
-                        [
-                            {
-                                "role": "system",
-                                "content": (
-                                    "Convert the input into the required format only.\n"
-                                    "Return ONLY:\n"
-                                    "FILE: <path>\n"
-                                    "ACTION: <create|replace|append>\n"
-                                    "```text\n"
-                                    "<FULL FILE CONTENT>\n"
-                                    "```"
-                                ),
-                            },
-                            {"role": "user", "content": response},
-                        ],
-                    )
-                    parsed = self._parse_execution_response(repaired, target_file)
-                if not parsed:
+                parsed, why_not = await self._read_reply(
+                    executor_model, response, target_file, original_content)
+                if parsed is None:
                     retries += 1
-                    # Provide a more helpful error message so the LLM knows
-                    # exactly what went wrong on the retry.
-                    if "```" not in response:
-                        feedback_issues = [
-                            "Your response is missing the FILE:/ACTION:/``` format. "
-                            "Return ONLY:\nFILE: <path>\nACTION: create|replace|append\n```text\n<full content>\n```"
-                        ]
-                    elif not response.rstrip().endswith("```"):
-                        feedback_issues = [
-                            "Your response was TRUNCATED — the closing ``` is missing. "
-                            "The file content was cut off. If the file is too large, "
-                            "use ACTION: append to add only the changed section. "
-                            "Otherwise, return the complete file with the closing ```."
-                        ]
-                    else:
-                        feedback_issues = ["You violated format. Fix only format."]
+                    feedback_issues = [why_not]
                     if retries > 2:
                         return {
                             "step_id": step["id"],
@@ -1793,7 +1772,6 @@ class AgentRunner:
                         "observations": observations,
                         "models": {"executor": executor_model, "verifier": verifier_model},
                     }
-                new_content = self._clean_generated_file_content(new_content)
                 syntax_issues = self._local_syntax_check(out_path, new_content)
                 syntax_issues.extend(self._local_safety_check(out_path, new_content))
 
@@ -2294,7 +2272,7 @@ class AgentRunner:
         # ═══════════════════════════════════════════════════════════════════
         # GitHub Tools
         if tool == "github_read_repo_file":
-            return await self.github.read_repo_file(
+            return await self.github.read_repo_file_compat(
                 repo_name=str(args.get("repo_name", "")),
                 path=str(args.get("path", "")),
                 branch=str(args.get("branch", "main"))
@@ -2324,7 +2302,7 @@ class AgentRunner:
         if tool == "github_list_repos":
             return await self.github.list_repos()
         if tool == "github_list_branches":
-            return await self.github.list_branches(
+            return await self.github.list_branches_compat(
                 repo_name=str(args.get("repo_name", ""))
             )
 
@@ -3151,7 +3129,73 @@ class AgentRunner:
             f"Got: {json.dumps(raw)[:300]}"
         )
 
-    def _parse_execution_response(self, raw: str, fallback_path: str) -> tuple[str, str] | None:
+    async def _ask_for_targets(
+        self, model: str, goal: str, step: dict[str, Any], observations: list[dict[str, Any]]
+    ) -> list[str]:
+        """Real files for a step whose plan named none, from what the run has found so far."""
+        seen = [{"tool": "earlier_steps", "result": step_files.earlier_findings(getattr(self, "_earlier_steps", []))}]
+        try:
+            reply = await self._chat_json(
+                model, step_files.target_question(goal, step, seen + observations[-7:]), role="executor")
+        except Exception as exc:  # noqa: BLE001 - no usable answer means no target
+            if run_resume.is_outage_error(exc):
+                raise
+            log.info("step %s: could not name its files: %s", step.get("id"), exc)
+            return []
+        files = reply.get("files")
+        return step_files.real_targets(files[:3], self.tools.root) if isinstance(files, list) else []
+
+    async def _current_content(self, path: str) -> str:
+        """The whole file as this step finds it: the sandbox's copy when one is attached.
+
+        The host copy only catches up when the run ends, so an edit built on it would undo
+        what an earlier step wrote.
+        """
+        if self._mcp is not None:
+            try:
+                return str(await self._mcp.call_tool("read_file", {"path": path}))
+            except FileNotFoundError:
+                return ""
+            except Exception as exc:  # noqa: BLE001 - fall back to the bytes this run last wrote
+                log.info("sandbox read of %s failed: %s", path, exc)
+        applied = getattr(self, "_applied_content", {}) or {}
+        return applied[path] if path in applied else self._safe_read(path)
+
+    async def _read_reply(
+        self, model: str, response: str, target_file: str, original: str
+    ) -> tuple[tuple[str, str] | None, str]:
+        """``((path, new content), "")`` from an execution reply, or ``(None, what to fix)``."""
+        if step_files.is_edit_reply(response):
+            named, content, why_not = step_files.apply_edit_reply(response, original)
+            if content is None:
+                return None, why_not
+            path = step_files.reply_path(named, target_file, self.tools.root)
+            if path != target_file:
+                return None, f"ACTION: edit may only change the target file, {target_file}."
+            return (path, content), ""
+        if step_files.replaces_unseen_text(response, original):
+            return None, "This file is too long to replace. Use ACTION: edit with SEARCH/REPLACE blocks."
+        parsed = self._parse_execution_response(response, target_file, original)
+        if not parsed:
+            repaired = await self._chat_text(model, build_format_repair_prompt(response))
+            if not step_files.replaces_unseen_text(repaired, original):
+                parsed = self._parse_execution_response(repaired, target_file, original)
+        if parsed:
+            return (parsed[0], self._clean_generated_file_content(parsed[1])), ""
+        if "```" not in response:
+            return None, (
+                "Your response is missing the FILE:/ACTION:/``` format. "
+                "Return ONLY:\nFILE: <path>\nACTION: create|replace|append\n```text\n<full content>\n```")
+        if not response.rstrip().endswith("```"):
+            return None, (
+                "Your response was TRUNCATED — the closing ``` is missing. "
+                "The file content was cut off. Use ACTION: edit to change only the lines that need it, "
+                "or return the complete file with the closing ```.")
+        return None, "You violated format. Fix only format."
+
+    def _parse_execution_response(
+        self, raw: str, fallback_path: str, original: str | None = None
+    ) -> tuple[str, str] | None:
         match = re.search(
             r"FILE:\s*(?P<path>[^\r\n]+)\s*ACTION:\s*(?P<action>create|replace|append)\s*```[^\n]*\n(?P<content>.*?)\n```",
             raw.strip(),
@@ -3159,11 +3203,11 @@ class AgentRunner:
         )
         if not match:
             return None
-        path = match.group("path").strip() or fallback_path
+        path = step_files.reply_path(match.group("path"), fallback_path, self.tools.root) or fallback_path
         action = match.group("action").strip()
         content = match.group("content")
         if action == "append":
-            existing = self._safe_read(path)
+            existing = original if original is not None and path == fallback_path else self._safe_read(path)
             content = (existing + ("\n" if existing else "") + content).rstrip("\n") + "\n"
         return path, content
 
@@ -3389,7 +3433,7 @@ class AgentRunner:
         ``new_content`` argument, not by re-reading the file).
         """
         try:
-            return self.tools.read_file(path, max_chars=200000)
+            return self.tools.read_file(path, max_chars=PREVIEW_MAX_CHARS)
         except Exception:  # nosec B110 -- best-effort read
             return ""
 

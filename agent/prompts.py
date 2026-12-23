@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from agent.step_files import clip_context, shown_content, verifier_view
+
 
 def build_planning_prompt(
     instruction: str,
@@ -64,6 +66,9 @@ def build_planning_prompt(
                 "Rules:\n"
                 "- Max 30 steps.\n"
                 "- Each step touches limited files.\n"
+                "- \"files\" holds real paths from the repository root (never /app/...). When only an\n"
+                "  earlier step can find the file, use an empty list; never write a description or a\n"
+                "  placeholder such as <file from step 2>.\n"
                 "- No execution — planning only.\n"
                 "- For GitHub issue tasks, include steps to comment on or close the issue using 'github' type.\n"
                 "- Security-sensitive files: admin_auth.py, key_store.py, agent/tools.py, proxy.py.\n"
@@ -293,8 +298,16 @@ def build_execution_prompt(
     target_file: str,
     context_items: list[dict[str, Any]],
     feedback_issues: list[str],
+    current_content: str = "",
+    earlier_steps: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, str]]:
-    context_blob = json.dumps(context_items[-8:], indent=2)
+    context_blob = json.dumps(clip_context(context_items[-8:]), indent=2, default=str)
+    shown, whole = shown_content(current_content)
+    if not current_content:
+        current = "(the file does not exist yet, or is empty)"
+    else:
+        note = "" if whole else " (too long to show in full: change it with ACTION: edit only)"
+        current = f"{note}\n{shown}".lstrip()
     feedback = "\n".join(f"- {issue}" for issue in feedback_issues) or "(none)"
     return [
         {
@@ -303,17 +316,25 @@ def build_execution_prompt(
                 "You are executing ONE step.\n\n"
                 "Return ONLY:\n\n"
                 "FILE: <path>\n"
+                "ACTION: edit\n"
+                "<<<<<<< SEARCH\n"
+                "<lines copied exactly from the current file>\n"
+                "=======\n"
+                "<the lines that take their place>\n"
+                ">>>>>>> REPLACE\n\n"
+                "or, for a new or short file:\n\n"
+                "FILE: <path>\n"
                 "ACTION: <create|replace|append>\n"
                 "```text\n"
                 "<FULL FILE CONTENT>\n"
                 "```\n\n"
                 "Rules:\n"
-                "- Always return the COMPLETE file — never truncate or abbreviate.\n"
-                "- If the file is large, still return the full content. Do NOT use\n"
-                "  comments like '# ... rest unchanged ...' or '# ... existing code ...'.\n"
-                "- If the file is too large to fit in one response, use ACTION: append\n"
-                "  to add only the new/changed section instead of replacing the whole file.\n"
-                "- No explanations. No prose outside the FILE:/ACTION:/``` block."
+                "- To change an existing file, use ACTION: edit. Repeat the SEARCH/REPLACE block for\n"
+                "  each place. SEARCH must match the file exactly and appear in it only once.\n"
+                "- create and replace carry the COMPLETE file: never truncate it or write\n"
+                "  '# ... rest unchanged ...' or '# ... existing code ...'.\n"
+                "- append adds only the new text to the end of the file.\n"
+                "- No explanations. No prose outside the format above."
             ),
         },
         {
@@ -322,11 +343,32 @@ def build_execution_prompt(
                 f"Goal:\n{goal}\n\n"
                 f"Step:\n{json.dumps(step, indent=2)}\n\n"
                 f"Target file:\n{target_file}\n\n"
+                f"Current content of the target file:\n{current}\n\n"
+                f"Earlier steps:\n{json.dumps(earlier_steps or [], indent=2, default=str)}\n\n"
                 f"Context:\n{context_blob}\n\n"
                 f"Fix these issues if present:\n{feedback}"
             ),
         },
     ]
+
+def build_format_repair_prompt(response: str) -> list[dict[str, str]]:
+    """Ask for the same answer again in the FILE/ACTION format."""
+    return [
+        {
+            "role": "system",
+            "content": (
+                "Convert the input into the required format only.\n"
+                "Return ONLY:\n"
+                "FILE: <path>\n"
+                "ACTION: <create|replace|append>\n"
+                "```text\n"
+                "<FULL FILE CONTENT>\n"
+                "```"
+            ),
+        },
+        {"role": "user", "content": response},
+    ]
+
 
 def build_compaction_prompt(history: list[dict[str, Any]]) -> list[dict[str, str]]:
     history_text = "\n".join(f"[{msg.get('role', 'unknown').upper()}] {msg.get('content', '')[:800]}" for msg in history)
@@ -347,5 +389,5 @@ def build_verification_prompt(
     syntax = "\n".join(f"- {issue}" for issue in syntax_issues) or "(none)"
     return [
         {"role": "system", "content": "Check syntax and logic. Return ONLY JSON: { \"status\": \"pass | fail\", \"issues\": [] }"},
-        {"role": "user", "content": f"Goal: {goal}\nStep: {json.dumps(step)}\nFile: {target_file}\nSyntax issues: {syntax}\nNew content: {new_content[:10000]}"},
+        {"role": "user", "content": f"Goal: {goal}\nStep: {json.dumps(step)}\nFile: {target_file}\nSyntax issues: {syntax}\nNew content: {verifier_view(original_content, new_content)}"},
     ]
