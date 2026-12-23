@@ -1953,6 +1953,26 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         minimum=60,
         maximum=86400,
     ),
+    _toggle(
+        "ALTARE_OPS_ENABLED",
+        "Altare ops loop",
+        "platform_ops",
+        "true",
+        "Ask Altare whether the newest deploy failed or is stuck, and open a heal "
+        "when it did. Read-only. Dormant without ALTARE_TOKEN.",
+        live=True,
+        requires=("ALTARE_TOKEN",),
+    ),
+    _number(
+        "ALTARE_OPS_INTERVAL_SECONDS",
+        "Altare ops interval (s)",
+        "platform_ops",
+        "600",
+        "How often the ops loop asks Altare.",
+        live=True,
+        minimum=60,
+        maximum=86400,
+    ),
     _number(
         "OPS_INCIDENT_THRESHOLD",
         "Incident threshold",

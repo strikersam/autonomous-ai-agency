@@ -498,6 +498,43 @@ async def gather_render_evidence() -> dict[str, Any]:
     }
 
 
+async def gather_altare_evidence() -> dict[str, Any]:
+    """The same evidence from Altare, where the backend runs now. Never raises."""
+    from packages.integrations.altare_mcp import get_altare_mcp
+
+    evidence: dict[str, Any] = {"platform": "Altare"}
+    messages: list[str] = []
+    failure = "no log lines in the window"
+    client = get_altare_mcp()
+    try:
+        apps = await client.watched_apps()
+    except Exception as exc:  # noqa: BLE001 - diagnosis must not raise
+        return {**evidence, "available": False, "reason": f"app discovery failed: {exc}"}
+    for app in apps:
+        try:
+            messages += await client.logs(
+                app, since=f"{EVIDENCE_LOOKBACK_MINUTES}m", tail=EVIDENCE_LOG_LIMIT,
+            )
+        except Exception as exc:  # noqa: BLE001 - one unreadable app must not hide the rest
+            failure = f"log fetch failed: {exc}"
+    if not messages:
+        return {**evidence, "available": False, "reason": failure}
+    return {
+        **evidence,
+        "available": True,
+        "line_count": len(messages),
+        "window_minutes": EVIDENCE_LOOKBACK_MINUTES,
+        "phases": summarise_phases(messages),
+        "excerpt": "\n".join(m[:220] for m in messages[-EVIDENCE_QUOTE_LINES:]),
+    }
+
+
+def _altare_configured() -> bool:
+    from packages.config import settings
+
+    return bool(settings.altare_token)
+
+
 def summarise_phases(messages: list[str]) -> dict[str, Any]:
     """Find agent phases that started but never finished.
 
@@ -553,7 +590,8 @@ async def _diagnose_and_file(incident: OperationalIncident) -> None:
     # it was killed (OOM, restart), useless if the MCP sidecar is not deployed.
     evidence: dict[str, Any] = {"phases_in_process": open_phase_report()}
     try:
-        evidence.update(await gather_render_evidence())
+        gather = gather_altare_evidence if _altare_configured() else gather_render_evidence
+        evidence.update(await gather())
     except Exception as exc:  # noqa: BLE001 - file it even without evidence
         evidence.update({"available": False, "reason": str(exc)})
     incident.evidence = evidence
@@ -637,6 +675,7 @@ def _render_section(evidence: dict[str, Any], stuck_now: str | None) -> list[str
     """The Render-log view: a cross-check, and the only source for windows the
     process could not log because it was killed."""
     parts: list[str] = []
+    source = evidence.get("platform", "Render")
 
     phases = evidence.get("phases") or {}
     stuck = phases.get("likely_stuck_phase")
@@ -644,7 +683,7 @@ def _render_section(evidence: dict[str, Any], stuck_now: str | None) -> list[str
         unfinished = phases.get("unfinished", {})
         parts += [
             "",
-            f"Render logs additionally show `{scrub(str(stuck))}` with "
+            f"{source} logs additionally show `{scrub(str(stuck))}` with "
             f"{unfinished.get(stuck)} more `phase_start` than `phase_end` in the "
             f"window. Unfinished: `{scrub(str(unfinished))}`",
         ]
@@ -652,9 +691,13 @@ def _render_section(evidence: dict[str, Any], stuck_now: str | None) -> list[str
     if evidence.get("available"):
         parts += [
             "",
-            f"**Render logs** (last {evidence.get('window_minutes')}m, "
+            f"**{source} logs** (last {evidence.get('window_minutes')}m, "
             f"{evidence.get('line_count')} lines):",
             f"```\n{scrub(evidence.get('excerpt', ''))[:2500]}\n```",
+        ]
+    elif source != "Render":
+        parts += [
+            "", f"_{source} platform logs unavailable: {scrub(str(evidence.get('reason', 'unknown')))}._",
         ]
     else:
         parts += [

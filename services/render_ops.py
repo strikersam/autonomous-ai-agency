@@ -93,6 +93,8 @@ class RenderFinding:
     title: str
     detail: str
     evidence: dict[str, Any] = field(default_factory=dict)
+    # services/altare_ops.py files Altare findings through this same path.
+    platform: str = "Render"
 
     @property
     def signature(self) -> str:
@@ -502,10 +504,10 @@ async def _report_to_healer(finding: RenderFinding) -> None:
             title=finding.title,
             description=(
                 f"{finding.detail}\n\n"
-                f"**Source:** Render MCP ({finding.kind})\n"
+                f"**Source:** {finding.platform} MCP ({finding.kind})\n"
                 f"**Service:** `{finding.service_name}` (`{finding.service_id}`)\n"
                 f"**Evidence:** `{finding.evidence}`\n\n"
-                "Observed on the Render platform, not in application logs — the "
+                f"Observed on the {finding.platform} platform, not in application logs — the "
                 "process may have had no chance to log anything."
             ),
             severity=finding.severity,
@@ -541,16 +543,16 @@ def _file_issue(finding: RenderFinding) -> bool:
         severity = IssueSeverity.HIGH
 
     issue = DetectedIssue(
-        issue_id=f"render-{finding.signature}",
+        issue_id=f"{finding.platform.lower()}-{finding.signature}",
         category=IssueCategory.PERFORMANCE,
         severity=severity,
         title=finding.title,
         description=(
             f"{finding.detail}\n\n"
-            f"**Source:** Render MCP ({finding.kind})\n"
+            f"**Source:** {finding.platform} MCP ({finding.kind})\n"
             f"**Service:** `{finding.service_name}` (`{finding.service_id}`)\n"
             f"**Evidence:** `{finding.evidence}`\n\n"
-            "This was observed on the Render platform, not in application logs — "
+            f"This was observed on the {finding.platform} platform, not in application logs — "
             "the process itself may have had no chance to log anything."
         ),
     )
