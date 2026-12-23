@@ -43,9 +43,15 @@ _VERB_KINDS = {verb: kind for kind, verbs in {
     "disable": "disable", "build": "add enable create implement introduce",
     "inspect": "evaluate review investigate diagnose audit assess research analyze",
     "test": "test", "document": "document",
+    "raise": "increase raise extend", "lower": "decrease reduce lower shorten",
 }.items() for verb in verbs.split()}
 _PREFIX_RE = re.compile(r"([a-z][a-z -]*):\s")
 _TARGET_RE = re.compile(r"\b(?:for|in|on|to|at|from)\b(?!.*\b(?:for|in|on|to|at|from)\b)(.*)")
+
+# "Evaluate <product> v1.2 release notes for <any purpose>", after the prefix.
+_RELEASE_CHECK_RE = re.compile(
+    r"([a-z]+) (\D+?) v?\d+(?:\.\d+)+(?:-?rc\d+)?"
+    r"(?: release)?(?: notes)?(?: compatibility| upgrade)?(?: for\b.*)?")
 
 
 def _normalize(title: str) -> str:
@@ -74,6 +80,15 @@ def _target(text: str) -> set[str]:
     return _words(found.group(1)) if found else set()
 
 
+def _release_checked(text: str) -> set[str]:
+    """The product whose release a title asks to inspect; empty for other work."""
+    prefix = _PREFIX_RE.match(text)
+    found = _RELEASE_CHECK_RE.fullmatch(text[prefix.end():] if prefix else text)
+    if not found or _VERB_KINDS.get(found.group(1)) != "inspect" or _TARGET_RE.search(found.group(2)):
+        return set()
+    return _words(found.group(2))
+
+
 def _conflict(a: set[str], b: set[str]) -> bool:
     return bool(a and b and a != b)
 
@@ -94,8 +109,9 @@ def same_work(a: str, b: str) -> bool:
     left, right = _words(a) | files_a, _words(b) | files_b
     if not left or not right:
         return False
-    if any("." in n for n in numbers_a & numbers_b):  # one release, reworded purpose
-        return len(left & right) / min(len(left), len(right)) >= 0.5
+    product = _release_checked(a)
+    if product and numbers_a == numbers_b and product == _release_checked(b):
+        return True  # one release to look at, whatever purpose the wording gives
     target_a, target_b = _target(a), _target(b)
     if target_a and target_b and target_a - right and target_b - left:
         return False
