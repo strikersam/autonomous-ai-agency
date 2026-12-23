@@ -453,6 +453,24 @@ class RunResume:
             return False
         return await checkpoints.save(state)
 
+    def reported_files(self) -> tuple[list[str], dict[str, str]]:
+        """``(files to commit, contents of those that a later command moved or deleted)``.
+
+        An uninterrupted run commits a step before the next one runs, so its file is in the
+        history as the step reported it, whatever a command did to it afterwards.
+        """
+        last: dict[str, dict[str, Any]] = {}
+        said: dict[str, dict[str, Any]] = {}
+        for saved in self.steps:
+            last.update(saved["files"])
+            said.update({path: saved["files"][path] for path in saved["result"].get("changed_files") or []
+                         if path in saved["files"]})
+        # Neither there now nor in the base revision: git has no such path to commit.
+        files = sorted(p for p, entry in said.items() if entry["content"] is not None or entry["base"] is not None)
+        gone = {p: said[p]["content"] for p in files
+                if last[p]["content"] is None and said[p]["content"] is not None}
+        return files, gone
+
     async def interrupted(self, reason: str) -> None:
         """The run stopped early; an outage is not the plan's fault, so it is no stall."""
         if reason == OUTAGE:

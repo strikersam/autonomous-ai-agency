@@ -889,24 +889,50 @@ async def test_a_second_cancel_does_not_leave_the_task_registered(tmp_path, monk
     assert adapter._execution_tracker().status("t").state != "running"
 
 
-@pytest.mark.parametrize("refused", [False, True])
-async def test_a_moved_or_refused_file_does_not_drop_the_others_from_the_commit(tmp_path, refused):
+def _saved(files, reported):
+    return {"result": {"changed_files": reported}, "files": files}
+
+
+def _show(root, path):
+    argv = ["git", "show", f"HEAD:{path}"]
+    done = subprocess.run(argv, cwd=root, capture_output=True, text=True)  # nosec - constant git argv
+    return done.stdout if done.returncode == 0 else None
+
+
+async def test_a_refused_file_does_not_drop_the_others_from_the_commit(tmp_path):
     root = _repo(tmp_path / "r")
-    if refused:  # git add fails for a path that .gitignore names
-        (root / ".gitignore").write_text("f1.md\n", encoding="utf-8")
+    (root / ".gitignore").write_text("f1.md\n", encoding="utf-8")  # git add fails for it
+    for name in ("f1.md", "f2.md"):
+        (root / name).write_text("x", encoding="utf-8")
     runner = _Runner(root)
     runner._sync_sandbox_to_host = AsyncMock()
-    (root / "f2.md").write_text("two", encoding="utf-8")
-    if refused:
-        (root / "f1.md").write_text("one", encoding="utf-8")
-
-    def _step(files, reported):
-        return {"result": {"changed_files": reported}, "files": files}
-
-    runner.resume.steps = [_step({p: {"content": "x", "base": None}}, [p]) for p in ("f1.md", "f2.md")]
-    if not refused:  # step 3 moved f1.md away with a command
-        runner.resume.steps.append(_step({"f1.md": {"content": None, "base": None}}, []))
+    runner.resume.steps = [_saved({p: {"content": "x", "base": None}}, [p]) for p in ("f1.md", "f2.md")]
     assert await runner._commit_restored(runner.resume, PLAN)
-    listed = ["git", "ls-tree", "--name-only", "HEAD"]
-    out = subprocess.run(listed, cwd=root, capture_output=True, text=True).stdout  # nosec - constant git argv
-    assert "f2.md" in out.split() and "f1.md" not in out.split()
+    assert _show(root, "f2.md") == "x" and _show(root, "f1.md") is None
+
+
+@pytest.mark.parametrize("sandbox", [False, True])
+@pytest.mark.parametrize("path,base", [("f1.md", None), ("README.md", "digest")])
+async def test_a_file_that_a_later_command_moved_is_committed_as_reported(tmp_path, path, base, sandbox):
+    """As in an uninterrupted run, which commits the step before the command runs."""
+    root = _repo(tmp_path / "r")
+    (root / path).unlink(missing_ok=True)
+    (root / "f2.md").write_text("two", encoding="utf-8")
+    runner = _Runner(root)
+    runner._sync_sandbox_to_host = AsyncMock()
+    if sandbox:
+        runner._mcp = SimpleNamespace(extract_changes_to_worktree=AsyncMock())
+    runner.resume.steps = [_saved({path: {"content": "one", "base": base}}, [path]),
+                           _saved({"f2.md": {"content": "two", "base": None}}, ["f2.md"]),
+                           _saved({path: {"content": None, "base": base}}, [])]
+    assert len(await runner._commit_restored(runner.resume, PLAN)) == 1
+    assert _show(root, path) == "one" and _show(root, "f2.md") == "two"
+    assert (root / path).exists() is sandbox
+
+
+def test_a_file_that_a_step_itself_deleted_is_committed_as_deleted(tmp_path):
+    resume = RunResume("t1", "fp", tmp_path)
+    resume.steps = [_saved({"old.md": {"content": None, "base": "digest"}}, ["old.md"]),
+                    _saved({"tmp.md": {"content": "x", "base": None}}, ["tmp.md"]),
+                    _saved({"tmp.md": {"content": None, "base": None}}, ["tmp.md"])]
+    assert resume.reported_files() == (["old.md"], {})
