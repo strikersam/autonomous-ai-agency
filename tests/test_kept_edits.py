@@ -192,6 +192,22 @@ def test_a_folder_that_became_a_file_or_a_link(repo, tmp_path):
     assert (again / "d").read_text(encoding="utf-8") == "a file\n" and (again / "e").is_symlink()
 
 
+def test_a_folder_that_became_a_link_out_of_the_copy_shows_nothing_from_there(repo, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "f.txt").write_text("someone else's words\n", encoding="utf-8")
+    (repo / "d").mkdir()
+    (repo / "d" / "f.txt").write_text("mine\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "folder")
+    start = start_point(str(repo))
+    (repo / "d" / "f.txt").unlink()
+    (repo / "d").rmdir()
+    (repo / "d").symlink_to(outside, target_is_directory=True)
+    text = "".join(edit_comments(str(repo), start, []))
+    assert "someone else" not in text and "-mine" in text
+
+
 def test_one_bad_file_does_not_lose_the_others(repo):
     start = start_point(str(repo))
     (repo / ".gitattributes").write_text("bad.txt working-tree-encoding=UTF-16\n", encoding="utf-8")
