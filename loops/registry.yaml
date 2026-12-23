@@ -310,20 +310,6 @@ loops:
     gate: none
     purpose: Destroy expired non-admin (GitHub/Google) agencies on free hosting.
 
-  - id: daily-industry-update
-    name: Daily Industry Update
-    summary: "Meant to collect the day's AI and industry news. Not working: the backend does not offer it yet."
-    pattern: learn-scan
-    level: L3
-    trigger: schedule
-    cadence: daily (08:00 UTC)
-    runs_per_day: 1
-    cost: low
-    source: .github/workflows/daily-industry-update.yml
-    self_heal: true
-    gate: none
-    purpose: Morning roll-up of industry/AI news for the agency.
-
   - id: weekly-trend-digest
     name: Weekly AI Trend Digest
     summary: "Sums up the week's AI trends and flags the ones that need action."
@@ -425,7 +411,7 @@ loops:
 
   - id: portfolio-refresh
     name: Portfolio Refresh
-    summary: "Re-ranks the list of ideas and turns the most valuable ones into tasks."
+    summary: "Re-ranks the list of ideas by how much they are worth."
     pattern: daily-triage
     level: L3
     trigger: schedule
@@ -435,11 +421,11 @@ loops:
     source: .github/workflows/portfolio-refresh.yml
     self_heal: true
     gate: none
-    purpose: Recompute WSJF portfolio prioritisation and materialize committed NOW-horizon initiatives into tasks.
+    purpose: Recompute WSJF portfolio prioritisation and publish it in the run summary; the backend turns committed initiatives into tasks itself.
 
   - id: daily-digest
     name: Daily Digest
-    summary: "Meant to send a short report of the day's activity. Not working: the backend does not offer it yet."
+    summary: "Sends you a short Telegram report each day: what waits for you and what got done."
     pattern: daily-triage
     level: L3
     trigger: schedule
@@ -587,7 +573,7 @@ loops:
 
   - id: keepalive
     name: Keep-alive Heartbeat
-    summary: "Pings the backend during the day so it does not go to sleep."
+    summary: "Checks during the day that the backend answers, and reports a failure when it does not."
     pattern: infra-heartbeat
     level: L3
     trigger: schedule

@@ -94,6 +94,20 @@ class AdminDigestRouterAuthTests(unittest.TestCase):
         self.assertEqual(len(stub.calls), 1)
         self.assertEqual(stub.calls[0][0], "send_daily_digest")
 
+    def test_send_says_so_when_telegram_did_not_take_the_message(self) -> None:
+        client = self._client()
+        from backend import admin_digest_router as adm
+
+        class NotSetUp:
+            async def send_daily_digest(self, _payload) -> bool:
+                return False
+
+        with patch.object(adm, "NotificationDispatcher", return_value=NotSetUp()):
+            resp = client.post("/api/admin/digest/send", headers={
+                "X-Admin-Secret": "test_digest_secret_at_least_32_chars_long"})
+        self.assertEqual(resp.status_code, 503)
+        self.assertIn("Telegram", resp.json()["detail"])
+
     def test_preview_with_correct_secret_returns_markdown_body(self) -> None:
         client = self._client()
         from backend import admin_digest_router as adm

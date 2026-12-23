@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 log = logging.getLogger("qwen-telegram-svc")
+# httpx logs full request URLs at INFO, and a Telegram URL contains the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 # ── Sensitive-data redaction for outbound notifications ─────────────────────

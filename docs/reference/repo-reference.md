@@ -65,9 +65,9 @@ Provider health and auto-failover live in `packages/ai/watchdog.py`; the failove
 threshold is `BRAIN_WATCHDOG_MAX_FAILURES` (default 3). Runtime adapters (hermes, goose,
 aider, and 8 others) are in `runtimes/adapters/`.
 
-All secrets are stored as Render environment variables with `sync: false`, except
-`CLOUDFLARE_API_TOKEN` and `RENDER_BACKEND_URL` which are GitHub Actions secrets, and
-`GH_PAT` which is both.
+All secrets are environment variables in the Altare console (server, Environment), except
+`CLOUDFLARE_API_TOKEN`, which is a GitHub Actions secret, and `DIGEST_SECRET` and
+`GH_PAT`, which are both.
 
 ### Auth flows
 
