@@ -126,6 +126,9 @@ def _temp_dir() -> str | None:
         return None
 
 
+_replaced_temp_dirs: list[str] = []  # still searched for leftovers
+
+
 def use_roomy_temp_dir(app_root: str | os.PathLike[str]) -> str | None:
     """Move the temporary folder onto the app's disk when the usual one is too small.
 
@@ -147,6 +150,8 @@ def use_roomy_temp_dir(app_root: str | os.PathLike[str]) -> str | None:
         log.warning("Temporary folder stays %s: %s", current, exc)
         return current
     _keep_git_below(target)
+    _replaced_temp_dirs.extend(d for d in (os.environ.get("TMPDIR"),) if d and d != target)
+    os.environ["TMPDIR"] = target  # child processes (git, tests, checks) pick their own folder
     tempfile.tempdir = target
     log.info("Temporary folder is now %s: %s has %d MB free, the app's disk %d MB",
              target, current, free // 2**20, app_free // 2**20)
@@ -163,7 +168,7 @@ def _keep_git_below(folder: str) -> None:
 def _usual_temp_dirs() -> list[str]:
     """Where Python looks for a temporary folder; it skips a full one, which needs cleaning most."""
     candidates = getattr(tempfile, "_candidate_tempdir_list", None)
-    return candidates() if candidates else []
+    return [*(candidates() if candidates else []), *_replaced_temp_dirs]
 
 
 def _places_with_task_dirs(app_dir: str) -> list[str]:

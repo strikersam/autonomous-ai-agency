@@ -180,7 +180,7 @@ loops:
     cost: low
     source: packages/ai/watchdog.py
     self_heal: true
-    gate: telegram
+    gate: none  # it switches on its own; Telegram only hears about it afterwards
     purpose: Auto-fail-over to next brain provider after N consecutive failures.
 
   - id: weekly-readiness-digest

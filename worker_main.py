@@ -54,6 +54,14 @@ log = logging.getLogger("worker")
 
 async def _main() -> None:
     """Bootstrap services and run until SIGTERM / SIGINT."""
+    try:
+        # Before any task or background service asks for a temporary folder.
+        from runtimes.adapters.workspace_baseline import use_roomy_temp_dir
+
+        use_roomy_temp_dir(ROOT_DIR)
+    except Exception as exc:  # noqa: BLE001 - the worker can still run in the usual folder
+        log.warning("Temporary folder not checked (non-fatal): %s", exc)
+
     from packages.scheduler.scheduler import AgentScheduler, set_scheduler
     from tasks.store import get_task_store, set_task_store
     from db import get_store
