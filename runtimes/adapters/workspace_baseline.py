@@ -74,12 +74,13 @@ def is_protected(root: str, path: str) -> bool:
     Covers secrets, the host's runtime state, and pipes, which would block a read.
     Both the name used and the file a link leads to count.
     """
-    if is_special(path):
+    real = os.path.realpath(path)  # also drops a trailing slash, which would hide a pipe
+    if is_special(real):
         return True
     root = os.path.realpath(root)
     parent = os.path.realpath(os.path.dirname(path))
     named = os.path.join(parent, os.path.basename(path))
-    return any(is_excluded(os.path.relpath(p, root)) for p in (named, os.path.realpath(path)))
+    return any(is_excluded(os.path.relpath(p, root)) for p in (named, real))
 
 
 def copy_ignore(directory: str, names: list[str]) -> set[str]:

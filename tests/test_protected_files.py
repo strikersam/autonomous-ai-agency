@@ -5,12 +5,16 @@ the app directory, and the chat agent's workspace is that directory.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
+import signal
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from agent.loop import AgentRunner
 from agent.tools import WorkspaceTools
 from runtimes.adapters.internal_agent import InternalAgentAdapter
 from runtimes.base import RuntimeExecutionError
@@ -92,3 +96,65 @@ def test_a_file_deleted_during_the_copy_does_not_stop_the_task(app: Path, monkey
     path, tmp = InternalAgentAdapter._create_worktree(str(app), "t")
     assert tmp is not None and (Path(path) / "main.py").exists()
     tmp.cleanup()
+
+
+@pytest.mark.parametrize("path", ["log.fifo/", "log.fifo/.", "nowhere/../log.fifo", "pipe.txt"])
+def test_a_pipe_never_blocks_however_it_is_named(app: Path, path: str) -> None:
+    (app / "pipe.txt").symlink_to(app / "log.fifo")
+    tools = WorkspaceTools(app)
+    signal.alarm(10)  # a blocked read would hang the suite
+    try:
+        for call in (tools.read_file, tools.head_file, lambda p: tools.write_file(p, "x")):
+            with pytest.raises(ValueError, match="protected"):
+                call(path)
+        assert tools.search_code("x = 1") and tools.file_index("pipe.txt") == []
+    finally:
+        signal.alarm(0)
+
+
+def _run_step(app: Path, monkeypatch: pytest.MonkeyPatch, target: str, reply: str) -> tuple[dict[str, Any], list[str]]:
+    prompts: list[str] = []
+
+    async def pick(_self: object, _model: str, _messages: list, role: str | None = None) -> dict[str, Any]:
+        return {"tool": "finish", "args": {"reason": "done"}}
+
+    async def generate(_self: object, _model: str, messages: list, **_k: object) -> str:
+        prompts.append(str(messages))
+        return reply
+    monkeypatch.setattr(AgentRunner, "_chat_json", pick)
+    monkeypatch.setattr(AgentRunner, "_chat_text", generate)
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=app)
+    step = {"id": 1, "description": "edit", "files": [target], "type": "edit"}
+    return asyncio.run(runner._execute_step(goal="g", step=step, requested_model=None)), prompts
+
+
+def test_a_plan_that_names_a_protected_file_fails_the_step_not_the_run(
+    app: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, prompts = _run_step(app, monkeypatch, "keys.json", "unused")
+    assert result["status"] == "failed" and "protected" in result["issues"][0]
+    assert prompts == [] and (app / "keys.json").read_text() == SECRET
+
+
+def test_a_reply_that_names_a_protected_file_fails_the_step(app: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result, _ = _run_step(app, monkeypatch, "main.py", "FILE: .env\nACTION: replace\n```text\nA=1\n```")
+    assert result["status"] == "failed" and "protected" in result["issues"][0]
+    assert SECRET in (app / ".env").read_text()
+
+
+def test_the_dashboard_answers_403_for_a_protected_file(app: Path) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from webui.router import register_webui
+
+    api = FastAPI()
+    workspaces: Any = type("M", (), {"tools_for": lambda _self, _id: WorkspaceTools(app)})()
+    providers: Any = None
+    register_webui(api, providers=providers, workspaces=workspaces, admin_enabled=False,
+                   verify_user=lambda: "u", get_admin_identity=lambda: "a")
+    client = TestClient(api)
+    base = "/ui/api/workspaces/w/file"
+    assert client.get(base, params={"path": ".altare/env"}).status_code == 403
+    assert client.get(base + "s", params={"path": ".altare"}).status_code == 403
+    assert client.get(base, params={"path": "main.py"}).json()["content"] == "x = 1"

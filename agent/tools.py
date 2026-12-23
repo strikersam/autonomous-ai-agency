@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from agent.user_memory import UserMemoryStore
 
 from agent.repowise import RepowiseIntelligence
-from runtimes.adapters.workspace_baseline import is_protected
+from runtimes.adapters.workspace_baseline import is_excluded, is_protected, is_special
 
 
 TEXT_EXTENSIONS = {
@@ -102,6 +102,8 @@ class WorkspaceTools:
 
     def _searchable(self, full: Path) -> bool:
         """A text file that search/index may read: inside the root once symlinks resolve, not a secret."""
+        if full.suffix.lower() not in TEXT_EXTENSIONS and full.name != ".gitignore":
+            return False
         real = os.path.realpath(full)
         if self._protected(full):
             return False
@@ -110,8 +112,6 @@ class WorkspaceTools:
         for name in {full.name.lower(), os.path.basename(real).lower()}:
             if name in SECRET_FILENAMES or name.startswith(".env.") or name.endswith(".env"):
                 return False
-        if full.suffix.lower() not in TEXT_EXTENSIONS and full.name != ".gitignore":
-            return False
         return real.startswith(os.path.realpath(self.workspace_root) + os.sep)
 
     def _resolve_path(self, path: str) -> Path:
@@ -123,6 +123,19 @@ class WorkspaceTools:
         if os.path.lexists(target) and self._protected(os.path.join(self.workspace_root, cleaned)):
             raise ValueError(f"Security: {path!r} is a protected file (secrets or runtime state)")
         return Path(target)
+
+    def refusal(self, path: str) -> str | None:
+        """Why *path* may not be opened or changed, or None when it may."""
+        try:
+            self._resolve_path(path)
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    def _entry_protected(self, dirpath: str, name: str) -> bool:
+        """``_protected`` for an entry of a directory already allowed: no path lookups for a plain file."""
+        full = os.path.join(dirpath, name)
+        return self._protected(full) if os.path.islink(full) else is_excluded(name) or is_special(full)
 
     def _protected(self, full: str | Path) -> bool:
         """A secret, the host's runtime state, or a pipe: never listed, read or changed."""
@@ -137,13 +150,12 @@ class WorkspaceTools:
             dirnames[:] = [
                 d for d in dirnames
                 if d not in {".git", "__pycache__", ".venv", "node_modules"}
-                and not self._protected(Path(dirpath) / d)
+                and not self._entry_protected(dirpath, d)
             ]
             for filename in filenames:
-                full = Path(dirpath) / filename
-                if self._protected(full):
+                if self._entry_protected(dirpath, filename):
                     continue
-                output.append(str(full.relative_to(self.root)))
+                output.append(str((Path(dirpath) / filename).relative_to(self.root)))
                 if len(output) >= limit:
                     return output
         return output
@@ -275,7 +287,7 @@ class WorkspaceTools:
             dirnames[:] = [
                 d for d in dirnames
                 if d not in {".git", "__pycache__", ".venv", "node_modules"}
-                and not self._protected(Path(dirpath) / d)
+                and not self._entry_protected(dirpath, d)
             ]
             for filename in filenames:
                 full = Path(dirpath) / filename
