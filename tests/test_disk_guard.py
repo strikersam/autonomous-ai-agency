@@ -360,6 +360,40 @@ async def test_an_error_before_or_after_the_run_leaves_nothing(app, monkeypatch,
     _assert_nothing_left(app)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_cancel_while_the_removal_waits_for_a_thread_leaves_nothing(app, monkeypatch, fails):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from runtimes.adapters import internal_agent
+    from runtimes.base import TaskSpec
+
+    async def fake_run(self, *args, **kwargs):
+        if fails:
+            raise ValueError("the run failed")
+        return {"steps": [], "report": "a report of more than twenty letters", "commits": [],
+                "pr_url": None, "judge": {"verdict": "APPROVED"}}
+
+    loop, queued = asyncio.get_running_loop(), asyncio.Event()
+
+    def persist(*_args):  # the only thread is busy when the removal is queued
+        loop.call_soon_threadsafe(lambda: (loop.run_in_executor(None, time.sleep, 0.5), queued.set()))
+        time.sleep(0.1)
+
+    repo = _worktree_repo(app, monkeypatch)
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", fake_run)
+    monkeypatch.setattr(internal_agent, "persist_spec", persist)
+    adapter = internal_agent.InternalAgentAdapter({"workspace_root": str(repo)})
+    run = asyncio.create_task(adapter.execute(TaskSpec(task_id="c5", instruction="x", workspace_path=str(repo))))
+    await queued.wait()
+    await asyncio.sleep(0.3)
+    run.cancel()
+    await asyncio.wait([run], timeout=10)
+    assert run.done()
+    _assert_nothing_left(app)
+
+
 @needs_locks
 def test_a_removed_worktree_gives_its_mark_back(app, monkeypatch):
     from runtimes.adapters.internal_agent import InternalAgentAdapter

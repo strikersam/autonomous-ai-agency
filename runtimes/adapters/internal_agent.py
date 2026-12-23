@@ -639,7 +639,7 @@ class InternalAgentAdapter(RuntimeAdapter):
                 await asyncio.to_thread(persist_spec, worktree_path, base_workspace, _harness_seeded)
         finally:
             removed.append(worktree_path)
-            await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, _worktree_tmp)
+            await self._remove_for_sure(base_workspace, worktree_path, _worktree_tmp)
 
         delivery = assess_delivery(
             did_work=did_work,
@@ -884,6 +884,16 @@ class InternalAgentAdapter(RuntimeAdapter):
         except Exception:  # pragma: no cover - best-effort
             pass
 
+    async def _remove_for_sure(self, base_workspace: str, worktree_path: str, tmp: Any) -> None:
+        """Remove the folder even when cancelled while the removal still waits for a thread."""
+        removing = asyncio.ensure_future(
+            asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, tmp))
+        try:
+            await asyncio.shield(removing)
+        except asyncio.CancelledError:
+            await _finish_through_cancels(removing)
+            raise
+
     async def _cleanup_failed_run(
         self,
         sync_harness: bool,
@@ -909,7 +919,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             try:
                 if removed is not None:
                     removed.append(worktree_path)
-                await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, worktree_tmp)
+                await self._remove_for_sure(base_workspace, worktree_path, worktree_tmp)
             except Exception:  # noqa: BLE001 — cleanup must continue
                 self._log.warning("worktree removal failed during cleanup", exc_info=True)
         finally:
