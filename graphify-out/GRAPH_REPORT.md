@@ -1,7 +1,7 @@
 # Graph Report - qwen-server-gate  (2026-12-23)
 
 ## Corpus Check
-- 1385 files · ~1,557,939 words
+- 1385 files · ~1,558,023 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `b9d155f5`
+- Built from commit: `03721ee6`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1282,16 +1282,16 @@
 10. `TaskWorkflowService` - 72 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `9. Which runtime adapters run without paid third-party services?` --references--> `RuntimeCapability`  [INFERRED]
-  docs/research/local-first-durable-agency-audit.md → runtimes/base.py
+- `Root causes (not symptoms)` --references--> `AgentRunner`  [INFERRED]
+  docs/architecture/agency-core-audit-2026-05-22.md → agent/loop.py
+- `Key findings (so we don't re-investigate)` --references--> `AgentRunner`  [INFERRED]
+  docs/architecture/agency-core-progress.md → agent/loop.py
+- `Phase 1 — Plan-PR → Implementation  *(highest leverage; closes the live gap)*` --references--> `AgentRunner`  [INFERRED]
+  docs/architecture/autonomous-sdlc-loop.md → agent/loop.py
+- `Running it yourself` --references--> `AgentRunner`  [INFERRED]
+  docs/verification.md → agent/loop.py
 - `Prime Agent runtime — opt-in external executor` --references--> `RuntimeManager`  [INFERRED]
   docs/configuration-reference.md → runtimes/manager.py
-- `Transport notes` --references--> `RenderMCPClient`  [INFERRED]
-  docs/render-mcp.md → packages/integrations/render_mcp.py
-- `Phase 2 — Review-comment resolution (Codex / CodeRabbit)` --references--> `GitHubClient`  [INFERRED]
-  docs/architecture/autonomous-sdlc-loop.md → packages/bounty/github_client.py
-- `Files that change` --references--> `GateReport`  [INFERRED]
-  docs/plans/2026-10-08-agent-pr-quality-plan.md → agent/pr_gate.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5787,17 +5787,17 @@ Nodes (11): 3b. Hermes — **our own** Hermes server (in-repo), UI-wired ✅  (s
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `services` connect `services` to `ngrok`, `ollama`, `hermes`, `dashboard-backend`, `goose`, `jcode`, `mcp-server`, `mongo`, `ollama`, `cloudflared`, `opencode`, `task-harness`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `_env_int`, `Completed Task Archive — October 2026`, `KnowledgeScreen.jsx`, `harness_routing.py`, `loop.py`, `Glyph`, `PortfolioManager`, `tasks/service.py`, `ProviderRouter`, `telegram_bot.py`, `seo_api.py`, `write_gate.py`, `services/self_heal.py`, `NotificationDispatcher`, `company_api.py`, `FreeBuffAgent`, `portfolio_intake.py`, `cost_tracker.py`, `MCPClient`?**
+  _High betweenness centrality (0.030) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.014737588652482269 - nodes in this community are weakly interconnected._
-- **Why does `profiles` connect `review` to `browser`, `node`, `docker`, `development`, `documentation`, `python`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `RepowiseIntelligence`, `TaskSpec`, `proxy.py`, `InternalAgentAdapter`, `WorkflowOrchestrator`, `backend/server.py`, `ContextManager`, `loop.py`, `WorkspaceTools`, `AgentSessionStore`, `pydantic`, `RepoConnection`, `MCPUnavailableError`, `Competitor Analysis — Autonomous AI Agency`, `Evidence-driven verification`, `Section-by-Section Acceptance Criteria`, `Issue #1427: quick-note:https://github.com/bingreeky/JIT`, `1. Capability-by-capability`, `CEODispatcher`, `Agency Core — Progress & Resume Log`, `write_gate.py`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `FreeBuffAgent`, `Request`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`, `TokenBudget`, `workflow_orchestrator.py`, `agent/models.py`, `ceo_dispatcher.py`, `AgentJobRequest`, `empirical_verify.py`, `Session Log`?**
+  _High betweenness centrality (0.021) - this node is a cross-community bridge._
 - **Should `runtimes/manager.py` be split into smaller, more focused modules?**
   _Cohesion score 0.0320326150262085 - nodes in this community are weakly interconnected._
-- **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `_env_int`, `Completed Task Archive — October 2026`, `KnowledgeScreen.jsx`, `harness_routing.py`, `loop.py`, `Glyph`, `PortfolioManager`, `tasks/service.py`, `ProviderRouter`, `telegram_bot.py`, `seo_api.py`, `write_gate.py`, `services/self_heal.py`, `NotificationDispatcher`, `company_api.py`, `FreeBuffAgent`, `portfolio_intake.py`, `cost_tracker.py`, `MCPClient`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+- **Why does `CompanyGraphPanel()` connect `KnowledgeScreen.jsx` to `Completed Task Archive — October 2026`, `WorkspaceTools`, `Glyph`?**
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **Should `hashlib` be split into smaller, more focused modules?**
   _Cohesion score 0.020080511484726497 - nodes in this community are weakly interconnected._

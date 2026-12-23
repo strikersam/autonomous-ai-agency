@@ -702,6 +702,8 @@ def test_a_run_that_never_gets_further_is_not_continued_for_ever():
     # Starting over once (its files changed on the base branch) is not standing still.
     restarted = Task(owner_id="o", title="t")
     assert all(outage.continue_later(restarted, done, 9) for done in (4, 5, 6, 1, 3, 7))
+    several = Task(owner_id="o", title="t")
+    assert all(outage.continue_later(several, done, 9) for done in (5, 1, 6, 2, 7, 3, 8))
 
 
 async def test_a_half_finished_task_goes_before_new_ones_of_its_priority():
@@ -885,3 +887,26 @@ async def test_a_second_cancel_does_not_leave_the_task_registered(tmp_path, monk
     with pytest.raises(asyncio.CancelledError):
         await run
     assert adapter._execution_tracker().status("t").state != "running"
+
+
+@pytest.mark.parametrize("refused", [False, True])
+async def test_a_moved_or_refused_file_does_not_drop_the_others_from_the_commit(tmp_path, refused):
+    root = _repo(tmp_path / "r")
+    if refused:  # git add fails for a path that .gitignore names
+        (root / ".gitignore").write_text("f1.md\n", encoding="utf-8")
+    runner = _Runner(root)
+    runner._sync_sandbox_to_host = AsyncMock()
+    (root / "f2.md").write_text("two", encoding="utf-8")
+    if refused:
+        (root / "f1.md").write_text("one", encoding="utf-8")
+
+    def _step(files, reported):
+        return {"result": {"changed_files": reported}, "files": files}
+
+    runner.resume.steps = [_step({p: {"content": "x", "base": None}}, [p]) for p in ("f1.md", "f2.md")]
+    if not refused:  # step 3 moved f1.md away with a command
+        runner.resume.steps.append(_step({"f1.md": {"content": None, "base": None}}, []))
+    assert await runner._commit_restored(runner.resume, PLAN)
+    listed = ["git", "ls-tree", "--name-only", "HEAD"]
+    out = subprocess.run(listed, cwd=root, capture_output=True, text=True).stdout  # nosec - constant git argv
+    assert "f2.md" in out.split() and "f1.md" not in out.split()

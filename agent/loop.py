@@ -1243,8 +1243,15 @@ class AgentRunner:
         await self._sync_sandbox_to_host()
         # Rule 20: only what a step reported, not every file a command left behind.
         files = sorted({path for saved in resume.steps for path in saved["result"].get("changed_files") or []})
-        commit = self._commit_step(f"{plan.goal[:100]} (steps done earlier)", files) if files else None
-        return [commit] if commit else []
+        # A later step may have moved or deleted a file the run itself created: git has no
+        # such path, and one path it refuses makes it add none of the others.
+        last = {path: entry for saved in resume.steps for path, entry in saved["files"].items()}
+        files = [p for p in files if last[p]["content"] is not None or last[p]["base"] is not None]
+        title = f"{plan.goal[:100]} (steps done earlier)"
+        commit = self._commit_step(title, files) if files else None
+        if commit or len(files) < 2:
+            return [commit] if commit else []
+        return [sha for path in files if (sha := self._commit_step(f"{title}: {path}", [path]))]
 
     async def _interrupted(self, resume: Any, plan: Any, steps: list[dict[str, Any]],
                            commits: list[str], reason: str) -> dict[str, Any]:
