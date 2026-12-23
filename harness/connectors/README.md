@@ -12,6 +12,7 @@ shell environment. The file references `${VAR}`; never paste a key into it.
 | Server | What it gives the agent | Needs |
 |---|---|---|
 | Render | Deploys, logs, metrics and env vars for Render services | `RENDER_API_KEY`, Docker |
+| Altare | Servers, app deploys, logs and more on Altare | The [`altr` CLI](https://docs.altare.gg/cli) on PATH, then `altr login` or `ALTARE_TOKEN` |
 | GitHub | PRs, issues, CI status | The Claude GitHub app, or a GitHub MCP server with a token |
 | Browser (`agent-browser`, `dev-browser`, `browserbase-*` skills) | Real-browser UI testing | Local Chrome, or a Browserbase key for the remote skills |
 

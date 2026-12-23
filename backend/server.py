@@ -11615,6 +11615,13 @@ try:
 except Exception as _render_router_err:  # noqa: BLE001
     log.warning("Render router not mounted: %s", _render_router_err)
 
+# Altare platform view: the same idea for the platform the backend runs on now.
+try:
+    import backend.altare_router as altare_router_module  # noqa: E402
+    app.include_router(altare_router_module.build_altare_router(get_current_user))
+except Exception as _altare_router_err:  # noqa: BLE001
+    log.warning("Altare router not mounted: %s", _altare_router_err)
+
 # LLM routing layer (ADR-008) --- provider health, routing strategy, key
 # rotation, queue, cache, budgets, Prometheus metrics, and the optional
 # OpenAI-compatible gateway. Read routes are public to the dashboard;

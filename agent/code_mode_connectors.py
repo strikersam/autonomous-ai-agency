@@ -237,7 +237,7 @@ def is_read_only_tool(tool: dict[str, Any]) -> bool:
 
 
 def default_mcp_servers() -> dict[str, McpServer]:
-    """Configured MCP servers the backend can dial (Render today)."""
+    """Configured MCP servers the backend can reach (Render, Altare)."""
     servers: dict[str, McpServer] = {}
     try:
         from packages.config import settings
@@ -247,6 +247,11 @@ def default_mcp_servers() -> dict[str, McpServer]:
 
             client = get_render_mcp()
             servers["render"] = McpServer("render", client.list_tools, client.call)
+        if settings.altare_token:
+            from packages.integrations.altare_mcp import get_altare_mcp
+
+            altare = get_altare_mcp()
+            servers["altare"] = McpServer("altare", altare.list_tools, altare.call)
     except Exception as exc:  # noqa: BLE001 - no connector beats a broken run
         log.debug("code mode: MCP connectors unavailable: %s", exc)
     return servers
