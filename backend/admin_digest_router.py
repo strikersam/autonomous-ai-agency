@@ -96,10 +96,12 @@ async def send_daily_digest_endpoint(
         raise HTTPException(status_code=503, detail="telegram dispatcher not available")
     try:
         dispatcher = NotificationDispatcher()
-        await dispatcher.send_daily_digest(payload)
+        sent = await dispatcher.send_daily_digest(payload)
     except Exception as exc:
         log.exception("admin_digest.dispatch_failed exc=%s", exc)
         raise HTTPException(status_code=502, detail="Telegram dispatch failed; see server logs")
+    if sent is False:  # no bot token or chat id, or Telegram refused a message
+        raise HTTPException(status_code=503, detail="The digest was not sent: Telegram is not set up or refused it")
 
     return {
         "ok": True,

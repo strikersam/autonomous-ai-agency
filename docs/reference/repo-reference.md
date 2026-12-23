@@ -66,8 +66,8 @@ threshold is `BRAIN_WATCHDOG_MAX_FAILURES` (default 3). Runtime adapters (hermes
 aider, and 8 others) are in `runtimes/adapters/`.
 
 All secrets are stored as Render environment variables with `sync: false`, except
-`CLOUDFLARE_API_TOKEN` and `RENDER_BACKEND_URL` which are GitHub Actions secrets, and
-`GH_PAT` which is both.
+`CLOUDFLARE_API_TOKEN` which is a GitHub Actions secret, `DIGEST_SECRET` and
+`GH_PAT` which are both.
 
 ### Auth flows
 

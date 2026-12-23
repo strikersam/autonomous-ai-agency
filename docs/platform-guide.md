@@ -590,9 +590,9 @@ Push to `master` — CI does the rest:
 3. React build → GitHub Pages
 
 ```text
-Required secrets:
-  RENDER_BACKEND_URL       → the backend URL (https://autonomous-ai-agency.go.altare.global;
-                             the name is historical, from when the backend ran on Render)
+Optional repository variable:
+  KEEPALIVE_URL            → the backend URL, when it is not
+                             https://autonomous-ai-agency.go.altare.global
 ```
 
 Render is retired (2026-12): there is no deploy hook to configure, and
