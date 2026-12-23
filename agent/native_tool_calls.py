@@ -1,4 +1,4 @@
-"""agent/native_tool_calls.py — read a tool choice a model wrote in its own format.
+"""agent/native_tool_calls.py — read a look-only tool choice a model wrote in its own format.
 
 The executor asks for ``{"tool": ..., "args": {...}}``. Models trained on native tool
 calling sometimes answer with their own markup instead, which holds no JSON object the
@@ -8,8 +8,10 @@ executor understands, so the step failed after four identical attempts:
 * Hermes / Qwen: ``<tool_call>{"name": "read_file", "arguments": {"path": "a.md"}}</tool_call>``
 * Qwen coder: ``<tool_call><function=read_file><parameter=path>a.md</parameter></function></tool_call>``
 
-This only translates. The result takes the same path as any JSON choice: the tool name
-is validated, and governance and the write gate still decide whether it runs.
+Markup in a reply can also be something the model only quotes, from a web page or an
+issue it read. So this accepts just the tools in ``_TOOLS``, which look at the workspace
+or end the inspection. A native call to anything that writes, runs or reaches out is not
+translated: the model is asked for JSON, as before.
 """
 from __future__ import annotations
 
@@ -17,63 +19,90 @@ import json
 import re
 from typing import Any
 
-_THINKING = re.compile(r"<(reasoning|think)>.*?(?:</\1>|\Z)", re.S)
-# Closing tag required: a reply cut off mid-call must not run with half its arguments.
-_BLOCK = re.compile(r"<tool_call>(.*?)</tool_call>", re.S)
-_GLM = re.compile(r"\s*([\w./:-]+)\s*((?:<arg_key>.*?</arg_key>\s*<arg_value>.*?</arg_value>\s*)*)", re.S)
-_GLM_ARG = re.compile(r"<arg_key>(.*?)</arg_key>\s*<arg_value>(.*?)</arg_value>", re.S)
-_CODER = re.compile(r"\s*<function=([\w./:-]+)>(.*?)</function>\s*", re.S)
-_CODER_ARG = re.compile(r"<parameter=([\w-]+)>\n?(.*?)\n?</parameter>", re.S)
-# Markup carries no types. These hold text even when it looks like JSON (a file's content).
-_TEXT_ARGS = frozenset({
-    "body", "cmd", "code", "command", "content", "instruction", "key", "message", "name",
-    "new_string", "old_string", "path", "pattern", "query", "reason", "target", "text",
-    "title", "url", "value",
-})
+# Every accepted tool, its arguments with their types, and the ones it cannot do without.
+_TOOLS: dict[str, tuple[dict[str, type], frozenset[str]]] = {
+    "read_file": ({"path": str}, frozenset({"path"})),
+    "head_file": ({"path": str, "lines": int}, frozenset({"path"})),
+    "list_files": ({"path": str, "limit": int}, frozenset()),
+    "file_index": ({"path": str, "max_entries": int}, frozenset()),
+    "search_code": ({"query": str, "limit": int}, frozenset({"query"})),
+    "finish": ({"reason": str}, frozenset()),
+}
+_OPEN, _CLOSE = "<tool_call>", "</tool_call>"
+_MAX_BODY = 4000  # look-only arguments are short; also bounds the work done below
+_THINKING = re.compile(r"\s*<(reasoning|think)>.*?</\1>", re.S)
+_MARKUP = re.compile(r"</?(?:tool_call|arg_key|arg_value|function|parameter|think|reasoning)\b")
+_NUMBER = re.compile(r"\d{1,6}")
 
 
-def _typed(key: str, value: str) -> Any:
-    if key in _TEXT_ARGS:
-        return value
-    try:
-        parsed = json.loads(value)
-    except ValueError:
-        return value
-    return parsed if isinstance(parsed, (bool, int, float, list, dict)) else value
+def _pairs(body: str, start: str, middle: str, end: str) -> list[tuple[str, str]] | None:
+    """All ``start key middle value end`` groups in *body*, or None if anything is left over."""
+    pairs: list[tuple[str, str]] = []
+    rest = body.strip()
+    while rest:
+        if not rest.startswith(start):
+            return None
+        key, found, rest = rest[len(start):].partition(middle)
+        value, closed, rest = rest.partition(end)
+        if not found or not closed or _MARKUP.search(key + " " + value):
+            return None
+        pairs.append((key.strip(), value.strip()))
+        rest = rest.lstrip()
+    return pairs
 
 
-def _from_json(body: str) -> dict[str, Any] | None:
-    try:
-        call = json.loads(body)
-    except ValueError:
+def _checked(tool: str, pairs: list[tuple[str, Any]] | None) -> dict[str, Any] | None:
+    """The call, if *tool* is accepted and every argument is known, typed and given once."""
+    if pairs is None or tool not in _TOOLS:
         return None
-    if not isinstance(call, dict) or not isinstance(call.get("name"), str):
+    types, required = _TOOLS[tool]
+    args: dict[str, Any] = {}
+    for key, value in pairs:
+        if types.get(key) is int and isinstance(value, str) and _NUMBER.fullmatch(value):
+            value = int(value)
+        if key in args or key not in types or type(value) is not types[key]:
+            return None
+        args[key] = value
+    if any(args.get(key) in (None, "") for key in required):
         return None
-    args = call.get("arguments", {})
-    if isinstance(args, str):  # OpenAI style: the arguments are a JSON string
+    return {"tool": tool, "args": args}
+
+
+def _parse_body(body: str) -> dict[str, Any] | None:
+    if body.startswith("{"):
         try:
-            args = json.loads(args)
+            call = json.loads(body)
         except ValueError:
             return None
-    return {"tool": call["name"], "args": args} if isinstance(args, dict) else None
+        if set(call) != {"name", "arguments"} or not isinstance(call["arguments"], dict):
+            return None
+        return _checked(str(call["name"]), list(call["arguments"].items()))
+    if body.startswith("<function="):
+        if not body.endswith("</function>"):
+            return None
+        name, found, rest = body[len("<function="):-len("</function>")].partition(">")
+        return _checked(name.strip(), _pairs(rest, "<parameter=", ">", "</parameter>")) if found else None
+    name, found, rest = body.partition("<arg_key>")
+    # GLM closes the key and opens the value as two tags; join them into one separator.
+    joined = re.sub(r"</arg_key>\s{0,20}<arg_value>", "</arg_key>", found + rest)
+    return _checked(name.strip(), _pairs(joined, "<arg_key>", "</arg_key>", "</arg_value>"))
 
 
 def parse_native_tool_call(raw: str) -> dict[str, Any] | None:
-    """The first native tool call in *raw* as ``{"tool", "args"}``, or ``None``.
+    """The look-only call that ends *raw*, as ``{"tool", "args"}``, or ``None``.
 
-    ``None`` also when a JSON object starts before the markup: then the markup is text
-    inside a normal answer, such as the content of a file being written.
+    ``None`` whenever it is not plainly the model's own choice: text or JSON follows it,
+    JSON or a quote mark precedes it, there is more than one, or any part does not fit.
     """
-    text = _THINKING.sub("", raw or "")
-    block = _BLOCK.search(text)
-    if block is None or re.search(r"\{\s*[\"']", text[:block.start()]):
+    text = raw or ""
+    thinking = _THINKING.match(text)
+    text = (text[thinking.end():] if thinking else text).strip()
+    before, opened, rest = text.partition(_OPEN)
+    if not opened or not rest.endswith(_CLOSE):
         return None
-    body = block.group(1)
-    if body.lstrip().startswith("{"):
-        return _from_json(body)
-    for shape, arg in ((_CODER, _CODER_ARG), (_GLM, _GLM_ARG)):
-        match = shape.fullmatch(body)
-        if match:
-            args = {k.strip(): _typed(k.strip(), v) for k, v in arg.findall(match.group(2))}
-            return {"tool": match.group(1), "args": args}
-    return None
+    body = rest[:-len(_CLOSE)].strip()
+    if len(body) > _MAX_BODY or _OPEN in body or _CLOSE in body:
+        return None
+    if any(mark in before for mark in "{`\"") or _MARKUP.search(before):
+        return None
+    return _parse_body(body)
