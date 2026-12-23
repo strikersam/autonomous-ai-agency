@@ -1,17 +1,17 @@
 # Graph Report - qwen-server
 
 ## Corpus Check
-- 1390 files · ~1,562,180 words
+- 1390 files · ~1,562,206 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
 ## Summary
-- 29125 nodes · 56826 edges · 1312 communities (1109 shown, 203 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3227 edges (avg confidence: 0.91)
+- 29125 nodes · 56825 edges · 1312 communities (1109 shown, 203 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3226 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `e7a9478d`
+- Built from commit: `74f77c1f`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1271,16 +1271,16 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Root causes (not symptoms)` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/agency-core-audit-2026-05-22.md → agent/loop.py
-- `Key findings (so we don't re-investigate)` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/agency-core-progress.md → agent/loop.py
-- `Phase 1 — Plan-PR → Implementation  *(highest leverage; closes the live gap)*` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/autonomous-sdlc-loop.md → agent/loop.py
-- `Running it yourself` --references--> `AgentRunner`  [INFERRED]
-  docs/verification.md → agent/loop.py
-- `9. Which runtime adapters run without paid third-party services?` --references--> `RuntimeCapability`  [INFERRED]
-  docs/research/local-first-durable-agency-audit.md → runtimes/base.py
+- `1. `LLMRouter` is the only gateway` --references--> `LLMRouter`  [INFERRED]
+  docs/adr/008-llm-router-multi-provider.md → packages/llm/router.py
+- `Environment variables` --references--> `LLMRouter`  [INFERRED]
+  docs/llm-router/configuration.md → packages/llm/router.py
+- `Transport notes` --references--> `RenderMCPClient`  [INFERRED]
+  docs/render-mcp.md → packages/integrations/render_mcp.py
+- `B. Wiring — where things must go` --references--> `BrainConfig`  [INFERRED]
+  CLAUDE.md → packages/ai/brain_config.py
+- `B. Wiring — where things must go` --references--> `BrainConfig`  [INFERRED]
+  .claude/rules-archive/KEPT-RULES.md → packages/ai/brain_config.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5732,17 +5732,17 @@ Nodes (14): _redact_params(), redact_url(), scrub_text(), F1 (fixed): endpoint-U
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `seo_api.py`, `probe_catalogues.py`, `get_webhook_info`, `tasks/service.py`, `harness_routing.py`, `fmtErr`, `telegram_bot.py`, `loop.py`, `company_api.py`, `MCPClient`, `Glyph`, `portfolio_api.py`, `build_tool_prompt`, `_env_int`, `TaskStore`, `NotificationDispatcher`?**
-  _High betweenness centrality (0.014) - this node is a cross-community bridge._
+- **Why does `jobs` connect `e2e.yml` to `e2e-mongodb`, `e2e-scanner-live`?**
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.012182383921012414 - nodes in this community are weakly interconnected._
-- **Why does `Workflow` connect `Workflow` to `SkillBindings`, `KnowledgeGraph`?**
-  _High betweenness centrality (0.013) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `seo_api.py`, `probe_catalogues.py`, `get_webhook_info`, `tasks/service.py`, `harness_routing.py`, `fmtErr`, `telegram_bot.py`, `loop.py`, `company_api.py`, `MCPClient`, `Glyph`, `portfolio_api.py`, `build_tool_prompt`, `_env_int`, `TaskStore`, `NotificationDispatcher`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Should `LLMRequest` be split into smaller, more focused modules?**
   _Cohesion score 0.04499437570303712 - nodes in this community are weakly interconnected._
-- **Why does `services` connect `services` to `ngrok`, `goose`, `hermes`, `mcp-server`, `mongo`, `ollama`, `opencode`, `jcode`, `task-harness`, `cloudflared`, `ollama`, `dashboard-backend`?**
-  _High betweenness centrality (0.012) - this node is a cross-community bridge._
+- **Why does `LLMRouter` connect `LLMRouter` to `LLMRequest`, `Decision`, `strategies.py`, `LLM Router — configuration guide`, `MongoLessonStore`, `ModelConfig`, `llm/context.py`, `RequestQueue`, `llm/router.py`, `failover_client.py`, `RetryBudget`, `llm/config.py`, `HealthTracker`?**
+  _High betweenness centrality (0.013) - this node is a cross-community bridge._
 - **Should `portfolio_intake.py` be split into smaller, more focused modules?**
   _Cohesion score 0.11428571428571428 - nodes in this community are weakly interconnected._
