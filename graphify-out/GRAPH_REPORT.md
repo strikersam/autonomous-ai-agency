@@ -1,17 +1,17 @@
 # Graph Report - autonomous-ai-agency  (2026-12-23)
 
 ## Corpus Check
-- 1387 files · ~1,559,587 words
+- 1387 files · ~1,559,656 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 55 file(s) not represented in the graph (top: (none) 21, .bat 5, .toml 4)
 
 ## Summary
-- 29063 nodes · 56466 edges · 1374 communities (1154 shown, 220 thin omitted)
+- 29063 nodes · 56469 edges · 1374 communities (1154 shown, 220 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 3094 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `40b798de`
+- Built from commit: `c870be99`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1334,16 +1334,16 @@
 10. `Glyph()` - 71 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Part 0 — P0 production unblockers (issue #656) ✅ landed in this PR` --references--> `_resolve_brain_provider()`  [INFERRED]
-  docs/autonomy/IMPLEMENTATION_PLAN.md → services/workflow_orchestrator.py
-- `3b. Call-time resolution — `agent/loop.py`` --references--> `_resolve_brain_provider()`  [INFERRED]
-  docs/plans/db-brain-switcher.md → services/workflow_orchestrator.py
-- `To-dos (checklist)` --references--> `WorkflowOrchestrator`  [INFERRED]
-  docs/autonomy/IMPLEMENTATION_PLAN.md → services/workflow_orchestrator.py
-- `Background — why one process owns the poll` --references--> `WorkflowOrchestrator`  [INFERRED]
-  docs/runbooks/verify-task3-5-telegram-and-keepalive.md → services/workflow_orchestrator.py
 - `9. Which runtime adapters run without paid third-party services?` --references--> `RuntimeCapability`  [INFERRED]
   docs/research/local-first-durable-agency-audit.md → runtimes/base.py
+- `Not yet supported` --references--> `EvidenceReport`  [INFERRED]
+  docs/verification.md → agent/verification_evidence.py
+- `Decision` --references--> `ModelRouter`  [INFERRED]
+  docs/adr/010-model-routing.md → router/model_router.py
+- `B. Wiring — where things must go` --references--> `BrainConfig`  [INFERRED]
+  CLAUDE.md → packages/ai/brain_config.py
+- `B. Wiring — where things must go` --references--> `BrainConfig`  [INFERRED]
+  .claude/rules-archive/KEPT-RULES.md → packages/ai/brain_config.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5975,17 +5975,17 @@ Nodes (3): name, runs-on, image-scan
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `VerificationContract`, `TaskSpec`, `proxy.py`, `write_gate.py`, `BrainConfig`, `SkillRegistry`, `WorkspaceTools`, `Security Analysis — local-llm-server`, `enabled`, `Competitor Analysis — Autonomous AI Agency`, `company_api.py`, `MCPUnavailableError`, `TokenBudget`, `Agent Governance Guide`, `Session Log`, `AgentSessionStore`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `AgentJobRequest`, `Issue #656: Bugs`, `UserMemoryStore`, `RepoConnection`, `ceo_micromanager.py`, `CEODispatcher`, `Agency Core — Progress & Resume Log`, `Autonomous SDLC Loop (Agency Core, repo-agnostic)`, `backend/server.py`, `.execute`, `prompts.py`, `race`, `FreeBuffAgent`, `.__init__`, `MultiAgentSwarm`?**
-  _High betweenness centrality (0.022) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `get_task_store`, `KnowledgeScreen.jsx`, `prompts.py`, `probe_catalogues.py`, `write_gate.py`, `NotificationDispatcher`, `seo_api.py`, `_get_store`, `PortfolioManager`, `Settings`, `_process_callback`, `get_webhook_info`, `cost_tracker.py`, `company_api.py`, `verification.py`, `telegram_bot.py`, `Task`, `MCPClient`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
-  _Cohesion score 0.008075072525295409 - nodes in this community are weakly interconnected._
-- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `get_task_store`, `KnowledgeScreen.jsx`, `prompts.py`, `probe_catalogues.py`, `write_gate.py`, `NotificationDispatcher`, `seo_api.py`, `_get_store`, `PortfolioManager`, `Settings`, `_process_callback`, `get_webhook_info`, `cost_tracker.py`, `company_api.py`, `verification.py`, `telegram_bot.py`, `Task`, `MCPClient`?**
+  _Cohesion score 0.008079494799405647 - nodes in this community are weakly interconnected._
+- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `VerificationContract`, `TaskSpec`, `proxy.py`, `write_gate.py`, `BrainConfig`, `SkillRegistry`, `WorkspaceTools`, `Security Analysis — local-llm-server`, `enabled`, `Competitor Analysis — Autonomous AI Agency`, `company_api.py`, `MCPUnavailableError`, `TokenBudget`, `Agent Governance Guide`, `Session Log`, `AgentSessionStore`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `AgentJobRequest`, `Issue #656: Bugs`, `UserMemoryStore`, `RepoConnection`, `ceo_micromanager.py`, `CEODispatcher`, `Agency Core — Progress & Resume Log`, `Autonomous SDLC Loop (Agency Core, repo-agnostic)`, `backend/server.py`, `.execute`, `prompts.py`, `race`, `FreeBuffAgent`, `.__init__`, `MultiAgentSwarm`?**
   _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.048659673659673656 - nodes in this community are weakly interconnected._
-- **Why does `BrainFailoverManager` connect `BrainFailoverManager` to `brain_failover.py`?**
-  _High betweenness centrality (0.013) - this node is a cross-community bridge._
+- **Why does `PortfolioManager` connect `PortfolioManager` to `portfolio_api.py`, `Skill: Agentic Portfolio Management`, `skill_bindings.py`?**
+  _High betweenness centrality (0.014) - this node is a cross-community bridge._
 - **Should `get_doctor_diagnostics` be split into smaller, more focused modules?**
   _Cohesion score 0.10461538461538461 - nodes in this community are weakly interconnected._
