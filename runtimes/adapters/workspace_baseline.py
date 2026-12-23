@@ -60,7 +60,6 @@ LEFTOVER_AGE_S = 25 * 3600
 # space left on device". Once it is full, Python falls back to the app folder by itself.
 ROOMY_TEMP_BYTES = 2 * 1024 ** 3
 APP_TEMP_DIR = "llm-task-tmp"
-_replaced_temp_dir: str | None = None
 _COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", ".venv", GENERATED_DIR)
 
 
@@ -130,7 +129,6 @@ def use_roomy_temp_dir(app_root: str | os.PathLike[str]) -> str | None:
 
     Returns the folder in use. Never raises: tasks can still run in the usual one.
     """
-    global _replaced_temp_dir
     current = _temp_dir()
     target = os.path.join(os.path.abspath(app_root), APP_TEMP_DIR)
     try:
@@ -139,23 +137,36 @@ def use_roomy_temp_dir(app_root: str | os.PathLike[str]) -> str | None:
         if not fell_back and (free >= ROOMY_TEMP_BYTES or app_free <= free):
             return current
         os.makedirs(target, mode=0o700, exist_ok=True)
-        # Also proves it can be written to. Without a config here, pytest and git in a task
-        # folder would search upwards and use the app's own settings and repository.
+        with tempfile.TemporaryFile(dir=target) as probe:
+            probe.write(b"x")
+        # Without its own config here, pytest in a task folder searches upwards and uses the app's.
         Path(target, "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     except OSError as exc:
         log.warning("Temporary folder stays %s: %s", current, exc)
         return current
-    os.environ.setdefault("GIT_CEILING_DIRECTORIES", target)
-    _replaced_temp_dir = current
+    _keep_git_below(target)
     tempfile.tempdir = target
     log.info("Temporary folder is now %s: %s has %d MB free, the app's disk %d MB",
              target, current, free // 2**20, app_free // 2**20)
     return target
 
 
+def _keep_git_below(folder: str) -> None:
+    """Stop git in a task folder that is not a repository from finding the app's own."""
+    ceilings = [c for c in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep) if c]
+    if folder not in ceilings:
+        os.environ["GIT_CEILING_DIRECTORIES"] = os.pathsep.join([folder, *ceilings])
+
+
+def _usual_temp_dirs() -> list[str]:
+    """Where Python looks for a temporary folder; it skips a full one, which needs cleaning most."""
+    candidates = getattr(tempfile, "_candidate_tempdir_list", None)
+    return candidates() if candidates else []
+
+
 def _places_with_task_dirs(app_dir: str) -> list[str]:
     """Every folder an earlier start may have used: which one is in use can change per start."""
-    places = (_temp_dir(), _replaced_temp_dir, app_dir, os.path.join(app_dir, APP_TEMP_DIR))
+    places = (_temp_dir(), *_usual_temp_dirs(), app_dir, os.path.join(app_dir, APP_TEMP_DIR))
     return list(dict.fromkeys(os.path.realpath(place) for place in places if place))
 
 
