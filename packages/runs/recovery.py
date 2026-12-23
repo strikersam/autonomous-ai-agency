@@ -314,18 +314,36 @@ class RecoveryService:
             task = await self._tasks.get(run.task_id)
             if task is not None and not _is_closed(task):
                 continue
-            if await self._composition_owned(run) or await self._lease_live(run.task_id, now):
+            if await self._composition_owned(run):
                 continue
-            state, reason = (RunState.CANCELLED, "task deleted") if task is None else final_state(task)
             try:
-                # A dispatcher that claimed the task meanwhile wrote its own lease token.
-                await walk(self._runs, run.run_id, state, token=None, reason=reason, actor=ACTOR,
-                           expect={"lease_token": run.lease_token})
-                report.settled.append(run.run_id)
-            except FencedOut:
-                continue
+                if await self._settle_leftover(run, now):
+                    report.settled.append(run.run_id)
             except Exception:
                 log.warning("run recovery: could not settle run %s", run.run_id, exc_info=True)
+
+    async def _settle_leftover(self, run: RunRecord, now: float) -> bool:
+        """End *run* like its task, holding the task's lease so no dispatcher can start it."""
+        task_id = str(run.task_id)
+        token = await self._lease.acquire(task_id, self.holder, runs_settings.lease_ttl_s(),
+                                          run.run_id, now=now)
+        if token is None:
+            return False
+        try:
+            # Read again: the task may have been retried before the lease was ours.
+            fresh, task = await self._runs.get(run.run_id), await self._tasks.get(task_id)
+            if fresh is None or fresh.updated_at != run.updated_at or fresh.state is not run.state:
+                return False
+            if task is not None and not _is_closed(task):
+                return False
+            state, reason = (RunState.CANCELLED, "task deleted") if task is None else final_state(task)
+            await walk(self._runs, run.run_id, state, token=None, reason=reason, actor=ACTOR,
+                       expect={"lease_token": run.lease_token})
+            return True
+        except FencedOut:
+            return False
+        finally:
+            await self._lease.release(task_id, self.holder, token)
 
 
 def _is_closed(task: Any) -> bool:

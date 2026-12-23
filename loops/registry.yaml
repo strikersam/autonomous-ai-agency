@@ -118,7 +118,7 @@ loops:
     pattern: self-heal
     level: L3
     trigger: daemon
-    cadence: every 10 min
+    cadence: every 10 min by default
     runs_per_day: 144
     cost: low
     source: services/render_ops.py
@@ -132,7 +132,7 @@ loops:
     pattern: self-heal
     level: L3
     trigger: daemon
-    cadence: every 10 min
+    cadence: every 10 min by default
     runs_per_day: 144
     cost: low
     source: services/altare_ops.py

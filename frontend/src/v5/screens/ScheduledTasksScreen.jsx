@@ -77,7 +77,7 @@ function StopControl({ run, confirming, busy, onAsk, onCancel, onConfirm }) {
   );
 }
 
-function RunsTable({ runs, empty, confirmId, busy, setConfirmId, onStop }) {
+function RunsTable({ runs, now, empty, confirmId, busy, setConfirmId, onStop }) {
   if (!runs.length) return <p style={{ fontSize: 13 }}>{empty}</p>;
   return (
     <div style={{ overflowX: 'auto' }}>
@@ -90,7 +90,7 @@ function RunsTable({ runs, empty, confirmId, busy, setConfirmId, onStop }) {
                 <div>{runTitle(r)}</div>
                 <Details lines={[r.task_title !== runTitle(r) && r.task_title, r.task_id, r.run_id, r.initiated_by && `Started by ${r.initiated_by}`]} />
               </td>
-              <td style={TD}><div>{plainState(r.state)}</div><div style={NOTE}>{plainAgo(r.updated_at)}</div></td>
+              <td style={TD}><div>{plainState(r.state)}</div><div style={NOTE}>{plainAgo(r.updated_at, now)}</div></td>
               <td style={TD}>
                 <StopControl run={r} busy={busy} confirming={confirmId === r.run_id}
                   onAsk={() => setConfirmId(r.run_id)} onCancel={() => setConfirmId(null)}
@@ -110,18 +110,24 @@ export default function ScheduledTasksScreen() {
   const [notice, setNotice] = useState('');
   const [confirmId, setConfirmId] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     setError('');
     try {
       const r = await getScheduledTasks();
       setData(r.data);
+      setNow(Date.now());
     } catch (e) {
       setError(errText(e));
     }
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const handleStop = async (run) => {
     const title = runTitle(run);
@@ -154,7 +160,7 @@ export default function ScheduledTasksScreen() {
           {[['Working now', working, 'Nothing is running right now.'], ['Waiting', waiting, 'Nothing is waiting.']].map(([label, runs, empty]) => (
             <section key={label} style={CARD} aria-label={label}>
               <h3 style={{ fontSize: 15, marginBottom: 8 }}>{label} ({runs.length})</h3>
-              <RunsTable runs={runs} empty={empty} confirmId={confirmId} busy={busy} setConfirmId={setConfirmId} onStop={handleStop} />
+              <RunsTable runs={runs} now={now} empty={empty} confirmId={confirmId} busy={busy} setConfirmId={setConfirmId} onStop={handleStop} />
             </section>
           ))}
           <section style={CARD} aria-label="On a schedule">

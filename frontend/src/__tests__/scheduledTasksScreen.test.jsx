@@ -5,7 +5,7 @@
  * click — only the explicit "Confirm stop" sends the request.
  */
 import React from 'react';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
 import ScheduledTasksScreen from '../v5/screens/ScheduledTasksScreen';
 import { plainTitle } from '../v5/plainWords';
 
@@ -51,6 +51,20 @@ test('a schedule is described in plain words', async () => {
   render(<ScheduledTasksScreen />);
   expect(await screen.findByText('Plans the next piece of work.')).toBeInTheDocument();
   expect(screen.getByText('Drive one tick').closest('details')).not.toHaveAttribute('open');
+});
+
+test('ages keep counting while the page is open', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const now = Date.now() / 1000;
+    getScheduledTasks.mockResolvedValue({ data: view({ in_flight: [{ ...view().in_flight[0], updated_at: now }] }) });
+    render(<ScheduledTasksScreen />);
+    expect(await screen.findByText('just now')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3 * 60 * 1000); });
+    expect(screen.getByText(/^[23] minutes ago$/)).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('stop needs a confirm step before the request is sent', async () => {

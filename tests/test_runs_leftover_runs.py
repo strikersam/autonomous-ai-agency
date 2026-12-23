@@ -84,20 +84,39 @@ async def test_waiting_runs_that_are_still_wanted_are_left_alone(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_a_run_claimed_meanwhile_is_not_settled(tmp_path, monkeypatch):
+@pytest.mark.parametrize("still_held", [True, False])
+async def test_a_run_whose_task_is_retried_meanwhile_is_not_settled(tmp_path, monkeypatch, still_held):
+    """A dispatcher takes the lease some time before it writes its token to the run."""
     async with sqlite_pair(tmp_path) as (store, _):
         runs = task_binding.run_store_for(store)
-        run = await runs.create(RunRecord(
-            task_id=(await _task(store, TaskStatus.FAILED)).task_id, state=RunState.RETRYING))
+        task = await _task(store, TaskStatus.FAILED)
+        run = await runs.create(RunRecord(task_id=task.task_id, state=RunState.RETRYING))
         service = RecoveryService(store)
+        composition_owned = service._composition_owned
 
-        async def claimed_right_after_the_check(task_id, now):
-            await runs.update(run.run_id, {"lease_token": 7})
-            return False
+        async def retried_after_the_checks(checked):
+            owned = await composition_owned(checked)
+            task.status = TaskStatus.TODO
+            await store.update(task)
+            if still_held:
+                assert await service._lease.acquire(task.task_id, "dispatcher", 9e9)
+            return owned
 
-        monkeypatch.setattr(service, "_lease_live", claimed_right_after_the_check)
+        monkeypatch.setattr(service, "_composition_owned", retried_after_the_checks)
         assert (await service.tick(now=time.time() + LATER)).settled == []
         assert (await runs.get(run.run_id)).state is RunState.RETRYING
+
+
+@pytest.mark.anyio
+async def test_settling_gives_the_task_lease_back(tmp_path):
+    async with sqlite_pair(tmp_path) as (store, _):
+        runs = task_binding.run_store_for(store)
+        task = await _task(store, TaskStatus.FAILED)
+        run = await runs.create(RunRecord(task_id=task.task_id, state=RunState.RETRYING))
+        service = RecoveryService(store)
+
+        assert (await service.tick(now=time.time() + LATER)).settled == [run.run_id]
+        assert await service._lease.acquire(task.task_id, "dispatcher", 60)
 
 
 @pytest.mark.anyio

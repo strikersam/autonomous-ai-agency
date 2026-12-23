@@ -110,6 +110,8 @@ async def _in_flight() -> list[InFlightRun]:
     out: list[InFlightRun] = []
     for run in await _active_runs():
         title, missing = await _task_title(run.task_id)
+        # A workflow step's run is stored before its task is, so absence proves nothing there.
+        missing = missing and not run.parent_run_id
         out.append(InFlightRun(
             run_id=run.run_id, task_id=run.task_id, task_title=title, task_missing=missing,
             state=run.state, owner_id=run.owner_id, initiated_by=run.initiated_by,
