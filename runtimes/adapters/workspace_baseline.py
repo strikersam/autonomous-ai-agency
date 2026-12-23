@@ -83,12 +83,13 @@ def is_protected(root: str, path: str) -> bool:
     return any(is_excluded(os.path.relpath(p, root)) for p in (named, real))
 
 
-def copy_ignore(directory: str, names: list[str]) -> set[str]:
-    """``shutil.copytree`` ignore callback: bulky dirs, secrets, runtime state, pipes."""
+def copy_ignore(root: str, directory: str, names: list[str]) -> set[str]:
+    """``shutil.copytree`` ignore callback, bound to *root*: bulky dirs, secrets and links to them, pipes."""
     return {
         name for name in names
         if _name_excluded(name) or any(fnmatch.fnmatchcase(name, skip) for skip in _COPY_SKIP)
         or is_special(os.path.join(directory, name))
+        or os.path.islink(os.path.join(directory, name)) and is_protected(root, os.path.join(directory, name))
     }
 
 

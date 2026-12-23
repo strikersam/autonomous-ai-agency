@@ -18,7 +18,7 @@ import os
 import subprocess
 import tarfile
 
-from runtimes.adapters.workspace_baseline import GENERATED_DIR, is_excluded, is_special
+from runtimes.adapters.workspace_baseline import GENERATED_DIR, is_excluded, is_protected, is_special
 
 log = logging.getLogger("qwen-proxy")
 
@@ -83,7 +83,14 @@ def list_seed_files(worktree_path: str) -> list[str]:
     """
     tracked = _git_tracked(worktree_path)
     files = tracked if tracked is not None else _walked(worktree_path)
-    return [f for f in files if not is_excluded(f)]
+    return [f for f in files if not _unwanted(worktree_path, f)]
+
+
+def _unwanted(root: str, rel: str) -> bool:
+    """A secret, a link to one, or a generated page."""
+    full = os.path.join(root, rel)
+    return (is_excluded(rel) or GENERATED_DIR in rel.split(os.sep)
+            or os.path.islink(full) and is_protected(root, full))
 
 
 def pack_seed(worktree_path: str) -> tuple[bytes, int]:

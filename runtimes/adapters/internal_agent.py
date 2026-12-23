@@ -13,6 +13,7 @@ Routes through free cloud LLMs in priority order:
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import shutil
 import subprocess
@@ -749,7 +750,7 @@ class InternalAgentAdapter(RuntimeAdapter):
                 # Keep links as links: a dangling one no longer fails the copy,
                 # and a link out of the workspace is not copied in as a file.
                 symlinks=True,
-                ignore=copy_ignore,
+                ignore=functools.partial(copy_ignore, workspace),
             )
         except Exception as exc:
             if not only_vanished_files(exc):

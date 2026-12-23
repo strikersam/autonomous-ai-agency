@@ -331,3 +331,25 @@ def test_a_walk_skips_pipes(tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("x")
     os.mkfifo(tmp_path / "p")
     assert _names(pack_seed(str(tmp_path))[0]) == {"a.py"}
+
+
+def test_a_link_to_a_secret_is_left_out_of_copies_and_seeds(tmp_path: Path) -> None:
+    app = _altare_app(tmp_path)
+    (app / "services" / "notes.txt").symlink_to(app / ".altare" / "env")
+    (app / "services" / "b.py").symlink_to("a.py")
+    wanted = {"services/a.py", "services/b.py"}
+    assert _names(pack_seed(str(app))[0]) == wanted
+    path, tmp = InternalAgentAdapter._create_worktree(str(app), "t2")
+    assert tmp is not None
+    with tmp:
+        assert not os.path.lexists(os.path.join(path, "services", "notes.txt"))
+        assert _names(pack_seed(path)[0]) == wanted
+
+
+def test_tracked_generated_pages_are_not_seeded(tmp_path: Path) -> None:
+    (tmp_path / ".Codex").mkdir()
+    (tmp_path / ".Codex" / "page.md").write_text("x")
+    (tmp_path / "a.py").write_text("x")
+    _git(str(tmp_path), "init", "-q")
+    _git(str(tmp_path), "add", "-Af")
+    assert _names(pack_seed(str(tmp_path))[0]) == {"a.py"}
