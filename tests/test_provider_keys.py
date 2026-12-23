@@ -8,7 +8,7 @@ import services.brain_failover as bf
 
 SPECS = [
     {"id": "nvidia", "tier": "free", "key_env": "NVIDIA_API_KEY"},
-    {"id": "altare", "tier": "paid", "key_env": "ALTARE_API_KEY"},
+    {"id": "altare", "tier": "paid", "key_env": "AGENCY_ALTARE_API_KEY"},
     {"id": "minimax", "tier": "paid", "key_env": "MINIMAX_API_KEY"},
 ]
 

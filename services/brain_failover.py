@@ -974,7 +974,7 @@ _PROVIDER_REGISTRY: list[dict[str, Any]] = [
         "id": "altare",
         "name": "Altare AI Platform",
         "tier": "paid",
-        "key_env": "ALTARE_API_KEY",
+        "key_env": "AGENCY_ALTARE_API_KEY",
         "base_url_env": "ALTARE_BASE_URL",
         "default_base_url": "https://inference.altare.global/v1",
         "default_model": "qwen3.8-27b",
