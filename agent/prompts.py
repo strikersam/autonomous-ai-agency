@@ -306,8 +306,8 @@ def build_execution_prompt(
     if not current_content:
         current = "(the file does not exist yet, or is empty)"
     else:
-        note = "" if whole else " (too long to show in full: change it with ACTION: edit only)"
-        current = f"{note}\n{shown}".lstrip()
+        note = "" if whole else "(too long to show in full: change it with ACTION: edit only)\n"
+        current = f"{note}{shown}"
     feedback = "\n".join(f"- {issue}" for issue in feedback_issues) or "(none)"
     return [
         {

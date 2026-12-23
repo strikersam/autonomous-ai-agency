@@ -17,6 +17,7 @@ the policy mode. An approval that nobody answers expires, and that is a denial.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +28,7 @@ WRITE_TOOLS = frozenset({"edit_file", "write_file", "apply_diff"})
 PROPOSAL_TOOLS = frozenset({"edit_file", "write_file"})
 MAX_PROPOSALS = 5
 PREVIEW_MAX_CHARS = 2_000_000
+_CUT_READ = re.compile(r"\n…\[truncated \d+ chars\]\Z")
 # The approval store scrubs each string to 2,000 chars and each list to 50 items, so a
 # diff travels as chunks; a larger one is refused rather than shown in part.
 _SCRUBBED_MAX = 1990
@@ -173,6 +175,8 @@ async def _current_text(runner: Any, path: str) -> str:
         raise PreviewUnavailable(str(exc)[:200]) from exc
     if not isinstance(text, str) or text.startswith(("[governance]", "[tool error")):
         raise PreviewUnavailable(str(text)[:200])
+    if _CUT_READ.search(text):  # agent/mcp_client.py marks a result it had to shorten
+        raise PreviewUnavailable("the file is too large to be read whole")
     if len(text) > PREVIEW_MAX_CHARS:
         raise PreviewUnavailable(f"the file is larger than {PREVIEW_MAX_CHARS} characters")
     return text
@@ -183,7 +187,10 @@ async def _verifier_verdict(runner: Any, model: str, goal: str, step: dict[str, 
     from agent.models import VerificationResult
     from agent.prompts import build_verification_prompt
 
-    issues = runner._local_syntax_check(path, new) + runner._local_safety_check(path, new)
+    from agent.step_files import unchecked_change
+
+    issues = (runner._local_syntax_check(path, new) + runner._local_safety_check(path, new)
+              + unchecked_change(original, new))
     if issues:
         return False, issues
     try:

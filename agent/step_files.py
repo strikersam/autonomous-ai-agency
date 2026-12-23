@@ -30,6 +30,7 @@ SHOWN_CHARS = 24_000  # current content put in the prompt; a longer file is edit
 _SHOWN_TAIL = 4_000
 CONTEXT_ITEM_CHARS = 8_000
 VERIFY_CHARS = 10_000
+DIFF_CHARS = 40_000
 
 
 def repo_relative(path: str, root: str | Path) -> str:
@@ -196,9 +197,18 @@ def verifier_view(original: str, new: str) -> str:
     """What the Verifier reads: the whole new file, or its diff when the file is too long to show."""
     if len(new) <= VERIFY_CHARS:
         return new
-    diff = "\n".join(difflib.unified_diff(original.splitlines(), new.splitlines(), "before", "after", lineterm=""))
-    cut = f"\n[... diff cut, {len(diff)} characters in all]" if len(diff) > VERIFY_CHARS else ""
-    return f"(long file; this is the diff of the change)\n{diff[:VERIFY_CHARS]}{cut}"
+    return f"(long file; this is the diff of the change)\n{_diff(original, new)[:DIFF_CHARS]}"
+
+
+def _diff(original: str, new: str) -> str:
+    return "\n".join(difflib.unified_diff(original.splitlines(), new.splitlines(), "before", "after", lineterm=""))
+
+
+def unchecked_change(original: str, new: str) -> list[str]:
+    """An issue when the change is too large for the Verifier to see all of it."""
+    if len(new) <= VERIFY_CHARS or len(_diff(original, new)) <= DIFF_CHARS:
+        return []
+    return ["This change is too large to review in one go. Make smaller edits with ACTION: edit."]
 
 
 def target_question(goal: str, step: dict[str, Any], observations: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -209,6 +219,7 @@ def target_question(goal: str, step: dict[str, Any], observations: list[dict[str
             "Name the files this step has to change, using what was found so far.\n"
             'Return ONLY JSON: {"files": ["path/from/repo/root.py"]}\n'
             "At most 3 real paths, relative to the repository root. Never a description or a placeholder.\n"
+            "A new file is fine when the step creates one.\n"
             "Include a file this step has already changed, if it was the right one.\n"
             'If nothing found so far says which file, return {"files": []}.')},
         {"role": "user", "content": f"Goal:\n{goal}\n\nStep:\n{json.dumps(step, default=str)}\n\nFound so far:\n{seen}"},

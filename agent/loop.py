@@ -968,6 +968,8 @@ class AgentRunner:
                 # the orchestrator's context stays lean.  (1-2k token budget.)
                 condensed = ContextManager.condense_step_result(result)
                 self._log_event(session_id, "step_complete", condensed)
+                if step_data.get("resolved_files"):
+                    result["resolved_files"] = step_data["resolved_files"]
                 step_results.append(result)
                 if resume is not None:
                     if run_resume.is_outage_step(result):
@@ -1435,9 +1437,7 @@ class AgentRunner:
         named_files = list(step.get("files") or [])
         target_files = step_files.real_targets(named_files, self.tools.root)
 
-        if not named_files and step.get("type") == "create":
-            target_files = [f"generated/step_{step['id']}.txt"]
-        elif not target_files and step.get("type") == "github":
+        if not target_files and step.get("type") == "github":
             target_files = ["github_operation"]
 
         executor_model, _executor_decision = _route_role_model(
@@ -1672,7 +1672,8 @@ class AgentRunner:
         # A file the tool loop already changed passed the same gate (agent/write_gate.py).
         target_files = [f for f in target_files if f not in changed_files]
 
-        if not placed and not changed_files and not named_files:
+        # Never for a new file: a search hit is an existing one, which it would replace.
+        if not placed and not changed_files and not named_files and step.get("type") != "create":
             # Route search_code through _mcp (E2B sandbox) when attached so
             # the agent sees the sandbox's files, not the host worktree's.
             from agent.mcp_client import MCPUnavailableError as _MCPUnavail
@@ -1696,6 +1697,8 @@ class AgentRunner:
                 target_files = [hit["path"] for hit in search_hits if isinstance(hit.get("path"), str)]
             placed = bool(target_files)
 
+        if edits and target_files and not step_files.real_targets(named_files, self.tools.root):
+            step["resolved_files"] = target_files
         if not placed:
             return {
                 "step_id": step["id"],
@@ -1792,6 +1795,7 @@ class AgentRunner:
                     }
                 syntax_issues = self._local_syntax_check(out_path, new_content)
                 syntax_issues.extend(self._local_safety_check(out_path, new_content))
+                syntax_issues.extend(step_files.unchecked_change(original_content, new_content))
 
                 # ── B1: Nemotron Reward Model fast-path scoring ────────────
                 # Before calling the expensive LLM verifier, try the reward
@@ -1799,13 +1803,14 @@ class AgentRunner:
                 # (>= _REWARD_PASS_THRESHOLD), skip the LLM verifier entirely.
                 # Falls back to LLM verifier when reward model is unavailable.
                 reward_score: float | None = None
-                if _REWARD_ENABLED and not syntax_issues:
+                review_text = step_files.verifier_view(original_content, new_content)
+                if _REWARD_ENABLED and not syntax_issues and len(review_text) <= 8000:
                     scorer = self._get_reward_scorer()
                     if scorer and scorer.is_available:
                         try:
                             reward_result = await scorer.score(
                                 prompt=f"{goal}\nStep: {step.get('description', '')}\nFile: {out_path}",
-                                response=new_content[:8000],
+                                response=review_text,
                             )
                             reward_score = reward_result.score
                             self._log_event(
@@ -3186,6 +3191,10 @@ class AgentRunner:
         if step_files.replaces_unseen_text(response, original):
             return None, "This file is too long to replace. Use ACTION: edit with SEARCH/REPLACE blocks."
         parsed = self._parse_execution_response(response, target_file, original)
+        if not parsed and not step_files.shown_content(original)[1]:
+            return None, (
+                "Your reply is not in the required format, and this file is too long to return whole. "
+                "Use ACTION: edit with SEARCH/REPLACE blocks.")
         if not parsed:
             repaired = await self._chat_text(model, build_format_repair_prompt(response))
             same_file = step_files.named_path(repaired, target_file, self.tools.root) == path
@@ -3579,6 +3588,8 @@ class AgentRunner:
             for f in (step.get("changed_files") or [])
         ]
         planned = [f for s in plan.steps for f in s.files] if plan else None
+        if planned:  # files a step found for itself, because the plan could not name them yet
+            planned += [f for step in step_results for f in step.get("resolved_files") or []]
         try:
             base = None
             if commits:

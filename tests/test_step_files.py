@@ -339,3 +339,66 @@ def test_a_file_the_sandbox_cannot_read_is_left_alone(tmp_path, monkeypatch) -> 
     model = Model(monkeypatch)
     result = _step(runner, ["notes.txt"])
     assert result["status"] == "failed" and "could not be read" in result["issues"][0] and model.prompts == []
+
+
+def test_the_shown_file_keeps_its_leading_indentation() -> None:
+    from agent.prompts import build_execution_prompt
+
+    prompt = build_execution_prompt(goal="g", step={}, target_file="a", context_items=[], feedback_issues=[],
+                                    current_content="\n    indented\n")
+    assert "target file:\n\n    indented\n" in prompt[1]["content"]
+
+
+def test_a_change_the_verifier_cannot_see_whole_is_refused() -> None:
+    old, new = "a" * 12_000 + "\n", "b" * 12_000 + "\n"
+    assert "+" + "b" * 12_000 in step_files.verifier_view(old, new)
+    assert step_files.unchecked_change(old, new) == []
+    assert step_files.unchecked_change("a\n" * 30_000, "b\n" * 30_000)
+
+
+def test_a_shortened_sandbox_read_is_never_edited(tmp_path, monkeypatch) -> None:
+    runner, _ = _runner(tmp_path)
+
+    class Short:
+        async def call_tool(self, name: str, _args: dict[str, Any]) -> str:
+            assert name == "read_file"
+            return "one\ntwo\n…[truncated 9 chars]"
+
+    runner._mcp = Short()
+    model = Model(monkeypatch)
+    result = _step(runner, ["notes.txt"])
+    assert result["status"] == "failed" and "read whole" in result["issues"][0] and model.prompts == []
+
+
+def test_an_unformatted_reply_for_a_long_file_asks_for_an_edit(tmp_path, monkeypatch) -> None:
+    runner, _ = _runner(tmp_path, **{"big.md": "line\n" * 6_000 + "end\n"})
+    model = Model(monkeypatch, ["I changed it.", EDIT.format(path="big.md", old="end", new="fin")])
+    assert _step(runner, ["big.md"])["status"] == "applied"
+    assert "too long to return whole" in model.prompts[1]
+
+
+def test_delivery_accepts_a_file_a_step_found_for_itself(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import agent.pr_gate as pr_gate
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(pr_gate, "run_pr_gate", lambda *_a, **kw: seen.update(kw) or pr_gate.GateReport())
+    runner, _ = _runner(tmp_path)
+    plan = SimpleNamespace(goal="g", steps=[SimpleNamespace(files=["<module>"])])
+    done = [{"status": "applied", "changed_files": ["notes.txt"], "resolved_files": ["notes.txt"]}]
+    assert asyncio.run(runner._pr_blockers(done, plan)) == []
+    assert seen["planned_files"] == ["<module>", "notes.txt"]
+
+
+def test_a_new_file_nobody_named_is_asked_for_not_written_to_a_made_up_path(tmp_path, monkeypatch) -> None:
+    runner, root = _runner(tmp_path)
+    reply = "FILE: docs/new.md\nACTION: create\n```text\nhello\n```"
+    Model(monkeypatch, [reply], files=["docs/new.md"])
+    step = {"id": 5, "description": "write the guide", "files": [], "type": "create"}
+    result = asyncio.run(runner._execute_step(goal="g", step=step, requested_model=None))
+    assert result["changed_files"] == ["docs/new.md"] and step["resolved_files"] == ["docs/new.md"]
+
+    Model(monkeypatch, files=[])
+    assert _step(runner, [], "create")["status"] == "skipped"
+    assert not (root / "generated").exists()
