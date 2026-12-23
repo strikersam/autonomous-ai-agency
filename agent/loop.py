@@ -28,8 +28,10 @@ from agent.native_tool_calls import parse_native_tool_call
 from agent.replay_guard import run_recorded
 from agent.write_gate import (
     PREVIEW_MAX_CHARS,
+    PreviewUnavailable,
     PROPOSAL_TOOLS,
     WRITE_TOOLS,
+    _current_text,
     code_mode_writes_enabled,
     gated_write,
     queue_proposal,
@@ -1661,12 +1663,16 @@ class AgentRunner:
                 "models": {"executor": executor_model, "verifier": verifier_model},
             }
 
+        edits = step.get("type") not in ("github", "analyze")
+        if not target_files and edits:
+            target_files = await self._ask_for_targets(executor_model, goal, step, observations)
+            placed = bool(target_files)
+        else:
+            placed = True
         # A file the tool loop already changed passed the same gate (agent/write_gate.py).
         target_files = [f for f in target_files if f not in changed_files]
-        if not target_files and not changed_files and step.get("type") not in ("github", "analyze"):
-            target_files = await self._ask_for_targets(executor_model, goal, step, observations)
 
-        if not target_files and not changed_files and not named_files and step.get("type") not in ("github", "analyze"):
+        if not placed and not changed_files and not named_files:
             # Route search_code through _mcp (E2B sandbox) when attached so
             # the agent sees the sandbox's files, not the host worktree's.
             from agent.mcp_client import MCPUnavailableError as _MCPUnavail
@@ -1688,8 +1694,9 @@ class AgentRunner:
             else:
                 search_hits = self.tools.search_code(step["description"], limit=3)
                 target_files = [hit["path"] for hit in search_hits if isinstance(hit.get("path"), str)]
+            placed = bool(target_files)
 
-        if not target_files and not changed_files and step.get("type") not in ("github", "analyze"):
+        if not placed:
             return {
                 "step_id": step["id"],
                 "description": step["description"],
@@ -1725,7 +1732,18 @@ class AgentRunner:
                     "observations": observations,
                     "models": {"executor": executor_model, "verifier": verifier_model},
                 }
-            original_content = await self._current_content(target_file)
+            try:
+                current = await _current_text(self, target_file)
+            except PreviewUnavailable as exc:
+                return {
+                    "step_id": step["id"],
+                    "description": step["description"],
+                    "status": "failed",
+                    "issues": [f"{target_file} could not be read, so it was not changed: {exc}"],
+                    "changed_files": changed_files,
+                    "observations": observations,
+                    "models": {"executor": executor_model, "verifier": verifier_model},
+                }
             retries = 0
             feedback_issues: list[str] = []
             pending_fixes: list[str] = []
@@ -1740,12 +1758,12 @@ class AgentRunner:
                             target_file=target_file,
                             context_items=context_items,
                             feedback_issues=feedback_issues,
-                            current_content=original_content,
+                            current_content=current,
                             earlier_steps=step_files.earlier_findings(getattr(self, "_earlier_steps", [])),
                         ),
                     )
                 parsed, why_not = await self._read_reply(
-                    executor_model, response, target_file, original_content)
+                    executor_model, response, target_file, current)
                 if parsed is None:
                     retries += 1
                     feedback_issues = [why_not]
@@ -1761,7 +1779,7 @@ class AgentRunner:
                         }
                     continue
 
-                out_path, new_content = parsed
+                out_path, new_content, original_content = parsed
                 if refusal := self.tools.refusal(out_path):  # the model may name another file
                     return {
                         "step_id": step["id"],
@@ -3137,51 +3155,44 @@ class AgentRunner:
         try:
             reply = await self._chat_json(
                 model, step_files.target_question(goal, step, seen + observations[-7:]), role="executor")
-        except Exception as exc:  # noqa: BLE001 - no usable answer means no target
-            if run_resume.is_outage_error(exc):
-                raise
+        except ValueError as exc:  # unusable answer; a brain that does not answer still raises
             log.info("step %s: could not name its files: %s", step.get("id"), exc)
             return []
         files = reply.get("files")
         return step_files.real_targets(files[:3], self.tools.root) if isinstance(files, list) else []
 
-    async def _current_content(self, path: str) -> str:
-        """The whole file as this step finds it: the sandbox's copy when one is attached.
-
-        The host copy only catches up when the run ends, so an edit built on it would undo
-        what an earlier step wrote.
-        """
-        if self._mcp is not None:
-            try:
-                return str(await self._mcp.call_tool("read_file", {"path": path}))
-            except FileNotFoundError:
-                return ""
-            except Exception as exc:  # noqa: BLE001 - fall back to the bytes this run last wrote
-                log.info("sandbox read of %s failed: %s", path, exc)
-        applied = getattr(self, "_applied_content", {}) or {}
-        return applied[path] if path in applied else self._safe_read(path)
-
     async def _read_reply(
-        self, model: str, response: str, target_file: str, original: str
-    ) -> tuple[tuple[str, str] | None, str]:
-        """``((path, new content), "")`` from an execution reply, or ``(None, what to fix)``."""
+        self, model: str, response: str, target_file: str, current: str
+    ) -> tuple[tuple[str, str, str] | None, str]:
+        """``((path, new content, content before), "")`` from a reply, or ``(None, what to fix)``."""
+        path = step_files.named_path(response, target_file, self.tools.root)
         if step_files.is_edit_reply(response):
-            named, content, why_not = step_files.apply_edit_reply(response, original)
-            if content is None:
-                return None, why_not
-            path = step_files.reply_path(named, target_file, self.tools.root)
             if path != target_file:
                 return None, f"ACTION: edit may only change the target file, {target_file}."
-            return (path, content), ""
+            _, content, why_not = step_files.apply_edit_reply(response, current)
+            return (None, why_not) if content is None else ((path, content, current), "")
+        if step_files.looks_like_edit(response):
+            return None, (
+                "Your edit is not in the required format. Start with the plain lines FILE: <path> and "
+                "ACTION: edit, then the SEARCH/REPLACE blocks.")
+        if self.tools.refusal(path):
+            return (path, "", ""), ""  # the caller refuses this path; nothing is read or written
+        original = current
+        if path != target_file:
+            try:
+                original = await _current_text(self, path)
+            except PreviewUnavailable as exc:
+                return None, f"{path} could not be read ({exc}). Change the target file, {target_file}."
         if step_files.replaces_unseen_text(response, original):
             return None, "This file is too long to replace. Use ACTION: edit with SEARCH/REPLACE blocks."
         parsed = self._parse_execution_response(response, target_file, original)
         if not parsed:
             repaired = await self._chat_text(model, build_format_repair_prompt(response))
-            if not step_files.replaces_unseen_text(repaired, original):
+            same_file = step_files.named_path(repaired, target_file, self.tools.root) == path
+            if same_file and not step_files.replaces_unseen_text(repaired, original):
                 parsed = self._parse_execution_response(repaired, target_file, original)
         if parsed:
-            return (parsed[0], self._clean_generated_file_content(parsed[1])), ""
+            return (parsed[0], self._clean_generated_file_content(parsed[1]), original), ""
         if "```" not in response:
             return None, (
                 "Your response is missing the FILE:/ACTION:/``` format. "
@@ -3207,7 +3218,7 @@ class AgentRunner:
         action = match.group("action").strip()
         content = match.group("content")
         if action == "append":
-            existing = original if original is not None and path == fallback_path else self._safe_read(path)
+            existing = original if original is not None else self._safe_read(path)
             content = (existing + ("\n" if existing else "") + content).rstrip("\n") + "\n"
         return path, content
 

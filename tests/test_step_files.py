@@ -254,3 +254,88 @@ def test_github_read_tools_accept_owner_slash_repo(tmp_path, monkeypatch) -> Non
     asyncio.run(runner._dispatch_tool("github_list_branches", {"repo_name": "o/r"}))
     asyncio.run(runner._dispatch_tool("github_read_repo_file", {"repo_name": "o/r", "path": "a"}))
     assert seen == [("o", "r"), ("o", "r", "a", "main")]
+
+
+# ── review round: an edit lands on the right lines or not at all ─────────────
+
+def _edit(original: str, old: str, new: str) -> tuple[str | None, str]:
+    _, content, issue = step_files.apply_edit_reply(EDIT.format(path="a", old=old, new=new), original)
+    return content, issue
+
+
+@pytest.mark.parametrize("original,old,new,expected", [
+    ("a network of two parts\nb\ntwo", "two", "2", "a network of two parts\nb\n2"),
+    ("support = 8080\nport = 80\n", "port = 80 ", "port = 81", "support = 8080\nport = 81\n"),
+    ("support = 8080\r\nport = 80\r\n", "port = 80", "port = 81\nx = 1", "support = 8080\r\nport = 81\r\nx = 1\r\n"),
+    ("a\r\nb", "b", "c", "a\r\nc"),
+    ("a\nb\nc\n", "b", "", "a\n\nc\n"),
+])
+def test_an_edit_changes_whole_lines_and_keeps_line_endings(original, old, new, expected) -> None:
+    assert _edit(original, old, new) == (expected, "")
+
+
+def test_equal_lines_are_ambiguous_with_windows_line_endings_too() -> None:
+    content, issue = _edit("a = 1\r\nb\r\na = 1\r\n", "a = 1", "a = 2")
+    assert content is None and "more than once" in issue
+
+
+@pytest.mark.parametrize("reply", [
+    EDIT.format(path="a", old="Changes\n=======\nold", new="new"),
+    EDIT.format(path="a", old="old", new="new") + "\n<<<<<<< SEARCH\nend\n=======\nfi",
+    "FILE: a\nACTION: edit\n<<<<<<< SEARCH\nold\n=======\nnew\n<<<<<<< SEARCH\nend\n=======\nfin\n>>>>>>> REPLACE",
+    EDIT.format(path="a", old="old", new="new") + "\n>>>>>>> REPLACE",
+])
+def test_markers_that_do_not_pair_up_refuse_the_whole_reply(reply: str) -> None:
+    _, content, issue = step_files.apply_edit_reply(reply, "Changes\n=======\nold\nend\n")
+    assert content is None and "do not pair up" in issue
+
+
+def test_a_badly_formatted_edit_is_asked_for_again_not_turned_into_a_whole_file(tmp_path, monkeypatch) -> None:
+    runner, root = _runner(tmp_path)
+    good = EDIT.format(path="notes.txt", old="two", new="2")
+    model = Model(monkeypatch, [good.replace("FILE:", "**FILE:**").replace("ACTION: edit", "**ACTION:** edit"), good])
+    assert _step(runner, ["notes.txt"])["status"] == "applied"
+    assert (root / "notes.txt").read_text() == "one\n2\n"
+    assert "not in the required format" in model.prompts[1]
+
+
+def test_a_reply_cannot_cut_another_long_file(tmp_path, monkeypatch) -> None:
+    body = "line of text\n" * 4_000
+    runner, root = _runner(tmp_path, **{"big.md": body})
+    Model(monkeypatch, ["FILE: big.md\nACTION: replace\n```text\nshort\n```"] * 5)
+    assert _step(runner, ["notes.txt"])["status"] == "failed"
+    assert (root / "big.md").read_text() == body
+
+
+def test_a_step_without_a_file_is_not_done_by_an_unrelated_edit(tmp_path, monkeypatch) -> None:
+    runner, root = _runner(tmp_path, **{"b.txt": "b\n"})
+    edit = {"tool": "edit_file", "args": {"path": "b.txt", "old_string": "b", "new_string": "c"}}
+    model = Model(monkeypatch, [EDIT.format(path="notes.txt", old="two", new="2")], files=["notes.txt"], tools=[edit])
+    result = _step(runner, ["<module>"])
+    assert model.asked == 1 and sorted(result["changed_files"]) == ["b.txt", "notes.txt"]
+
+    (root / "b.txt").write_text("b\n")
+    Model(monkeypatch, files=[], tools=[edit])
+    assert _step(runner, ["<module>"])["status"] == "skipped"
+
+
+def test_a_tool_edit_that_changes_nothing_is_not_the_steps_change(tmp_path, monkeypatch) -> None:
+    runner, root = _runner(tmp_path)
+    Model(monkeypatch, [EDIT.format(path="notes.txt", old="two", new="2")],
+          tools=[{"tool": "edit_file", "args": {"path": "notes.txt", "old_string": "two", "new_string": "two"}}])
+    assert _step(runner, ["notes.txt"])["status"] == "applied"
+    assert (root / "notes.txt").read_text() == "one\n2\n"
+
+
+def test_a_file_the_sandbox_cannot_read_is_left_alone(tmp_path, monkeypatch) -> None:
+    runner, _ = _runner(tmp_path)
+
+    class Broken:
+        async def call_tool(self, name: str, _args: dict[str, Any]) -> str:
+            assert name == "read_file"
+            raise OSError("connection lost")
+
+    runner._mcp = Broken()
+    model = Model(monkeypatch)
+    result = _step(runner, ["notes.txt"])
+    assert result["status"] == "failed" and "could not be read" in result["issues"][0] and model.prompts == []

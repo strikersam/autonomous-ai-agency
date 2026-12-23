@@ -16,15 +16,15 @@ import re
 from pathlib import Path
 from typing import Any
 
-from agent.tools import plan_string_edit
-
 # Roots a model sees in logs and docs for what is, to its tools, the repo root.
 _KNOWN_ROOTS = ("/home/user/repo", "/app")
 _PLACEHOLDER = re.compile(r"[<>{}*?|]")
 _NO_NAME = frozenset({"", ".", "tbd", "todo", "none", "n/a", "unknown", "..."})
 _EDIT_HEADER = re.compile(r"FILE:\s*(?P<path>[^\r\n]+)\s*ACTION:\s*edit\b", re.S)
-_EDIT_BLOCK = re.compile(
-    r"^<{5,9} ?SEARCH[^\n]*\n(?P<old>.*?)^={5,9}[ \t]*\n(?P<new>.*?)^>{5,9} ?REPLACE", re.S | re.M)
+_SEARCH = re.compile(r"<{5,9} ?SEARCH\s*$")
+_DIVIDER = re.compile(r"={5,9}\s*$")
+_REPLACE = re.compile(r">{5,9} ?REPLACE\s*$")
+_LOOKS_LIKE_EDIT = re.compile(r"<{5,9} ?SEARCH|>{5,9} ?REPLACE|ACTION\W{1,6}edit\b", re.I)
 
 SHOWN_CHARS = 24_000  # current content put in the prompt; a longer file is edited, never replaced
 _SHOWN_TAIL = 4_000
@@ -105,27 +105,85 @@ def is_edit_reply(raw: str) -> bool:
     return _EDIT_HEADER.search(raw) is not None
 
 
+def looks_like_edit(raw: str) -> bool:
+    """True for an edit in the wrong format, which must never be redone as a whole file."""
+    return _LOOKS_LIKE_EDIT.search(raw) is not None
+
+
+def _edit_blocks(text: str) -> list[tuple[list[str], list[str]]] | None:
+    """The reply's (old lines, new lines) pairs, or None when a marker is missing or extra."""
+    blocks: list[tuple[list[str], list[str]]] = []
+    state, old, new = "outside", [], []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if _SEARCH.match(line):
+            if state != "outside":
+                return None
+            state, old, new = "old", [], []
+        elif _DIVIDER.match(line):
+            if state != "old":
+                return None
+            state = "new"
+        elif _REPLACE.match(line):
+            if state != "new":
+                return None
+            blocks.append((old, new))
+            state = "outside"
+        elif state != "outside":
+            (old if state == "old" else new).append(line)
+    return blocks if state == "outside" else None
+
+
+def _replace_lines(lines: list[str], old: list[str], new: list[str]) -> tuple[list[str] | None, str]:
+    """*lines* with the one run of whole lines equal to *old* replaced, or why it cannot be.
+
+    Trailing whitespace is ignored when comparing, and each line ending is kept.
+    """
+    wanted = [line.rstrip() for line in old]
+    bare = [line.rstrip() for line in lines]
+    size = len(wanted)
+    found = [i for i in range(len(bare) - size + 1) if bare[i:i + size] == wanted]
+    if not found:
+        return None, "the SEARCH lines are not in the file. Copy whole lines exactly, with their indentation."
+    if len(found) > 1:
+        return None, "the SEARCH lines appear more than once. Include more lines around them."
+    start, end = found[0], found[0] + size
+    ending = "\r" if lines[start].endswith("\r") else ""
+    put = [line + ending for line in new]
+    if put and ending and not lines[end - 1].endswith("\r"):
+        put[-1] = new[-1]  # the file's last line, which has no line ending
+    return lines[:start] + put + lines[end:], ""
+
+
 def apply_edit_reply(raw: str, original: str) -> tuple[str, str | None, str]:
-    """``(path as named, new content or None, why not)`` for an ``ACTION: edit`` reply."""
+    """``(path as named, new content or None, why not)`` for an ``ACTION: edit`` reply.
+
+    All or nothing: one block that is incomplete, missing or ambiguous refuses the reply.
+    """
     header = _EDIT_HEADER.search(raw)
     path = header.group("path").strip() if header else ""
-    blocks = list(_EDIT_BLOCK.finditer(raw, header.end() if header else 0))
+    blocks = _edit_blocks(raw[header.end():] if header else raw)
+    if blocks is None:
+        return path, None, (
+            "The SEARCH/REPLACE markers do not pair up: a block is cut off, or the text itself has a line "
+            "of =======. Send complete blocks, and pick lines without such a line.")
     if not blocks:
         return path, None, "ACTION: edit needs at least one complete SEARCH/REPLACE block."
-    content = original
-    for number, block in enumerate(blocks, start=1):
-        old, new = block.group("old"), block.group("new")
-        if not old.strip():
+    lines = original.split("\n")
+    for number, (old, new) in enumerate(blocks, start=1):
+        if not any(line.strip() for line in old):
             return path, None, f"Edit {number}: SEARCH is empty. Copy the lines to change from the file."
-        if content.count(old) > 1:
-            return path, None, f"Edit {number}: the SEARCH text appears more than once. Include more lines around it."
-        updated = plan_string_edit(content, old, new)
+        updated, why_not = _replace_lines(lines, old, new)
         if updated is None:
-            return path, None, f"Edit {number}: the SEARCH text is not in the file. Copy it exactly, with its indentation."
-        content = updated
-    if content == original:
-        return path, None, "The edit changes nothing."
-    return path, content, ""
+            return path, None, f"Edit {number}: {why_not}"
+        lines = updated
+    content = "\n".join(lines)
+    return (path, None, "The edit changes nothing.") if content == original else (path, content, "")
+
+
+def named_path(raw: str, target: str, root: str | Path) -> str:
+    """The file a reply is about: the one it names, else the target."""
+    match = re.search(r"FILE:\s*(?P<path>[^\r\n]+)", raw)
+    return (reply_path(match.group("path"), target, root) if match else "") or target
 
 
 def replaces_unseen_text(raw: str, original: str) -> bool:
@@ -151,6 +209,7 @@ def target_question(goal: str, step: dict[str, Any], observations: list[dict[str
             "Name the files this step has to change, using what was found so far.\n"
             'Return ONLY JSON: {"files": ["path/from/repo/root.py"]}\n'
             "At most 3 real paths, relative to the repository root. Never a description or a placeholder.\n"
+            "Include a file this step has already changed, if it was the right one.\n"
             'If nothing found so far says which file, return {"files": []}.')},
         {"role": "user", "content": f"Goal:\n{goal}\n\nStep:\n{json.dumps(step, default=str)}\n\nFound so far:\n{seen}"},
     ]

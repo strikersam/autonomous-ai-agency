@@ -285,6 +285,8 @@ async def gated_write(runner: Any, tool: str, args: dict[str, Any], *, goal: str
     new, error = proposed_content(tool, args, original)
     if new is None:
         return GateOutcome({"path": path, "diff": "", "error": error} if tool == "edit_file" else f"[{tool} not applied: {error}]")
+    if new == original and original:  # an unchanged file must not count as this step's change
+        return GateOutcome(f"[{tool} not applied: it changes nothing in {path}]")
     passed, issues = await _verifier_verdict(runner, verifier_model, goal, step, path, original, new)
     if not passed:
         _report_rejection(tool, path)
