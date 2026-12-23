@@ -91,8 +91,11 @@ async def test_a_cancelled_write_does_not_leave_the_token_behind(tmp_path):
     left: dict[str, str] = {}
 
     async def slow_write(path: str, data: str) -> None:
-        await asyncio.sleep(0.05)
-        left[path] = data
+        async def land() -> None:
+            await asyncio.sleep(0.05)
+            left[path] = data
+        # The sandbox finishes a write it has received, whatever happens to the caller.
+        await asyncio.shield(asyncio.create_task(land()))
 
     async def run(cmd: str, timeout: float = 60) -> None:
         left.pop(cmd.removeprefix("rm -f "), None)
