@@ -1,0 +1,222 @@
+"""tests/test_disk_guard.py — the disk must not fill up with task folders.
+
+Production 2026-12-23: 25 GB of task folders on a 15 GB plan stopped the site.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import subprocess  # nosec B404 - fixed argv, list form, no shell
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+from packages import task_dirs
+from packages.task_dirs import TaskDir
+from runtimes.adapters import workspace_baseline as wb
+from services import disk_guard
+
+ROOT = Path(__file__).resolve().parents[1]
+needs_locks = pytest.mark.skipif(task_dirs.fcntl is None, reason="folder locks need fcntl")
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    """An app folder that also holds the temporary folder in use."""
+    temp = tmp_path / "llm-task-tmp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setattr(wb, "_usual_temp_dirs", lambda: [str(temp)])
+    monkeypatch.setattr(disk_guard, "_cache", None)
+    for name in ("DISK_GUARD_ENABLED", "DISK_GUARD_INTERVAL_SEC", "TASK_DISK_BUDGET_MB", "APP_DISK_LIMIT_MB"):
+        monkeypatch.delenv(name, raising=False)
+    return tmp_path
+
+
+def _age(path, seconds: float) -> None:
+    then = time.time() - seconds
+    os.utime(path, (then, then))
+
+
+def _fill(path: Path, mb: int) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "big.bin").write_bytes(b"x" * mb * 1024 * 1024)
+
+
+@needs_locks
+def test_the_folder_of_a_killed_process_goes_and_a_running_one_stays(app):
+    code = ("import sys,time; from packages.task_dirs import TaskDir\n"
+            "d = TaskDir('llm-task-copy-'); print(d.name, flush=True); time.sleep(60)")
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "TMPDIR": tempfile.gettempdir()}
+    proc = subprocess.Popen([sys.executable, "-c", code], env=env, cwd=ROOT,  # nosec B603 - fixed argv
+                            stdout=subprocess.PIPE, text=True)
+    try:
+        folder = proc.stdout.readline().strip()
+        _age(folder, 3600)
+        assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 0
+        assert os.path.isdir(folder)
+    finally:
+        proc.kill()
+        proc.communicate()
+    assert os.path.isdir(folder)  # nobody cleaned up after the kill
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 1
+    assert not os.path.exists(folder)
+
+
+@needs_locks
+def test_a_folder_this_process_uses_stays_until_it_is_done(app, monkeypatch):
+    folder = TaskDir("llm-task-copy-")
+    _age(folder.name, 3600)
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 0
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("busy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tempfile.TemporaryDirectory, "cleanup", refuse)
+        with pytest.raises(OSError):
+            folder.cleanup()
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 1  # a failed removal is retried
+
+
+@needs_locks
+def test_a_young_folder_without_a_mark_is_left_alone(app):
+    folder = Path(tempfile.mkdtemp(prefix="llm-task-clone-"))
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 0
+    assert folder.is_dir()
+
+
+def test_no_file_handles_are_leaked(app):
+    before = dict(task_dirs._claims)
+    for _ in range(5):
+        with TaskDir("llm-task-copy-") as path:
+            assert os.path.isdir(path)
+    dropped = TaskDir("llm-task-copy-")
+    del dropped  # never cleaned up by hand
+    assert task_dirs._claims == before
+
+
+@needs_locks
+def test_an_abandoned_worktree_goes_and_git_forgets_it(app, monkeypatch):
+    from runtimes.adapters.internal_agent import InternalAgentAdapter
+
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    wb._git(str(app), "init", "-q")
+    wb._git(str(app), *wb._IDENTITY, "commit", "-q", "--allow-empty", "-m", "x")
+    path, tmp = InternalAgentAdapter._create_worktree(str(app), "t1")
+    assert tmp is None
+    _age(path, 3600)
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 0  # in use
+    task_dirs.release(path)
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 1
+    listed = subprocess.run(["git", "worktree", "list"], cwd=app, capture_output=True, text=True)  # nosec
+    assert "llm-task-wt-t1" not in listed.stdout
+
+
+def test_a_task_is_refused_over_the_budget_and_accepted_after_a_cleanup(app, monkeypatch):
+    monkeypatch.setattr(disk_guard.disk_settings, "task_disk_budget_mb", lambda: 3)
+    used = TaskDir("llm-task-copy-")
+    _fill(Path(used.name), 4)
+    with pytest.raises(disk_guard.DiskFullError, match="task folders use 4 MB of the 3 MB"):
+        disk_guard.require_room(str(app))
+    used.cleanup()
+    disk_guard.require_room(str(app))
+
+    left = Path(tempfile.mkdtemp(prefix="llm-task-copy-"))
+    _fill(left, 4)
+    _age(left, 48 * 3600)
+    monkeypatch.setattr(disk_guard, "_cache", None)
+    disk_guard.require_room(str(app))
+    assert not left.exists()
+
+
+def test_the_plan_size_counts_because_the_host_does_not_stop_writes(app, monkeypatch):
+    _fill(app / "data", 9)
+    assert disk_guard.measure(str(app), fresh=True).problem() is None  # size unknown
+    monkeypatch.setenv("APP_DISK_LIMIT_MB", "10")
+    assert "of the 10 MB disk plan" in disk_guard.measure(str(app), fresh=True).problem()
+    monkeypatch.setenv("APP_DISK_LIMIT_MB", "0")
+    (app / ".altare").mkdir()
+    assert disk_guard.limit_mb(str(app)) == 15360
+
+
+def test_little_free_space_refuses_and_the_switch_turns_it_off(app, monkeypatch):
+    monkeypatch.setattr(disk_guard.shutil, "disk_usage",
+                        lambda _path: type("Usage", (), {"free": 100 * 1024 * 1024})())
+    with pytest.raises(disk_guard.DiskFullError, match="only 100 MB is free"):
+        disk_guard.require_room(str(app))
+    monkeypatch.setenv("DISK_GUARD_ENABLED", "false")
+    disk_guard.require_room(str(app))
+
+
+def test_a_link_is_not_measured(app, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside")
+    _fill(outside, 5)
+    (app / "link").symlink_to(outside, target_is_directory=True)
+    assert disk_guard.folder_mb(str(app)) < 5
+
+
+@pytest.mark.asyncio
+async def test_a_task_fails_with_the_reason_when_the_disk_is_full(app, monkeypatch):
+    from runtimes.adapters.internal_agent import InternalAgentAdapter
+    from runtimes.base import RuntimeExecutionError, TaskSpec
+
+    def full(*_args):
+        raise disk_guard.DiskFullError("not enough disk space: test")
+
+    monkeypatch.setattr(disk_guard, "require_room", full)
+    adapter = InternalAgentAdapter.__new__(InternalAgentAdapter)
+    spec = TaskSpec(task_id="t1", instruction="x")
+    with pytest.raises(RuntimeExecutionError, match="not enough disk space"):
+        await adapter._open_workspace(spec, str(app))
+    assert not wb.task_dir_paths(str(app))
+
+
+@pytest.mark.asyncio
+async def test_the_loop_cleans_again_and_alerts_once_per_shortage(app, monkeypatch):
+    problems = iter([None, "full", "full", None, "full"])
+    alerts, sweeps = [], []
+
+    class Use:
+        def __init__(self, problem):
+            self._problem = problem
+
+        def problem(self):
+            return self._problem
+
+    def sweep(_app_dir):
+        sweeps.append(1)
+        if len(sweeps) == 2:
+            raise OSError("one bad round must not end the loop")
+        try:
+            return Use(next(problems))
+        except StopIteration:
+            raise asyncio.CancelledError from None
+
+    monkeypatch.setattr(disk_guard, "sweep", sweep)
+    monkeypatch.setattr(disk_guard, "_alert", lambda problem, _app: alerts.append(problem))
+    monkeypatch.setattr(disk_guard.disk_settings, "disk_guard_interval_s", lambda: 0)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(disk_guard.disk_guard_loop(str(app)), 10)
+    assert alerts == ["full", "full"] and len(sweeps) == 7
+
+
+def test_dashboard_overrides_take_effect(monkeypatch):
+    from packages.config import disk_settings
+
+    monkeypatch.setenv("DISK_GUARD_INTERVAL_SEC", "1")
+    assert disk_settings.disk_guard_interval_s() == 60
+    monkeypatch.setenv("TASK_DISK_BUDGET_MB", "300")
+    assert disk_settings.task_disk_budget_mb() == 300
+    monkeypatch.setenv("DISK_GUARD_ENABLED", "false")
+    assert disk_settings.disk_guard_enabled() is False
+
+
+def test_the_doctor_shows_disk_use(client):
+    checks = client.get("/api/doctor/public").json()["checks"]
+    disk = next(check for check in checks if check["id"] == "disk")
+    assert disk["status"] in ("pass", "warn") and "MB" in disk["detail"]

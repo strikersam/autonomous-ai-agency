@@ -26,6 +26,7 @@ from agent.delegation import task_meta as delegation_task_meta
 from agent.loop import AgentRunner
 from agent.run_resume import RunResume
 from packages.ai.router import ProviderConfig, _normalize_nvidia_base_url
+from packages.task_dirs import TaskDir, claim, release
 from runtimes.adapters.delivery import assess_delivery, clone_repo_workspace
 from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline, only_vanished_files
 from runtimes.adapters.harness_sync import persist_spec, seed_spec
@@ -614,9 +615,11 @@ class InternalAgentAdapter(RuntimeAdapter):
         metadata["interrupted"] = result.get("interrupted")
 
         # Clean up the isolated worktree once the agent is done.
-        if _sync_harness:
-            await asyncio.to_thread(persist_spec, worktree_path, base_workspace, _harness_seeded)
-        await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, _worktree_tmp)
+        try:
+            if _sync_harness:
+                await asyncio.to_thread(persist_spec, worktree_path, base_workspace, _harness_seeded)
+        finally:
+            await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, _worktree_tmp)
 
         delivery = assess_delivery(
             did_work=did_work,
@@ -669,6 +672,12 @@ class InternalAgentAdapter(RuntimeAdapter):
         self, spec: TaskSpec, base_workspace: str
     ) -> "tuple[str, tempfile.TemporaryDirectory | None]":
         """A fresh clone when the task ships to a repo, else a local worktree."""
+        from services.disk_guard import DiskFullError, require_room
+
+        try:
+            await asyncio.to_thread(require_room)
+        except DiskFullError as exc:
+            raise RuntimeExecutionError(self.RUNTIME_ID, str(exc), spec.task_id) from exc
         repo_url = spec.context.get("repo_url")
         if repo_url:
             tmp = await clone_repo_workspace(
@@ -730,6 +739,7 @@ class InternalAgentAdapter(RuntimeAdapter):
                 timeout=30,
             )
             if result.returncode == 0:
+                claim(wt_path)
                 _log.debug("Worktree created at %s for task %s", wt_path, task_id)
                 return wt_path, None
             _log.debug(
@@ -741,7 +751,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             _log.debug("git worktree unavailable (%s) — using temp copy", exc)
 
         # Fallback: copy the workspace into a temporary directory.
-        tmp = tempfile.TemporaryDirectory(prefix=f"llm-task-copy-{task_slug}-")
+        tmp = TaskDir(f"llm-task-copy-{task_slug}-")
         try:
             shutil.copytree(
                 workspace,
@@ -889,7 +899,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             try:
                 tmp.cleanup()
             except Exception as exc:
-                _log.debug("Temp worktree cleanup failed: %s", exc)
+                _log.warning("Task folder not removed, the regular cleanup will retry: %s", exc)
             return
 
         # Git worktree — remove via git first, then rmtree as a safety net.
@@ -903,3 +913,4 @@ class InternalAgentAdapter(RuntimeAdapter):
         except Exception as exc:
             _log.debug("git worktree remove failed: %s", exc)
         shutil.rmtree(worktree_path, ignore_errors=True)
+        release(worktree_path)

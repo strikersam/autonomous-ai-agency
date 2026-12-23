@@ -22,6 +22,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 
+from packages.task_dirs import TaskDir
 from runtimes.tracking import spawn_process
 
 log = logging.getLogger("qwen-proxy")
@@ -86,7 +87,7 @@ async def clone_repo_workspace(
         return None
     owner, repo = parsed
     slug = re.sub(r"[^A-Za-z0-9_-]", "-", str(task_id))[:40]
-    tmp = tempfile.TemporaryDirectory(prefix=f"llm-task-clone-{slug}-")
+    tmp = TaskDir(f"llm-task-clone-{slug}-")
     args = ["clone", "--depth", "1", "--branch", base_branch,
             f"https://github.com/{owner}/{repo}.git", tmp.name]
     if token:

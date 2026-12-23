@@ -29,9 +29,7 @@ import os
 import posixpath
 import re
 import shlex
-import shutil
 import subprocess  # nosec B404 - constant git argv, list form
-import tempfile
 import time
 import uuid
 import weakref
@@ -39,6 +37,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
 from agent.models import AgentPlan
+from packages.task_dirs import TaskDir
 
 log = logging.getLogger("qwen-proxy")
 
@@ -147,8 +146,9 @@ class RunResume:
         self._indexed = False
         self._base_paths: frozenset[str] | None = None
         self._index = f"task-resume-{uuid.uuid4().hex}.index"
-        self._scratch = tempfile.mkdtemp(prefix="task-resume-")
-        weakref.finalize(self, shutil.rmtree, self._scratch, True)
+        scratch = TaskDir("task-resume-")
+        self._scratch = scratch.name
+        weakref.finalize(self, scratch.cleanup)
 
     @classmethod
     def from_context(cls, context: dict[str, Any], root: str | Path) -> "RunResume | None":
