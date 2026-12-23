@@ -27,6 +27,7 @@ def app_dir(tmp_path, monkeypatch):
     for name in (*LEFTOVERS, ".venv"):
         (tmp_path / name).mkdir()
         (tmp_path / name / "big.bin").write_bytes(b"0" * 1000)
+    (tmp_path / "tasks" / "llm-task-schema.json").write_text("{}")
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     return tmp_path
 
@@ -43,7 +44,8 @@ def test_a_task_copy_leaves_out_other_task_folders_and_the_virtualenv(app_dir):
     path, tmp = adapter._create_worktree(str(app_dir), "t1")
     try:
         assert sorted(n for n in os.listdir(path) if n != ".git") == ["app.py", "tasks"]
-        assert os.path.exists(os.path.join(path, "tasks", "service.py"))
+        # A project's own file is kept, even when it is named like a task folder.
+        assert sorted(os.listdir(os.path.join(path, "tasks"))) == ["llm-task-schema.json", "service.py"]
     finally:
         tmp.cleanup()
 

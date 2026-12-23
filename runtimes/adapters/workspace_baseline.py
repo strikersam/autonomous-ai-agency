@@ -56,7 +56,7 @@ _WORKTREE_DIR = "llm-task-wt-*"
 # The longest TASK_EXECUTION_TIMEOUT_SEC allowed is 24 h; a folder's own time does not
 # change with edits deeper inside, so a younger one may still be in use by another process.
 LEFTOVER_AGE_S = 25 * 3600
-_COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", ".venv", GENERATED_DIR, *TASK_DIRS)
+_COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", ".venv", GENERATED_DIR)
 
 
 def is_special(path: str) -> bool:
@@ -95,11 +95,18 @@ def is_protected(root: str, path: str) -> bool:
     return any(is_excluded(os.path.relpath(p, root)) for p in (named, real))
 
 
+def _is_task_dir(path: str) -> bool:
+    """True for a task folder; a project's own file may have a name like that."""
+    name = os.path.basename(path)
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in TASK_DIRS) and os.path.isdir(path)
+
+
 def copy_ignore(root: str, directory: str, names: list[str]) -> set[str]:
     """``shutil.copytree`` ignore callback, bound to *root*: bulky dirs, secrets and links to them, pipes."""
     return {
         name for name in names
         if _name_excluded(name) or any(fnmatch.fnmatchcase(name, skip) for skip in _COPY_SKIP)
+        or _is_task_dir(os.path.join(directory, name))
         or is_special(os.path.join(directory, name))
         or os.path.islink(os.path.join(directory, name)) and is_protected(root, os.path.join(directory, name))
     }
