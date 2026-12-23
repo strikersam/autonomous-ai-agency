@@ -446,7 +446,8 @@ def _change_for_review(original: str, new: str) -> str:
         label, body = "New file", new
     else:
         lines = difflib.unified_diff(original.splitlines(), new.splitlines(), "before", "after", lineterm="", n=10)
-        label, body = "Change to the existing file (unified diff)", "\n".join(lines) or "(no difference)"
+        label, body = "Change to the existing file (unified diff)", "\n".join(lines) or (
+            "(no difference)" if original == new else "(only line endings or the final newline change)")
     if len(body) <= _REVIEW_CHARS:
         return f"{label}:\n{body}"
     return (f"{label}, first {_REVIEW_CHARS} of {len(body)} characters. The rest cannot be reviewed, so "

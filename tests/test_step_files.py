@@ -134,8 +134,42 @@ def test_a_file_the_tool_loop_already_fixed_needs_no_second_edit(repo):
 def test_no_change_is_not_accepted_for_an_untouched_file(repo):
     script = Script(["FILE: app.py\nACTION: none"] * 3)
     result = _step(repo, script, ["app.py"])
-    assert result["status"] == "failed" and "still needs an edit" in result["issues"][0]
+    assert result["status"] == "failed" and "still needs this step's edit" in result["issues"][0]
     assert "ACTION: none" not in script.prompts["write"][0]
+
+
+def test_no_change_for_another_file_does_not_finish_the_step(repo):
+    """The review's case: an earlier step changed app.py, this one must change new.py."""
+    script = Script(["FILE: app.py\nACTION: none"] * 3)
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=repo)
+    runner._chat_text, runner._chat_json = script.text, script.json  # type: ignore[method-assign]
+    runner._applied_content = {"app.py": "x = 1\n"}
+    step = {"id": 2, "description": "d", "files": ["big.py"], "type": "edit"}
+    result = asyncio.run(runner._execute_step(goal="g", step=step, requested_model=None))
+    assert result["status"] == "failed" and result["changed_files"] == []
+
+
+@pytest.mark.parametrize("path", ["f.js", "f.yaml", "f.py"])
+def test_a_second_code_block_after_the_file_is_not_part_of_it(repo, path):
+    raw = f"FILE: {path}\nACTION: replace\n```js\na = 1\n```\n\nUsage:\n```js\nrun(a)\n```"
+    assert _step(repo, Script([raw]), [path])["status"] == "applied"
+    assert (repo / path).read_text() == "a = 1\n"
+
+
+def test_append_keeps_the_blank_lines_that_separate_it(repo):
+    raw = "FILE: app.py\nACTION: append\n```python\n\n\ndef b():\n    pass\n```"
+    assert _step(repo, Script([raw]), ["app.py"])["status"] == "applied"
+    assert (repo / "app.py").read_text() == "import os\n\nx = 1\ny = 2\n\n\ndef b():\n    pass\n"
+
+
+def test_a_lost_sandbox_keeps_this_runs_edits_under_any_spelling(repo):
+    class Gone:
+        async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+            raise MCPUnavailableError("sandbox lost")
+
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=repo)
+    runner._mcp, runner._applied_content = Gone(), {"app.py": "x = 'step one'\n"}
+    assert asyncio.run(sf.load_view(runner, "./app.py", {})).text == "x = 'step one'\n"
 
 
 class _Sandbox:

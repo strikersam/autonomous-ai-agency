@@ -1762,12 +1762,13 @@ class AgentRunner:
                             feedback_issues=feedback_issues,
                             current=view.shown,
                             partial=view.partial,
-                            already_changed=step_files.changed_this_run(self, view.path, changed_files),
+                            already_changed=view.path == target_file and step_files.changed_this_run(
+                                self, target_file, changed_files),
                         ),
                         view.path,
                     )
-                if answer is not None and answer.action == "none" and step_files.changed_this_run(
-                        self, answer.path, changed_files):
+                if answer is not None and answer.action == "none" and step_files.no_change_needed(
+                        self, answer, target_file, changed_files):
                     file_applied = True  # an earlier, verified write already did what this step asks
                     break
                 new_content: str | None = None

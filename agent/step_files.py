@@ -157,7 +157,9 @@ async def load_view(runner: Any, path: str, step: dict[str, Any]) -> FileView:
         # The sandbox is gone, so the write below falls back to the host too. This run's own
         # writes never reached the host copy: prefer what was applied.
         applied = getattr(runner, "_applied_content", None) or {}
-        text = applied[path] if path in applied else await _host_text(runner, path)
+        written = {posixpath.normpath(name): content for name, content in applied.items()}
+        name = posixpath.normpath(path)
+        text = written[name] if name in written else await _host_text(runner, path)
     if len(text) <= MAX_SHOWN_CHARS:
         return FileView(path, text, text)
     return FileView(path, text, _excerpt(text, step), partial=True)
@@ -169,6 +171,12 @@ def changed_this_run(runner: Any, path: str, changed_files: list[str]) -> bool:
     return posixpath.normpath(path) in {posixpath.normpath(p) for p in done}
 
 
+def no_change_needed(runner: Any, answer: Answer, target: str, changed_files: list[str]) -> bool:
+    """Accept ``ACTION: none`` only for the file this step targets, once this run has changed it."""
+    same = posixpath.normpath(answer.path) == posixpath.normpath(target)
+    return same and changed_this_run(runner, target, changed_files)
+
+
 async def follow_answer(runner: Any, answer: Answer, view: FileView,
                         step: dict[str, Any]) -> tuple[FileView, str]:
     """The view *answer* applies to, and what to tell the model if it must look at that file first.
@@ -178,7 +186,7 @@ async def follow_answer(runner: Any, answer: Answer, view: FileView,
     """
     from agent.write_gate import PreviewUnavailable
 
-    if posixpath.normpath(answer.path) == posixpath.normpath(view.path):
+    if answer.action == "none" or posixpath.normpath(answer.path) == posixpath.normpath(view.path):
         return view, ""
     try:
         other = await load_view(runner, answer.path, step)
@@ -245,7 +253,6 @@ class Answer:
 
 
 _HEADER = re.compile(r"FILE:\s*(?P<path>[^\r\n]+)\s*ACTION:\s*(?P<action>create|replace|append|edit|none)\b")
-_NEXT_FILE = re.compile(r"\n```[ \t]*\n\s*FILE:[^\n]*\n\s*ACTION:")
 _SEARCH, _SPLIT, _REPLACE = "<<<<<<< SEARCH", "=======", ">>>>>>> REPLACE"
 
 
@@ -261,17 +268,36 @@ def parse_answer(raw: str, fallback_path: str) -> Answer | None:
     if header.group("action") == "edit":
         edits = _parse_edits(body)
         return Answer(path, "edit", edits=edits) if edits else None
-    # Only the first file counts; a second FILE:/ACTION: pair starts another answer.
-    following = _NEXT_FILE.search(body)
-    if following:
-        body = body[:following.start() + 4]
-    opened = re.match(r"\s*```[^\n]*\n", body)
-    closed = body.rfind("\n```")
-    if not opened or closed < opened.end() - 1:
+    block = _fenced_block(body)
+    if block is None:
         return None
-    if path.lower().endswith((".md", ".mdx")) and body[closed + 4:].strip():
-        return None  # text after the last fence: a fence of the document itself, so the answer was cut off
-    return Answer(path, header.group("action"), content=body[opened.end():max(closed, opened.end())])
+    content, after = block
+    if path.lower().endswith((".md", ".mdx")) and after and not after.startswith("FILE:"):
+        return None  # that fence belonged to the document itself, so where the file ends is a guess
+    return Answer(path, header.group("action"), content=content)
+
+
+def _fenced_block(body: str) -> tuple[str, str] | None:
+    """The first fenced block's content and the text after it; None when it is never closed.
+
+    A fence with a language inside the block opens a nested one, and the next bare fence closes that.
+    """
+    lines = body.replace("\r\n", "\n").strip().split("\n")
+    opened = re.match(r"(`{3,})", lines[0])
+    if not opened:
+        return None
+    nested = 0
+    for number, line in enumerate(lines[1:], 1):
+        fence = re.match(r"(`{3,})(.*)$", line)
+        if not fence or len(fence.group(1)) < len(opened.group(1)):
+            continue
+        if fence.group(2).strip():
+            nested += 1
+        elif nested:
+            nested -= 1
+        else:
+            return "\n".join(lines[1:number]), "\n".join(lines[number + 1:]).strip()
+    return None
 
 
 def _parse_edits(body: str) -> list[tuple[list[str], list[str]]] | None:
@@ -317,18 +343,20 @@ def format_feedback(raw: str) -> str:
         return ("Your response was TRUNCATED: its last block is not finished. Use ACTION: edit with "
                 "small SEARCH/REPLACE blocks for only the lines that change.")
     return ("Your response is missing the FILE:/ACTION: format, or a block in it is malformed. Return ONLY "
-            "FILE: <path>, ACTION: edit|create|replace|append, and the block(s) that action needs.")
+            "FILE: <path>, ACTION: edit|create|replace|append, and the block(s) that action needs. "
+            "A SEARCH/REPLACE block can't contain a line that is only =======; choose other lines.")
 
 
 def apply_answer(answer: Answer, view: FileView, clean: Any) -> tuple[str | None, str]:
     """The file as *answer* leaves it, or ``(None, what to fix)``. *clean* tidies model-written text."""
     if answer.action == "none":
-        return None, f"{answer.path} has not been changed yet, so this step still needs an edit."
+        return None, "ACTION: none is not accepted here: the target file still needs this step's edit."
     if answer.action == "edit":
         return _apply_edits(answer.edits, view.text)
     if answer.action == "append":
         joint = "" if not view.text or view.text.endswith("\n") else "\n"
-        return view.text + joint + clean(answer.content), ""
+        # Leading blank lines are part of the addition: they separate it from what is there.
+        return view.text + joint + answer.content.rstrip("\n") + "\n", ""
     if view.partial:
         return None, (f"{answer.path} is too large to replace whole and you saw only part of it. "
                       "Use ACTION: edit with SEARCH/REPLACE blocks, or ACTION: append.")
