@@ -1,17 +1,17 @@
 # Graph Report - wtm  (2026-12-23)
 
 ## Corpus Check
-- 1390 files · ~1,562,503 words
+- 1390 files · ~1,562,608 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 56 file(s) not represented in the graph (top: (none) 22, .bat 5, .toml 4)
 
 ## Summary
-- 29127 nodes · 56844 edges · 1323 communities (1116 shown, 207 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3334 edges (avg confidence: 0.91)
+- 29127 nodes · 56839 edges · 1323 communities (1116 shown, 207 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3329 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `a9eb98eb`
+- Built from commit: `be232e2c`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1271,16 +1271,16 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `What this document is for` --references--> `validate()`  [INFERRED]
-  docs/QUICK_NOTE_CONTEXT_RULEBOOK.md → .github/scripts/context_rules.py
-- `SELF-CONTAINED AGENT PROMPT (paste to run cold)` --references--> `allow_paid()`  [INFERRED]
-  docs/context/free-brain-provider-policy.md → .github/scripts/provider_policy.py
-- `What this does not do` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/architecture.md → .github/scripts/provider_policy.py
-- `Per-agent policies` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/configuration.md → .github/scripts/provider_policy.py
-- `Cheap tiers` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/providers.md → .github/scripts/provider_policy.py
+- `What it does` --references--> `run_code()`  [INFERRED]
+  docs/altare-mcp.md → agent/code_mode.py
+- `9. Which runtime adapters run without paid third-party services?` --references--> `RuntimeCapability`  [INFERRED]
+  docs/research/local-first-durable-agency-audit.md → runtimes/base.py
+- `Files that change` --references--> `GateReport`  [INFERRED]
+  docs/plans/2026-10-08-agent-pr-quality-plan.md → agent/pr_gate.py
+- `TD-009 [LOW] — 50+ Env Vars with Inconsistent Defaults` --references--> `Settings`  [INFERRED]
+  audit/technical-debt.md → packages/config/settings.py
+- `Step 1.2: Centralize configuration` --references--> `Settings`  [INFERRED]
+  REWRITE_PLAN.md → packages/config/settings.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5753,7 +5753,7 @@ Cohesion: 0.67
 Nodes (3): browserslist, development, production
 
 ## Knowledge Gaps
-- **31 isolated node(s):** `altr`, `DEBIAN_FRONTEND`, `react-app`, `ADR-0008`, `ADR-0008` (+26 more)
+- **31 isolated node(s):** `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE`, `OPENAI_API_KEY`, `altr` (+26 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 14517 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **207 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
@@ -5761,16 +5761,16 @@ Nodes (3): browserslist, development, production
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `AgentRunner` connect `AgentRunner` to `TaskSpec`, `backend/server.py`, `Section-by-Section Acceptance Criteria`, `proxy.py`, `workflow_orchestrator.py`, `loop.py`, `failover_client.py`, `FreeBuffAgent`, `brain_config.py`, `Agency Core — Progress & Resume Log`, `WorkspaceTools`, `RepoConnection`, `Agent Governance Guide`, `direct_chat.py`, `AgentSessionStore`, `ContextPruner`, `AgentJobRequest`, `write_gate.py`, `verify_change.py`, `Issue #656: Bugs`, `CEODispatcher`, `Security Analysis — local-llm-server`, `policy.py`, `GitHubTools`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `TokenBudget`, `ceo_dispatcher.py`, `Session Log`, `LocalWorkspace`, `Evidence-driven verification`, `agent/code_mode_connectors.py`, `ReactScratchpad`, `pr_gate.py`, `race`, `ContextManager`, `MCPUnavailableError`, `coordinator.py`, `.apply_diff`?**
-  _High betweenness centrality (0.027) - this node is a cross-community bridge._
-- **What connects `altr`, `DEBIAN_FRONTEND`, `react-app` to the rest of the system?**
+  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.01065717907823171 - nodes in this community are weakly interconnected._
 - **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `useSafeData`, `cost_tracker.py`, `telegram_bot.py`, `CompanyProfile`, `_env_int`, `NotificationDispatcher`, `PortfolioManager`, `probe_catalogues.py`, `fmtErr`, `ProviderRouter`, `get_task_store`, `loop.py`, `get_company_graph_store`, `write_gate.py`, `tasks/service.py`, `seo_api.py`, `MCPClient`?**
-  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.01446495644529689 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `useSafeData` to `WorkspaceTools`, `api.js`, `Glyph`, `fmtErr`, `SkillsScreen.jsx`, `Completed Task Archive — October 2026`?**
+- **Why does `WorkspaceTools` connect `WorkspaceTools` to `typing`, `_register_builtin_tools`, `AgentRunner`, `loop.py`, `FreeBuffAgent`, `WorkspaceManager`, `Agent Governance Guide`, `AgentSessionStore`, `ContextPruner`, `solver.py`, `write_gate.py`, `webui/router.py`, `Issue #656: Bugs`, `Kept Rules — the 44 that survive the audit`, `RepowiseIntelligence`, `MCPClient`, `Docker AI Governance Audit — Final Report`, `bounty/sandbox.py`, `.apply_diff`?**
   _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.018643071699098863 - nodes in this community are weakly interconnected._

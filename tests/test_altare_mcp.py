@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
 import time
 from typing import Any
@@ -22,6 +23,8 @@ from services.altare_ops import AltareOpsMonitor
 from services.render_ops import STALLED_DEPLOY_SECONDS
 
 pytestmark = pytest.mark.anyio
+
+FAKE_TOKEN = "alt_test_token_value"
 
 # A stand-in for `altr mcp`: real process, real pipes, no network.
 _FAKE_ALTR = '''#!{python}
@@ -65,7 +68,7 @@ def client(tmp_path, monkeypatch) -> AltareMCPClient:
     script.write_text(_FAKE_ALTR.format(python=sys.executable))
     script.chmod(0o755)
     monkeypatch.setattr(altare_mcp.shutil, "which", lambda _name: str(script))
-    return AltareMCPClient(token="alt_test_token_value")
+    return AltareMCPClient(FAKE_TOKEN)
 
 
 # ── client ───────────────────────────────────────────────────────────────────
@@ -142,7 +145,7 @@ async def test_hung_altr_times_out(client):
 
 async def test_health_reports_why(client):
     assert (await client.health()) == {"configured": True, "reachable": True, "tool_count": 1}
-    unset = await AltareMCPClient(token="").health()
+    unset = await AltareMCPClient("").health()
     assert unset["configured"] is False and "ALTARE_TOKEN" in unset["reason"]
 
 
@@ -172,6 +175,7 @@ async def test_verified_binary_is_installed_once(monkeypatch, tmp_path):
     first = await altare_mcp.ensure_cli()
     assert await altare_mcp.ensure_cli() == first
     assert len(hits) == 1
+    assert os.stat(first).st_mode & 0o777 == 0o700
     with open(first, "rb") as handle:
         assert handle.read() == b"binary"
 

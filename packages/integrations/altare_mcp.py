@@ -82,7 +82,7 @@ def _install(path: Path, content: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(content)
-        os.chmod(tmp, 0o755)
+        os.chmod(tmp, 0o700)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -239,7 +239,7 @@ async def _exchange(
     proc: asyncio.subprocess.Process, method: str, params: dict[str, Any],
 ) -> dict[str, Any]:
     """Handshake, send one request, return the reply that carries its id."""
-    assert proc.stdin is not None and proc.stdout is not None  # nosec B101 - PIPE above
+    assert proc.stdin is not None and proc.stdout is not None  # pipes, see _request
     messages = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {},
