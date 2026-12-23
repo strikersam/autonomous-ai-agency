@@ -8,6 +8,7 @@ import pytest
 from packages.runs import task_binding
 from packages.runs.models import RunRecord, RunState
 from packages.runs.recovery import RecoveryService
+from tasks import run_lease
 from tasks.models import Task, TaskStatus
 from tests._runs_task_fixtures import reset_process_state, sqlite_pair
 
@@ -107,6 +108,36 @@ async def test_a_run_whose_task_is_retried_meanwhile_is_not_settled(tmp_path, mo
         monkeypatch.setattr(service, "_composition_owned", retried_after_the_checks)
         assert (await service.tick(now=time.time() + LATER)).settled == []
         assert (await runs.get(run.run_id)).state is RunState.RETRYING
+
+
+@pytest.mark.anyio
+async def test_a_dispatcher_paused_before_it_writes_its_token_keeps_its_run(tmp_path, monkeypatch):
+    """The task still looks closed and the run untouched, so only the lease protects the claim."""
+    async with sqlite_pair(tmp_path) as (store, _):
+        runs = task_binding.run_store_for(store)
+        task = await _task(store, TaskStatus.WONT_DO)
+        old = time.time() - LATER
+        run = await runs.create(RunRecord(task_id=task.task_id, state=RunState.RETRYING,
+                                          created_at=old, updated_at=old))
+        task.current_run_id = run.run_id
+        seen = []
+
+        async def recovery_runs_now():  # awaited by _open_run between the claim and the token
+            assert (await runs.get(run.run_id)).lease_token is None
+            seen.append((await RecoveryService(store).tick()).settled)
+            return {}
+
+        monkeypatch.setattr(task_binding.skill_versions, "resolve_skill_versions_async",
+                            recovery_runs_now)
+        assert await run_lease.claim_task_run_token(store, task.task_id)
+        binding = await task_binding.bind(store, task)
+        try:
+            assert seen == [[]]
+            assert binding.run_id == run.run_id
+            assert (await runs.get(run.run_id)).state is RunState.STARTING
+        finally:
+            await binding.heartbeat.stop()
+            await run_lease.release_task_run(store, task.task_id)
 
 
 @pytest.mark.anyio
