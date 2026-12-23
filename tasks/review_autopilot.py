@@ -30,7 +30,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from tasks.models import Task, TaskComment, TaskStatus
+from tasks.models import Task, TaskComment, TaskStatus, discussion
 from tasks.service import TaskWorkflowService, _is_outward_facing
 from tasks.store import TaskStore, get_task_store
 
@@ -173,7 +173,7 @@ class _RecordedRun:
     """A finished task's stored output, in the shape the independent verifier reads."""
 
     def __init__(self, task: Task) -> None:
-        texts = [task.result or ""] + [c.body for c in task.comments]
+        texts = [task.result or ""] + [c.body for c in discussion(task)]
         self.output = "\n".join(t for t in texts if t)
         self.metadata: dict[str, Any] = {}
         self.artifacts: list[Any] = []

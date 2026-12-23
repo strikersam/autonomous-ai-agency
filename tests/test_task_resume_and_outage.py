@@ -719,6 +719,41 @@ async def test_a_half_finished_task_goes_before_new_ones_of_its_priority():
     assert [t.title for t in await store.list_pending(limit=3)] == ["urgent", "half", "new"]
 
 
+async def test_a_step_that_changed_a_protected_file_is_done_again_instead_of_failing(tmp_path):
+    """Changing an existing ``.env`` back is refused by the file tools: every attempt failed."""
+    class Env(_Runner):
+        async def _execute_step(self, goal, step, *a, **kw):
+            result = await super()._execute_step(goal, step, *a, **kw)
+            if step["id"] == 2:
+                (self.resume.root / ".env").write_text("NAME=changed\n", encoding="utf-8")
+            return result
+
+    def repo(name):
+        root = _repo(tmp_path / name)
+        (root / ".env").write_text("NAME=value\n", encoding="utf-8")
+        _git(root, "add", "-f", ".env")
+        _git(root, "commit", "-qm", "env")
+        return root
+
+    await Env(repo("a"), fail_at=3).go()
+    again = _Runner(repo("b"))
+    assert [saved["step_id"] for saved in await again.resume.restore(again, 30)] == [1]
+    assert (tmp_path / "b" / ".env").read_text(encoding="utf-8") == "NAME=value\n"
+
+
+async def test_a_new_file_with_a_protected_name_is_still_restored(tmp_path):
+    class Token(_Runner):
+        async def _execute_step(self, goal, step, *a, **kw):
+            result = await super()._execute_step(goal, step, *a, **kw)
+            if step["id"] == 2:
+                (self.resume.root / "cache.db").write_text("made by a test run", encoding="utf-8")
+            return result
+
+    await Token(_repo(tmp_path / "a"), fail_at=3).go()
+    again = _Runner(_repo(tmp_path / "b"))
+    assert len(await again.resume.restore(again, 30)) == 2
+
+
 async def test_a_link_out_of_the_workspace_is_never_saved(tmp_path):
     root = _repo(tmp_path / "r")
     (tmp_path / "secret.txt").write_text("outside", encoding="utf-8")

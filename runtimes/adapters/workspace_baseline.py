@@ -18,6 +18,8 @@ import tempfile
 import time
 from pathlib import Path, PurePath
 
+from packages.task_dirs import is_abandoned
+
 log = logging.getLogger("qwen-proxy")
 
 # Never committed, so never seeded into a sandbox or shown to a model: secrets,
@@ -49,13 +51,16 @@ GENERATED_DIR = ".Codex"
 # Folders one run makes under the temporary folder and removes itself when it ends.
 # Give any new one the "llm-task-" prefix: these are left out of copies and cleaned up.
 TASK_DIRS = ("llm-task-*", "task-resume-*")
-# A git worktree: registered with git, and removed through it.
+# A git worktree: also registered with git, which has to forget it.
 _WORKTREE_DIR = "llm-task-wt-*"
 # On Altare the temporary folder is the app folder, so each copy also held every earlier
 # task folder, nested ever deeper, until the disk was full and the site went down.
 # The longest TASK_EXECUTION_TIMEOUT_SEC allowed is 24 h; a folder's own time does not
 # change with edits deeper inside, so a younger one may still be in use by another process.
 LEFTOVER_AGE_S = 25 * 3600
+# A folder no live process holds is a leftover much sooner. Not at once: its maker marks
+# it just after making it, and a program an agent started may not mark its own.
+ABANDONED_AGE_S = 600
 # Altare's /tmp is small: one task copy filled it, and every later task failed with "No
 # space left on device". Once it is full, Python falls back to the app folder by itself.
 ROOMY_TEMP_BYTES = 2 * 1024 ** 3
@@ -177,34 +182,73 @@ def _places_with_task_dirs(app_dir: str) -> list[str]:
     return list(dict.fromkeys(os.path.realpath(place) for place in places if place))
 
 
+def _task_dirs_in(place: str) -> list[os.DirEntry[str]]:
+    """The task folders directly in *place*; links are left out."""
+    try:
+        with os.scandir(place) as entries:
+            return [entry for entry in entries
+                    if entry.name != APP_TEMP_DIR and entry.is_dir(follow_symlinks=False)
+                    and any(fnmatch.fnmatchcase(entry.name, pattern) for pattern in TASK_DIRS)]
+    except OSError:
+        return []  # not every place exists on every machine
+
+
+def task_dir_paths(app_dir: str) -> list[str]:
+    """Every task folder on this machine, in use or not."""
+    return [entry.path for place in _places_with_task_dirs(os.path.abspath(app_dir))
+            for entry in _task_dirs_in(place)]
+
+
 def _is_leftover(entry: os.DirEntry[str], max_age_s: float) -> bool:
-    if entry.name == APP_TEMP_DIR or fnmatch.fnmatchcase(entry.name, _WORKTREE_DIR):
-        return False
-    return (any(fnmatch.fnmatchcase(entry.name, pattern) for pattern in TASK_DIRS)
-            and entry.is_dir(follow_symlinks=False)
-            and time.time() - entry.stat(follow_symlinks=False).st_mtime >= max_age_s)
+    age = time.time() - entry.stat(follow_symlinks=False).st_mtime
+    return age >= max_age_s or age >= ABANDONED_AGE_S and is_abandoned(entry.path)
+
+
+def remove_tree(path: str) -> None:
+    """``shutil.rmtree`` that also gets rid of read-only folders, which a copy keeps."""
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        return
+    except PermissionError:
+        os.chmod(path, 0o700)
+        for dirpath, dirnames, _files in os.walk(path):
+            for name in dirnames:
+                full = os.path.join(dirpath, name)
+                if not os.path.islink(full):
+                    os.chmod(full, 0o700)
+        shutil.rmtree(path)
+
+
+def _forget_worktrees(app_dir: str) -> None:
+    """Let git drop its record of worktrees whose folder is gone."""
+    try:
+        _git(app_dir, "worktree", "prune")
+    except (subprocess.SubprocessError, OSError) as exc:
+        log.debug("git worktree prune: %s", exc)
 
 
 def remove_leftover_task_dirs(max_age_s: float = LEFTOVER_AGE_S, app_dir: str | None = None) -> int:
-    """Delete task folders a killed process left behind; return how many. Never raises."""
+    """Delete task folders that nothing uses any more; return how many. Never raises."""
     removed = 0
+    worktree = False
     try:
-        places = _places_with_task_dirs(os.path.abspath(app_dir or os.getcwd()))
+        app_dir = os.path.abspath(app_dir or os.getcwd())
+        places = _places_with_task_dirs(app_dir)
     except OSError as exc:
         log.warning("Could not look for leftover task folders: %s", exc)
         return 0
     for place in places:
-        try:
-            entries = list(os.scandir(place))
-        except OSError:
-            continue  # not every place exists on every machine
-        for entry in entries:
+        for entry in _task_dirs_in(place):
             try:
                 if _is_leftover(entry, max_age_s):
-                    shutil.rmtree(entry.path)
+                    remove_tree(entry.path)
                     removed += 1
+                    worktree = worktree or fnmatch.fnmatchcase(entry.name, _WORKTREE_DIR)
             except OSError as exc:
                 log.warning("Could not remove leftover task folder %s: %s", entry.name, exc)
+    if worktree:
+        _forget_worktrees(app_dir)
     if removed:
         log.info("Removed %d leftover task folder(s)", removed)
     return removed

@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from tasks.models import Task, TaskStatus
+from tasks.models import Task, TaskStatus, discussion
 
 log = logging.getLogger("qwen-proxy")
 
@@ -37,7 +37,7 @@ def _clip(text: str) -> str:
 
 def _outcome(task: Task) -> str:
     """The agent's own report: the last comment not written by a person."""
-    for comment in reversed(task.comments or []):
+    for comment in reversed(discussion(task)):
         author = str(comment.author or "")
         if author.startswith(("agent:", "runtime:", "system")):
             return comment.body or ""

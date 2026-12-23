@@ -27,7 +27,7 @@ from tasks.verification import (
     verification_required,
 )
 from tasks import outage
-from tasks.models import Task, TaskComment, TaskStatus, goal_ancestry_block
+from tasks.models import Task, TaskComment, TaskStatus, discussion, goal_ancestry_block
 from tasks.store import TaskStore, get_task_store
 from agent.workflow import WorkflowEngine, WorkflowPhase, classify_domain
 from packages.lifecycle.catalogue import TASK_LIFECYCLE
@@ -272,11 +272,12 @@ class TaskWorkflowService:
         author: str,
         body: str,
         reply_to: str | None = None,
+        kind: str | None = None,
     ) -> TaskComment:
         if reply_to and not any(comment.comment_id == reply_to for comment in task.comments):
             raise TaskRuleError(f"Unknown parent comment: {reply_to}")
 
-        comment = TaskComment(author=author, body=body, reply_to=reply_to)
+        comment = TaskComment(author=author, body=body, reply_to=reply_to, kind=kind)
         task.comments.append(comment)
         task.add_log(
             f"Comment added by {author}",
@@ -715,7 +716,7 @@ def _is_hard_limit(task: Task) -> bool:
     # Everything the runtime can be told: title, description, prompt, and every
     # comment (_compose_instruction sends the last 10, _build_spec the last 20
     # as conversation history). Never truncated.
-    comments = [str(getattr(c, "body", "") or "") for c in (getattr(task, "comments", None) or [])]
+    comments = [str(getattr(c, "body", "") or "") for c in discussion(task)]
     text = "\n".join(filter(None, (task.title, task.description, task.prompt, *comments)))
     return bool(_HARD_LIMIT_RE.search(text))
 
@@ -1517,7 +1518,7 @@ class TaskExecutionCoordinator:
                 "cost_policy": agent.cost_policy if agent else "local_only",
                 "task_types": agent.task_types if agent else [],
             },
-            "comments": [comment.model_dump() for comment in task.comments[-20:]],
+            "comments": [comment.model_dump() for comment in discussion(task)[-20:]],
             "history": [entry.model_dump() for entry in task.execution_log[-20:]],
             # Structured conversation history for the runtime's AgentRunner
             # (it reads context["conversation"]). This is what carries follow-up
@@ -1530,7 +1531,7 @@ class TaskExecutionCoordinator:
                     else "user",
                     "content": comment.body,
                 }
-                for comment in task.comments[-20:]
+                for comment in discussion(task)[-20:]
             ],
             # The runner stops between steps before this is spent, so a task
             # that outgrows the hard timeout below returns its finished steps
@@ -1546,7 +1547,7 @@ class TaskExecutionCoordinator:
             # Same task text and discussion: the next attempt goes on from the steps
             # this one finishes (agent/run_resume.py).
             context["resume"] = {"key": task.task_id, "fingerprint": task_fingerprint(
-                task.title, task.description, task.prompt, [c.body for c in task.comments])}
+                task.title, task.description, task.prompt, [c.body for c in discussion(task)])}
 
         # ── Onboarded company repo wiring (roadmap ★5 — E2B sandbox) ──────
         # When a task is bound to a company (task.company_id set) AND the
@@ -1800,6 +1801,8 @@ class TaskExecutionCoordinator:
         agent_comment = metadata.get("agent_comment")
         if agent_comment:
             self.workflow.add_comment(task, author=actor, body=agent_comment)
+        for body in metadata.get("edit_comments") or []:
+            self.workflow.add_comment(task, author=actor, body=body, kind="edits")
 
         # Only this run's verdict counts; anything already on the task was about
         # earlier work.
@@ -1871,10 +1874,10 @@ class TaskExecutionCoordinator:
             parts.append(f"Task description:\n{task.description.strip()}")
         if task.prompt:
             parts.append(f"Task prompt:\n{task.prompt.strip()}")
-        if task.comments:
+        if talk := discussion(task):
             comment_lines = [
                 f"- {comment.author}: {comment.body}"
-                for comment in task.comments[-10:]
+                for comment in talk[-10:]
             ]
             parts.append("Task discussion:\n" + "\n".join(comment_lines))
         if task.review_reason:

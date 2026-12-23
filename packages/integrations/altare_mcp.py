@@ -41,6 +41,7 @@ import httpx
 from agent.mcp_client import MCP_PROTOCOL_VERSION, MCPUnavailableError, scrub_text
 from packages.config import settings
 from packages.security.redact import redact_secrets
+from packages.task_dirs import TaskDir
 
 log = logging.getLogger("qwen-proxy")
 
@@ -147,7 +148,7 @@ class AltareMCPClient:
             raise MCPUnavailableError("AGENCY_ALTARE_TOKEN is not set")
         async with self._install_lock:
             cli = await ensure_cli()
-        with tempfile.TemporaryDirectory(prefix="llm-task-altr-") as home:
+        with TaskDir("llm-task-altr-") as home:
             try:
                 proc = await asyncio.create_subprocess_exec(
                     cli, "mcp",
