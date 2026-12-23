@@ -101,7 +101,7 @@ const CATALOGUE = [
   { id: 'fireworks',  name: 'Fireworks',     tier: 'cheap',   keyEnv: 'FIREWORKS_API_KEY',  note: 'Fast open-model hosting.' },
   { id: 'deepinfra',  name: 'DeepInfra',     tier: 'cheap',   keyEnv: 'DEEPINFRA_API_KEY',  note: 'Low-cost open models.' },
   { id: 'mistral',    name: 'Mistral',       tier: 'cheap',   keyEnv: 'MISTRAL_API_KEY',    note: 'Strong multilingual and code.' },
-  { id: 'altare',     name: 'Altare AI',     tier: 'cheap',   keyEnv: 'ALTARE_API_KEY',     note: 'Paid per token. Requires paid access on.' },
+  { id: 'altare',     name: 'Altare AI',     tier: 'cheap',   keyEnv: 'AGENCY_ALTARE_API_KEY',     note: 'Paid per token. Requires paid access on.' },
   { id: 'openai',     name: 'OpenAI',        tier: 'premium', keyEnv: 'OPENAI_API_KEY',     note: 'Paid. Requires paid access on.' },
   { id: 'azure',      name: 'Azure OpenAI',  tier: 'premium', keyEnv: 'AZURE_OPENAI_API_KEY', note: 'Needs deployment + api-version.' },
   { id: 'anthropic',  name: 'Anthropic',     tier: 'premium', keyEnv: 'ANTHROPIC_API_KEY',  note: 'Claude. Paid last resort.' },

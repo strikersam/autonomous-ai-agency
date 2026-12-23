@@ -1959,9 +1959,9 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         "platform_ops",
         "true",
         "Ask Altare whether the newest deploy failed or is stuck, and open a heal "
-        "when it did. Read-only. Dormant without ALTARE_TOKEN.",
+        "when it did. Read-only. Dormant without AGENCY_ALTARE_TOKEN.",
         live=True,
-        requires=("ALTARE_TOKEN",),
+        requires=("AGENCY_ALTARE_TOKEN",),
     ),
     _number(
         "ALTARE_OPS_INTERVAL_SECONDS",

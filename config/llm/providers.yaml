@@ -300,7 +300,7 @@ providers:
   altare:
     kind: openai
     base_url: ${ALTARE_BASE_URL:-https://inference.altare.global/v1}
-    key_env: [ALTARE_API_KEY]
+    key_env: [AGENCY_ALTARE_API_KEY]
     tier: cheap
     priority: 50
     max_concurrency: 4

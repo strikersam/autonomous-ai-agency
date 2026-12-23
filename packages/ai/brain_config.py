@@ -318,7 +318,7 @@ PROVIDER_KEY_ENV: dict[str, str | None] = {
     "openrouter": "OPENROUTER_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "aerolink": "AEROLINK_API_KEY",
-    "altare": "ALTARE_API_KEY",
+    "altare": "AGENCY_ALTARE_API_KEY",
     "subq": "SUBQ_API_KEY",
     "google": "GOOGLE_API_KEY",
     # local — no key (colibri serves GLM-5.2 744B MoE on `coli serve`, OpenAI-compat).

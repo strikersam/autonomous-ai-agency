@@ -20,7 +20,8 @@ Safety
 file, i.e. every secret of the deployment. A tool that is not listed is refused
 here, before a process is started. No tool that changes anything is listed.
 
-The child process gets ``ALTARE_TOKEN`` and nothing else from this environment.
+The child process gets our token as ``ALTARE_TOKEN``, the name ``altr`` reads, and
+nothing else from this environment.
 """
 from __future__ import annotations
 
@@ -143,7 +144,7 @@ class AltareMCPClient:
     async def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Run one JSON-RPC request in its own ``altr mcp`` process."""
         if not self.is_configured:
-            raise MCPUnavailableError("ALTARE_TOKEN is not set")
+            raise MCPUnavailableError("AGENCY_ALTARE_TOKEN is not set")
         async with self._install_lock:
             cli = await ensure_cli()
         with tempfile.TemporaryDirectory(prefix="altr-") as home:
@@ -206,7 +207,7 @@ class AltareMCPClient:
         Signs in for real: ``tools/list`` answers without any token.
         """
         if not self.is_configured:
-            return {"configured": False, "reachable": False, "reason": "ALTARE_TOKEN is not set"}
+            return {"configured": False, "reachable": False, "reason": "AGENCY_ALTARE_TOKEN is not set"}
         try:
             await self.call("servers_list")
             tools = await self.list_tools()
@@ -215,7 +216,7 @@ class AltareMCPClient:
         return {"configured": True, "reachable": True, "tool_count": len(tools)}
 
     async def watched_apps(self) -> dict[str, str]:
-        """App id → name for the ops loop: ``ALTARE_APPS``, else all the token can see."""
+        """App id → name for the ops loop: ``AGENCY_ALTARE_APPS``, else all the token can see."""
         pinned = [a.strip() for a in settings.altare_apps.split(",") if a.strip()]
         if pinned:
             return {app: app for app in pinned}
