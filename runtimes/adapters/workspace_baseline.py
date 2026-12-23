@@ -16,6 +16,8 @@ import stat
 import subprocess  # nosec B404 - fixed git argv, list form, no shell
 from pathlib import Path, PurePath
 
+from runtimes.adapters.task_scratch import SCRATCH_PREFIXES
+
 log = logging.getLogger("qwen-proxy")
 
 # Never committed, so never seeded into a sandbox or shown to a model: secrets,
@@ -44,7 +46,10 @@ TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 EXCLUDED_NAMES = tuple(pattern.rstrip("/").lower() for pattern in BASELINE_EXCLUDES)
 # RepowiseIntelligence writes thousands of generated pages here; git ignores it too.
 GENERATED_DIR = ".Codex"
-_COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", GENERATED_DIR)
+# The temp folder can be the app folder (Altare), so other tasks' copies are in the
+# workspace too: taking them in tripled the disk use with every one left behind.
+_COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", ".venv", "venv", GENERATED_DIR,
+              *(f"{prefix}*" for prefix in SCRATCH_PREFIXES))
 
 
 def is_special(path: str) -> bool:

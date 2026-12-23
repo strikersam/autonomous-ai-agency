@@ -28,6 +28,8 @@ _IDLE_PORTFOLIO_EVERY = 12
 # How often (in polls) to run the stranded-task reconciler.
 # Default: every 60 polls ≈ 5 minutes at 5 s poll interval.
 _RECONCILE_EVERY = int(os.environ.get("TASK_RECONCILE_EVERY_POLLS", "60"))
+# Leftover task copies are removed on the first poll and then about once an hour.
+_SWEEP_COPIES_EVERY = 720
 
 # How often (in polls) to run the blocked-task auto-retry.
 # Default: every 30 polls ≈ 2.5 minutes at 5 s poll interval.
@@ -184,6 +186,16 @@ class TaskDispatcher:
             return
         jobs[name] = asyncio.create_task(job(), name=f"dispatcher-{name}")
 
+    async def _sweep_task_copies(self) -> None:
+        """Free the disk space of copies whose task was killed. Never raises."""
+        try:
+            from runtimes.adapters.task_scratch import sweep_leftover_copies
+
+            limit = float(getattr(self.coordinator, "execution_timeout_s", 0) or 0)
+            await asyncio.to_thread(sweep_leftover_copies, limit)
+        except Exception as exc:  # noqa: BLE001 — tidying up must never stop dispatch
+            log.warning("TaskDispatcher: removing leftover copies failed: %s", exc, exc_info=True)
+
     async def _refresh_controls(self) -> None:
         """Re-apply the dashboard's control overrides (at most every 15 s). Never raises."""
         now = time.monotonic()
@@ -245,6 +257,8 @@ class TaskDispatcher:
         self._poll_count += 1
         self._spawn_side_job("controls", self._refresh_controls)
         self._spawn_side_job("recovery", self._recovery_tick)
+        if self._poll_count % _SWEEP_COPIES_EVERY == 1:
+            self._spawn_side_job("task-copies", self._sweep_task_copies)
 
         # Periodic reconciliation to catch tasks stranded by mid-flight crashes.
         if _RECONCILE_EVERY > 0 and self._poll_count % _RECONCILE_EVERY == 0:
