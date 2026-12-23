@@ -382,6 +382,14 @@ def _isolate_operator_provider_state(
 
 
 @pytest.fixture(autouse=True)
+def _keep_the_real_temp_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A dispatcher under test must not delete old task copies on the developer's machine."""
+    from tasks.dispatcher import TaskDispatcher
+
+    monkeypatch.setattr(TaskDispatcher, "_copies_swept_at", float("inf"))
+
+
+@pytest.fixture(autouse=True)
 def _clear_discovered_models() -> Iterator[None]:
     """Drop the per-provider model listings between tests.
 

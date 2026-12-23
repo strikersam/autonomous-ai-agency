@@ -28,8 +28,8 @@ _IDLE_PORTFOLIO_EVERY = 12
 # How often (in polls) to run the stranded-task reconciler.
 # Default: every 60 polls ≈ 5 minutes at 5 s poll interval.
 _RECONCILE_EVERY = int(os.environ.get("TASK_RECONCILE_EVERY_POLLS", "60"))
-# Leftover task copies are removed on the first poll and then about once an hour.
-_SWEEP_COPIES_EVERY = 720
+# Leftover task copies are removed on the first poll and then once an hour.
+_SWEEP_COPIES_S = 3600.0
 
 # How often (in polls) to run the blocked-task auto-retry.
 # Default: every 30 polls ≈ 2.5 minutes at 5 s poll interval.
@@ -107,6 +107,7 @@ class TaskDispatcher:
 
     # Class defaults for the side jobs, so a dispatcher built without __init__
     # (tests use __new__) still polls; __init__ sets the per instance values.
+    _copies_swept_at = float("-inf")
     _controls_refreshed_at = float("-inf")
     _recovered_at = float("-inf")
     _recovery = None
@@ -187,12 +188,15 @@ class TaskDispatcher:
         jobs[name] = asyncio.create_task(job(), name=f"dispatcher-{name}")
 
     async def _sweep_task_copies(self) -> None:
-        """Free the disk space of copies whose task was killed. Never raises."""
+        """Free the disk space of copies whose task was killed, once an hour. Never raises."""
+        now = time.monotonic()
+        if now - self._copies_swept_at < _SWEEP_COPIES_S:
+            return
+        self._copies_swept_at = now
         try:
-            from runtimes.adapters.task_scratch import sweep_leftover_copies
+            from runtimes.adapters import task_scratch
 
-            limit = float(getattr(self.coordinator, "execution_timeout_s", 0) or 0)
-            await asyncio.to_thread(sweep_leftover_copies, limit)
+            await asyncio.to_thread(task_scratch.sweep_leftover_copies)
         except Exception as exc:  # noqa: BLE001 — tidying up must never stop dispatch
             log.warning("TaskDispatcher: removing leftover copies failed: %s", exc, exc_info=True)
 
@@ -257,8 +261,7 @@ class TaskDispatcher:
         self._poll_count += 1
         self._spawn_side_job("controls", self._refresh_controls)
         self._spawn_side_job("recovery", self._recovery_tick)
-        if self._poll_count % _SWEEP_COPIES_EVERY == 1:
-            self._spawn_side_job("task-copies", self._sweep_task_copies)
+        self._spawn_side_job("task-copies", self._sweep_task_copies)
 
         # Periodic reconciliation to catch tasks stranded by mid-flight crashes.
         if _RECONCILE_EVERY > 0 and self._poll_count % _RECONCILE_EVERY == 0:

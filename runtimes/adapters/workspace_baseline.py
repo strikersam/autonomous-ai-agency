@@ -16,7 +16,7 @@ import stat
 import subprocess  # nosec B404 - fixed git argv, list form, no shell
 from pathlib import Path, PurePath
 
-from runtimes.adapters.task_scratch import SCRATCH_PREFIXES
+from runtimes.adapters.task_scratch import COPY_PREFIXES
 
 log = logging.getLogger("qwen-proxy")
 
@@ -49,7 +49,7 @@ GENERATED_DIR = ".Codex"
 # The temp folder can be the app folder (Altare), so other tasks' copies are in the
 # workspace too: taking them in tripled the disk use with every one left behind.
 _COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", ".venv", "venv", GENERATED_DIR,
-              *(f"{prefix}*" for prefix in SCRATCH_PREFIXES))
+              "task-resume-*", *(f"{prefix}*" for prefix in COPY_PREFIXES))
 
 
 def is_special(path: str) -> bool:

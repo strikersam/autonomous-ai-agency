@@ -27,6 +27,7 @@ from agent.loop import AgentRunner
 from agent.run_resume import RunResume
 from packages.ai.router import ProviderConfig, _normalize_nvidia_base_url
 from runtimes.adapters.delivery import assess_delivery, clone_repo_workspace
+from runtimes.adapters.task_scratch import hold
 from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline, only_vanished_files
 from runtimes.adapters.harness_sync import persist_spec, seed_spec
 from runtimes.base import (
@@ -730,6 +731,7 @@ class InternalAgentAdapter(RuntimeAdapter):
                 timeout=30,
             )
             if result.returncode == 0:
+                hold(wt_path)
                 _log.debug("Worktree created at %s for task %s", wt_path, task_id)
                 return wt_path, None
             _log.debug(
@@ -742,6 +744,7 @@ class InternalAgentAdapter(RuntimeAdapter):
 
         # Fallback: copy the workspace into a temporary directory.
         tmp = tempfile.TemporaryDirectory(prefix=f"llm-task-copy-{task_slug}-")
+        hold(tmp.name)
         try:
             shutil.copytree(
                 workspace,
