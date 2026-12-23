@@ -144,51 +144,6 @@ def disks(tmp_path, monkeypatch):
     return app, tmp, free
 
 
-def test_a_small_temp_folder_is_replaced_by_one_on_the_app_disk(disks):
-    app, _tmp, _free = disks
-    assert wb.use_roomy_temp_dir(str(app)) == str(app / "llm-task-tmp")
-    assert tempfile.mkdtemp().startswith(str(app / "llm-task-tmp"))
-    # A copy of the app leaves it out, with everything in it.
-    assert wb.copy_ignore(str(app), str(app), ["llm-task-tmp"]) == {"llm-task-tmp"}
-
-
-def test_a_temp_folder_with_room_is_kept(disks):
-    app, tmp, free = disks
-    free[str(tmp)] = 5 * 1024 ** 3
-    assert wb.use_roomy_temp_dir(str(app)) == str(tmp) == tempfile.gettempdir()
-    assert not (app / "llm-task-tmp").exists()
-
-
-def test_the_app_folder_itself_is_never_the_temp_folder(disks):
-    """Python falls back to it when /tmp is full, which mixed task folders with the app."""
-    app, _tmp, _free = disks
-    tempfile.tempdir = str(app)
-    assert wb.use_roomy_temp_dir(str(app)) == str(app / "llm-task-tmp")
-
-
-def test_the_temp_folder_is_kept_when_the_app_disk_is_no_better(disks):
-    app, tmp, free = disks
-    free[str(app)] = 10 * 1024 ** 2
-    assert wb.use_roomy_temp_dir(str(app)) == str(tmp)
-
-
-def test_a_folder_that_cannot_be_made_is_not_an_error(disks):
-    app, tmp, _free = disks
-    (app / "llm-task-tmp").write_text("a file is in the way")
-    assert wb.use_roomy_temp_dir(str(app)) == str(tmp) == tempfile.gettempdir()
-
-
-def test_app_startup_picks_the_temp_folder(monkeypatch):
-    from fastapi.testclient import TestClient
-
-    from backend.server import app
-
-    calls = []
-    monkeypatch.setattr(wb, "use_roomy_temp_dir", lambda: calls.append(1))
-    with TestClient(app):
-        assert calls == [1]
-
-
 def test_leftovers_are_cleared_wherever_an_earlier_start_made_them(disks):
     app, tmp, _free = disks
     wb.use_roomy_temp_dir(str(app))

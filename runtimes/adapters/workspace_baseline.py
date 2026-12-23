@@ -56,10 +56,10 @@ _WORKTREE_DIR = "llm-task-wt-*"
 # The longest TASK_EXECUTION_TIMEOUT_SEC allowed is 24 h; a folder's own time does not
 # change with edits deeper inside, so a younger one may still be in use by another process.
 LEFTOVER_AGE_S = 25 * 3600
-# A task copy takes about 90 MB and several run at once; Altare's /tmp cannot hold them.
-MIN_TEMP_FREE_BYTES = 1024 ** 3
-# Used in the app folder instead. Its name matches TASK_DIRS, so copies leave it out.
-ROOMY_TEMP_DIR = "llm-task-tmp"
+# Altare's /tmp is small: one task copy filled it, and every later task failed with "No
+# space left on device". Once it is full, Python falls back to the app folder by itself.
+ROOMY_TEMP_BYTES = 2 * 1024 ** 3
+APP_TEMP_DIR = "llm-task-tmp"
 _replaced_temp_dir: str | None = None
 _COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", ".venv", GENERATED_DIR)
 
@@ -125,49 +125,42 @@ def _temp_dir() -> str | None:
         return None
 
 
-def _is_too_small(current: str | None, app_dir: str) -> bool:
-    if current is None or os.path.realpath(current) == os.path.realpath(app_dir):
-        return True  # the app folder: Python's last resort when /tmp is full
-    free = shutil.disk_usage(current).free
-    return free < MIN_TEMP_FREE_BYTES and shutil.disk_usage(app_dir).free > free
+def use_roomy_temp_dir(app_root: str | os.PathLike[str]) -> str | None:
+    """Move the temporary folder onto the app's disk when the usual one is too small.
 
-
-def use_roomy_temp_dir(app_dir: str | None = None) -> str | None:
-    """Move this process's temporary folder to the app's disk when the current one is too small.
-
-    Production 2026-12-23: tasks failed with "No space left on device" in Altare's small
-    /tmp. Once it was full at startup, Python fell back to the app folder itself.
-    Returns the temporary folder in use; never raises.
+    Returns the folder in use. Never raises: tasks can still run in the usual one.
     """
     global _replaced_temp_dir
     current = _temp_dir()
+    target = os.path.join(os.path.abspath(app_root), APP_TEMP_DIR)
     try:
-        app_dir = os.path.abspath(app_dir or os.getcwd())
-        if not _is_too_small(current, app_dir):
+        free, app_free = shutil.disk_usage(current or app_root).free, shutil.disk_usage(app_root).free
+        fell_back = current is None or os.path.samefile(current, app_root)
+        if not fell_back and (free >= ROOMY_TEMP_BYTES or app_free <= free):
             return current
-        target = os.path.join(app_dir, ROOMY_TEMP_DIR)
         os.makedirs(target, mode=0o700, exist_ok=True)
         # Also proves it can be written to. Without a config here, pytest and git in a task
         # folder would search upwards and use the app's own settings and repository.
         Path(target, "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     except OSError as exc:
-        log.warning("Keeping the temporary folder %s: %s", current, exc)
+        log.warning("Temporary folder stays %s: %s", current, exc)
         return current
     os.environ.setdefault("GIT_CEILING_DIRECTORIES", target)
     _replaced_temp_dir = current
     tempfile.tempdir = target
-    log.info("Temporary folder is now %s instead of %s", target, current)
+    log.info("Temporary folder is now %s: %s has %d MB free, the app's disk %d MB",
+             target, current, free // 2**20, app_free // 2**20)
     return target
 
 
 def _places_with_task_dirs(app_dir: str) -> list[str]:
     """Every folder an earlier start may have used: which one is in use can change per start."""
-    places = (_temp_dir(), _replaced_temp_dir, app_dir, os.path.join(app_dir, ROOMY_TEMP_DIR))
+    places = (_temp_dir(), _replaced_temp_dir, app_dir, os.path.join(app_dir, APP_TEMP_DIR))
     return list(dict.fromkeys(os.path.realpath(place) for place in places if place))
 
 
 def _is_leftover(entry: os.DirEntry[str], max_age_s: float) -> bool:
-    if entry.name == ROOMY_TEMP_DIR or fnmatch.fnmatchcase(entry.name, _WORKTREE_DIR):
+    if entry.name == APP_TEMP_DIR or fnmatch.fnmatchcase(entry.name, _WORKTREE_DIR):
         return False
     return (any(fnmatch.fnmatchcase(entry.name, pattern) for pattern in TASK_DIRS)
             and entry.is_dir(follow_symlinks=False)

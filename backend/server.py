@@ -1810,10 +1810,6 @@ async def lifespan(app_: "FastAPI"):
     from services.background import BackgroundServices
     bg: Optional[BackgroundServices] = None
     warmup_deadline = asyncio.get_running_loop().time() + _STARTUP_WARMUP_BUDGET_SEC
-    # Before anything makes a temporary folder: tasks cannot run in one that is too small.
-    from runtimes.adapters.workspace_baseline import use_roomy_temp_dir
-
-    use_roomy_temp_dir()
     # First thing, so a stall during startup is named too: when the loop stops
     # answering, this logs the exact call that is blocking it.
     try:
@@ -1822,6 +1818,13 @@ async def lifespan(app_: "FastAPI"):
             start_loop_watchdog()
     except Exception as exc:  # pragma: no cover - diagnostics must never block boot
         log.warning("Loop stall watchdog not started (non-fatal): %s", exc)
+    try:
+        # Before any task or background service asks for a temporary folder.
+        from runtimes.adapters.workspace_baseline import use_roomy_temp_dir
+
+        use_roomy_temp_dir(Path(__file__).resolve().parent.parent)
+    except Exception as exc:  # pragma: no cover - defensive
+        log.warning("Temporary folder not checked (non-fatal): %s", exc)
     try:
         await _warmup_step(ensure_bootstrap(), "database bootstrap", warmup_deadline)
         log.info("LLM Relay Platform started — provider=%s", LLM_PROVIDER)
