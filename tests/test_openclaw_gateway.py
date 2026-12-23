@@ -78,3 +78,55 @@ def test_env_example_documents_openclaw():
     content = (REPO_ROOT / ".env.example").read_text()
     assert "OPENCLAW_PAIRING_TOKEN" in content
     assert "OPENCLAW_MCP_SECRET_TOKEN" in content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode, expected", [
+    ("local_only", []),
+    ("local_first_free_cloud", ["vendor/model:free"]),
+    ("explicit_paid", ["vendor/paid"]),
+])
+async def test_chat_obeys_the_privacy_mode(monkeypatch, mode, expected):
+    """The chat sent to any healthy provider without asking the privacy policy."""
+    from types import SimpleNamespace
+
+    import httpx
+
+    import services.brain_failover as bf
+    from services import openclaw_gateway
+
+    monkeypatch.setenv("PROVIDER_PRIVACY_MODE", mode)
+    url = "https://openrouter.ai/api/v1"
+    providers = [
+        SimpleNamespace(id=pid, kind="openai", type="openai-compatible", api_key="k",
+                        base_url=base, default_model=model)
+        for pid, base, model in (
+            ("anthropic", "https://api.anthropic.com/v1", "vendor/paid"),
+            ("openrouter", url, "vendor/model:free"),
+        )
+    ]
+
+    class _FM:
+        def max_attempts(self):
+            return len(providers)
+
+        def next_provider(self, exclude=()):
+            return next((p for p in providers if p.id not in exclude), None)
+
+        def resolve_model(self, provider, _model):
+            return provider.default_model
+
+        def record_success(self, *_a):
+            pass
+
+    sent: list[str] = []
+
+    async def _post(self, _url, *, json, headers):
+        sent.append(json["model"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr("httpx.AsyncClient.post", _post)
+    monkeypatch.setattr(bf, "get_failover_manager", lambda: _FM())
+    reply = await openclaw_gateway._cmd_chat({"message": "hi"})
+    assert sent == expected
+    assert reply["type"] == ("response" if expected else "error")

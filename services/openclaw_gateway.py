@@ -143,6 +143,7 @@ async def _cmd_chat(msg: dict[str, Any]) -> dict[str, Any]:
         return {"type": "error", "error": "message is required"}
 
     from services.brain_failover import get_failover_manager
+    from packages.ai import inference_policy
     from packages.ai.router import _openai_url, with_fixed_sampling
     import httpx
 
@@ -166,6 +167,9 @@ async def _cmd_chat(msg: dict[str, Any]) -> dict[str, Any]:
         # the same id on every provider — and when that id was retired, this
         # gateway requested a 410 on each attempt.
         provider_model = fm.resolve_model(provider, None)
+        if not inference_policy.permits(provider.id, provider.base_url, provider_model):
+            last_error = f"{provider.id} blocked by inference policy"
+            continue
         chat_url = _openai_url(provider.base_url, "/chat/completions")
         headers = {"Content-Type": "application/json"}
         if provider.api_key:
