@@ -244,3 +244,30 @@ def test_distinct_parenthesised_details_keep_distinct_fingerprints() -> None:
     d = sam_actions.SamAlert(title="Disk (/dev/sdb", message="memory leak in service B", kind="", severity="error")
     assert a.fingerprint() != b.fingerprint()
     assert c.fingerprint() != d.fingerprint()
+
+
+def test_an_agency_tasks_own_failure_is_not_a_fix_task() -> None:
+    """2026-12-23: each failed fix task raised an alert that queued the next one."""
+    line = "hermes_server: task task_a1dfd4aca2b35f50 failed: RuntimeExecutionError: Runtime"
+    alert = sam_actions.SamAlert(title=line, message=line, kind="error", severity="error")
+
+    assert alert.is_task_outcome and not alert.fixable
+
+
+def test_an_error_that_only_mentions_a_task_stays_fixable() -> None:
+    for message in ("scheduler: task store failed: KeyError: 'owner_id'",
+                    "Traceback in handler: hermes_server: task lookup crashed"):
+        alert = sam_actions.SamAlert(title=message, message=message, kind="error", severity="error")
+        assert not alert.is_task_outcome and alert.fixable, message
+
+
+def test_a_failed_task_line_queues_nothing(store, monkeypatch) -> None:
+    line = "hermes_server: task task_a1dfd4aca2b35f50 failed: RuntimeExecutionError: Runtime"
+
+    async def _feed(limit: int = 50) -> dict:
+        return {"logs": [{"category": "error", "level": "error", "message": line}]}
+
+    monkeypatch.setattr(server, "_get_activity_impl", _feed)
+    asyncio.run(sam_actions.fix_alerts("system:ceo"))
+
+    assert not store._mem

@@ -236,3 +236,16 @@ def test_scan_todo_fixme_ignores_the_word_outside_a_comment_marker(tmp_path: Pat
     found = {(i.file_path, i.line_number) for i in loop._scan_todo_fixme()}
 
     assert found == {("./real.py", 1), ("./real.py", 2)}
+
+
+def test_scan_todo_fixme_skips_task_checkouts_and_installed_packages(tmp_path: Path):
+    """2026-12-23: the agency filed markers from its own task clones and from .venv."""
+    marker = "x = 1  # TODO: later\n"
+    for folder in ("llm-task-clone-task_1-ab", "llm-task-copy-task_2-cd",
+                   ".venv/lib/python3.13/site-packages/multidict", "venv/lib", "node_modules/pkg", "agent"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "mod.py").write_text(marker)
+
+    issues = ImprovementLoop(repo_root=tmp_path)._scan_todo_fixme()
+
+    assert [i.file_path for i in issues] == ["./agent/mod.py"]

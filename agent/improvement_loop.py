@@ -35,6 +35,10 @@ SCAN_INTERVAL_HOURS = int(os.environ.get("IMPROVEMENT_SCAN_INTERVAL_HOURS", "6")
 # Seconds after start before the first scan, so it does not join the boot rush.
 BOOT_GRACE_SEC: float = 15 * 60
 _MARKER_PATTERN = r"#[[:space:]]*(FIXME|TODO|HACK|XXX)[[:space:]]*[:(]"
+# Not this repo's code: tests hold markers as fixtures, the rest is installed
+# packages and the checkouts agents work in, which can sit inside the repo root.
+_SCAN_EXCLUDED_DIRS = ("tests", ".venv", "venv", "site-packages", "node_modules",
+                       "llm-task-clone-*", "llm-task-copy-*")
 _CRITICAL_CRON = "* * * * *"    # fires within 60 s — for test failures
 _LOW_CRON = "0 9 * * *"         # daily at 9 am — for low-priority issues
 
@@ -418,7 +422,8 @@ class ImprovementLoop:
                 # TODO_FIXME enum, docstrings and this regex itself: on 2026-10-15
                 # every one of the 9 markers filed was one of those, and their
                 # fix tasks could only fail. tests/ holds markers as fixtures.
-                ["grep", "-rn", "--include=*.py", "--exclude-dir=tests", "-E", _MARKER_PATTERN, "."],
+                ["grep", "-rn", "--include=*.py", *(f"--exclude-dir={d}" for d in _SCAN_EXCLUDED_DIRS),
+                 "-E", _MARKER_PATTERN, "."],
                 capture_output=True,
                 text=True,
                 cwd=str(self._repo_root),

@@ -22,6 +22,8 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from agent.log_monitor import TASK_OUTCOME_PATTERNS
+
 log = logging.getLogger("qwen-proxy")
 
 _ALERT_TERMS = ("alert", "notification", "error", "warning", "bell")
@@ -83,8 +85,16 @@ class SamAlert:
         return any(marker in text for marker in _CAPACITY_ALERT_MARKERS)
 
     @property
+    def is_task_outcome(self) -> bool:
+        """True for an agency task's own failure, which the task system already retries.
+
+        Queueing a fix task for one loops: that task fails too and raises the next alert.
+        """
+        return any(text.lower().startswith(TASK_OUTCOME_PATTERNS) for text in (self.title, self.message))
+
+    @property
     def fixable(self) -> bool:
-        return self.kind != "approval" and not self.is_capacity and (
+        return self.kind != "approval" and not self.is_capacity and not self.is_task_outcome and (
             self.kind in _FIXABLE_KINDS or self.severity == "error"
         )
 
