@@ -238,3 +238,11 @@ def test_task_folders_do_not_use_the_apps_pytest_or_git_settings(disks):
     ran = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=task, capture_output=True, text=True)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=task, capture_output=True).returncode != 0
+
+
+def test_the_app_disk_folder_itself_is_never_a_leftover(disks):
+    app, _tmp, _free = disks
+    (app / "llm-task-tmp").mkdir()
+    _age(app / "llm-task-tmp", 48)
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 0
+    assert (app / "llm-task-tmp").is_dir()
