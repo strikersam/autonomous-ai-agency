@@ -1704,6 +1704,16 @@ class AgentRunner:
         # task's rule-49 report can say what was broken and what got fixed.
         resolved_issues: list[str] = []
         for target_file in target_files:
+            if refusal := self.tools.refusal(target_file):  # no model call can make it allowed
+                return {
+                    "step_id": step["id"],
+                    "description": step["description"],
+                    "status": "failed",
+                    "issues": [refusal],
+                    "changed_files": changed_files,
+                    "observations": observations,
+                    "models": {"executor": executor_model, "verifier": verifier_model},
+                }
             original_content = self._safe_read(target_file)
             retries = 0
             feedback_issues: list[str] = []
@@ -1773,6 +1783,16 @@ class AgentRunner:
                     continue
 
                 out_path, new_content = parsed
+                if refusal := self.tools.refusal(out_path):  # the model may name another file
+                    return {
+                        "step_id": step["id"],
+                        "description": step["description"],
+                        "status": "failed",
+                        "issues": [refusal],
+                        "changed_files": changed_files,
+                        "observations": observations,
+                        "models": {"executor": executor_model, "verifier": verifier_model},
+                    }
                 new_content = self._clean_generated_file_content(new_content)
                 syntax_issues = self._local_syntax_check(out_path, new_content)
                 syntax_issues.extend(self._local_safety_check(out_path, new_content))
