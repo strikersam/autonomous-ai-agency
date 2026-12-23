@@ -598,6 +598,14 @@ def _paid_allowed_sqlite() -> bool | None:
     return str(row[0]).strip().lower() in _TRUTHY
 
 
+def free_tier_models(provider_id: str, base_url: str, models: list[str]) -> list[str]:
+    """The entries of *models* the billing registry lists as free on this provider."""
+    from packages.ai import inference_policy as policy
+
+    return [m for m in models
+            if policy.classify(provider_id, base_url, m).billing == policy.CLOUD_FREE_TIER]
+
+
 def paid_providers_allowed() -> bool:
     """True when paid providers may join the chain: ``ALLOW_PAID_BRAIN`` or the
     Providers screen's paid toggle (DB policy). Never raises."""
@@ -726,6 +734,10 @@ class ProviderInfo:
     preferred: bool = False
     # The operator named the one model this provider runs (their home PC's record).
     pinned_model: bool = False
+    # Models the key serves although the provider's own /models listing omits them.
+    unlisted_models: list[str] = field(default_factory=list)
+    # A paid provider in the chain only for its free models, because paid is off.
+    free_only: bool = False
 
     @property
     def is_healthy(self) -> bool:
@@ -909,8 +921,9 @@ _PROVIDER_REGISTRY: list[dict[str, Any]] = [
         "key_env": "ZAI_API_KEY",
         "base_url_env": "ZAI_BASE_URL",
         "default_base_url": "https://api.z.ai/api/paas/v4",
-        "default_model": "glm-5.2",
-        "models": ["glm-5.2", "glm-5.1", "glm-4-flash", "glm-4", "glm-4-air"],
+        "default_model": "glm-4.5-flash",
+        "models": ["glm-4.5-flash", "glm-5.2", "glm-5.1", "glm-4-flash", "glm-4", "glm-4-air"],
+        "unlisted_models": ["glm-4.5-flash"],  # served, but absent from Z.ai's /models
         "cooldown": 30.0,
     },
     {
@@ -998,8 +1011,14 @@ _PROVIDER_REGISTRY: list[dict[str, Any]] = [
         "key_env": "OPENROUTER_API_KEY",
         "base_url_env": "OPENROUTER_BASE_URL",
         "default_base_url": "https://openrouter.ai/api/v1",
-        "default_model": "meta-llama/llama-3.3-70b-instruct",
-        "models": ["meta-llama/llama-3.3-70b-instruct", "anthropic/claude-3.5-sonnet"],
+        "default_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "models": [
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "google/gemma-4-31b-it:free",
+            "meta-llama/llama-3.3-70b-instruct",
+            "anthropic/claude-3.5-sonnet",
+        ],
         "cooldown": 30.0,
     },
     {
@@ -1193,20 +1212,25 @@ class BrainFailoverManager:
                 # Check if paid providers are allowed — check BOTH the env var
                 # AND the DB-stored provider policy (which is what the Providers
                 # UI toggle writes to). Either being true allows paid providers.
-                if spec["tier"] == "paid" and not paid_providers_allowed():
-                    continue
+                # A paid provider with free models (OpenRouter) stays, on those only.
+                tier, spec_models, free_only = spec["tier"], list(spec["models"]), False
+                if tier == "paid" and not paid_providers_allowed():
+                    spec_models = free_tier_models(pid, base_url, spec_models)
+                    if not spec_models:
+                        continue
+                    tier, free_only = "free", True
 
                 # Preserve health state from the old registry
                 # Honor NVIDIA_DEFAULT_MODEL / OLLAMA_MODEL (set by the free-brain
                 # guard and operator config) so the failover uses the same model
                 # the rest of the system expects.
-                default_model = spec["default_model"]
+                default_model = spec_models[0] if free_only else spec["default_model"]
                 model_env = {"nvidia": "NVIDIA_DEFAULT_MODEL", "ollama": "OLLAMA_MODEL"}.get(pid)
                 if model_env:
                     env_model = (os.environ.get(model_env) or "").strip()
                     if env_model:
                         default_model = env_model
-                name, models, preferred = spec["name"], list(spec["models"]), False
+                name, models, preferred = spec["name"], spec_models, False
                 pinned_model = False
                 if pid == "ollama":
                     from services.operator_brain_provider import operator_local_brain
@@ -1223,13 +1247,15 @@ class BrainFailoverManager:
                     info = ProviderInfo(
                         id=pid,
                         name=name,
-                        tier=spec["tier"],
+                        tier=tier,
                         base_url=base_url,
                         api_key=api_key,
                         default_model=default_model,
                         models=models + ([default_model] if default_model not in models else []),
                         preferred=preferred,
                         pinned_model=pinned_model,
+                        unlisted_models=list(spec.get("unlisted_models", ())),
+                        free_only=free_only,
                         cooldown_seconds=spec["cooldown"],
                         key_env=spec.get("key_env", ""),
                         health=old.health,
@@ -1246,13 +1272,15 @@ class BrainFailoverManager:
                     info = ProviderInfo(
                         id=pid,
                         name=name,
-                        tier=spec["tier"],
+                        tier=tier,
                         base_url=base_url,
                         api_key=api_key,
                         default_model=default_model,
                         models=models + ([default_model] if default_model not in models else []),
                         preferred=preferred,
                         pinned_model=pinned_model,
+                        unlisted_models=list(spec.get("unlisted_models", ())),
+                        free_only=free_only,
                         cooldown_seconds=spec["cooldown"],
                         key_env=spec.get("key_env", ""),
                     )

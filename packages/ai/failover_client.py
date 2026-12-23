@@ -404,13 +404,19 @@ def _models_to_try(provider: Any, provider_model: str) -> list[str]:
     if not served:
         ordered = static
     else:
-        known = set(served)
+        # Some keys serve a model their own listing omits (Z.ai's free one).
+        known = {*served, *getattr(provider, "unlisted_models", ())}
         ordered = [m for m in static if m in known]
         # Anything the key serves but the catalogue never listed is still a valid
         # fallback, and on a drifted catalogue it is the only one left.
         ordered += [m for m in served if m not in ordered]
         if not ordered:
             ordered = static
+
+    if getattr(provider, "free_only", False):
+        from services.brain_failover import free_tier_models
+
+        ordered = free_tier_models(provider.id, provider.base_url, ordered)
 
     # Drop models still inside their dead-cooldown window (a prior 410/404). This
     # is what stops a catalogue-listed-but-dead id — e.g. NVIDIA still lists an
@@ -601,7 +607,8 @@ async def _try_provider(
     opening a ticket for a provider the system successfully failed over.
     """
     from packages.ai.router import (
-        ProviderRouter, with_fixed_sampling, with_nemotron_thinking_off, with_ollama_reasoning_effort,
+        ProviderRouter, with_fixed_sampling, with_glm_flash_thinking_off,
+        with_nemotron_thinking_off, with_ollama_reasoning_effort,
     )
 
     from packages.llm.config import bedrock_blocked
@@ -661,6 +668,8 @@ async def _try_provider(
         post_payload = with_fixed_sampling(with_nemotron_thinking_off(with_ollama_reasoning_effort(
             call_payload, is_ollama=_is_ollama(provider), role=role
         )))
+        if provider.id == "zai":  # `thinking` is Z.ai's own field
+            post_payload = with_glm_flash_thinking_off(post_payload)
         if is_anthropic:
             post_payload = ProviderRouter._anthropic_payload(post_payload)
 

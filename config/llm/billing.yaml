@@ -95,13 +95,20 @@ providers:
     verified_on: "2026-12-13"
     source: "https://openrouter.ai/docs/faq"
 
+  zai:
+    billing: cloud_free_tier
+    verified_on: "2026-12-23"
+    source: "https://docs.z.ai/guides/overview/pricing"
+    limits: "Not published; HTTP 429 at three requests at once, and at times when the free pool is overloaded (measured 2026-12-23)"
+    # Only these are free. Every other GLM model on this key is priced.
+    free_models: [glm-4.5-flash, glm-4.7-flash]
+
   # ── Not verified here: possibly paid, blocked until explicit_paid ───────────
   tokenin:       {billing: unknown_billing}
   omniroute:     {billing: unknown_billing, notes: "Gateway; bill depends on what it fronts."}
   siliconflow:   {billing: unknown_billing}
   deepseek:      {billing: unknown_billing}
   zhipu:         {billing: unknown_billing}
-  zai:           {billing: unknown_billing}
   together:      {billing: unknown_billing, aliases: [together-free, together-ai]}
   dashscope:     {billing: unknown_billing, aliases: [qwen-dashscope]}
   moonshot:      {billing: unknown_billing}

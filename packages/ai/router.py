@@ -543,6 +543,19 @@ def with_nemotron_thinking_off(payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "chat_template_kwargs": {"enable_thinking": False}}
 
 
+def with_glm_flash_thinking_off(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return *payload* with thinking disabled for Z.ai's free GLM Flash models.
+
+    They think by default at about 20 tokens a second, so a normal output cap is
+    spent before the answer is finished. No-op (the SAME object) for other models
+    or when the caller already set ``thinking``.
+    """
+    model = str(payload.get("model") or "").lower()
+    if model not in ("glm-4.5-flash", "glm-4.7-flash") or "thinking" in payload:
+        return payload
+    return {**payload, "thinking": {"type": "disabled"}}
+
+
 # Output-token floor for SubQ Savant, which always reasons before answering.
 SAVANT_MIN_OUTPUT_TOKENS = 8192
 
@@ -1036,7 +1049,7 @@ class ProviderRouter:
                     base_url=openrouter_base,
                     api_key=openrouter_key,
                     default_model=os.environ.get("OPENROUTER_MODEL")
-                    or "qwen/qwen3-235b-a22b:free",
+                    or "nvidia/nemotron-3-ultra-550b-a55b:free",
                     priority=40,
                 )
             )
