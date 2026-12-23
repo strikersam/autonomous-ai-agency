@@ -164,13 +164,26 @@ async def _current_text(runner: Any, path: str) -> str:
         if getattr(runner, "_mcp", None) is not None:
             text = await _sandbox_text(runner, path)
         else:
-            text = await runner._dispatch_tool("read_file", {"path": path, "max_chars": PREVIEW_MAX_CHARS + 1})
+            return await _host_text(runner, path)
     except PreviewUnavailable:
         raise
+    except Exception as exc:  # noqa: BLE001 - any other failure is "cannot check", never "empty"
+        raise PreviewUnavailable(str(exc)[:200]) from exc
+    return _whole_text(text)
+
+
+async def _host_text(runner: Any, path: str) -> str:
+    """The file's text through the governed dispatch; '' only when it is confirmed absent."""
+    try:
+        text = await runner._dispatch_tool("read_file", {"path": path, "max_chars": PREVIEW_MAX_CHARS + 1})
     except FileNotFoundError:
         return ""
     except Exception as exc:  # noqa: BLE001 - any other failure is "cannot check", never "empty"
         raise PreviewUnavailable(str(exc)[:200]) from exc
+    return _whole_text(text)
+
+
+def _whole_text(text: Any) -> str:
     if not isinstance(text, str) or text.startswith(("[governance]", "[tool error")):
         raise PreviewUnavailable(str(text)[:200])
     if len(text) > PREVIEW_MAX_CHARS:

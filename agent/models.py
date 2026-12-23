@@ -66,6 +66,8 @@ class AgentStep(BaseModel):
     # Planner-annotated fields (optional — older plans without them still validate)
     risky: bool = False          # True when step touches a security-sensitive module
     acceptance: str = ""         # How to verify this step succeeded
+    # Placeholder names the planner put in ``files``; the executor picks real ones (agent/step_files.py)
+    file_hints: list[str] = Field(default_factory=list)
 
 
 class AgentPlan(BaseModel):
