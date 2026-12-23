@@ -40,12 +40,20 @@ _FILLER = frozenset(
 # "remove the marker" and "resolve the marker" are the same, hence one kind.
 _VERB_KINDS = {verb: kind for kind, verbs in {
     "repair": "fix resolve address repair clean correct remove delete drop suppress stop",
-    "disable": "disable", "build": "add enable create implement introduce",
+    "disable": "disable", "build": "add enable create implement introduce increase raise extend",
     "inspect": "evaluate review investigate diagnose audit assess research analyze",
     "test": "test", "document": "document",
+    "lower": "decrease reduce lower shorten",
 }.items() for verb in verbs.split()}
 _PREFIX_RE = re.compile(r"([a-z][a-z -]*):\s")
 _TARGET_RE = re.compile(r"\b(?:for|in|on|to|at|from)\b(?!.*\b(?:for|in|on|to|at|from)\b)(.*)")
+
+# "Evaluate <product> v1.2 release notes for platform upgrade", after the prefix.
+# Only these general words may follow the version: a specific purpose ("for
+# sandbox isolation") or a second job ("and upgrade") is work of its own.
+_RELEASE_CHECK_RE = re.compile(
+    r"(?:evaluate|review) (\D+?) v?\d+(?:\.\d+)+(?:-?rc\d+)?"
+    r"(?: (?:release|notes|for|our|the|platform|compatibility|upgrade|adoption|local-llm-server))*")
 
 
 def _normalize(title: str) -> str:
@@ -74,6 +82,15 @@ def _target(text: str) -> set[str]:
     return _words(found.group(1)) if found else set()
 
 
+def _release_checked(text: str) -> set[str]:
+    """The product whose release a title asks to evaluate; empty for other work."""
+    prefix = _PREFIX_RE.match(text)
+    found = _RELEASE_CHECK_RE.fullmatch(text[prefix.end():] if prefix else text)
+    if not found or _TARGET_RE.search(found.group(1)):
+        return set()
+    return set(found.group(1).split())  # not _words(): it drops "node.js" as a file name
+
+
 def _conflict(a: set[str], b: set[str]) -> bool:
     return bool(a and b and a != b)
 
@@ -94,8 +111,9 @@ def same_work(a: str, b: str) -> bool:
     left, right = _words(a) | files_a, _words(b) | files_b
     if not left or not right:
         return False
-    if any("." in n for n in numbers_a & numbers_b):  # one release, reworded purpose
-        return len(left & right) / min(len(left), len(right)) >= 0.5
+    product_a, product_b = _release_checked(a), _release_checked(b)
+    if numbers_a == numbers_b and (product_a or product_b):  # only a like evaluation repeats one
+        return product_a == product_b
     target_a, target_b = _target(a), _target(b)
     if target_a and target_b and target_a - right and target_b - left:
         return False
