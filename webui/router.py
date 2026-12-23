@@ -293,12 +293,16 @@ def register_webui(
     ):
         mgr: WorkspaceManager = request.app.state.webui_workspaces
         tools = mgr.tools_for(workspace_id)
+        if tools.refusal(path):
+            raise HTTPException(status_code=403, detail="This path cannot be opened")
         return {"workspace_id": workspace_id, "files": tools.list_files(path, limit=limit)}
 
     @router.get("/workspaces/{workspace_id}/file")
     async def read_file(request: Request, workspace_id: str, path: str, _: Any = Depends(verify_user)):
         mgr: WorkspaceManager = request.app.state.webui_workspaces
         tools = mgr.tools_for(workspace_id)
+        if tools.refusal(path):
+            raise HTTPException(status_code=403, detail="This path cannot be opened")
         return {"workspace_id": workspace_id, "path": path, "content": tools.read_file(path, max_chars=200000)}
 
     @router.post("/workspaces/{workspace_id}/search")

@@ -49,6 +49,7 @@ import time
 from typing import Any
 
 from agent.mcp_client import MCPFileNotFoundError, MCPUnavailableError
+from runtimes.adapters.workspace_baseline import is_protected
 from services.e2b_config import (
     E2BConfig,
     e2b_enabled,
@@ -93,7 +94,7 @@ def _resolve_sandbox_path(path: str) -> str:
 
 
 def _contained_host_path(root: str, rel: str) -> str | None:
-    """Resolve *rel* under *root*; None if it escapes it or targets ``.git``.
+    """Resolve *rel* under *root*; None if it escapes it or targets ``.git`` or an existing secret.
 
     ``realpath`` also follows symlinks already in the worktree, so a link that
     points outside is refused as well.
@@ -104,6 +105,8 @@ def _contained_host_path(root: str, rel: str) -> str | None:
     if not target.startswith(root + os.sep):
         return None
     if os.path.relpath(target, root).split(os.sep)[0] == ".git":
+        return None
+    if os.path.lexists(target) and is_protected(root, os.path.join(root, rel)):
         return None
     return target
 
@@ -716,7 +719,7 @@ class E2BSandboxSession:
             for f in changed:
                 host_path = _contained_host_path(root, f)
                 if host_path is None:
-                    log.warning("E2B extract: refused path outside worktree: %r", f)
+                    log.warning("E2B extract: refused path outside worktree or protected: %r", f)
                     continue
                 try:
                     full_sandbox_path = os.path.join(SANDBOX_WORKDIR, f)
