@@ -74,9 +74,10 @@ jobs:
           echo ""
 
           if [ "$ok" != "1" ]; then
-            echo "::warning::/api/ping did not return 200 after retries — the service may be cold-starting or down."
-            # Do not fail the scheduled job on a single missed wake-up; the next
-            # run retries. Flip to 'exit 1' if you want failure notifications.
+            echo "::error::/api/ping did not return 200 after retries — the service is down."
+            # Six tries over at least 90 seconds outlast a deploy's restart. A run that
+            # reported success here hid the five-hour outage of 2026-12-23.
+            exit 1
           fi
 
       - name: Warm the Hermes sidecar

@@ -3,9 +3,8 @@
 
 Run by `.github/workflows/portfolio-refresh.yml` on a cron. Builds the portfolio
 from real signals (roadmap backlog, bug log, open GitHub PRs/issues via the
-Actions token, optional research trends), writes a WSJF-ranked digest to the
-job summary, and — if BACKEND_URL is set — pings the deployed backend so the
-live dashboard re-sweeps.
+Actions token, optional research trends) and writes a WSJF-ranked digest to the
+job summary. The live board rebuilds itself inside the backend.
 
 Loads the portfolio modules directly (stubbing the `agents` package) so it only
 needs httpx, not the full app dependency tree.
@@ -66,16 +65,6 @@ def main() -> int:
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as f:
             f.write(summary + "\n")
-
-    # Bust the deployed backend cache so the live dashboard re-sweeps.
-    backend = os.environ.get("BACKEND_URL", "").rstrip("/")
-    if backend:
-        try:
-            import httpx
-            r = httpx.post(f"{backend}/api/portfolio/refresh", timeout=30.0)
-            print(f"Backend refresh: {r.status_code}")
-        except Exception as exc:  # non-fatal
-            print(f"Backend refresh failed (non-fatal): {exc}")
 
     return 0
 

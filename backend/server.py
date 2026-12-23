@@ -11744,6 +11744,10 @@ app.include_router(doctor_live_module.build_doctor_live_router(_require_admin_us
 import backend.provider_keys as provider_keys_module  # noqa: E402
 app.include_router(provider_keys_module.build_provider_keys_router(get_current_user))
 
+# Daily Telegram digest, called by .github/workflows/daily-digest.yml with X-Admin-Secret.
+import backend.admin_digest_router as admin_digest_module  # noqa: E402
+admin_digest_module.register(app)
+
 
 try:
     from workflow.api import workflow_router
