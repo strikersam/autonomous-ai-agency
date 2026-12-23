@@ -60,6 +60,7 @@ LEFTOVER_AGE_S = 25 * 3600
 MIN_TEMP_FREE_BYTES = 1024 ** 3
 # Used in the app folder instead. Its name matches TASK_DIRS, so copies leave it out.
 ROOMY_TEMP_DIR = "llm-task-tmp"
+_replaced_temp_dir: str | None = None
 _COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", ".venv", GENERATED_DIR)
 
 
@@ -116,55 +117,83 @@ def copy_ignore(root: str, directory: str, names: list[str]) -> set[str]:
     }
 
 
-def use_roomy_temp_dir(app_dir: str | None = None) -> str:
+def _temp_dir() -> str | None:
+    """The temporary folder in use; ``None`` when nothing is writable, as on a full disk."""
+    try:
+        return tempfile.gettempdir()
+    except OSError:
+        return None
+
+
+def _is_too_small(current: str | None, app_dir: str) -> bool:
+    if current is None or os.path.realpath(current) == os.path.realpath(app_dir):
+        return True  # the app folder: Python's last resort when /tmp is full
+    free = shutil.disk_usage(current).free
+    return free < MIN_TEMP_FREE_BYTES and shutil.disk_usage(app_dir).free > free
+
+
+def use_roomy_temp_dir(app_dir: str | None = None) -> str | None:
     """Move this process's temporary folder to the app's disk when the current one is too small.
 
     Production 2026-12-23: tasks failed with "No space left on device" in Altare's small
     /tmp. Once it was full at startup, Python fell back to the app folder itself.
     Returns the temporary folder in use; never raises.
     """
-    current = tempfile.gettempdir()
-    app_dir = os.path.abspath(app_dir or os.getcwd())
+    global _replaced_temp_dir
+    current = _temp_dir()
     try:
-        in_app_dir = os.path.realpath(current) == os.path.realpath(app_dir)
-        free = shutil.disk_usage(current).free
-        if not in_app_dir and free >= MIN_TEMP_FREE_BYTES:
-            return current
-        if not in_app_dir and shutil.disk_usage(app_dir).free <= free:
+        app_dir = os.path.abspath(app_dir or os.getcwd())
+        if not _is_too_small(current, app_dir):
             return current
         target = os.path.join(app_dir, ROOMY_TEMP_DIR)
         os.makedirs(target, mode=0o700, exist_ok=True)
-        with tempfile.TemporaryFile(dir=target):
-            pass  # it can be written to
+        # Also proves it can be written to. Without a config here, pytest and git in a task
+        # folder would search upwards and use the app's own settings and repository.
+        Path(target, "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     except OSError as exc:
         log.warning("Keeping the temporary folder %s: %s", current, exc)
         return current
+    os.environ.setdefault("GIT_CEILING_DIRECTORIES", target)
+    _replaced_temp_dir = current
     tempfile.tempdir = target
-    log.info("Temporary folder is now %s (%s had %d MB free)", target, current, free // 1024 ** 2)
+    log.info("Temporary folder is now %s instead of %s", target, current)
     return target
 
 
-def remove_leftover_task_dirs(max_age_s: float = LEFTOVER_AGE_S) -> int:
-    """Delete task folders a killed process left in the temporary folder; return how many."""
+def _places_with_task_dirs(app_dir: str) -> list[str]:
+    """Every folder an earlier start may have used: which one is in use can change per start."""
+    places = (_temp_dir(), _replaced_temp_dir, app_dir, os.path.join(app_dir, ROOMY_TEMP_DIR))
+    return list(dict.fromkeys(os.path.realpath(place) for place in places if place))
+
+
+def _is_leftover(entry: os.DirEntry[str], max_age_s: float) -> bool:
+    if entry.name == ROOMY_TEMP_DIR or fnmatch.fnmatchcase(entry.name, _WORKTREE_DIR):
+        return False
+    return (any(fnmatch.fnmatchcase(entry.name, pattern) for pattern in TASK_DIRS)
+            and entry.is_dir(follow_symlinks=False)
+            and time.time() - entry.stat(follow_symlinks=False).st_mtime >= max_age_s)
+
+
+def remove_leftover_task_dirs(max_age_s: float = LEFTOVER_AGE_S, app_dir: str | None = None) -> int:
+    """Delete task folders a killed process left behind; return how many. Never raises."""
     removed = 0
     try:
-        entries = list(os.scandir(tempfile.gettempdir()))
+        places = _places_with_task_dirs(os.path.abspath(app_dir or os.getcwd()))
     except OSError as exc:
         log.warning("Could not look for leftover task folders: %s", exc)
         return 0
-    for entry in entries:
-        if fnmatch.fnmatchcase(entry.name, _WORKTREE_DIR) or not any(
-                fnmatch.fnmatchcase(entry.name, pattern) for pattern in TASK_DIRS):
-            continue
+    for place in places:
         try:
-            if not entry.is_dir(follow_symlinks=False):
-                continue
-            if time.time() - entry.stat(follow_symlinks=False).st_mtime < max_age_s:
-                continue
-            shutil.rmtree(entry.path)
-            removed += 1
-        except OSError as exc:
-            log.warning("Could not remove leftover task folder %s: %s", entry.name, exc)
+            entries = list(os.scandir(place))
+        except OSError:
+            continue  # not every place exists on every machine
+        for entry in entries:
+            try:
+                if _is_leftover(entry, max_age_s):
+                    shutil.rmtree(entry.path)
+                    removed += 1
+            except OSError as exc:
+                log.warning("Could not remove leftover task folder %s: %s", entry.name, exc)
     if removed:
         log.info("Removed %d leftover task folder(s)", removed)
     return removed
