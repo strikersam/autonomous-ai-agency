@@ -102,3 +102,68 @@ def test_glm_flash_thinking_is_off_unless_the_caller_asked():
     assert with_glm_flash_thinking_off({"model": ZAI_FREE})["thinking"] == {"type": "disabled"}
     for untouched in ({"model": "glm-5.2"}, {"model": ZAI_FREE, "thinking": {"type": "enabled"}}):
         assert with_glm_flash_thinking_off(untouched) is untouched
+
+
+def _saved_zai(default_model: str = "glm-5.2"):
+    """The provider record an operator saved on the dashboard under the name "z.ai"."""
+    from packages.ai.router import ProviderConfig
+
+    return ProviderConfig(provider_id="z.ai", type="openai-compatible", api_key="k",
+                          base_url="https://api.z.ai/api/paas/v4", default_model=default_model)
+
+
+async def _send(monkeypatch, provider, payload):
+    """Route *payload* through the main router; return the bodies it posted."""
+    import json
+
+    import httpx
+
+    from packages.ai import router as r
+
+    sent: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append({"url": str(request.url), **json.loads(request.content)})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    class Client(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(transport=httpx.MockTransport(answer))
+
+    monkeypatch.setattr(r.httpx, "AsyncClient", Client)
+    try:
+        await r.ProviderRouter([provider]).chat_completion(payload)
+    except r.InferencePolicyBlockedError:
+        pass
+    return sent
+
+
+@pytest.mark.asyncio
+async def test_a_saved_zai_record_serves_only_a_free_model(monkeypatch):
+    """Live 2026-12-23: the saved "z.ai" record was blocked as unknown_billing."""
+    body = {"model": "glm-5.2", "messages": [{"role": "user", "content": "saved zai"}]}
+    sent = await _send(monkeypatch, _saved_zai(), body)
+    assert [s["model"] for s in sent] == [ZAI_FREE]
+    assert sent[0]["url"] == "https://api.z.ai/api/paas/v4/chat/completions"
+    assert sent[0]["thinking"] == {"type": "disabled"}
+
+
+@pytest.mark.asyncio
+async def test_a_saved_zai_record_stays_blocked_in_local_only(monkeypatch):
+    monkeypatch.setenv("PROVIDER_PRIVACY_MODE", "local_only")
+    body = {"model": "glm-5.2", "messages": [{"role": "user", "content": "local only"}]}
+    assert await _send(monkeypatch, _saved_zai(), body) == []
+
+
+def test_explicit_paid_keeps_the_saved_records_own_model(monkeypatch):
+    from packages.ai.router import ProviderRouter
+
+    monkeypatch.setenv("PROVIDER_PRIVACY_MODE", "explicit_paid")
+    record = _saved_zai()
+    assert ProviderRouter([record])._candidate_models(record, "", [], False) == ["glm-5.2"]
+
+
+def test_a_saved_zai_record_ranks_as_a_free_cloud_not_a_home_server():
+    from packages.ai.router import provider_access_tier
+
+    assert provider_access_tier(_saved_zai()) == "free_cloud"

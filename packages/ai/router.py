@@ -688,6 +688,7 @@ _KNOWN_FREE_HOSTS = (
     "api.siliconflow.cn",
     "generativelanguage.googleapis.com",
     "api.cloudflare.com",
+    "api.z.ai",
 )
 _KNOWN_NVIDIA_HOSTS = ("integrate.api.nvidia.com",)
 
@@ -2004,6 +2005,11 @@ class ProviderRouter:
         for value in values:
             if value and value not in deduped:
                 deduped.append(value)
+        if not any(inference_policy.permits(provider.provider_id, provider.base_url, m)
+                   for m in deduped):
+            # A record saved with a paid default can still serve the provider's free models.
+            deduped.extend(m for m in inference_policy.free_models(provider.provider_id)
+                           if m not in deduped)
         # Operator deny-list first, and unconditionally: unlike a dead model,
         # a denied one is never retried even when nothing else is left.
         deduped = drop_denied(deduped)
@@ -2057,6 +2063,8 @@ class ProviderRouter:
             post_payload = with_fixed_sampling(with_nemotron_thinking_off(with_ollama_reasoning_effort(
                 payload, is_ollama=(provider.type == "ollama")
             )))
+            if inference_policy.canonical_id(provider.provider_id) == "zai":
+                post_payload = with_glm_flash_thinking_off(post_payload)
             response = await client.post(url, json=post_payload, headers=headers)
             if response.status_code == 404 and provider.type == "ollama":
                 native = await client.post(
