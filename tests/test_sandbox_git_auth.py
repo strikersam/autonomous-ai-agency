@@ -4,14 +4,18 @@ from __future__ import annotations
 import asyncio
 import base64
 import http.server
+import json
 import shutil
+import subprocess
 import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from services import e2b_sandbox
 from services import sandbox_git_auth as auth
+from services.e2b_config import E2BConfig
 
 TOKEN = "ghp_sekret"
 
@@ -81,3 +85,76 @@ async def test_real_git_logs_in_from_the_file_which_is_then_removed(monkeypatch)
     assert logins == [f"x-access-token:{TOKEN}"]
     assert not any(TOKEN in cmd for cmd in box.ran)
     assert not Path(box.paths[0]).exists()
+
+
+async def test_a_cancelled_write_does_not_leave_the_token_behind(tmp_path):
+    left: dict[str, str] = {}
+
+    async def slow_write(path: str, data: str) -> None:
+        await asyncio.sleep(0.05)
+        left[path] = data
+
+    async def run(cmd: str, timeout: float = 60) -> None:
+        left.pop(cmd.removeprefix("rm -f "), None)
+
+    box = SimpleNamespace(files=SimpleNamespace(write=slow_write),
+                          commands=SimpleNamespace(run=run))
+
+    async def use() -> None:
+        async with auth.git_with_credentials(box, "https://github.com/o/r", TOKEN):
+            pass
+    task = asyncio.create_task(use())
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.1)
+    assert left == {}
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],  # nosec B603 B607
+                   cwd=cwd, check=True, capture_output=True)
+
+
+class _InWorkdir:
+    """Runs commands locally from inside the working directory, as Hoody does."""
+
+    def __init__(self, workdir: Path) -> None:
+        self._workdir = workdir
+        self.commands = self
+
+    async def run(self, cmd: str, timeout: float = 60) -> SimpleNamespace:
+        proc = await asyncio.create_subprocess_shell(
+            cmd, cwd=self._workdir, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        out, err = await proc.communicate()
+        return SimpleNamespace(stdout=out.decode(), stderr=err.decode(), exit_code=proc.returncode)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+async def test_clone_and_pr_checkout_work_when_commands_start_in_the_workdir(tmp_path, monkeypatch):
+    """Every clone on Hoody failed: git ran in the directory the command had just deleted."""
+    origin, workdir = tmp_path / "origin", tmp_path / "repo"
+    origin.mkdir()
+    workdir.mkdir()
+    _git(origin, "init", "-q", "-b", "main")
+    (origin / "a.txt").write_text("a")
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-q", "-m", "one")
+    _git(origin, "checkout", "-q", "-b", "change")
+    (origin / "b.txt").write_text("b")
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-q", "-m", "two")
+    _git(origin, "update-ref", "refs/pull/7/head", "HEAD")
+    _git(origin, "checkout", "-q", "main")
+    for key in ("GITHUB_TOKEN", "GH_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(e2b_sandbox, "SANDBOX_WORKDIR", str(workdir))
+    session = e2b_sandbox.E2BSandboxSession(E2BConfig(api_key="k"))
+    session._sandbox = box = _InWorkdir(workdir)
+
+    url = f"file://{origin}"
+    cloned = await session._clone_repo(box, {"repo_url": url, "branch": "main"})
+    assert json.loads(cloned)["cloned"] and (workdir / "a.txt").read_text() == "a"
+    checked_out = await session.checkout_pull_request(url, 7)
+    assert checked_out["changed_files"] == ["b.txt"]

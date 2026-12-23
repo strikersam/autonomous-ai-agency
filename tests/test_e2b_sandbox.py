@@ -417,6 +417,12 @@ async def test_a_login_in_the_clone_url_is_moved_out_of_the_command(
     _assert_token_only_in_a_removed_file(fake_sandbox, "ghp_in_url")
     assert "ghp_other" not in str(fake_sandbox.files.written)  # the URL's own login wins
 
+    # A later push still has that login, though .git/config no longer holds it.
+    fake_sandbox.files.written.clear()
+    fake_sandbox.set_command_result("remote get-url", _FakeCommandResult(stdout="https://github.com/o/r\n"))
+    await session.call_tool("git_push", {"branch": "b"})
+    _assert_token_only_in_a_removed_file(fake_sandbox, "ghp_in_url")
+
 
 @pytest.mark.asyncio
 async def test_cancelled_open_does_not_leave_the_sandbox_running(

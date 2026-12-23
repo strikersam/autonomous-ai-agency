@@ -6,6 +6,7 @@ reads it from a credentials file that exists only while the command runs.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -50,11 +51,14 @@ async def git_with_credentials(sandbox: Any, repo_url: str, token: str | None) -
         yield "git"
         return
     path = f"/tmp/.agency-git-{uuid.uuid4().hex}"  # nosec B108 - random name, inside the sandbox
+    writing = asyncio.ensure_future(sandbox.files.write(path, line + "\n"))
     try:
-        await sandbox.files.write(path, line + "\n")
+        await asyncio.shield(writing)
         # The empty helper first drops any configured one, so nothing else stores the token.
         yield f"git -c credential.helper= -c 'credential.helper=store --file={path}'"
     finally:
+        # A cancelled write may still land: let it finish, or it would outlive the rm.
+        await asyncio.wait([writing], timeout=10)
         try:
             await sandbox.commands.run(f"rm -f {path}", timeout=10)
         except Exception as exc:  # noqa: BLE001 - the sandbox itself is deleted after the task

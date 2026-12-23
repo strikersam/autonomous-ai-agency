@@ -136,6 +136,7 @@ class E2BSandboxSession:
         # Track whether the working dir has been seeded (clone or seed_from_worktree).
         # Used by extract_changes_to_worktree to decide whether extraction is safe.
         self._seeded = False
+        self._clone_url = ""  # as given to clone_repo; may carry a login that git_push reuses
         self._base_sha: str | None = None  # commit the agent's work starts from (judge diff base)
 
     @property
@@ -458,9 +459,10 @@ class E2BSandboxSession:
         clean_url, userinfo = split_credentials(repo_url)
         try:
             async with git_with_credentials(sb, repo_url, token) as git:
-                # Clone into SANDBOX_WORKDIR (remove any stale content first).
+                # Remove stale content first, from outside it: commands may start in
+                # SANDBOX_WORKDIR, and git refuses to run in a deleted directory.
                 result = await sb.commands.run(
-                    f"rm -rf {SANDBOX_WORKDIR} && mkdir -p {SANDBOX_WORKDIR} && "
+                    f"cd / && rm -rf {SANDBOX_WORKDIR} && mkdir -p {SANDBOX_WORKDIR} && "
                     f"{git} clone --depth=20 --branch {branch} {clean_url} {SANDBOX_WORKDIR}",
                     timeout=120,
                 )
@@ -474,6 +476,7 @@ class E2BSandboxSession:
                 f"git clone failed: {_scrub_token(stderr, token).strip()}"
             )
         self._seeded = True
+        self._clone_url = repo_url
         await self._remember_base(sb)
         return _json.dumps({"cloned": True, "branch": branch})
 
@@ -499,7 +502,7 @@ class E2BSandboxSession:
         w, n = SANDBOX_WORKDIR, int(number)
         async with git_with_credentials(self._sandbox, repo_url, token) as git:
             out = await self._shell(
-                f"rm -rf {w} && {git} clone -q --depth=50 {clean_url} {w} && cd {w} && "
+                f"cd / && rm -rf {w} && {git} clone -q --depth=50 {clean_url} {w} && cd {w} && "
                 f"{git} fetch -q --depth=50 origin pull/{n}/head:verify-pr-{n} && "
                 f"git checkout -q verify-pr-{n}", 180)
         if out["exit_code"] != 0:
@@ -569,6 +572,8 @@ class E2BSandboxSession:
         remote_url = (getattr(remote_result, "stdout", "") or "").strip()
         if isinstance(remote_url, bytes):
             remote_url = remote_url.decode(errors="replace")
+        if split_credentials(self._clone_url)[0] == remote_url:
+            remote_url = self._clone_url
         target = f"push --set-upstream origin {branch}" if branch else "push"
         try:
             async with git_with_credentials(sb, remote_url, token) as git:
