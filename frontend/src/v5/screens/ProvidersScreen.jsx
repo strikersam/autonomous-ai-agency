@@ -99,6 +99,8 @@ function BackendProviderCard({ provider, onTest, onSetDefault, onDelete, onEdit,
     setTestState('testing'); setTestMsg('');
     try {
       const { data } = await onTest(provider.provider_id);
+      // The endpoint answers 200 with ok:false when the test fails.
+      if (data?.ok === false) { setTestState('error'); setTestMsg(data.error || 'Test failed'); return; }
       const n = Array.isArray(data?.models) ? data.models.length : null;
       setTestState('ok'); setTestMsg(n != null ? `${n} model${n===1?'':'s'} reachable` : 'Reachable');
     } catch (e) {

@@ -1172,7 +1172,9 @@ class LLMRouter:
             else:
                 self._health.record_failure(
                     provider.id, status=probe.get("status"),
-                    error=str(probe.get("error") or "probe failed"),
+                    # No text means the provider answered: name its status instead.
+                    error=str(probe.get("error") or (
+                        f"HTTP {probe['status']}" if probe.get("status") else "probe failed")),
                 )
         return results
 

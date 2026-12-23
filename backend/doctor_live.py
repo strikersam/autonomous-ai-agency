@@ -21,27 +21,38 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Iterable, Literal
+from functools import partial
+from types import SimpleNamespace
+from typing import Any, Awaitable, Callable, Iterable, Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+
+from services.provider_error import key_refused
 
 log = logging.getLogger("qwen-proxy")
 
 # Bound concurrent probes so one run never opens a burst of provider requests.
 _MAX_CONCURRENT = 6
+# Large free models can need 10-15 s for the first token, so the default 10 s
+# probe timeout called working providers "Failed". The second limit is a wall
+# clock: a provider that trickles keep-alive bytes never trips the first.
+_PROBE_TIMEOUT_SEC = 30.0
+_PROBE_WALL_CLOCK_SEC = 40.0
 
 Verdict = Literal[
-    "ok", "rate_limited", "key_rejected", "model_missing", "failed", "not_configured",
-    "policy_blocked",
+    "ok", "rate_limited", "out_of_credit", "key_rejected", "model_missing", "timed_out",
+    "failed", "policy_blocked", "not_configured",
 ]
 
 _ADVICE: dict[str, str] = {
     "ok": "Answered a real request.",
     "rate_limited": "The key works but the provider is out of capacity (HTTP 429).",
-    "key_rejected": "The provider refused the key or this model for it (HTTP 401/403).",
+    "out_of_credit": "The key works but the account has no credit left (HTTP 402).",
+    "key_rejected": "The provider refused the key or this model for it.",
     "model_missing": "The provider no longer serves this model (HTTP 404/410).",
-    "failed": "No usable answer (error, timeout or unreachable).",
+    "timed_out": "No answer in time. The provider may be slow or overloaded.",
+    "failed": "No usable answer.",
     "not_configured": "No API key set for this provider.",
     "policy_blocked": "Not sent: the inference privacy mode does not allow this provider.",
 }
@@ -50,7 +61,11 @@ _UNPROBED = ("not_configured", "policy_blocked")
 
 
 class LiveProbe(BaseModel):
-    """One provider's live result. Never carries a key, a base URL or raw error text."""
+    """One provider's live result. Never carries a key, a base URL or a raw error body.
+
+    ``detail`` may quote the provider's own error sentence, redacted by
+    ``services/provider_error.py``.
+    """
 
     provider_id: str
     name: str
@@ -75,15 +90,22 @@ class LiveDoctorReport(BaseModel):
     run_at: str
 
 
-def verdict_for(status_code: int | None, live: bool) -> Verdict:
+def verdict_for(
+    status_code: int | None, live: bool, message: str = "", timed_out: bool = False,
+) -> Verdict:
     """Map a probe outcome to a verdict. A 401/403 is not "ok", unlike liveness."""
+    if timed_out:
+        return "timed_out"
     if status_code is None:
         return "ok" if live else "failed"
     if 200 <= status_code < 300:
         return "ok"
     if status_code == 429:
         return "rate_limited"
-    if status_code in (401, 403):
+    if status_code == 402:
+        return "out_of_credit"
+    # Google answers a bad key with HTTP 400, so the sentence decides there.
+    if status_code in (401, 403) or (status_code == 400 and key_refused(message)):
         return "key_rejected"
     if status_code in (404, 410):
         return "model_missing"
@@ -96,6 +118,26 @@ def _chain_detail(spec_tier: str, key_present: bool, in_chain: bool) -> str:
     if spec_tier == "paid":
         return "Not in the failover chain: paid providers are off (Allow paid)."
     return "Not in the failover chain."
+
+
+def _finish(base: dict[str, Any], result: Any) -> LiveProbe:
+    """Turn a probe outcome into the row the operator sees, and log it."""
+    status = getattr(result, "status_code", None)
+    message = str(getattr(result, "provider_message", "") or "")
+    verdict = verdict_for(status, bool(getattr(result, "live", False)), message,
+                          bool(getattr(result, "timed_out", False)))
+    parts = [_ADVICE[verdict]]
+    if verdict != "ok":
+        if status is not None and f"HTTP {status}" not in parts[0]:
+            parts.append(f"HTTP {status}.")
+        if message:
+            parts.append(f'The provider said: "{message}"')
+    parts.append(_chain_detail(base["tier"], base["key_present"], base["in_chain"]))
+    latency = getattr(result, "elapsed_ms", None)
+    log.info("Live doctor: %s %s status=%s ms=%s said=%r",
+             base["provider_id"], verdict, status, latency, message)
+    return LiveProbe(**base, verdict=verdict, status_code=status, latency_ms=latency,
+                     detail=" ".join(part for part in parts if part))
 
 
 async def _probe_one(
@@ -128,19 +170,13 @@ async def _probe_one(
             # Re-ask after the wait: the mode may have tightened while queued.
             if callable(recheck) and not recheck():
                 return LiveProbe(**base, verdict="policy_blocked", detail=_ADVICE["policy_blocked"])
-            result = await probe(pid, model, **kwargs)
+            result = await asyncio.wait_for(probe(pid, model, **kwargs), _PROBE_WALL_CLOCK_SEC)
+    except asyncio.TimeoutError:
+        return _finish(base, SimpleNamespace(timed_out=True))
     except Exception:  # the probe never raises by contract; treat a breach as a failure
         log.exception("Live doctor probe raised for %s", pid)
         return LiveProbe(**base, verdict="failed", detail=_ADVICE["failed"])
-    verdict = verdict_for(getattr(result, "status_code", None), bool(getattr(result, "live", False)))
-    note = _chain_detail(base["tier"], key_present, base["in_chain"])
-    return LiveProbe(
-        **base,
-        verdict=verdict,
-        status_code=getattr(result, "status_code", None),
-        latency_ms=getattr(result, "elapsed_ms", None),
-        detail=" ".join(part for part in (_ADVICE[verdict], note) if part),
-    )
+    return _finish(base, result)
 
 
 async def build_live_report(
@@ -159,8 +195,7 @@ async def build_live_report(
     ))
     probed = [r for r in results if r.verdict not in _UNPROBED]
     ok_in_chain = sum(1 for r in probed if r.verdict == "ok" and r.in_chain)
-    order = {"ok": 0, "rate_limited": 1, "key_rejected": 2, "model_missing": 3, "failed": 4,
-             "policy_blocked": 5, "not_configured": 6}
+    order = {verdict: rank for rank, verdict in enumerate(get_args(Verdict))}
     return LiveDoctorReport(
         ready=ok_in_chain > 0,
         ok=sum(1 for r in probed if r.verdict == "ok"),
@@ -180,7 +215,7 @@ def _default_sources() -> tuple[list[dict[str, Any]], list[Any], Callable[[str],
     specs = [_resolve_spec(s, {str(p.id): p for p in chain}) for s in _PROVIDER_REGISTRY]
     by_id = {str(s["id"]): s for s in specs}
     return (specs, chain, lambda pid: spec_key_present(by_id.get(pid, {"id": pid})),
-            probe_model_liveness)
+            partial(probe_model_liveness, timeout=_PROBE_TIMEOUT_SEC))
 
 
 def _resolve_spec(spec: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:

@@ -147,8 +147,10 @@ padding: '3px 8px', borderRadius: 999,
 const LIVE = {
   ok:             { label: 'Works',        color: 'var(--success)' },
   rate_limited:   { label: 'Rate-limited', color: 'var(--warning)' },
+  out_of_credit:  { label: 'Out of credit', color: 'var(--warning)' },
   key_rejected:   { label: 'Key rejected', color: 'var(--danger)' },
   model_missing:  { label: 'Model gone',   color: 'var(--danger)' },
+  timed_out:      { label: 'Too slow',     color: 'var(--warning)' },
   failed:         { label: 'Failed',       color: 'var(--danger)' },
   not_configured: { label: 'No key',       color: 'var(--text-muted)' },
   policy_blocked: { label: 'Blocked by privacy', color: 'var(--text-muted)' },
@@ -414,6 +416,8 @@ function ProviderRow({ row, live, expanded, onToggle, onDisable, onProbe, onEdit
     setTestMsg('testing…');
     try {
       const { data } = await onTest(row.stored?.provider_id || row.id);
+      // The endpoint answers 200 with ok:false when the test fails.
+      if (data?.ok === false) { setTestMsg(data.error || 'test failed'); return; }
       const n = Array.isArray(data?.models) ? data.models.length : null;
       setTestMsg(n != null ? `reachable · ${n} model${n === 1 ? '' : 's'}` : 'reachable');
     } catch (e) {
@@ -532,6 +536,13 @@ function ProviderRow({ row, live, expanded, onToggle, onDisable, onProbe, onEdit
             <Detail label="Sources" value={row.sources.join(' + ')} />
             {row.keyEnv ? <Detail label="Key variable" value={row.keyEnv} mono /> : null}
           </div>
+
+          {live?.detail && (
+            <div data-testid="live-detail">
+              <SectionLabel>Last live check</SectionLabel>
+              <div style={{ fontSize:13, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{live.detail}</div>
+            </div>
+          )}
 
           {row.keys.length > 0 && (
             <div>

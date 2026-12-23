@@ -47,6 +47,7 @@ from packages.ai.brain_config import (
     provider_api_key,
     provider_base_url,
 )
+from services.provider_error import provider_message
 
 log = logging.getLogger("brain_liveness")
 
@@ -67,6 +68,9 @@ class ProbeResult(BaseModel):
     status_code: int | None = None
     reason: str = ""
     elapsed_ms: int | None = None
+    # The provider's own error sentence, redacted (services/provider_error.py).
+    provider_message: str = ""
+    timed_out: bool = False
 
 
 async def probe_model_liveness(
@@ -184,7 +188,7 @@ async def probe_model_liveness(
     except httpx.TimeoutException:
         return ProbeResult(
             provider=provider, model=model, live=False,
-            reason=f"Timeout after {timeout:.0f}s",
+            reason=f"Timeout after {timeout:.0f}s", timed_out=True,
             elapsed_ms=int((time.monotonic() - start) * 1000),
         )
     except Exception as exc:  # noqa: BLE001 — never raise from a probe
@@ -288,6 +292,8 @@ async def _probe_openai_compat(
     return ProbeResult(
         provider=provider, model=model, live=live,
         status_code=resp.status_code, reason=reason, elapsed_ms=elapsed_ms,
+        provider_message=(
+            provider_message(resp.text, api_key) if resp.status_code >= 400 else ""),
     )
 
 
