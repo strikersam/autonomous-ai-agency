@@ -97,6 +97,7 @@ providers:
 
   zai:
     billing: cloud_free_tier
+    aliases: [z.ai, z-ai]   # a provider saved on the dashboard is keyed by the name typed there
     verified_on: "2026-12-23"
     source: "https://docs.z.ai/guides/overview/pricing"
     limits: "Not published; HTTP 429 at three requests at once, and at times when the free pool is overloaded (measured 2026-12-23)"
