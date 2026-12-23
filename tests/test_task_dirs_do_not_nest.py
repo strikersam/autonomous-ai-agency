@@ -32,11 +32,6 @@ def app_dir(tmp_path, monkeypatch):
     return tmp_path
 
 
-@pytest.fixture(autouse=True)
-def _leave_the_real_temp_folders_alone(monkeypatch):
-    monkeypatch.setattr(wb, "_usual_temp_dirs", lambda: [])
-
-
 def _age(path, hours: float) -> None:
     then = time.time() - hours * 3600
     os.utime(path, (then, then))
@@ -239,3 +234,18 @@ def test_a_full_temp_folder_that_python_skipped_is_still_cleared(disks, monkeypa
 
 def test_python_still_tells_us_where_it_looks_for_a_temp_folder():
     assert tempfile._candidate_tempdir_list()
+
+
+def test_app_startup_clears_the_apps_own_folder_wherever_it_is_started_from(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from backend import server
+
+    cleaned = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(wb, "remove_leftover_task_dirs", lambda **kwargs: cleaned.append(kwargs["app_dir"]))
+    with TestClient(server.app):
+        deadline = time.time() + 10
+        while not cleaned and time.time() < deadline:
+            time.sleep(0.05)
+    assert cleaned == [os.path.dirname(os.path.dirname(os.path.realpath(server.__file__)))]
