@@ -177,8 +177,22 @@ def test_an_addition_is_set_apart_and_an_empty_one_is_refused(repo):
     assert _step(repo, Script([raw.format("")] * 3), ["notes.md"])["status"] == "failed"
 
 
-@pytest.mark.parametrize("fence", ["```", "````"])
-def test_markdown_with_plain_code_blocks_is_written_whole(repo, fence):
+@pytest.mark.parametrize("rest", [
+    "\n```\n\nUsage:\n```bash\nrun\n```", "\n```\n\nOutput:\n```\nok\n```", "\n\n```\nls\n```",
+    "\n```\n\nAnd the other:\nFILE: g.md\nACTION: replace\n```md\n# G\n```", "\n```\nDone.",
+])
+def test_markdown_whose_end_is_unclear_is_asked_for_again(repo, rest):
+    (repo / "f.md").write_text("old\n", encoding="utf-8")
+    good = "FILE: f.md\nACTION: replace\n````md\n# T\n````"
+    bad = "FILE: f.md\nACTION: replace\n```md\n# T\n\nbody" + rest
+    script = Script([bad, "no idea", good])  # the reformatting pass does not help either
+    assert _step(repo, script, ["f.md"])["status"] == "applied"
+    assert "````" in script.prompts["write"][1]
+    assert (repo / "f.md").read_text() == "# T\n"
+
+
+def test_markdown_with_plain_code_blocks_is_written_whole(repo):
+    fence = "````"
     doc = "# T\n\n```\nls\n```\n\nmore\n\n```bash\ncd\n```"
     raw = f"FILE: a.md\nACTION: create\n{fence}md\n{doc}\n{fence}"
     assert _step(repo, Script([raw]), ["a.md"])["status"] == "applied"

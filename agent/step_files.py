@@ -274,11 +274,8 @@ def parse_answer(raw: str, fallback_path: str) -> Answer | None:
         return None
     content, after = block
     if path.lower().endswith((".md", ".mdx")) and after and not after.startswith("FILE:"):
-        # That fence belonged to the document itself. The answer's last line closes the file, or nothing does.
-        whole = body.replace("\r\n", "\n").strip().split("\n")
-        if not re.fullmatch(r"`{3,}\s*", whole[-1]):
-            return None
-        content = "\n".join(whole[1:-1])
+        # Either that fence belonged to the document or chatter follows it: asking again is the only safe answer.
+        return None
     return Answer(path, header.group("action"), content=content)
 
 
@@ -344,12 +341,13 @@ def was_cut_off(raw: str) -> bool:
 
 def format_feedback(raw: str) -> str:
     """What to tell the model about an answer that could not be read."""
+    fences = " If the content has ``` lines, open and close it with ```` instead, with nothing after it."
     if was_cut_off(raw):
-        return ("Your response was TRUNCATED: its last block is not finished. Use ACTION: edit with "
-                "small SEARCH/REPLACE blocks for only the lines that change.")
+        return ("Your response was TRUNCATED, or has text after its last block. Use ACTION: edit with "
+                "small SEARCH/REPLACE blocks for only the lines that change." + fences)
     return ("Your response is missing the FILE:/ACTION: format, or a block in it is malformed. Return ONLY "
             "FILE: <path>, ACTION: edit|create|replace|append, and the block(s) that action needs. "
-            "A SEARCH/REPLACE block can't contain a line that is only =======; choose other lines.")
+            "A SEARCH/REPLACE block can't contain a line that is only =======; choose other lines." + fences)
 
 
 def apply_answer(answer: Answer, view: FileView, clean: Any) -> tuple[str | None, str]:
