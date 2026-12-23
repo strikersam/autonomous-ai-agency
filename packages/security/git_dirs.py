@@ -6,6 +6,7 @@ folder of the agent's making. So writing there means running commands on the hos
 """
 from __future__ import annotations
 
+import os
 import re
 
 # "git~1" is the short name Windows gives ".git"; Windows also drops dots and spaces at the
@@ -15,7 +16,21 @@ _GIT_NAMES = frozenset({".git", "git~1"})
 _IGNORED = re.compile("[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]")
 
 
-def names_git_dir(rel_path: str) -> bool:
-    """True when any part of *rel_path* is git's own folder, at the top or in a nested repository."""
-    parts = re.split(r"[/\\]", _IGNORED.sub("", str(rel_path)))
-    return any(part.split(":")[0].rstrip(". ").lower() in _GIT_NAMES for part in parts)
+def _parts(path: str) -> list[str]:
+    """The names in *path* as every filesystem may read them."""
+    return [part.split(":")[0].rstrip(". ").lower() for part in re.split(r"[/\\]", _IGNORED.sub("", path))]
+
+
+def is_gits_own(root: str, rel_path: str) -> bool:
+    """True when *rel_path* below *root* is one of git's own files, by its name or where a link leads.
+
+    That is anything in a ``.git`` folder, at the top or in a nested repository, and a file
+    named ``HEAD``: git takes any folder that has one, plus ``objects`` and ``refs``, for a
+    repository and obeys the ``config`` next to it.
+    """
+    root = os.path.realpath(root)
+    target = os.path.realpath(os.path.join(root, rel_path))
+    names = [_parts(rel_path.removeprefix(root)), _parts(os.path.relpath(target, root))]
+    if any(part in _GIT_NAMES for parts in names for part in parts):
+        return True
+    return any(parts[-1] == "head" for parts in names) and not os.path.isdir(target)

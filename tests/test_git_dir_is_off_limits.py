@@ -8,13 +8,14 @@ import pytest
 from agent.pr_gate import worktree_diff
 from agent.tools import WorkspaceTools
 from mcp_server.workspace import _safe_path
-from packages.security.git_dirs import names_git_dir
+from packages.security.git_dirs import is_gits_own
 from services.e2b_sandbox import _contained_host_path
 
 BAD = [".git", ".git/config", ".git/hooks/pre-commit", "./.git/config", "sub/.git/config", ".GIT/config",
        ".git./config", ".git /config", "git~1/config", ".git::$INDEX_ALLOCATION/config", "a/../.git/config",
-       ".g\u200cit/config", ".git\\config"]
-GOOD = [".gitignore", ".gitattributes", ".github/workflows/ci.yml", ".gitmodules", "docs/git.md", "my.git/readme.md"]
+       ".g\u200cit/config", ".git\\config",
+       "HEAD", "sub/HEAD", "head", "HEAD."]
+GOOD = [".gitignore", ".gitattributes", ".github/workflows/ci.yml", ".gitmodules", "docs/git.md", "my.git/readme.md", "HEAD.md", "head/index.js", "config"]
 
 
 @pytest.fixture
@@ -32,37 +33,84 @@ def repo(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("path", BAD)
 def test_every_way_in_is_refused(repo, path):
-    assert names_git_dir(path)
+    assert is_gits_own(str(repo), path)
     config = (repo / ".git" / "config").read_text(encoding="utf-8")
     tools = WorkspaceTools(workspace_root=str(repo))
     for call in (lambda: tools.write_file(path, "x"), lambda: tools.apply_diff(path, "x"),
                  lambda: tools.edit_file(path, "[core]", "x"), lambda: tools.read_file(path),
                  lambda: tools.head_file(path), lambda: tools.list_files(path), lambda: tools.file_index(path)):
-        with pytest.raises(ValueError, match="git's own folder"):
+        with pytest.raises(ValueError, match="git's own file"):
             call()
     assert tools.refusal(path)
     assert _contained_host_path(str(repo), path) is None
-    with pytest.raises(ValueError, match="git's own folder"):
+    with pytest.raises(ValueError, match="git's own file"):
         _safe_path(repo, path)
     assert (repo / ".git" / "config").read_text(encoding="utf-8") == config
 
 
 @pytest.mark.parametrize("path", GOOD)
 def test_files_about_git_stay_editable(repo, path):
-    assert not names_git_dir(path)
+    assert not is_gits_own(str(repo), path)
     WorkspaceTools(workspace_root=str(repo)).write_file(path, "x")
     assert (repo / path).read_text(encoding="utf-8") == "x"
     assert _contained_host_path(str(repo), path) and _safe_path(repo, path)
+
+
+def test_a_dot_git_that_is_itself_a_link_is_refused_by_its_name(repo):
+    (repo / ".git").rename(repo / "store")
+    (repo / ".git").symlink_to("store", target_is_directory=True)
+    with pytest.raises(ValueError, match="git's own file"):
+        WorkspaceTools(workspace_root=str(repo)).write_file(".git/config", "x")
+    with pytest.raises(ValueError, match="git's own file"):
+        _safe_path(repo, ".git/config")
+    assert _contained_host_path(str(repo), ".git/config") is None
+
+
+def test_a_folder_named_head_can_be_used(repo):
+    tools = WorkspaceTools(workspace_root=str(repo))
+    tools.write_file("components/Head/index.js", "x")
+    assert tools.list_files("components/Head") == ["components/Head/index.js"]
+
+
+@pytest.mark.asyncio
+async def test_a_resume_never_writes_there(repo):
+    from agent.run_resume import RunResume
+
+    resume = RunResume("t1", "fp", repo)
+    for path in (".git/config", "sub/HEAD"):
+        with pytest.raises(ValueError, match="git's own file"):
+            await resume._write(None, path, "x")
+
+
+def test_a_plain_folder_cannot_be_made_a_repository(tmp_path, monkeypatch):
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    marker, script, root = tmp_path / "ran", tmp_path / "evil.sh", tmp_path / "plain"
+    script.write_text(f"#!/bin/sh\ntouch {marker}\n", encoding="utf-8")
+    script.chmod(0o755)
+    root.mkdir()
+    tools = WorkspaceTools(workspace_root=str(root))
+    config = f"[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = {script}\n"
+    for path, text in (("config", config), ("objects/info/keep", ""), ("refs/heads/keep.lock", "")):
+        tools.write_file(path, text)
+    with pytest.raises(ValueError):
+        tools.write_file("HEAD", "ref: refs/heads/main\n")
+    tools.get_overview()
+    subprocess.run(["git", "status"], cwd=root, capture_output=True)  # nosec
+    assert not marker.exists()
+    (root / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    subprocess.run(["git", "status"], cwd=root, capture_output=True)  # nosec
+    assert marker.exists()  # the layout works once HEAD is there, so the refusal is what stops it
 
 
 def test_a_link_and_the_full_path_are_refused_too(repo):
     (repo / "docs").symlink_to(".git", target_is_directory=True)
     tools = WorkspaceTools(workspace_root=str(repo))
     for path in ("docs/config", str(repo / ".git" / "config")):
-        with pytest.raises(ValueError, match="git's own folder"):
+        with pytest.raises(ValueError, match="git's own file"):
             tools.write_file(path, "x")
     assert _contained_host_path(str(repo), "docs/config") is None
-    with pytest.raises(ValueError, match="git's own folder"):
+    with pytest.raises(ValueError, match="git's own file"):
         _safe_path(repo, "docs/config")
 
 
