@@ -309,7 +309,33 @@ async def test_a_run_cancelled_while_its_folder_is_made_leaves_nothing(app, monk
     run.cancel()
     with pytest.raises(asyncio.CancelledError):
         await run
+    await asyncio.sleep(1)  # the thread goes on after the cancel
     _assert_nothing_left(app)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_run_leaves_a_retrys_folder_alone(app, monkeypatch):
+    """Both use one name: the retry may start while the first run still closes its sandbox."""
+    from runtimes.adapters import internal_agent
+    from runtimes.base import RuntimeExecutionError, TaskSpec
+
+    async def fail(self, *args, **kwargs):
+        raise ValueError("the run failed")
+
+    repo = _worktree_repo(app, monkeypatch)
+    remove, removals = internal_agent.InternalAgentAdapter._remove_worktree, []
+
+    def remove_then_retry(workspace, path, tmp):
+        remove(workspace, path, tmp)
+        removals.append(path)
+        os.makedirs(path)
+
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", fail)
+    monkeypatch.setattr(internal_agent.InternalAgentAdapter, "_remove_worktree", staticmethod(remove_then_retry))
+    adapter = internal_agent.InternalAgentAdapter({"workspace_root": str(repo)})
+    with pytest.raises(RuntimeExecutionError):
+        await adapter.execute(TaskSpec(task_id="c4", instruction="x", workspace_path=str(repo)))
+    assert len(removals) == 1 and os.path.isdir(removals[0])
 
 
 @pytest.mark.asyncio

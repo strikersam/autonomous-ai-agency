@@ -377,18 +377,18 @@ class InternalAgentAdapter(RuntimeAdapter):
         """
         base_workspace = spec.workspace_path or self._workspace_root
         worktree_path, worktree_tmp = await self._open_workspace(spec, base_workspace)
+        removed: list[str] = []  # filled by whoever removes the folder: a retry may reuse its name
         try:
-            return await self._execute_in(spec, base_workspace, worktree_path, worktree_tmp)
+            return await self._execute_in(spec, base_workspace, worktree_path, worktree_tmp, removed)
         except BaseException:
-            # Most failures have removed the folder by now; one raised in between has not.
-            if os.path.isdir(worktree_path):
+            if not removed:
                 await _finish_through_cancels(asyncio.to_thread(
                     self._remove_worktree, base_workspace, worktree_path, worktree_tmp))
             raise
 
     async def _execute_in(
         self, spec: TaskSpec, base_workspace: str, worktree_path: str,
-        _worktree_tmp: "tempfile.TemporaryDirectory | None",
+        _worktree_tmp: "tempfile.TemporaryDirectory | None", removed: list[str],
     ) -> TaskResult:
         """Run the task in its own folder, *worktree_path*, and remove that folder."""
         nvidia_chain = _nvidia_provider_chain()
@@ -497,7 +497,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         except asyncio.CancelledError:
             await _finish_through_cancels(self._cleanup_failed_run(
                 _sync_harness, worktree_path, base_workspace, _harness_seeded,
-                _worktree_tmp, _e2b_session,
+                _worktree_tmp, _e2b_session, removed,
             ))
             raise
 
@@ -555,13 +555,13 @@ class InternalAgentAdapter(RuntimeAdapter):
             # Shielded so the cleanup itself is not cut short by the cancellation.
             await _finish_through_cancels(self._cleanup_failed_run(
                 _sync_harness, worktree_path, base_workspace, _harness_seeded,
-                _worktree_tmp, _e2b_session,
+                _worktree_tmp, _e2b_session, removed,
             ))
             raise
         except Exception as exc:
             await self._cleanup_failed_run(
                 _sync_harness, worktree_path, base_workspace, _harness_seeded,
-                _worktree_tmp, _e2b_session,
+                _worktree_tmp, _e2b_session, removed,
             )
             raise RuntimeExecutionError(self.RUNTIME_ID, str(exc), spec.task_id) from exc
 
@@ -576,7 +576,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             except asyncio.CancelledError:
                 await _finish_through_cancels(self._cleanup_failed_run(
                     _sync_harness, worktree_path, base_workspace, _harness_seeded,
-                    _worktree_tmp, _e2b_session,
+                    _worktree_tmp, _e2b_session, removed,
                 ))
                 raise
 
@@ -638,6 +638,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             if _sync_harness:
                 await asyncio.to_thread(persist_spec, worktree_path, base_workspace, _harness_seeded)
         finally:
+            removed.append(worktree_path)
             await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, _worktree_tmp)
 
         delivery = assess_delivery(
@@ -891,6 +892,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         harness_seeded: Any,
         worktree_tmp: Any,
         e2b_session: Any,
+        removed: list[str] | None = None,
     ) -> None:
         """Persist harness state, drop the worktree and close the sandbox after a failed run.
 
@@ -905,6 +907,8 @@ class InternalAgentAdapter(RuntimeAdapter):
                 except Exception:  # noqa: BLE001 — cleanup must continue
                     self._log.warning("harness persist failed during cleanup", exc_info=True)
             try:
+                if removed is not None:
+                    removed.append(worktree_path)
                 await asyncio.to_thread(self._remove_worktree, base_workspace, worktree_path, worktree_tmp)
             except Exception:  # noqa: BLE001 — cleanup must continue
                 self._log.warning("worktree removal failed during cleanup", exc_info=True)
