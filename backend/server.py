@@ -1819,6 +1819,13 @@ async def lifespan(app_: "FastAPI"):
     except Exception as exc:  # pragma: no cover - diagnostics must never block boot
         log.warning("Loop stall watchdog not started (non-fatal): %s", exc)
     try:
+        # Before any task or background service asks for a temporary folder.
+        from runtimes.adapters.workspace_baseline import use_roomy_temp_dir
+
+        use_roomy_temp_dir(Path(__file__).resolve().parent.parent)
+    except Exception as exc:  # pragma: no cover - defensive
+        log.warning("Temporary folder not checked (non-fatal): %s", exc)
+    try:
         await _warmup_step(ensure_bootstrap(), "database bootstrap", warmup_deadline)
         log.info("LLM Relay Platform started — provider=%s", LLM_PROVIDER)
     except Exception as exc:
@@ -1994,7 +2001,8 @@ async def lifespan(app_: "FastAPI"):
     try:
         from runtimes.adapters.workspace_baseline import remove_leftover_task_dirs
 
-        extra_tasks.append(asyncio.create_task(asyncio.to_thread(remove_leftover_task_dirs)))
+        extra_tasks.append(asyncio.create_task(asyncio.to_thread(
+            remove_leftover_task_dirs, app_dir=str(Path(__file__).resolve().parent.parent))))
     except Exception as exc:  # pragma: no cover - defensive
         log.warning("Leftover task folder cleanup not started (non-fatal): %s", exc)
 

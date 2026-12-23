@@ -609,3 +609,11 @@ def _restore_brain_config_cache() -> Iterator[None]:
     if store is not None:
         store._cache, store._cache_at = cache, cache_at
     brain_saved_roles._refreshes.clear()
+
+
+@pytest.fixture(autouse=True)
+def _leave_the_real_temp_folders_alone(monkeypatch):
+    """App startup clears old task folders; in tests it must not reach the machine's /tmp."""
+    from runtimes.adapters import workspace_baseline
+
+    monkeypatch.setattr(workspace_baseline, "_usual_temp_dirs", lambda: [])
