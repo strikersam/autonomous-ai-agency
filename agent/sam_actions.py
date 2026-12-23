@@ -52,6 +52,9 @@ _CAPACITY_ALERT_MARKERS = (
     # failover_client's own log line: "brain_failover: all N provider(s) exhausted".
     "provider(s) exhausted", "blocked by inference policy",
 )
+# A task's own failure, as the runtime and the coordinator log it. One failed task
+# writes several of these, and any that queued a fix task would keep the loop going.
+_TASK_OUTCOME = re.compile(r"(?:hermes_server: task |error executing task |task task_)", re.IGNORECASE)
 _FEED_LIMIT = 50
 _DEFECT_WORDING = re.compile(r"\b(expected|assert\w*|should|got)\b", re.IGNORECASE)
 _QUOTED = re.compile(r'"[^"\n]*"')
@@ -83,8 +86,16 @@ class SamAlert:
         return any(marker in text for marker in _CAPACITY_ALERT_MARKERS)
 
     @property
+    def is_task_outcome(self) -> bool:
+        """True for an agency task's own failure, which the task system already retries.
+
+        Queueing a fix task for one loops: that task fails too and raises the next alert.
+        """
+        return any(_TASK_OUTCOME.match(text) for text in (self.title, self.message))
+
+    @property
     def fixable(self) -> bool:
-        return self.kind != "approval" and not self.is_capacity and (
+        return self.kind != "approval" and not self.is_capacity and not self.is_task_outcome and (
             self.kind in _FIXABLE_KINDS or self.severity == "error"
         )
 

@@ -90,6 +90,30 @@ def test_list_returns_registry_loops_and_only_in_flight_runs(env):
     assert ids[live.run_id]["state"] == "running"
 
 
+def test_only_a_deleted_task_is_reported_missing(env):
+    gone, unnamed = _seed(env, RunState.RUNNING), _seed(env, RunState.RUNNING)
+    asyncio.run(env.runs.update(gone.run_id, {"task_id": "task_deleted"}))
+    asyncio.run(env.runs.update(unnamed.run_id, {"task_id": None}))
+    # A workflow step's run is stored before its task is.
+    step = _seed(env, RunState.QUEUED, parent_run_id=unnamed.run_id)
+    asyncio.run(env.runs.update(step.run_id, {"task_id": "task_not_created_yet"}))
+    rows = {r["run_id"]: r["task_missing"] for r in env.get(BASE).json()["in_flight"]}
+    assert rows == {gone.run_id: True, unnamed.run_id: False, step.run_id: False}
+
+
+def test_a_failed_tasks_kept_run_is_not_listed_as_waiting(env):
+    waiting = _seed(env, RunState.RETRYING, title="open")
+    kept = _seed(env, RunState.RETRYING, title="failed")
+    task = asyncio.run(env.tasks.get(kept.task_id))
+    task.status = TaskStatus.FAILED
+    asyncio.run(env.tasks.update(task))
+    assert [r["run_id"] for r in env.get(BASE).json()["in_flight"]] == [waiting.run_id]
+
+
+def test_every_loop_has_a_plain_summary():
+    assert [l.id for l in load_registry_sync().loops if not l.summary] == []
+
+
 def test_list_degrades_when_registry_unreadable(env, monkeypatch):
     import backend.scheduled_tasks_router as mod
 
