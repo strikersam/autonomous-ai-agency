@@ -505,3 +505,13 @@ def test_a_run_records_the_files_a_step_found_even_when_a_tool_changed_them(tmp_
     step = result["steps"][0]
     assert step["status"] == "applied" and step["changed_files"] == ["notes.txt"]
     assert step["resolved_files"] == ["notes.txt"]
+
+
+@pytest.mark.parametrize("label", ["**FILE:** b.txt\n**ACTION:** edit", "FILE: b.txt\nACTION: Edit", "File: b.txt", "### b.txt"])
+def test_a_second_file_named_in_any_style_refuses_the_reply(label: str) -> None:
+    block = EDIT.format(path="a", old="two", new="B2").split("ACTION: edit\n")[1]
+    reply = EDIT.format(path="a", old="one", new="1") + f"\n{label}\n{block}"
+    _, content, issue = step_files.apply_edit_reply(reply, "one\ntwo\n")
+    assert content is None and "more than one file" in issue
+    _, content, issue = step_files.apply_edit_reply(reply.replace(label, "And the second place:"), "one\ntwo\n")
+    assert (content, issue) == ("1\nB2\n", "")
