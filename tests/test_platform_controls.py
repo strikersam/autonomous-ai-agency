@@ -874,3 +874,17 @@ def test_max_explore_calls_is_live_and_bounds_the_step_loop(clean_overrides, mon
 
     control_overrides.apply_overrides({})
     assert _max_explore_calls() == 15
+
+
+def test_altare_ops_controls_are_live_and_take_effect(clean_overrides, monkeypatch):
+    from packages.config import settings
+
+    # A refresh re-reads the environment, so the token has to live there.
+    monkeypatch.setenv("ALTARE_TOKEN", "alt_test")
+    for key in ("ALTARE_OPS_ENABLED", "ALTARE_OPS_INTERVAL_SECONDS"):
+        assert get_control(key).live is True
+    control_overrides.apply_overrides({"ALTARE_OPS_ENABLED": "true", "ALTARE_OPS_INTERVAL_SECONDS": "120"})
+    assert settings.is_altare_ops_enabled is True
+    assert settings.altare_ops_interval_seconds == 120
+    control_overrides.apply_overrides({"ALTARE_OPS_ENABLED": "false"})
+    assert settings.is_altare_ops_enabled is False

@@ -356,6 +356,18 @@ The `agency-render-mcp` service itself takes no secrets: in HTTP mode it reads
 the Render token per-request from the caller's `Authorization` header, so the
 only key involved is the backend's.
 
+## Altare MCP (platform monitoring)
+
+The same view for Altare, which hosts the backend since 2026-12. Guide:
+[`docs/altare-mcp.md`](altare-mcp.md).
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ALTARE_TOKEN` | (empty) | **Secret, env-only.** Altare team API token (Team → Settings → API tokens) with `servers:view` and `servers:console`. Not `ALTARE_API_KEY`, which is for Altare's model API. |
+| `ALTARE_APPS` | (empty) | Comma-separated app names or ids to watch. Empty means every app the token can see. |
+| `ALTARE_OPS_ENABLED` | `true` | Deploy monitor on/off. Live Platform control. Dormant without `ALTARE_TOKEN`. |
+| `ALTARE_OPS_INTERVAL_SECONDS` | `600` | Poll interval, floored at 60s. Live Platform control. |
+
 ## Browser automation for agents
 
 Gives agents a real browser (the `browse_page` tool) so they can read
