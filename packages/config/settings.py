@@ -279,6 +279,16 @@ class Settings:
             "RENDER_MCP_ALLOW_WRITES", "false"
         ).lower()
 
+        # ── Altare MCP (the platform the backend runs on) ──
+        # A read-only team API token (Team → Settings → API tokens). Everything
+        # below stays dormant without it. Not ALTARE_API_KEY: that one is for
+        # Altare's model API and cannot see deploys.
+        self.altare_token: str = os.environ.get("ALTARE_TOKEN", "").strip()
+        # Comma-separated app names or ids to watch; empty = all the token can see.
+        self.altare_apps: str = os.environ.get("ALTARE_APPS", "")
+        self.altare_ops_enabled: str = os.environ.get("ALTARE_OPS_ENABLED", "true").lower()
+        self.altare_ops_interval_seconds: int = _env_int("ALTARE_OPS_INTERVAL_SECONDS", 600)
+
         # ── Playwright MCP (browser automation for agents) ──────────────────
         # Lets an agent verify a deployed UI actually works instead of
         # inferring it from the diff. Unset by default: it needs a running
@@ -690,6 +700,14 @@ class Settings:
     def is_render_mcp_write_allowed(self) -> bool:
         """When True, mutating Render MCP tools may be called. Default False."""
         return self.render_mcp_allow_writes in {"1", "true", "yes", "on"}
+
+    @property
+    def is_altare_ops_enabled(self) -> bool:
+        """True when the Altare deploy monitor may run: switched on, with a token."""
+        return (
+            str(self.altare_ops_enabled).lower() in {"1", "true", "yes", "on"}
+            and bool(self.altare_token)
+        )
 
     @property
     def browser_automation_enabled(self) -> bool:

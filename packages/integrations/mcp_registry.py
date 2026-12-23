@@ -129,6 +129,14 @@ async def _probe_render() -> tuple[bool, int, str]:
     return True, int(health.get("tool_count", 0)), ""
 
 
+async def _probe_altare() -> tuple[bool, int, str]:
+    """Probe Altare through ``altr mcp``, signing in with the real token."""
+    from packages.integrations.altare_mcp import get_altare_mcp
+
+    health = await get_altare_mcp().health()
+    return bool(health["reachable"]), int(health.get("tool_count", 0)), str(health.get("reason", ""))
+
+
 def _not_dialable(reason: str) -> Callable[[], Any]:
     """Report a server the backend structurally cannot reach.
 
@@ -297,6 +305,23 @@ def _specs() -> list[MCPServerSpec]:
             requires=("RENDER_API_KEY", "RENDER_MCP_URL"),
             is_configured=_render_configured,
             probe=_probe_render,
+        ),
+        MCPServerSpec(
+            server_id="altare",
+            name="altare",
+            description=(
+                "The platform this backend runs on: deploys, app logs, domains and "
+                "databases, read-only. Feeds the monitor that heals failed and "
+                "stalled deploys."
+            ),
+            category="infrastructure",
+            transport="stdio",
+            command="altr mcp",
+            requires=("ALTARE_TOKEN",),
+            is_configured=lambda: (
+                (True, "") if settings.altare_token else (False, "ALTARE_TOKEN is not set")
+            ),
+            probe=_probe_altare,
         ),
         _playwright_spec(),
         MCPServerSpec(

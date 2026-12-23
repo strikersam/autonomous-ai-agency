@@ -739,6 +739,7 @@ async def test_a_link_out_of_the_workspace_is_never_saved(tmp_path):
     (":120000 100644 1 2 T\tlink\n", None),
     (":100644 100755 1 1 M\trun.sh\n", None),
     (":100755 100644 1 1 M\trun.sh\n", None),
+    (":100755 000000 1 0 D\trun.sh\n", None),
     (':000000 100644 0 1 A\t"odd\\tname"\n', None),
     (":000000 100644 0 1 A\tpkg/__pycache__/x.pyc\n", {}),
     (":100644 100644 0 1 M\tdocs/.tox/kept.md\n", {"docs/.tox/kept.md": "M"}),
@@ -968,27 +969,25 @@ def test_a_file_that_git_refuses_does_not_drop_the_files_of_other_steps(tmp_path
     assert _show(root, "f2.md") == "x" and _show(root, "f1.md") is None
 
 
-def test_a_recreated_executable_keeps_its_mode_in_the_commit(tmp_path):
+@pytest.mark.parametrize("first,then", [("a", "a/b"), ("d/a", "d")])
+async def test_a_swap_over_separate_steps_is_redone_and_leaves_the_name_free(tmp_path, first, then):
     root = _repo(tmp_path / "r")
-    (root / "run.sh").write_bytes(b"old")
-    _git(root, "add", "run.sh")
-    _git(root, "update-index", "--chmod=+x", "run.sh")
-    _git(root, "commit", "-qm", "script")
-    _git(root, "checkout", "-q", "HEAD", "--", "run.sh")
-    (root / "run.sh").unlink()  # the restore has already applied the later deletion
-    runner = _replaying(root, [({"run.sh": _is("new", "digest")}, ["run.sh"]), ({"run.sh": _is(None, "digest")}, [])])
-    assert runner._commit_restored(runner.resume, PLAN)
-    argv = ["git", "ls-tree", "HEAD", "run.sh"]
-    out = subprocess.run(argv, cwd=root, capture_output=True, text=True).stdout  # nosec - constant git argv
-    assert out.startswith("100755") and _show(root, "run.sh") == "new"
+    runner = _Runner(root)
+    runner.resume.revision = "HEAD"
+    for n, content in ((1, "x"), (2, None)):
+        saved = {"result": {"step_id": n, "changed_files": [first]}, "files": {first: _is(content)}}
+        assert await runner.resume._restore_step(runner, saved, True)
+    saved = {"result": {"step_id": 3, "changed_files": [then]}, "files": {then: _is("y")}}
+    assert await runner.resume._restore_step(runner, saved, True) is False
+    assert len(runner._commit_restored(runner.resume, PLAN)) == 2
+    assert not (root / first).exists() and not (root / then).exists()  # no empty folder either
 
 
-def test_a_file_that_became_a_folder_is_replayed_in_a_sandbox_run(tmp_path):
-    root = _repo(tmp_path / "r")
-    runner = _replaying(root, [({"a": _is("file")}, ["a"]), ({"a": _is(None)}, []),
-                               ({"a/b": _is("inner")}, ["a/b"])], sandbox=True)
-    runner._commit_restored(runner.resume, PLAN)
-    assert _show(root, "a/b") == "inner"
+async def test_deleting_in_the_sandbox_also_removes_the_folder_it_leaves_empty(tmp_path):
+    runner = _Runner(_repo(tmp_path / "r"))
+    runner._mcp = SimpleNamespace(call_tool=AsyncMock(return_value='{"exit_code": 0}'))
+    await runner.resume._write(runner, "d e/a.md", None)
+    assert "rmdir -p -- 'd e'" in runner._mcp.call_tool.await_args.args[1]["cmd"]
 
 
 async def test_a_step_that_swaps_a_file_and_a_folder_is_redone_and_earlier_steps_are_kept(tmp_path):

@@ -6,6 +6,12 @@
       "headers": {
         "Authorization": "Bearer ${RENDER_API_KEY}"
       }
+    },
+    "altare": {
+      "command": "altr",
+      "args": [
+        "mcp"
+      ]
     }
   }
 }

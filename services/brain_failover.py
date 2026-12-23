@@ -186,6 +186,7 @@ def reset_kv_state() -> None:
 # burst hit a rate limit — strictly worse than the problem it solves.
 _DISABLED_KEY_PREFIX = "provider_disabled:"
 _DISABLED_CACHE: tuple[dict[str, str], float] = ({}, 0.0)
+_DISABLED_CACHE_LOCK = threading.Lock()  # around replacing it, never around storage reads
 _DISABLED_CACHE_TTL = 5.0
 
 
@@ -271,9 +272,11 @@ def _refresh_disabled_cache() -> dict[str, str]:
             log.debug("brain_failover: disabled-provider read failed: %s", exc)
             return _without_expired(cached)
     # A switch flipped while storage was being read is newer than what was read.
-    if _DISABLED_CACHE is before:
-        _DISABLED_CACHE = (out, time.time())
-    return _without_expired(out)
+    with _DISABLED_CACHE_LOCK:
+        if _DISABLED_CACHE is before:
+            _DISABLED_CACHE = (out, time.time())
+        kept = _DISABLED_CACHE[0]
+    return _without_expired(kept)
 
 
 # A timed switch-off (packages/llm/quarantine.py) carries its expiry inside the
@@ -435,12 +438,13 @@ def set_provider_enabled(provider_id: str, enabled: bool, reason: str = "") -> s
     # Apply the change to the last known set and mark it stale. Resetting to {} would
     # make a read on the event loop, which serves the cached set while it refreshes,
     # briefly see every disabled provider as enabled.
-    current = dict(_DISABLED_CACHE[0])
-    if enabled:
-        current.pop(provider_id, None)
-    else:
-        current[provider_id] = reason
-    _DISABLED_CACHE = (current, 0.0)  # stale: the next read re-reads storage
+    with _DISABLED_CACHE_LOCK:
+        current = dict(_DISABLED_CACHE[0])
+        if enabled:
+            current.pop(provider_id, None)
+        else:
+            current[provider_id] = reason
+        _DISABLED_CACHE = (current, 0.0)  # stale: the next read re-reads storage
     log.info("brain_failover: provider %s %s%s", provider_id,
              "ENABLED" if enabled else "DISABLED",
              "" if enabled else f" ({reason})")

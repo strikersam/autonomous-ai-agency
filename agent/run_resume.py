@@ -35,7 +35,7 @@ import tempfile
 import time
 import uuid
 import weakref
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
 from agent.models import AgentPlan
@@ -262,9 +262,9 @@ class RunResume:
                 continue
             old_mode, new_mode, _, _, status = meta.lstrip(":").split()
             # Only text can be put back: no link (writing or deleting it would hit its target),
-            # submodule, change of the executable bit, or name that git has to quote.
-            plain = {old_mode, new_mode} <= {"000000", "100644", "100755"} and (
-                old_mode == new_mode or new_mode == "000000" or (old_mode, new_mode) == ("000000", "100644"))
+            # submodule, executable created, deleted or changed in mode (its mode would be
+            # lost), or name that git has to quote.
+            plain = {old_mode, new_mode} <= {"000000", "100644"} or old_mode == new_mode == "100755"
             if not plain or path.startswith('"'):
                 log.info("%s cannot be saved: %s is not a plain file", self.key, path)
                 return None
@@ -286,9 +286,12 @@ class RunResume:
         # A step may report "./a.md" where git says "a.md".
         written = {posixpath.normpath(path) for step in self.steps for path in step["files"]}
         known = {path for path in files if posixpath.normpath(path) in written}
+        folders = {str(parent) for path in written for parent in PurePosixPath(path).parents}
         for path, entry in files.items():
             target = self.root / path
-            if target.is_dir() or any(parent.is_file() for parent in target.parents):
+            above = {str(parent) for parent in PurePosixPath(posixpath.normpath(path)).parents}
+            if (target.is_dir() or any(parent.is_file() for parent in target.parents)
+                    or posixpath.normpath(path) in folders or above & written):
                 log.info("Resume of %s stops before step %s: %s swaps a file and a folder", self.key,
                          saved["result"].get("step_id"), path)
                 return False  # redone instead; the steps before it are kept
@@ -355,11 +358,20 @@ class RunResume:
             raise ValueError("saved path leaves the workspace")
         if content is None:
             await _remove(runner, path)
-            target.unlink(missing_ok=True)
+            self._delete(path)
             return
         await _apply(runner, path, content)
         if target.exists():
             target.write_bytes(content.encode("utf-8"))  # the write above translates line endings
+
+    def _delete(self, path: str) -> None:
+        """Delete *path* and the folders that leaves empty, which git does not know."""
+        target = self.root / path
+        target.unlink(missing_ok=True)
+        for parent in target.parents:
+            if parent == self.root or not parent.is_dir() or any(parent.iterdir()):
+                return
+            parent.rmdir()
 
     async def _undo(self, runner: Any) -> None:
         """Take back only the files this restore wrote; the workspace may hold other work."""
@@ -474,11 +486,8 @@ class RunResume:
         *keep_deleted* leaves files that a command deleted without the step reporting it.
         """
         base = {path: entry["base"] for saved in self.steps for path, entry in saved["files"].items()}
-        for path, digest in base.items():
-            if digest is None:
-                (self.root / path).unlink(missing_ok=True)
         tracked = [path for path, digest in base.items() if digest is not None]
-        if tracked:  # also brings back the executable bit of a file that a step deleted
+        if tracked:  # the restore has already applied deletions that belong to later steps
             _git(self.root, "checkout", "-q", "HEAD", "--", *tracked)
         for saved in self.steps:
             reported = list(saved["result"].get("changed_files") or [])
@@ -487,11 +496,8 @@ class RunResume:
                 target = self.root / path
                 if entry["content"] is None:
                     if posixpath.normpath(path) in named or not keep_deleted:
-                        target.unlink(missing_ok=True)
+                        self._delete(path)
                     continue
-                for parent in target.parents:
-                    if parent.is_file():  # kept above, but this step made a folder of it
-                        parent.unlink()
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(entry["content"].encode("utf-8"))
             yield int(saved["result"]["step_id"]), reported
@@ -517,7 +523,10 @@ async def _remove(runner: Any, path: str) -> None:
     """
     if getattr(runner, "_mcp", None) is None:
         return
-    raw = await runner._mcp.call_tool("run_command", {"cmd": f"rm -f -- {shlex.quote(path)}", "timeout": 30})
+    cmd = f"rm -f -- {shlex.quote(path)}"
+    if folder := posixpath.dirname(posixpath.normpath(path)):  # and the folders it leaves empty
+        cmd += f" && {{ rmdir -p -- {shlex.quote(folder)} 2>/dev/null || true; }}"
+    raw = await runner._mcp.call_tool("run_command", {"cmd": cmd, "timeout": 30})
     if json.loads(raw).get("exit_code"):  # a failed command is an answer, not an exception
         raise RuntimeError(f"could not remove {path} from the sandbox")
 

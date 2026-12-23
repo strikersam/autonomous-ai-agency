@@ -118,6 +118,19 @@ loops:
     gate: telegram
     purpose: Watch Render deploys, platform logs, and memory via MCP; file the failures log-monitor cannot see.
 
+  - id: altare-ops-monitor
+    name: Altare Platform Monitor (MCP)
+    pattern: self-heal
+    level: L3
+    trigger: daemon
+    cadence: continuous (ALTARE_OPS_INTERVAL_SECONDS, default 10m)
+    runs_per_day: 144
+    cost: low
+    source: services/altare_ops.py
+    self_heal: true
+    gate: telegram
+    purpose: Watch Altare deploys via MCP; heal the failed and stalled ones the running process cannot see.
+
   - id: log-watcher
     name: Log Watcher (proxy daemon)
     pattern: self-heal

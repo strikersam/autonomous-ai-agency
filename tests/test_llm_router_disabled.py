@@ -192,7 +192,7 @@ def test_a_slow_refresh_does_not_undo_a_newer_switch(router_factory, monkeypatch
 
     bf.set_provider_enabled("alpha", False, "auto: old")
     monkeypatch.setattr(bf, "_disabled_from_mongo", slow_read)
-    bf._refresh_disabled_cache()
+    assert "alpha" not in bf._refresh_disabled_cache()
     assert "alpha" not in bf._DISABLED_CACHE[0]
 
 
