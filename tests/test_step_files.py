@@ -515,3 +515,14 @@ def test_a_second_file_named_in_any_style_refuses_the_reply(label: str) -> None:
     assert content is None and "more than one file" in issue
     _, content, issue = step_files.apply_edit_reply(reply.replace(label, "And the second place:"), "one\ntwo\n")
     assert (content, issue) == ("1\nB2\n", "")
+
+
+@pytest.mark.parametrize("label", [
+    "FILE: src/a.py\nACTION: edit", "**File:** `src/a.py`", "### src/a.py", "# Change the second line",
+])
+def test_repeating_the_same_file_before_each_edit_is_fine(label: str) -> None:
+    block = EDIT.format(path="src/a.py", old="two", new="B2").split("ACTION: edit\n")[1]
+    first = EDIT.format(path="src/a.py", old="one", new="1")
+    assert step_files.apply_edit_reply(f"{first}\n{label}\n{block}", "one\ntwo\n") == ("src/a.py", "1\nB2\n", "")
+    for other in ("FILE: src/b.py\nACTION: edit", "### b.py", "## src/b", "FILE:"):
+        assert step_files.apply_edit_reply(f"{first}\n{other}\n{block}", "one\ntwo\n")[1] is None

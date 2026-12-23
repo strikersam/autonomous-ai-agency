@@ -21,8 +21,10 @@ _KNOWN_ROOTS = ("/home/user/repo", "/app")
 _PLACEHOLDER = re.compile(r"[<>{}*?|]")
 _NO_NAME = frozenset({"", ".", "tbd", "todo", "none", "n/a", "unknown", "..."})
 _HEADER = re.compile(r"FILE:\s*(?P<path>[^\r\n]+)\s*ACTION:\s*(?P<action>[a-z]+)\b")
-# A second file named between edit blocks: a FILE label in any style, or a heading.
-_OTHER_FILE = re.compile(r"^\W*FILE\W*:|^\s*#{1,6}\s", re.I | re.M)
+# A file named between edit blocks: a FILE label in any style, or a path in a heading.
+_FILE_LABEL = re.compile(r"^\W*FILE\W*:(?P<path>.*)$", re.I)
+_HEADING = re.compile(r"^\s*#{1,6}\s")
+_PATH_IN_TEXT = re.compile(r"[\w./-]*\w\.\w+|[\w.-]+/[\w./-]+")
 _SEARCH = re.compile(r"<{5,9} ?SEARCH\s*$")
 _DIVIDER = re.compile(r"={5,9}\s*$")
 _REPLACE = re.compile(r">{5,9} ?REPLACE\s*$")
@@ -169,6 +171,19 @@ def _replace_lines(lines: list[str], old: list[str], new: list[str]) -> tuple[li
     return lines[:start] + put + lines[end:], ""
 
 
+def _names_another_file(around: str, path: str) -> bool:
+    """True when the text between edit blocks names a file other than *path*; repeating it is fine."""
+    for line in around.split("\n"):
+        label = _FILE_LABEL.match(line)
+        if label:
+            named = [label.group("path").strip(" \t\r*_`'\"")]
+        else:
+            named = _PATH_IN_TEXT.findall(line) if _HEADING.match(line) else []
+        if any(name != path.strip("*_`'\"") for name in named):
+            return True
+    return False
+
+
 def apply_edit_reply(raw: str, original: str) -> tuple[str, str | None, str]:
     """``(path as named, new content or None, why not)`` for an ``ACTION: edit`` reply.
 
@@ -177,7 +192,7 @@ def apply_edit_reply(raw: str, original: str) -> tuple[str, str | None, str]:
     header = reply_header(raw)
     path = header.group("path").strip() if header else ""
     blocks, around = _edit_blocks(raw[header.end():] if header else raw)
-    if _OTHER_FILE.search(around):
+    if _names_another_file(around, path):
         return path, None, "Your reply names more than one file. Return the edits for the target file only."
     if blocks is None:
         return path, None, (
