@@ -96,6 +96,8 @@ def is_protected(root: str, path: str) -> bool:
     root = os.path.realpath(root)
     parent = os.path.realpath(os.path.dirname(path))
     named = os.path.join(parent, os.path.basename(path))
+    if os.path.commonpath((root, real)) != root and is_excluded(real):
+        return True  # outside the workspace every folder on the way counts, not only those below root
     return any(is_excluded(os.path.relpath(p, root)) for p in (named, real))
 
 
