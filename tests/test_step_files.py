@@ -1,0 +1,273 @@
+"""A plan step can see, name and rewrite the project's files (agent/step_files.py).
+
+Production 2026-12-23: steps failed although the model's edit was right. The write prompt
+never held the file, a whole-file answer was the only accepted one, ``/app/x.py`` was refused
+without a retry, plans used names like ``tests/test_<module>.py``, and the Verifier read only
+the first 10,000 characters of the new file and never the change.
+"""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent import step_files as sf
+from agent.loop import AgentRunner
+from agent.mcp_client import MCPFileNotFoundError, MCPUnavailableError
+from agent.models import AgentPlan
+from agent.prompts import build_planning_prompt, build_verification_prompt
+
+BIG = "\n".join(f"def func_{i}():\n    return {i}\n" for i in range(4000)) + "\n"
+EDIT = "FILE: {p}\nACTION: edit\n<<<<<<< SEARCH\n{a}\n=======\n{b}\n>>>>>>> REPLACE"
+
+
+class Script:
+    """Fixed model answers for one step, and every prompt it was sent."""
+
+    def __init__(self, writes: list[str], files: Any = None, tools: list[dict] | None = None):
+        self.writes, self.files, self.tools = iter(writes), files, iter(tools or [])
+        self.prompts: dict[str, list[str]] = {"write": [], "verify": [], "choose": [], "reformat": []}
+
+    async def text(self, model: str, messages: list[dict[str, str]], role: str | None = None) -> str:
+        kind = "write" if "executing ONE step" in messages[0]["content"] else "reformat"
+        self.prompts[kind].append(messages[1]["content"])
+        return next(self.writes)
+
+    async def json(self, model: str, messages: list[dict[str, str]], role: str | None = None) -> Any:
+        system = messages[0]["content"]
+        if system.startswith("Check syntax and logic"):
+            self.prompts["verify"].append(messages[1]["content"])
+            return {"status": "pass", "issues": []}
+        if system.startswith("Choose the project file"):
+            self.prompts["choose"].append(messages[1]["content"])
+            return {"files": self.files}
+        return next(self.tools, {"tool": "finish", "args": {"reason": "ok"}})
+
+
+def _step(root: Path, script: Script, files: list[str], mcp: Any = None, **extra: Any) -> dict[str, Any]:
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=root)
+    runner._chat_text, runner._chat_json = script.text, script.json  # type: ignore[method-assign]
+    runner._empirical_verify_async = _no_checks  # type: ignore[method-assign]
+    runner._mcp = mcp
+    step = {"id": 1, "description": "change it", "files": files, "type": "edit", **extra}
+    return asyncio.run(runner._execute_step(goal="g", step=step, requested_model=None))
+
+
+async def _no_checks(changed: list[str]) -> list[str]:
+    return []
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    (tmp_path / "app.py").write_text("import os\n\nx = 1\ny = 2\n", encoding="utf-8")
+    (tmp_path / "big.py").write_text(BIG, encoding="utf-8")
+    return tmp_path
+
+
+# ── 1 and 2: the model sees the file and may answer with a small edit ──────────
+
+def test_the_write_prompt_holds_the_current_file_and_an_edit_changes_only_its_lines(repo):
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 5")])
+    result = _step(repo, script, ["app.py"])
+    assert result["status"] == "applied", result
+    assert "import os\n\nx = 1\ny = 2" in script.prompts["write"][0]
+    assert (repo / "app.py").read_text() == "import os\n\nx = 5\ny = 2\n"
+
+
+def test_a_large_file_is_shown_in_part_and_can_be_edited_but_not_replaced(repo):
+    script = Script(["FILE: big.py\nACTION: replace\n```python\nx = 1\n```",
+                     EDIT.format(p="big.py", a="    return 3210", b="    return -1")])
+    result = _step(repo, script, ["big.py"], description="fix func_3210 in big.py")
+    assert result["status"] == "applied", result
+    first, second = script.prompts["write"]
+    assert "def func_3210()" in first and "lines not shown" in first and len(first) < 70_000
+    assert "too large to replace" in second
+    assert (repo / "big.py").read_text() == BIG.replace("    return 3210\n", "    return -1\n")
+
+
+def test_append_keeps_everything_in_a_file_over_the_old_read_limit(tmp_path):
+    text = "line of history\n" * 20_000  # 320,000 characters; the old read stopped at 200,000
+    (tmp_path / "CHANGES.txt").write_text(text, encoding="utf-8")
+    result = _step(tmp_path, Script(["FILE: CHANGES.txt\nACTION: append\n```text\nnew entry\n```"]), ["CHANGES.txt"])
+    assert result["status"] == "applied", result
+    assert (tmp_path / "CHANGES.txt").read_text() == text + "new entry\n"
+
+
+def test_an_edit_that_does_not_match_once_is_explained_and_retried(repo):
+    (repo / "app.py").write_text("a = 1\nb = 0\na = 1\n", encoding="utf-8")
+    script = Script([EDIT.format(p="app.py", a="nope", b="z"), EDIT.format(p="app.py", a="a = 1", b="z"),
+                     EDIT.format(p="app.py", a="b = 0\na = 1", b="b = 0\na = 2")])
+    result = _step(repo, script, ["app.py"])
+    assert result["status"] == "applied", result
+    assert "matches 0 places" in script.prompts["write"][1] and "matches 2 places" in script.prompts["write"][2]
+    assert (repo / "app.py").read_text() == "a = 1\nb = 0\na = 2\n"
+
+
+def test_a_cut_off_answer_is_never_closed_by_the_reformatting_pass(repo):
+    cut = "FILE: app.py\nACTION: replace\n```python\nimport os\n"
+    script = Script([cut, cut, cut])
+    result = _step(repo, script, ["app.py"])
+    assert result["status"] == "failed" and "TRUNCATED" in result["issues"][0]
+    assert script.prompts["reformat"] == []
+    assert (repo / "app.py").read_text() == "import os\n\nx = 1\ny = 2\n"
+
+
+def test_replacing_another_existing_file_needs_a_look_at_it_first(repo):
+    whole = "FILE: app.py\nACTION: replace\n```python\nx = 9\n```"
+    script = Script([whole, EDIT.format(p="app.py", a="x = 1", b="x = 9")])
+    result = _step(repo, script, ["new.py"])
+    assert result["status"] == "applied" and result["changed_files"] == ["app.py"], result
+    assert "x = 1\ny = 2" in script.prompts["write"][1]
+    assert (repo / "app.py").read_text() == "import os\n\nx = 9\ny = 2\n"
+
+
+def test_a_file_the_tool_loop_already_fixed_needs_no_second_edit(repo):
+    call = {"tool": "edit_file", "args": {"path": "app.py", "old_string": "x = 1", "new_string": "x = 8"}}
+    script = Script(["FILE: app.py\nACTION: none"], tools=[call])
+    result = _step(repo, script, ["app.py"])
+    assert result["status"] == "applied" and result["changed_files"] == ["app.py"], result
+    assert "ACTION: none" in script.prompts["write"][0]
+
+
+def test_no_change_is_not_accepted_for_an_untouched_file(repo):
+    script = Script(["FILE: app.py\nACTION: none"] * 3)
+    result = _step(repo, script, ["app.py"])
+    assert result["status"] == "failed" and "still needs an edit" in result["issues"][0]
+    assert "ACTION: none" not in script.prompts["write"][0]
+
+
+class _Sandbox:
+    """A sandbox whose copy differs from the host's."""
+
+    def __init__(self, files: dict[str, str]):
+        self.files = files
+
+    async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        if name == "read_file":
+            if args["path"] not in self.files:
+                raise MCPFileNotFoundError(args["path"])
+            return self.files[args["path"]]
+        if name == "apply_diff":
+            self.files[args["path"]] = args["new_content"]
+            return "ok"
+        raise MCPUnavailableError(name)
+
+
+def test_the_file_shown_and_edited_is_the_sandbox_copy(repo):
+    box = _Sandbox({"app.py": "x = 'sandbox'\n"})
+    script = Script([EDIT.format(p="app.py", a="x = 'sandbox'", b="x = 3")])
+    assert _step(repo, script, ["app.py"], mcp=box)["status"] == "applied"
+    assert box.files["app.py"] == "x = 3\n"
+    assert "import os" not in script.prompts["write"][0]
+
+
+def test_an_unreadable_file_is_not_rewritten_blind(tmp_path):
+    (tmp_path / "logo.txt").write_bytes(b"\xff\xfe\x00bad")
+    script = Script([])
+    result = _step(tmp_path, script, ["logo.txt"])
+    assert result["status"] == "failed" and "could not be read" in result["issues"][0]
+    assert script.prompts["write"] == []
+
+
+@pytest.mark.parametrize("raw", [
+    "no format at all",
+    "FILE: a.py\nACTION: edit\n<<<<<<< SEARCH\na\n=======\nb\n",  # never closed
+    "FILE: a.py\nACTION: edit\n<<<<<<< SEARCH\na\n=======\nb\n=======\nc\n>>>>>>> REPLACE",  # which divider?
+    "FILE: a.md\nACTION: replace\n```md\n# T\n```bash\nls\n```\ncut off he",  # inner fence, not the end
+])
+def test_malformed_answers_are_not_guessed_at(raw):
+    assert sf.parse_answer(raw, "a.py") is None
+
+
+def test_answers_keep_inner_fences_and_can_delete_or_blank_lines():
+    doc = sf.parse_answer("FILE: a.md\nACTION: create\n```md\n# T\n```bash\nls\n```\nend\n```", "x")
+    assert doc is not None and doc.content == "# T\n```bash\nls\n```\nend"
+    view = sf.FileView("a.py", "a\nb  \r\nc\n", "")
+    for block, want in (("b\n=======", "a\nc\n"), ("b\n=======\n", "a\n\r\nc\n"), ("b\n=======\nB\nD", "a\nB\r\nD\r\nc\n")):
+        answer = sf.parse_answer(f"FILE: a.py\nACTION: edit\n<<<<<<< SEARCH\n{block}\n>>>>>>> REPLACE", "x")
+        assert answer is not None and sf.apply_answer(answer, view, str) == (want, "")
+
+
+# ── 3: container paths name project files, and nothing else gets through ───────
+
+def test_a_container_path_reaches_the_project_file(repo):
+    script = Script([EDIT.format(p="/app/app.py", a="x = 1", b="x = 7")],
+                    tools=[{"tool": "read_file", "args": {"path": "/app/app.py"}}])
+    result = _step(repo, script, ["/home/user/repo/app.py"])
+    assert result["status"] == "applied" and result["changed_files"] == ["app.py"], result
+    assert "import os" in str(result["observations"][0]["result"])
+
+
+def test_tool_loop_edits_accept_container_paths(repo):
+    call = {"tool": "edit_file", "args": {"path": "/app/app.py", "old_string": "x = 1", "new_string": "x = 8"}}
+    result = _step(repo, Script([], tools=[call]), [], type="analyze")
+    assert result["changed_files"] == ["app.py"] and "x = 8" in (repo / "app.py").read_text()
+
+
+@pytest.mark.parametrize("path", ["/app/../etc/passwd", "/etc/passwd", "/application/x.py", "../app.py", "/app/.env"])
+def test_the_boundary_check_still_refuses(repo, path):
+    (repo / ".env").write_text("KEY=1\n", encoding="utf-8")
+    script = Script(["FILE: x\nACTION: replace\n```\nx\n```"])
+    result = _step(repo, script, [path])
+    assert result["status"] == "failed" and "Security" in result["issues"][0], result
+    assert script.prompts["write"] == []
+
+
+def test_a_workspace_that_really_is_under_app_keeps_its_own_paths(repo, monkeypatch):
+    monkeypatch.setattr(sf, "_CONTAINER_ROOTS", (str(repo.parent),))
+    assert sf.project_path(repo, str(repo / "app.py")) == str(repo / "app.py")
+
+
+# ── 4: made-up names never reach a file ────────────────────────────────────────
+
+@pytest.mark.parametrize("name", ["tests/test_<module>.py", "<module identified in steps 2-3>", "src/*.py", "agent/",
+                                  "tests/test_{name}.py", "path/to/file.py", "file chosen in step 4", "TBD", ""])
+def test_placeholder_names(name):
+    assert sf.is_placeholder(name)
+
+
+@pytest.mark.parametrize("name", ["app/[slug]/page.tsx", "app/[...all]/page.tsx", "{{cookiecutter.slug}}/setup.py",
+                                  "docs/My notes.md", ".github/workflows/ci.yml", "Dockerfile", "src/founding.py"])
+def test_real_names_are_kept(name):
+    assert not sf.is_placeholder(name)
+
+
+def test_the_plan_loses_made_up_names_and_keeps_them_as_hints():
+    plan = AgentPlan.model_validate({"goal": "g", "steps": [
+        {"id": 1, "description": "look", "files": ["agent/"], "type": "analyze"},
+        {"id": 2, "description": "fix", "files": ["agent/a.py", "tests/test_<module>.py"], "type": "edit"}]})
+    look, fix = sf.reject_placeholders(plan).steps
+    assert (look.files, look.file_hints) == (["agent/"], [])
+    assert (fix.files, fix.file_hints) == (["agent/a.py"], ["tests/test_<module>.py"])
+    assert "placeholder" in build_planning_prompt("x", [])[0]["content"]
+
+
+def test_the_executor_picks_the_real_file(repo):
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 6")], files=["app.py"])
+    result = _step(repo, script, ["<module identified in steps 2-3>"])
+    assert result["status"] == "applied" and result["changed_files"] == ["app.py"], result
+    assert "identified in steps" in script.prompts["choose"][0]
+
+
+def test_a_step_with_no_real_file_fails_without_writing_one(repo):
+    result = _step(repo, Script([], files=["tests/test_<module>.py"]), ["tests/test_<module>.py"])
+    assert result["status"] == "failed" and "No real file" in result["issues"][0]
+    assert result["changed_files"] == [] and list(repo.rglob("test_*")) == []
+
+
+# ── 5: the Verifier sees the change ────────────────────────────────────────────
+
+def test_the_verifier_is_shown_a_change_deep_in_a_large_file(repo):
+    script = Script([EDIT.format(p="big.py", a="    return 3999", b="    return -1")])
+    assert _step(repo, script, ["big.py"])["status"] == "applied"
+    seen = script.prompts["verify"][0]
+    assert "-    return 3999" in seen and "+    return -1" in seen and len(seen) < 3000
+
+
+def test_the_verifier_reads_a_new_file_whole():
+    new = "a = 1\n" * 5000
+    prompt = build_verification_prompt(goal="g", step={}, target_file="n.py", original_content="",
+                                       new_content=new, syntax_issues=[])
+    assert new in prompt[1]["content"]

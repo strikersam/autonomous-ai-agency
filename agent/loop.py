@@ -20,13 +20,14 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import run_resume
+from agent import run_resume, step_files
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
 from agent.native_tool_calls import parse_native_tool_call
 from agent.replay_guard import run_recorded
 from agent.write_gate import (
+    PreviewUnavailable,
     PROPOSAL_TOOLS,
     WRITE_TOOLS,
     code_mode_writes_enabled,
@@ -1399,7 +1400,7 @@ class AgentRunner:
             detail = str(exc).strip() or type(exc).__name__
             raise AgentPhaseError(f"planning: {detail}") from exc
         plan.steps = plan.steps[:max_steps]
-        return plan
+        return step_files.reject_placeholders(plan)
 
     def _exploration_time_up(self) -> bool:
         """True once 60% of the run's time budget is spent (never without a budget).
@@ -1426,9 +1427,9 @@ class AgentRunner:
         context_items: list[dict[str, Any]] = []
         changed_files: list[str] = []
         retries = 0
-        target_files = list(step.get("files") or [])
+        target_files, file_hints = step_files.split_targets(self.tools.root, step)
 
-        if not target_files and step.get("type") == "create":
+        if not target_files and not file_hints and step.get("type") == "create":
             target_files = [f"generated/step_{step['id']}.txt"]
         elif not target_files and step.get("type") == "github":
             target_files = ["github_operation"]
@@ -1581,7 +1582,8 @@ class AgentRunner:
                 scratchpad.record_observation(code_obs)
                 for proposal in proposals:  # phase 6: Verifier, then a human, then the write
                     gate = await gated_write(
-                        self, proposal["tool"], proposal["args"], goal=goal, step=step,
+                        self, proposal["tool"], step_files.with_project_path(self.tools.root, proposal["args"]),
+                        goal=goal, step=step,
                         verifier_model=verifier_model, user_id=user_id, memory_store=memory_store,
                         require_approval=True,
                     )
@@ -1619,8 +1621,8 @@ class AgentRunner:
             if call.tool in WRITE_TOOLS:
                 # Rule 16: a tool-loop write passes syntax, safety and the Verifier first.
                 gate = await gated_write(
-                    self, call.tool, call.args, goal=goal, step=step, verifier_model=verifier_model,
-                    user_id=user_id, memory_store=memory_store,
+                    self, call.tool, step_files.with_project_path(self.tools.root, call.args),
+                    goal=goal, step=step, verifier_model=verifier_model, user_id=user_id, memory_store=memory_store,
                 )
                 if gate.applied_path and gate.applied_path not in changed_files:
                     changed_files.append(gate.applied_path)
@@ -1655,7 +1657,24 @@ class AgentRunner:
                 "models": {"executor": executor_model, "verifier": verifier_model},
             }
 
-        if not target_files and step.get("type") not in ("github", "analyze"):
+        if file_hints and step.get("type") in ("edit", "create") and not (changed_files and not target_files):
+            # The plan only described these files; now that the step has looked around, name them.
+            chosen, reason = await step_files.choose_targets(
+                self, executor_model, goal, step, file_hints, context_items)
+            target_files = list(dict.fromkeys([*target_files, *chosen]))
+            if not target_files:
+                return {
+                    "step_id": step["id"],
+                    "description": step["description"],
+                    "status": "failed",
+                    "failure_phase": "target_selection",
+                    "issues": [f"No real file was named for this step: {reason}"],
+                    "changed_files": changed_files,
+                    "observations": observations,
+                    "models": {"executor": executor_model, "verifier": verifier_model},
+                }
+
+        if not target_files and not file_hints and step.get("type") not in ("github", "analyze"):
             # Route search_code through _mcp (E2B sandbox) when attached so
             # the agent sees the sandbox's files, not the host worktree's.
             from agent.mcp_client import MCPUnavailableError as _MCPUnavail
@@ -1678,7 +1697,7 @@ class AgentRunner:
                 search_hits = self.tools.search_code(step["description"], limit=3)
                 target_files = [hit["path"] for hit in search_hits if isinstance(hit.get("path"), str)]
 
-        if not target_files and step.get("type") not in ("github", "analyze"):
+        if not target_files and not file_hints and step.get("type") not in ("github", "analyze"):
             return {
                 "step_id": step["id"],
                 "description": step["description"],
@@ -1714,62 +1733,64 @@ class AgentRunner:
                     "observations": observations,
                     "models": {"executor": executor_model, "verifier": verifier_model},
                 }
-            original_content = self._safe_read(target_file)
+            try:
+                view = await step_files.load_view(self, target_file, step)
+            except PreviewUnavailable as exc:  # never rewrite a file nobody could read
+                return {
+                    "step_id": step["id"],
+                    "description": step["description"],
+                    "status": "failed",
+                    "issues": [f"{target_file} could not be read: {exc}"],
+                    "changed_files": changed_files,
+                    "observations": observations,
+                    "models": {"executor": executor_model, "verifier": verifier_model},
+                }
             retries = 0
             feedback_issues: list[str] = []
             pending_fixes: list[str] = []
             file_applied = False
             while retries <= 4:
-                async with _timed_phase("execute_generate", step_id=step.get("id"), file=target_file):
-                    response = await self._chat_text(
+                async with _timed_phase("execute_generate", step_id=step.get("id"), file=view.path):
+                    answer, response = await step_files.generate_answer(
+                        self,
                         executor_model,
                         build_execution_prompt(
                             goal=goal,
                             step=step,
-                            target_file=target_file,
+                            target_file=view.path,
                             context_items=context_items,
                             feedback_issues=feedback_issues,
+                            current=view.shown,
+                            partial=view.partial,
+                            already_changed=step_files.changed_this_run(self, view.path, changed_files),
                         ),
+                        view.path,
                     )
-                parsed = self._parse_execution_response(response, target_file)
-                if not parsed:
-                    repaired = await self._chat_text(
-                        executor_model,
-                        [
-                            {
-                                "role": "system",
-                                "content": (
-                                    "Convert the input into the required format only.\n"
-                                    "Return ONLY:\n"
-                                    "FILE: <path>\n"
-                                    "ACTION: <create|replace|append>\n"
-                                    "```text\n"
-                                    "<FULL FILE CONTENT>\n"
-                                    "```"
-                                ),
-                            },
-                            {"role": "user", "content": response},
-                        ],
-                    )
-                    parsed = self._parse_execution_response(repaired, target_file)
-                if not parsed:
+                if answer is not None and answer.action == "none" and step_files.changed_this_run(
+                        self, answer.path, changed_files):
+                    file_applied = True  # an earlier, verified write already did what this step asks
+                    break
+                new_content: str | None = None
+                if answer is None:
+                    problem = step_files.format_feedback(response)
+                else:
+                    out_path = answer.path
+                    if refusal := self.tools.refusal(out_path):  # the model may name another file
+                        return {
+                            "step_id": step["id"],
+                            "description": step["description"],
+                            "status": "failed",
+                            "issues": [refusal],
+                            "changed_files": changed_files,
+                            "observations": observations,
+                            "models": {"executor": executor_model, "verifier": verifier_model},
+                        }
+                    view, unseen = await step_files.follow_answer(self, answer, view, step)
+                    new_content, problem = (None, unseen) if unseen else step_files.apply_answer(
+                        answer, view, self._clean_generated_file_content)
+                if new_content is None:
                     retries += 1
-                    # Provide a more helpful error message so the LLM knows
-                    # exactly what went wrong on the retry.
-                    if "```" not in response:
-                        feedback_issues = [
-                            "Your response is missing the FILE:/ACTION:/``` format. "
-                            "Return ONLY:\nFILE: <path>\nACTION: create|replace|append\n```text\n<full content>\n```"
-                        ]
-                    elif not response.rstrip().endswith("```"):
-                        feedback_issues = [
-                            "Your response was TRUNCATED — the closing ``` is missing. "
-                            "The file content was cut off. If the file is too large, "
-                            "use ACTION: append to add only the changed section. "
-                            "Otherwise, return the complete file with the closing ```."
-                        ]
-                    else:
-                        feedback_issues = ["You violated format. Fix only format."]
+                    feedback_issues = [problem]
                     if retries > 2:
                         return {
                             "step_id": step["id"],
@@ -1782,18 +1803,6 @@ class AgentRunner:
                         }
                     continue
 
-                out_path, new_content = parsed
-                if refusal := self.tools.refusal(out_path):  # the model may name another file
-                    return {
-                        "step_id": step["id"],
-                        "description": step["description"],
-                        "status": "failed",
-                        "issues": [refusal],
-                        "changed_files": changed_files,
-                        "observations": observations,
-                        "models": {"executor": executor_model, "verifier": verifier_model},
-                    }
-                new_content = self._clean_generated_file_content(new_content)
                 syntax_issues = self._local_syntax_check(out_path, new_content)
                 syntax_issues.extend(self._local_safety_check(out_path, new_content))
 
@@ -1835,7 +1844,7 @@ class AgentRunner:
                                     goal=goal,
                                     step=step,
                                     target_file=out_path,
-                                    original_content=original_content,
+                                    original_content=view.text,
                                     new_content=new_content,
                                     syntax_issues=syntax_issues,
                                 ),
@@ -1976,6 +1985,8 @@ class AgentRunner:
         except Exception:  # nosec B110 -- KPI tracking is best-effort
             # Non-fatal: logging should not break tool execution
             pass
+        if tool in step_files.PATH_TOOLS:
+            args = step_files.with_project_path(self.tools.root, args)
         try:
             result = await self._dispatch_tool(tool, args, user_id=user_id, memory_store=memory_store)
             try:
@@ -3150,22 +3161,6 @@ class AgentRunner:
             f"Expected format: {{\"tool\": \"<name>\", \"args\": {{...}}}}. "
             f"Got: {json.dumps(raw)[:300]}"
         )
-
-    def _parse_execution_response(self, raw: str, fallback_path: str) -> tuple[str, str] | None:
-        match = re.search(
-            r"FILE:\s*(?P<path>[^\r\n]+)\s*ACTION:\s*(?P<action>create|replace|append)\s*```[^\n]*\n(?P<content>.*?)\n```",
-            raw.strip(),
-            re.S,
-        )
-        if not match:
-            return None
-        path = match.group("path").strip() or fallback_path
-        action = match.group("action").strip()
-        content = match.group("content")
-        if action == "append":
-            existing = self._safe_read(path)
-            content = (existing + ("\n" if existing else "") + content).rstrip("\n") + "\n"
-        return path, content
 
     _LANG_PREFIXES = (
         "python\n", "javascript\n", "typescript\n", "html\n", "css\n",
