@@ -96,12 +96,10 @@ class TestNemotron35SuperVLYaml:
             "context_window must be 1050000 (1.05M)"
         )
 
-    def test_supports_tools_false(self, llm_models):
-        """Tool calling must be declared false until probed on this account."""
+    def test_supports_tools_after_probe(self, llm_models):
+        """A live request on 2026-12-23 returned HTTP 200 with a tool call."""
         entry = llm_models["models"][MODEL_ID]
-        assert entry.get("supports_tools") is False, (
-            "supports_tools must be false (not yet probed)"
-        )
+        assert entry.get("supports_tools") is True
 
     def test_supports_images(self, llm_models):
         """Nemotron 3.5 Super VL is multimodal; supports_images must be true."""

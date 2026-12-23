@@ -394,6 +394,7 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     "glm-5.1": (0.0, 0.0),
     "glm-4": (0.0, 0.0),
     "glm-4-flash": (0.0, 0.0),
+    "glm-4.5-flash": (0.0, 0.0),   # free on Z.ai
     "glm-4-air": (0.0, 0.0),
     # --- DashScope / Alibaba Qwen (added 2026-09-20) ---
     # Conservative CNY→USD floor from dashscope.aliyuncs.com/pricing, 2026-09-20.

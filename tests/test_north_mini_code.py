@@ -81,9 +81,8 @@ def test_openrouter_executor_preset_is_not_the_retired_north_id():
     from packages.ai.brain_config import PROVIDER_PRESETS
 
     assert PROVIDER_PRESETS["openrouter"]["executor"] != OPENROUTER_ID
-    assert PROVIDER_PRESETS["openrouter"]["executor"] in (
-        "meta-llama/llama-3.3-70b-instruct",
-    )
+    # The free model that answered live on 2026-12-23; the old default was paid.
+    assert PROVIDER_PRESETS["openrouter"]["executor"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
 
 
 # ── 3. Provider mapping + resolver ──────────────────────────────────────────

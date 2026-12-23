@@ -247,10 +247,10 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
         "judge":     "deepseek-flash",
     },
     "zai": {
-        "planner":   "glm-5.2",
-        "executor":  "glm-5.2",
-        "verifier":  "glm-5.2",
-        "judge":     "glm-5.2",
+        "planner":   "glm-4.5-flash",
+        "executor":  "glm-4.5-flash",
+        "verifier":  "glm-4.5-flash",
+        "judge":     "glm-4.5-flash",
     },
     "colibri": {
         "planner":   "glm-5.2",
@@ -446,7 +446,7 @@ PROVIDER_CANDIDATES: dict[str, list[str]] = {
     ],
     "deepseek": ["deepseek-flash", "deepseek-chat", "deepseek-reasoner", "deepseek-coder"],
     "zhipu": ["glm-5.2", "glm-5.1", "glm-4", "glm-4-flash", "glm-4-air"],
-    "zai": ["glm-5.2", "glm-5.1", "glm-4-flash", "glm-4", "glm-4-air"],
+    "zai": ["glm-4.5-flash", "glm-5.2", "glm-5.1", "glm-4-flash", "glm-4", "glm-4-air"],
     "together": [
         "Llama-3.3-70B-Instruct-Turbo-Free",
         "Mixtral-8x7B-Instruct-v0.1-Free",
@@ -454,6 +454,9 @@ PROVIDER_CANDIDATES: dict[str, list[str]] = {
     "dashscope": ["qwen-plus", "qwen-max", "qwen-turbo", "qwen-coder-plus"],
     "moonshot": ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
     "openrouter": [
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "google/gemma-4-31b-it:free",
         "meta-llama/llama-3.3-70b-instruct",
         "anthropic/claude-3.5-sonnet",
     ],
@@ -537,7 +540,7 @@ PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "together":  "Together AI (free tier)",
     "dashscope": "Qwen DashScope (Alibaba)",
     "moonshot":  "Moonshot / Kimi (China)",
-    "openrouter": "OpenRouter (paid aggregator)",
+    "openrouter": "OpenRouter (free models first, then paid)",
     "anthropic": "Anthropic (Claude, paid)",
     "aerolink":  "Aerolink (Claude gateway)",
     "altare":    "Altare AI Platform (paid)",

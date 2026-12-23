@@ -286,12 +286,14 @@ providers:
     key_env: ZAI_API_KEY
     base_url_env: ZAI_BASE_URL
     default_base_url: https://api.z.ai/api/paas/v4
+    # glm-4.5-flash is the free model (HTTP 200 on 2026-12-23); the rest are priced.
     role_presets:
-      planner:   glm-5.2
-      executor:  glm-5.2
-      verifier:  glm-5.2
-      judge:     glm-5.2
+      planner:   glm-4.5-flash
+      executor:  glm-4.5-flash
+      verifier:  glm-4.5-flash
+      judge:     glm-4.5-flash
     candidates:
+      - glm-4.5-flash
       - glm-5.2
       - glm-5.1
       - glm-4-flash
@@ -348,20 +350,24 @@ providers:
 
   # ── Paid tier (only tried when ALLOW_PAID_BRAIN=true) ────────────────────
   openrouter:
-    display_name: OpenRouter (paid aggregator)
+    display_name: OpenRouter (free models first, then paid)
     tier: paid
     key_env: OPENROUTER_API_KEY
     base_url_env: OPENROUTER_BASE_URL
     default_base_url: https://openrouter.ai/api/v1
     # The executor used Cohere's cohere/north-mini-code:free until 2026-12-05,
     # when OpenRouter returned 404 (model no longer served); see
-    # config/llm/models.yaml. It now matches the other roles.
+    # config/llm/models.yaml. The ':free' models lead and serve even when paid
+    # providers are off; each returned HTTP 200 on 2026-12-23.
     role_presets:
-      planner:   meta-llama/llama-3.3-70b-instruct
-      executor:  meta-llama/llama-3.3-70b-instruct
-      verifier:  meta-llama/llama-3.3-70b-instruct
-      judge:     meta-llama/llama-3.3-70b-instruct
+      planner:   nvidia/nemotron-3-ultra-550b-a55b:free
+      executor:  nvidia/nemotron-3-ultra-550b-a55b:free
+      verifier:  nvidia/nemotron-3-ultra-550b-a55b:free
+      judge:     nvidia/nemotron-3-ultra-550b-a55b:free
     candidates:
+      - nvidia/nemotron-3-ultra-550b-a55b:free
+      - nvidia/nemotron-3.5-super-vl:free
+      - google/gemma-4-31b-it:free
       - meta-llama/llama-3.3-70b-instruct
       - anthropic/claude-3.5-sonnet
 
