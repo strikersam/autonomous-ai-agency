@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       status_url:
-        description: "Override the /api/autonomy/status URL (defaults to PRODUCTION_BASE_URL secret)."
+        description: "Override the /api/autonomy/status URL (defaults to the live backend)."
         required: false
         default: ''
         type: string
@@ -53,15 +53,11 @@ jobs:
       - name: Resolve status URL
         id: url
         env:
-          PRODUCTION_BASE_URL: ${{ secrets.PRODUCTION_BASE_URL }}
+          BASE_URL: ${{ vars.KEEPALIVE_URL || 'https://autonomous-ai-agency.go.altare.global' }}
           INPUT_URL: ${{ github.event.inputs.status_url }}
         run: |
-          # Manual dispatch can override; otherwise use the prod URL secret.
-          URL="${INPUT_URL:-${PRODUCTION_BASE_URL}/api/autonomy/status}"
-          if [ -z "${PRODUCTION_BASE_URL:-}" ] && [ -z "${INPUT_URL:-}" ]; then
-            echo "::error::PRODUCTION_BASE_URL secret (or --status-url input) is required."
-            exit 1
-          fi
+          # Manual dispatch can override; otherwise ask the live backend.
+          URL="${INPUT_URL:-${BASE_URL}/api/autonomy/status}"
           if [[ "${URL}" != https://* && "${URL}" != http://* ]]; then
             echo "::error::Status URL must start with http(s):// (got: ${URL})"
             exit 1

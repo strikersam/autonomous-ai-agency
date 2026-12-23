@@ -12,7 +12,7 @@ Endpoints:
 
 Auth: X-Admin-Secret header compared (constant-time) against the env var
 DIGEST_SECRET (preferred) with ADMIN_SECRET as a fallback. If neither is
-configured the endpoint refuses with 503 so we never accept a no-secret
+configured every request is refused with 401 so we never accept a no-secret
 default.
 
 Self-registration:
@@ -96,10 +96,12 @@ async def send_daily_digest_endpoint(
         raise HTTPException(status_code=503, detail="telegram dispatcher not available")
     try:
         dispatcher = NotificationDispatcher()
-        await dispatcher.send_daily_digest(payload)
+        sent = await dispatcher.send_daily_digest(payload)
     except Exception as exc:
         log.exception("admin_digest.dispatch_failed exc=%s", exc)
         raise HTTPException(status_code=502, detail="Telegram dispatch failed; see server logs")
+    if sent is False:  # no bot token or chat id, or Telegram refused a message
+        raise HTTPException(status_code=503, detail="The digest was not sent: Telegram is not set up or refused it")
 
     return {
         "ok": True,

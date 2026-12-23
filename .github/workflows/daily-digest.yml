@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "When true, hit /preview instead of /send (no Telegram dispatch)."
+        description: "When true, read /preview instead of /send (no Telegram dispatch)."
         required: false
         default: "false"
         type: boolean
@@ -22,55 +22,58 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Validate secrets
+      - name: Send the daily digest
         env:
           DIGEST_SECRET: ${{ secrets.DIGEST_SECRET }}
-          PRODUCTION_BASE_URL: ${{ secrets.PRODUCTION_BASE_URL }}
+          BASE_URL: ${{ vars.KEEPALIVE_URL || 'https://autonomous-ai-agency.go.altare.global' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
         run: |
-          if [ -z "${PRODUCTION_BASE_URL:-}" ]; then
-            echo "::error::PRODUCTION_BASE_URL secret is required."
-            exit 1
-          fi
-          # Enforce scheme so a typo (e.g. `autonomous-ai-agency.go.altare.global`) doesn't
-          # silently build a malformed URL and exit 0 in the prod-blip branch.
-          if [[ "${PRODUCTION_BASE_URL}" != https://* ]]; then
-            echo "::error::PRODUCTION_BASE_URL must start with https:// (got: ${PRODUCTION_BASE_URL})"
-            exit 1
-          fi
+          set -u
           if [ -z "${DIGEST_SECRET:-}" ]; then
             echo "::error::DIGEST_SECRET secret is required."
             exit 1
           fi
-
-      - name: Trigger daily digest
-        env:
-          DIGEST_SECRET: ${{ secrets.DIGEST_SECRET }}
-          PRODUCTION_BASE_URL: ${{ secrets.PRODUCTION_BASE_URL }}
-          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
-        run: |
-          set -u
-          ENDPOINT="${DRY_RUN}/api/admin/digest/preview"
-          if [ "${DRY_RUN}" = "false" ]; then
-            ENDPOINT="/api/admin/digest/send"
+          case "${BASE_URL}" in
+            https://*) ;;
+            *) echo "::error::KEEPALIVE_URL must start with https://, or DIGEST_SECRET would travel unencrypted."; exit 1 ;;
+          esac
+          METHOD=POST
+          URL="${BASE_URL}/api/admin/digest/send"
+          if [ "${DRY_RUN}" = "true" ]; then
+            METHOD=GET
+            URL="${BASE_URL}/api/admin/digest/preview"
           fi
-          URL="${PRODUCTION_BASE_URL}${ENDPOINT}"
-          echo "POST ${URL}"
-          RESP=$(curl -sS -o /tmp/digest_resp.json -w '%{http_code}|%{time_total}' \
-            -m 60 \
-            -X POST \
-            -H "X-Admin-Secret: ${DIGEST_SECRET}" \
-            -H "X-Idempotency-Key: ${{ github.run_id }}" \
-            "${URL}")
-          echo "HTTP_RESP_INFO: ${RESP}"
-          echo "RESPONSE_BODY (first 800):"
-          head -c 800 /tmp/digest_resp.json
-          echo
-          HTTP_CODE=$(echo "${RESP}" | cut -d'|' -f1)
-          if [ "${HTTP_CODE}" != "200" ]; then
-            echo "::warning::Daily digest returned HTTP ${HTTP_CODE}."
-            if [ "${DRY_RUN}" = "false" ]; then
-              # Don't fail the workflow for prod availability blips;
-              # the next cron tick will retry.
-              exit 0
-            fi
+          echo "${METHOD} ${URL}"
+          # A deploy restarts the backend for a minute or two, so try three times. Only when
+          # nothing was reached (curl exit 6 or 7) or the host answered 502 for a backend that
+          # is starting: after a timeout or any other reply the message may already be out.
+          CODE=000
+          for attempt in 1 2 3; do
+            EXIT=0
+            CODE=$(curl -sS -o /tmp/digest_resp.json -w '%{http_code}' -m 60 \
+              -X "${METHOD}" \
+              -H "X-Admin-Secret: ${DIGEST_SECRET}" \
+              -H "X-Idempotency-Key: ${GITHUB_RUN_ID}" \
+              "${URL}") || EXIT=$?
+            echo "attempt ${attempt}: HTTP ${CODE}, curl exit ${EXIT}"
+            case "${EXIT}:${CODE}" in 6:*|7:*|0:502) ;; *) break ;; esac
+            if grep -q "Telegram" /tmp/digest_resp.json 2>/dev/null; then break; fi
+            if [ "${attempt}" -lt 3 ]; then sleep 60; fi
+          done
+          # The digest names tasks and decisions, and these logs are public: never print it.
+          if [ "${CODE}" = "200" ]; then
+            echo "The backend answered with $(wc -c < /tmp/digest_resp.json) bytes."
+          else
+            head -c 800 /tmp/digest_resp.json 2>/dev/null || true
+            echo
+          fi
+          if [ "${EXIT}" = "28" ]; then
+            echo "::error::The backend did not answer in time. The digest may have been sent, so it was not repeated."
+          fi
+          if [ "${CODE}" = "401" ]; then
+            echo "::error::The backend refused DIGEST_SECRET. Set the same value in the Altare console (server, Environment)."
+          fi
+          if [ "${CODE}" != "200" ]; then
+            echo "::error::Daily digest was not sent (HTTP ${CODE})."
+            exit 1
           fi
