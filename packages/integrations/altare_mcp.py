@@ -147,7 +147,7 @@ class AltareMCPClient:
             raise MCPUnavailableError("AGENCY_ALTARE_TOKEN is not set")
         async with self._install_lock:
             cli = await ensure_cli()
-        with tempfile.TemporaryDirectory(prefix="altr-") as home:
+        with tempfile.TemporaryDirectory(prefix="llm-task-altr-") as home:
             try:
                 proc = await asyncio.create_subprocess_exec(
                     cli, "mcp",

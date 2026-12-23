@@ -14,7 +14,8 @@ import pytest
 
 from runtimes.adapters import workspace_baseline as wb
 
-LEFTOVERS = ("llm-task-copy-t0-abc", "llm-task-clone-t0-abc", "llm-task-wt-t0", "task-resume-abc")
+LEFTOVERS = ("llm-task-copy-t0-abc", "llm-task-clone-t0-abc", "llm-task-wt-t0", "task-resume-abc",
+             "llm-task-bounty-abc", "llm-task-altr-abc", "llm-task-preflight-abc")
 
 
 @pytest.fixture
@@ -51,15 +52,48 @@ def test_startup_removes_only_old_task_folders(app_dir):
     for name in LEFTOVERS:
         _age(app_dir / name, 48)
     (app_dir / "llm-task-copy-running-xyz").mkdir()
+    _age(app_dir / "llm-task-copy-running-xyz", 23)  # a task may run for 24 h
     (app_dir / "llm-task-copy-notes.txt").write_text("a file, not a folder")
     _age(app_dir / "llm-task-copy-notes.txt", 48)
     _age(app_dir / "tasks", 48)
 
-    assert wb.remove_leftover_task_dirs() == 3
+    assert wb.remove_leftover_task_dirs() == 6
     left = set(os.listdir(app_dir))
     assert {"app.py", "tasks", ".venv", "llm-task-copy-running-xyz", "llm-task-copy-notes.txt"} <= left
     # A worktree is registered with git, which removes it itself.
     assert left & set(LEFTOVERS) == {"llm-task-wt-t0"}
+
+
+def test_a_new_copy_does_not_look_old(app_dir, monkeypatch):
+    from runtimes.adapters import internal_agent
+
+    monkeypatch.setattr(internal_agent, "git_baseline", lambda path: False)
+    adapter = internal_agent.InternalAgentAdapter.__new__(internal_agent.InternalAgentAdapter)
+    source = app_dir / "tasks"
+    _age(source, 48)
+    path, tmp = adapter._create_worktree(str(source), "t1")
+    try:
+        wb.remove_leftover_task_dirs()
+        assert os.path.exists(os.path.join(path, "service.py"))
+    finally:
+        tmp.cleanup()
+
+
+def test_every_temporary_folder_uses_a_name_the_cleanup_knows():
+    """A temp folder with another name would leak on Altare, and be copied into tasks."""
+    import re
+    from pathlib import Path
+
+    root = Path(wb.__file__).resolve().parents[2]
+    call = re.compile(r"(?:mkdtemp|TemporaryDirectory)\((?:prefix=f?\"([^\"]*)\")?")
+    bad = [
+        f"{path.relative_to(root)}: {match.group(0)}"
+        for folder in ("agent", "agents", "backend", "packages", "runtimes", "services", "tasks", "workspace")
+        for path in (root / folder).rglob("*.py")
+        for match in call.finditer(path.read_text(encoding="utf-8"))
+        if not (match.group(1) or "").startswith(("llm-task-", "task-resume-"))
+    ]
+    assert not bad
 
 
 def test_a_link_is_never_followed(app_dir, tmp_path_factory):

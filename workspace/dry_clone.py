@@ -22,7 +22,7 @@ def dry_clone_repo(repo_url: str, token: Optional[str] = None, timeout: int = 20
         return {"ok": False, "error": "no_repo_url"}
     tmpdir = None
     try:
-        tmpdir = tempfile.mkdtemp(prefix="preflight-clone-")
+        tmpdir = tempfile.mkdtemp(prefix="llm-task-preflight-")
         auth_url = repo_url
         if token and repo_url.startswith("https://"):
             auth_url = repo_url.replace("https://", f"https://{token}@")

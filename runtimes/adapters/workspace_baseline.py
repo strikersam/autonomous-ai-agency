@@ -47,12 +47,15 @@ EXCLUDED_NAMES = tuple(pattern.rstrip("/").lower() for pattern in BASELINE_EXCLU
 # RepowiseIntelligence writes thousands of generated pages here; git ignores it too.
 GENERATED_DIR = ".Codex"
 # Folders one run makes under the temporary folder and removes itself when it ends.
-OWN_TEMP_DIRS = ("llm-task-copy-*", "llm-task-clone-*", "task-resume-*")
+# Give any new one the "llm-task-" prefix: these are left out of copies and cleaned up.
+TASK_DIRS = ("llm-task-*", "task-resume-*")
+# A git worktree: registered with git, and removed through it.
+_WORKTREE_DIR = "llm-task-wt-*"
 # On Altare the temporary folder is the app folder, so each copy also held every earlier
 # task folder, nested ever deeper, until the disk was full and the site went down.
-TASK_DIRS = (*OWN_TEMP_DIRS, "llm-task-wt-*")
-# Far longer than a task runs without touching its folder.
-LEFTOVER_AGE_S = 6 * 3600
+# The longest TASK_EXECUTION_TIMEOUT_SEC allowed is 24 h; a folder's own time does not
+# change with edits deeper inside, so a younger one may still be in use by another process.
+LEFTOVER_AGE_S = 25 * 3600
 _COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", ".venv", GENERATED_DIR, *TASK_DIRS)
 
 
@@ -111,7 +114,8 @@ def remove_leftover_task_dirs(max_age_s: float = LEFTOVER_AGE_S) -> int:
         log.warning("Could not look for leftover task folders: %s", exc)
         return 0
     for entry in entries:
-        if not any(fnmatch.fnmatchcase(entry.name, pattern) for pattern in OWN_TEMP_DIRS):
+        if fnmatch.fnmatchcase(entry.name, _WORKTREE_DIR) or not any(
+                fnmatch.fnmatchcase(entry.name, pattern) for pattern in TASK_DIRS):
             continue
         try:
             if not entry.is_dir(follow_symlinks=False):
