@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional, Set, Tuple
 import hashlib
 
+from runtimes.adapters.workspace_baseline import is_protected
+
 # One git call may not hold a tool step (and, on a CPU-capped host, the whole
 # container) for longer than this.
 _GIT_TIMEOUT_S = 60
@@ -550,8 +552,13 @@ class RepowiseIntelligence:
 
         return "\n\n".join([o for o in output if o])
 
+    def _readable(self, path: Path) -> bool:
+        """A regular file inside the workspace that is not a secret."""
+        inside = Path(os.path.realpath(path)).is_relative_to(os.path.realpath(self.root))
+        return inside and path.is_file() and not is_protected(str(self.root), str(path))
+
     def _pack_file(self, path: Path, include: List[str]) -> str:
-        if not path.is_file():
+        if not self._readable(path):
             return ""
 
         rel_path = str(path.relative_to(self.root))
@@ -617,6 +624,8 @@ class RepowiseIntelligence:
         return "\n".join(deps)
 
     def _extract_symbol(self, path: Path, symbol: str, include: List[str]) -> str:
+        if not self._readable(path):
+            return ""
         try:
             content = path.read_text(encoding="utf-8", errors="replace")
             patterns = [

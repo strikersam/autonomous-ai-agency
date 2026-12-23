@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from agent.user_memory import UserMemoryStore
 
 from agent.repowise import RepowiseIntelligence
+from runtimes.adapters.workspace_baseline import is_protected
 
 
 TEXT_EXTENSIONS = {
@@ -102,6 +103,8 @@ class WorkspaceTools:
     def _searchable(self, full: Path) -> bool:
         """A text file that search/index may read: inside the root once symlinks resolve, not a secret."""
         real = os.path.realpath(full)
+        if self._protected(full):
+            return False
         # Both names count: a link called notes.txt may point at .env. Case-folded for
         # case-insensitive filesystems.
         for name in {full.name.lower(), os.path.basename(real).lower()}:
@@ -114,7 +117,16 @@ class WorkspaceTools:
     def _resolve_path(self, path: str) -> Path:
         cleaned = path.strip().replace("/", os.sep)
         # Delegate to _safe_path for the security boundary check.
-        return Path(self._safe_path(cleaned))
+        target = self._safe_path(cleaned)
+        # Existing files only: writing a new .env is ordinary work, but an edit's
+        # diff would show an existing one.
+        if os.path.lexists(target) and self._protected(os.path.join(self.workspace_root, cleaned)):
+            raise ValueError(f"Security: {path!r} is a protected file (secrets or runtime state)")
+        return Path(target)
+
+    def _protected(self, full: str | Path) -> bool:
+        """A secret, the host's runtime state, or a pipe: never listed, read or changed."""
+        return is_protected(self.workspace_root, str(full))
 
     def list_files(self, path: str = ".", limit: int = 200) -> list[str]:
         target = self._resolve_path(path)
@@ -122,10 +134,16 @@ class WorkspaceTools:
             return [str(target.relative_to(self.root))]
         output: list[str] = []
         for dirpath, dirnames, filenames in os.walk(target):
-            dirnames[:] = [d for d in dirnames if d not in {".git", "__pycache__", ".venv", "node_modules"}]
+            dirnames[:] = [
+                d for d in dirnames
+                if d not in {".git", "__pycache__", ".venv", "node_modules"}
+                and not self._protected(Path(dirpath) / d)
+            ]
             for filename in filenames:
-                rel = str((Path(dirpath) / filename).relative_to(self.root))
-                output.append(rel)
+                full = Path(dirpath) / filename
+                if self._protected(full):
+                    continue
+                output.append(str(full.relative_to(self.root)))
                 if len(output) >= limit:
                     return output
         return output
@@ -245,7 +263,7 @@ class WorkspaceTools:
         ~150 chars per entry, always in context, detailed content loaded
         on demand.
         """
-        target = self._resolve_path(path)
+        target = Path(self._safe_path(path.strip()))  # _searchable drops protected files
         entries: list[dict[str, str | int]] = []
         if target.is_file():
             if not self._searchable(target):
@@ -254,7 +272,11 @@ class WorkspaceTools:
             return [{"path": str(target.relative_to(self.root)), "lines": lines, "bytes": target.stat().st_size}]
 
         for dirpath, dirnames, filenames in os.walk(target):
-            dirnames[:] = [d for d in dirnames if d not in {".git", "__pycache__", ".venv", "node_modules"}]
+            dirnames[:] = [
+                d for d in dirnames
+                if d not in {".git", "__pycache__", ".venv", "node_modules"}
+                and not self._protected(Path(dirpath) / d)
+            ]
             for filename in filenames:
                 full = Path(dirpath) / filename
                 if not self._searchable(full):

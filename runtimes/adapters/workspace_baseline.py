@@ -11,6 +11,7 @@ from __future__ import annotations
 import fnmatch
 import logging
 import os
+import shutil
 import stat
 import subprocess  # nosec B404 - fixed git argv, list form, no shell
 from pathlib import Path, PurePath
@@ -28,7 +29,7 @@ log = logging.getLogger("qwen-proxy")
 BASELINE_EXCLUDES = (
     ".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore",
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".ssh/", ".aws/", ".kube/", ".gnupg/",
-    ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials.json", "token.json",
+    ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials.json", "token.json", "keys.json",
     "service-account*.json", "secrets.json", "secrets.yaml", "secrets.yml",
     ".data/", "*.db", "*.db3", "*.sqlite", "*.sqlite3", "*-wal", "*-shm", "*-journal",
     ".instance_id", ".activation_audit.jsonl",
@@ -67,6 +68,20 @@ def is_excluded(rel_path: str) -> bool:
     return any(_name_excluded(part) for part in PurePath(rel_path).parts)
 
 
+def is_protected(root: str, path: str) -> bool:
+    """True when an agent may not see or change the file at *path* inside *root*.
+
+    Covers secrets, the host's runtime state, and pipes, which would block a read.
+    Both the name used and the file a link leads to count.
+    """
+    if is_special(path):
+        return True
+    root = os.path.realpath(root)
+    parent = os.path.realpath(os.path.dirname(path))
+    named = os.path.join(parent, os.path.basename(path))
+    return any(is_excluded(os.path.relpath(p, root)) for p in (named, os.path.realpath(path)))
+
+
 def copy_ignore(directory: str, names: list[str]) -> set[str]:
     """``shutil.copytree`` ignore callback: bulky dirs, secrets, runtime state, pipes."""
     return {
@@ -74,6 +89,12 @@ def copy_ignore(directory: str, names: list[str]) -> set[str]:
         if _name_excluded(name) or any(fnmatch.fnmatchcase(name, skip) for skip in _COPY_SKIP)
         or is_special(os.path.join(directory, name))
     }
+
+
+def only_vanished_files(exc: Exception) -> bool:
+    """True when a ``copytree`` only missed files deleted while it ran: the copy is usable."""
+    return isinstance(exc, shutil.Error) and all(
+        not os.path.lexists(src) for src, _dst, _why in exc.args[0])
 
 
 def _git_exclude_lines() -> list[str]:

@@ -26,7 +26,7 @@ from agent.loop import AgentRunner
 from agent.run_resume import RunResume
 from packages.ai.router import ProviderConfig, _normalize_nvidia_base_url
 from runtimes.adapters.delivery import assess_delivery, clone_repo_workspace
-from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline
+from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline, only_vanished_files
 from runtimes.adapters.harness_sync import persist_spec, seed_spec
 from runtimes.base import (
     IntegrationMode,
@@ -696,6 +696,10 @@ class InternalAgentAdapter(RuntimeAdapter):
         Returns:
             (worktree_path, tmp_dir_or_None)
             tmp_dir is non-None only when we fell back to a plain copy.
+
+        Raises:
+            RuntimeExecutionError: when no private copy could be made. The task
+            must not run in the shared workspace, which is the live app.
         """
         import logging as _logging
         _log = _logging.getLogger("qwen-proxy")
@@ -748,11 +752,12 @@ class InternalAgentAdapter(RuntimeAdapter):
                 ignore=copy_ignore,
             )
         except Exception as exc:
-            _log.warning(
-                "Workspace copy failed: %s — using original workspace", exc
-            )
-            tmp.cleanup()
-            return workspace, None
+            if not only_vanished_files(exc):
+                _log.warning("Workspace copy failed: %s", str(exc)[:500])
+                tmp.cleanup()
+                raise RuntimeExecutionError(
+                    "internal_agent", "could not make a private copy of the workspace", task_id) from exc
+            _log.info("Some files were removed while the workspace was copied")
         _log.debug("Workspace copied to %s for task %s", tmp.name, task_id)
         git_baseline(tmp.name)
         return tmp.name, tmp
