@@ -1682,6 +1682,31 @@ _GOVERNANCE: tuple[ControlSpec, ...] = (
         ),
         live=True,
     ),
+    _number(
+        "HOODY_MAX_SANDBOXES",
+        "Hoody: sandboxes at once",
+        "governance",
+        "2",
+        "How many agent sandboxes may run at once on your Hoody server. A task that "
+        "finds every slot busy waits up to 2 minutes, then moves to the next sandbox "
+        "provider; with none left it runs without a sandbox, on the backend. 0 = no "
+        "cap. Read when each sandbox opens.",
+        live=True,
+        minimum=0,
+        maximum=50,
+    ),
+    _number(
+        "HOODY_SANDBOX_MEMORY_MB",
+        "Hoody: memory per sandbox (MB)",
+        "governance",
+        "1024",
+        "Memory cap of each Hoody sandbox; a job that needs more is killed. Keep this "
+        "times the number of sandboxes at once below the server's free memory. Read "
+        "when each sandbox opens.",
+        live=True,
+        minimum=128,
+        maximum=65536,
+    ),
     ControlSpec(
         key="AGENT_SANDBOX_MODE",
         label="Agent sandbox mode",

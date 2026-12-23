@@ -43,16 +43,11 @@ from services.e2b_config import (
     is_e2b_sdk_importable,
     resolve_e2b_config,
 )
-from services.e2b_sandbox import E2BSandboxSession, maybe_attach_e2b
+from services.e2b_sandbox import E2BSandboxSession
 from runtimes.quarantine import is_e2b_account_refusal as _is_account_refusal
 from runtimes.quarantine import quarantine, quarantined
 
 log = logging.getLogger("runtime.e2b")
-
-
-async def _close_all(sessions: list[E2BSandboxSession]) -> None:
-    """Close sessions concurrently; close() is idempotent and never raises."""
-    await asyncio.gather(*(s.close() for s in sessions))
 
 
 class E2BAdapter(RuntimeAdapter):
@@ -196,15 +191,12 @@ class E2BAdapter(RuntimeAdapter):
                 spec.task_id,
             ) from exc
 
-        attached: list[E2BSandboxSession] = []
-        # Close every sandbox on every exit: success, failure, a failed clone or
-        # attach, or the coordinator's timeout cancelling us. maybe_attach_e2b
-        # opens a second session for the runner; it was never closed, so each
-        # run leaked its SDK client (aiohttp for Daytona) until the idle reaper.
+        # Close the sandbox on every exit: success, failure, a failed clone, or
+        # the coordinator's timeout cancelling us.
         try:
-            return await self._execute_in_session(spec, session, config, started, attached)
+            return await self._execute_in_session(spec, session, config, started)
         finally:
-            await asyncio.shield(_close_all([*attached, session]))
+            await asyncio.shield(session.close())
 
     async def _execute_in_session(
         self,
@@ -212,12 +204,10 @@ class E2BAdapter(RuntimeAdapter):
         session: E2BSandboxSession,
         config: Any,
         started: float,
-        attached_out: list[E2BSandboxSession],
     ) -> TaskResult:
         """Clone, run the agent, verify in-sandbox, and build the result.
 
-        The caller owns closing ``session`` and every session appended to
-        ``attached_out``.
+        The caller owns closing ``session``.
         """
         # Clone the real repo when one is provided (the company-repo wiring
         # in TaskExecutionCoordinator populates spec.context["repo_url"]).
@@ -268,22 +258,10 @@ class E2BAdapter(RuntimeAdapter):
             owner=(spec.context or {}).get("user_email"),
         )
 
-        # Attach the E2B session as runner._mcp — every write_file /
-        # run_command / git_commit / git_push / clone_repo now runs in-sandbox.
-        # If attach fails (rare — open() succeeded above), fall through to the
-        # host-side runner (the existing circuit-breaker pattern).
-        attached = await maybe_attach_e2b(runner, spec)
-        if attached is not None:
-            attached_out.append(attached)
-        if attached is None:
-            # E2B unavailable mid-flight — close the session and bail so the
-            # caller (TaskExecutionCoordinator) can retry on internal_agent.
-            await session.close()
-            raise RuntimeExecutionError(
-                self.RUNTIME_ID,
-                "E2B session open succeeded but attach failed; aborting to fallback",
-                spec.task_id,
-            )
+        # Every write_file / run_command / git_commit / git_push now runs in the
+        # sandbox the repo was cloned into. A second session here would edit a
+        # different, empty sandbox and take a second slot under HOODY_MAX_SANDBOXES.
+        runner._mcp = session
 
         # ── Plan → Execute → Verify ────────────────────────────────────────
         try:

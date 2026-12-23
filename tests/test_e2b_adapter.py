@@ -374,8 +374,8 @@ async def test_execute_sandbox_open_failure_raises(monkeypatch, patched_async_sa
 
 
 def _assert_all_closed(sandbox_cls) -> None:
-    # Two sessions: the adapter's own and the one maybe_attach_e2b attaches.
-    assert len(sandbox_cls.created) == 2
+    # One sandbox per task: a second would take another slot under a cap.
+    assert len(sandbox_cls.created) == 1
     assert all(sb.killed for sb in sandbox_cls.created)
 
 

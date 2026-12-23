@@ -632,7 +632,7 @@ enabled (`services/e2b_config.py` is the only reader of these variables).
 ### Sandbox providers
 
 Sandboxes open through a provider registry (`services/sandbox_providers.py`).
-The `E2B_ENABLED` opt-in, `E2B_TIMEOUT_SEC` and `E2B_SANDBOX_METADATA` apply to every provider, except that `hoody` has no idle timeout: its containers live until the task closes them or, if removal failed, until a later Hoody open sweeps those over 2 h old.
+The `E2B_ENABLED` opt-in, `E2B_TIMEOUT_SEC` and `E2B_SANDBOX_METADATA` apply to every provider.
 
 | Variable | Default | Notes |
 |----------|---------|-------|
@@ -640,10 +640,12 @@ The `E2B_ENABLED` opt-in, `E2B_TIMEOUT_SEC` and `E2B_SANDBOX_METADATA` apply to 
 | `FREESTYLE_API_KEY` | unset | Secret, env-only. [Freestyle](https://freestyle.sh) VMs; the Free plan gives 200 vCPU-hours and 400 GiB-hours of memory a month, never bills, and pauses VMs when the allowance runs out. |
 | `FREESTYLE_SNAPSHOT` | unset | Snapshot to boot from (the default is Freestyle's Ubuntu image with Python; `git` is installed at boot if missing). A snapshot with the target repo's dependencies preinstalled saves the per-task install. |
 | `FREESTYLE_API_URL` | `https://api.freestyle.sh` | Deploy wiring; override only for a proxy. |
-| `HOODY_SSH_HOST` | unset | `[user@]host[:port]` of your Hoody server (user defaults to `agency`, port to 22). With `HOODY_SSH_KEY` it puts `hoody` first in the sandbox chain: each sandbox is a Docker container on that server (2 GB RAM, 1 CPU, 512 processes, disk not capped; removed on close; containers older than 2 h are swept on each Hoody open). See `docs/deploy/hoody.md`. |
+| `HOODY_SSH_HOST` | unset | `[user@]host[:port]` of your Hoody server (user defaults to `agency`, port to 22). With `HOODY_SSH_KEY` it puts `hoody` first in the sandbox chain: each sandbox is a Docker container on that server (1 CPU, 512 processes, memory per `HOODY_SANDBOX_MEMORY_MB`, disk not capped; removed on close, or by itself `E2B_TIMEOUT_SEC` after the last tool call). See `docs/deploy/hoody.md`. |
 | `HOODY_SSH_KEY` | unset | Secret, env-only. The private SSH key for `HOODY_SSH_HOST` (OpenSSH PEM; literal `\n` escapes are accepted for single-line env editors). |
 | `HOODY_SSH_HOST_KEY` | unset | The server's public host key line, e.g. `ssh-ed25519 AAAA…` (from `ssh-keyscan -t ed25519 <host>`; check its `ssh-keygen -lf` fingerprint against the server's own before pinning, since a scan is unauthenticated). Required: without it the provider refuses to connect rather than trust an unpinned host. |
-| `HOODY_SANDBOX_IMAGE` | `python:3.12-bookworm` | Docker image each Hoody sandbox runs. Needs `sh`, `bash`, `sleep`, `mkdir`, `dirname`, `cat` and a GNU `timeout` with `-k`. The first sandbox pulls it. |
+| `HOODY_SANDBOX_IMAGE` | `python:3.12-bookworm` | Docker image each Hoody sandbox runs. Needs `sh`, `bash`, `sleep`, `mkdir`, `mv`, `date`, `dirname`, `cat` and a GNU `timeout` with `-k`. The first sandbox pulls it. |
+| `HOODY_MAX_SANDBOXES` | `2` | Sandboxes running at once on the Hoody server, counted there so every backend process shares the cap. When all are busy an open waits up to 2 minutes, then the next provider is tried; with none left the task runs without a sandbox, on the backend. `0` = no cap. Live control (Settings → Platform controls → Governance). |
+| `HOODY_SANDBOX_MEMORY_MB` | `1024` | Memory cap of each Hoody sandbox (minimum 128); a job that needs more is killed. Keep it times `HOODY_MAX_SANDBOXES` below the server's free memory. Live control. |
 | `DAYTONA_API_KEY` | unset | Secret, env-only. [Daytona](https://daytona.io) sandboxes (SDK `daytona`). One-time $200 signup credit, then paid; a fallback. |
 | `DAYTONA_SNAPSHOT` / `DAYTONA_API_URL` | unset | Snapshot to boot from (default image when unset); API URL override. |
 | `INSTABOX_API_KEY` | unset | Secret, env-only. [InstaBox](https://instabox.sh) machines (SDK `instabox-sdk`). Free plan: one 4 vCPU / 8 GiB machine with no usage cap, but only one may exist at a time, so a second concurrent sandbox fails over to the next provider. Each machine is deleted when its task ends (and after 6 hours at most). |

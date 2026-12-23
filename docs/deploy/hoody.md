@@ -107,14 +107,20 @@ with the Compose file above, put them in `deploy/hoody/.env` and recreate both s
 `hoody` then leads the sandbox chain. To use it alone, set `SANDBOX_PROVIDER=hoody`
 (Settings → Platform controls) or remove the other providers' keys. The first sandbox
 pulls `python:3.12-bookworm` (about 1 GB). A custom `HOODY_SANDBOX_IMAGE` needs `sh`,
-`bash`, `sleep`, `mkdir`, `dirname`, `cat` and a GNU `timeout` that takes `-k` (BusyBox
-`timeout` does not kill the whole command).
+`bash`, `sleep`, `mkdir`, `mv`, `date`, `dirname`, `cat` and a GNU `timeout` that takes `-k` (BusyBox
+`timeout` does not kill the whole command), and must run as root.
 
-Each sandbox is capped at 2 GB RAM, 1 CPU and 512 processes and is removed when the task
-ends. **Disk is not capped**: one sandbox can fill the 20 GB disk while it runs, and that
-disk is shared with anything else on the box. A container whose removal failed is swept
-only when a later Hoody sandbox opens and the container is over 2 hours old; it is
-not swept if Hoody sandboxes stop being used, and `E2B_TIMEOUT_SEC` does not apply to Hoody.
+Each sandbox gets 1 CPU, 512 processes and `HOODY_SANDBOX_MEMORY_MB` of memory (1024 by
+default), and at most `HOODY_MAX_SANDBOXES` (2) run at once. Both are in Settings → Platform
+controls → Governance and apply to the next sandbox. Keep their product below the server's
+free memory (`free -m`): the defaults suit a 3 GB server. When every slot is busy a task
+waits up to 2 minutes, then tries the next provider. **With no other provider it runs without
+a sandbox, on the backend**, so keep a second provider in `SANDBOX_PROVIDER` if that matters.
+
+A sandbox is removed when its task ends. If the backend restarts mid-task, the sandbox
+removes itself about `E2B_TIMEOUT_SEC` (660) seconds after the last tool call and frees its slot. **Disk is
+not capped**: one sandbox can fill the 20 GB disk while it runs, and that disk is shared with
+anything else on the box.
 Watch free space (`df -h /`), and list or remove leftovers by hand:
 
 ```bash

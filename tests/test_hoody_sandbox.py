@@ -7,13 +7,18 @@ a real SSH connection with a pinned host key. It is skipped where Docker is abse
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import subprocess
+from dataclasses import replace
 
 import pytest
 
 asyncssh = pytest.importorskip("asyncssh")
 
+from packages.config import control_overrides  # noqa: E402
+from packages.config.control_catalogue import CONTROLS  # noqa: E402
+from runtimes.quarantine import is_e2b_account_refusal  # noqa: E402
 from services import e2b_config, hoody_sandbox, sandbox_providers  # noqa: E402
 from services.e2b_config import E2BConfig  # noqa: E402
 
@@ -115,9 +120,12 @@ class _FakeConn:
     def close(self) -> None:
         self.closed = True
 
+    def is_closed(self) -> bool:
+        return self.closed
+
     async def create_process(self, command, **_):  # noqa: ANN001
         self.commands.append(command)
-        if command.startswith("docker run") and self.run_error is not None:
+        if "docker run" in command and self.run_error is not None:
             raise self.run_error
         out = self.ps_output.encode() if command.startswith("docker ps") else b""
         status = self.rm_status if command.startswith("docker rm") else 0
@@ -163,10 +171,116 @@ async def test_interrupted_start_removes_the_container_by_name(monkeypatch, erro
     monkeypatch.setattr(hoody_sandbox, "_connect", _fake_connect)
     with pytest.raises(type(error)):
         await hoody_sandbox.open_hoody_sandbox(E2BConfig(api_key="k", provider="hoody"))
-    run = next(c for c in conn.commands if c.startswith("docker run"))
+    run = next(c for c in conn.commands if "docker run" in c)
     name = run.split("--name ")[1].split()[0]
     assert conn.commands[-1] == f"docker rm -f {name}"
     assert conn.closed
+
+
+@pytest.mark.skipif(not _docker_up(), reason="needs a Docker daemon")
+async def test_a_dropped_connection_neither_loses_nor_leaks_the_sandbox(ssh_box):
+    """Production left 16 of 17 sandboxes running after their tasks (2026-12-22)."""
+    sb = await hoody_sandbox.open_hoody_sandbox(ssh_box[0])
+    await sb.files.write("/home/user/repo/kept.txt", "still here")
+    sb._conn._conn.abort()
+    await asyncio.sleep(0.2)
+    assert await sb.files.read("/home/user/repo/kept.txt") == "still here"
+    sb._conn._conn.abort()
+    await asyncio.sleep(0.2)
+    await sb.kill()
+    left = await hoody_sandbox._ssh(sb._conn, [
+        "docker", "ps", "-aq", "--filter", f"name={sb.sandbox_id}"])
+    sb._conn.close()
+    assert left.stdout.strip() == ""
+
+
+async def test_removal_is_retried_on_a_new_connection(monkeypatch):
+    first, second = _FakeConn(rm_status=1), _FakeConn()
+
+    async def _fake_connect(_config):  # noqa: ANN001
+        return second
+    monkeypatch.setattr(hoody_sandbox, "_connect", _fake_connect)
+    await hoody_sandbox.HoodySandbox(hoody_sandbox._Link(None, first), "agency-sbx-x").kill()
+    assert first.closed and second.commands == ["docker rm -f agency-sbx-x"] and second.closed
+
+
+@pytest.mark.skipif(not _docker_up(), reason="needs a Docker daemon")
+async def test_the_cap_holds_under_concurrent_opens_and_a_closed_sandbox_frees_its_slot(
+        ssh_box, monkeypatch):
+    config = replace(ssh_box[0], max_sandboxes=1, memory_mb=256)
+    monkeypatch.setattr(hoody_sandbox, "_LABEL", "agency.sandbox.captest")
+    monkeypatch.setattr(hoody_sandbox, "_SLOT_POLL_SEC", 0.2)
+    monkeypatch.setattr(hoody_sandbox, "_SLOT_WAIT_SEC", 3)
+    results = await asyncio.gather(
+        *(hoody_sandbox.open_hoody_sandbox(config) for _ in range(3)), return_exceptions=True)
+    opened = [r for r in results if isinstance(r, hoody_sandbox.HoodySandbox)]
+    refused = [r for r in results if isinstance(r, RuntimeError)]
+    try:
+        assert (len(opened), len(refused)) == (1, 2), results
+        assert "HOODY_MAX_SANDBOXES" in str(refused[0])
+        # A busy server is not a quota or account refusal: it must not be benched for it.
+        assert not sandbox_providers._is_quota_refusal(refused[0])
+        assert not is_e2b_account_refusal(refused[0])
+        limit = await hoody_sandbox._ssh(opened[0]._conn, [
+            "docker", "inspect", "-f", "{{.HostConfig.Memory}}", opened[0].sandbox_id])
+        assert limit.stdout.strip() == str(256 * 1024 * 1024)
+        waiting = asyncio.create_task(hoody_sandbox.open_hoody_sandbox(config))
+        await asyncio.sleep(0.5)
+        assert not waiting.done()
+    finally:
+        for sb in opened:
+            await sb.kill()
+    await (await waiting).kill()
+
+
+@pytest.mark.skipif(not _docker_up(), reason="needs a Docker daemon")
+async def test_an_abandoned_sandbox_removes_itself_and_keepalive_postpones_it(ssh_box):
+    config = replace(ssh_box[0], timeout_sec=1)
+    kept, orphan = [await hoody_sandbox.open_hoody_sandbox(config) for _ in range(2)]
+    try:
+        await kept.set_timeout(120)
+        for _ in range(40):
+            await asyncio.sleep(0.5)
+            names = (await hoody_sandbox._ssh(kept._conn, [
+                "docker", "ps", "-a", "--format", "{{.Names}}"])).stdout.split()
+            if orphan.sandbox_id not in names:
+                break
+        assert orphan.sandbox_id not in names
+        assert kept.sandbox_id in names
+    finally:
+        await kept.kill()
+        await orphan.kill()  # already gone: closing it still succeeds
+
+
+def test_limits_come_from_live_controls_and_bad_values_fall_back(monkeypatch):
+    for var, value in {"SANDBOX_PROVIDER": "hoody", "E2B_ENABLED": "true", "HOODY_SSH_HOST": "box",
+                       "HOODY_SSH_KEY": "k"}.items():
+        monkeypatch.setenv(var, value)
+    for key in ("HOODY_MAX_SANDBOXES", "HOODY_SANDBOX_MEMORY_MB"):
+        monkeypatch.delenv(key, raising=False)
+
+    def limits() -> tuple[int, int]:
+        cfg = e2b_config.resolve_sandbox_configs()[0]
+        return cfg.max_sandboxes, cfg.memory_mb
+
+    specs = [next(c for c in CONTROLS if c.key == k)
+             for k in ("HOODY_MAX_SANDBOXES", "HOODY_SANDBOX_MEMORY_MB")]
+    assert limits() == tuple(int(s.default) for s in specs) == (2, 1024)
+    assert all(s.live for s in specs)
+
+    applied, base = dict(control_overrides._applied), dict(os.environ)
+    try:
+        control_overrides.apply_overrides(
+            {**applied, "HOODY_MAX_SANDBOXES": "0", "HOODY_SANDBOX_MEMORY_MB": "512"})
+        assert limits() == (0, 512)
+    finally:
+        control_overrides.apply_overrides(applied)
+        for key in ("HOODY_MAX_SANDBOXES", "HOODY_SANDBOX_MEMORY_MB"):
+            if key not in base:
+                os.environ.pop(key, None)
+    monkeypatch.setenv("HOODY_MAX_SANDBOXES", "lots")
+    monkeypatch.setenv("HOODY_SANDBOX_MEMORY_MB", "5")
+    assert limits() == (2, 1024)
 
 
 def test_parse_target():
