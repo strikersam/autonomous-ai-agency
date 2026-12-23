@@ -20,7 +20,7 @@ from pathlib import Path
 
 from packages.runs.redaction import redact_text
 from packages.task_dirs import TaskDir
-from runtimes.adapters.workspace_baseline import is_protected
+from runtimes.adapters.workspace_baseline import is_excluded, is_protected
 
 log = logging.getLogger("qwen-proxy")
 
@@ -31,13 +31,14 @@ _NAMES_SHOWN = 20
 MAX_FILES = 200
 MAX_FILE_BYTES = 1024 * 1024
 MAX_SECONDS = 30.0
+MAX_LINE_CHARS = 2_000  # a longer line is generated, and slow to search for secrets
 _NAME = r"(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|credential)"
 # Shapes the shared redactor leaves alone; group 1 is what gets masked.
 _SECRETS = tuple(re.compile(pattern, re.MULTILINE) for pattern in (
-    r"^[ +-]\s*(?:export\s+)?[A-Z0-9_]*(?:PASS|PASSWORD|PASSWD|PWD|SECRET|TOKEN|KEY|CREDENTIALS?)[A-Z0-9_]*"
+    r"^[ +-]\s*(?:export\s+)?[A-Z0-9_]{0,40}(?:PASS|PASSWORD|PASSWD|PWD|SECRET|TOKEN|KEY|CREDENTIALS?)[A-Z0-9_]{0,40}"
     r"\s*[=:]\s*[\"']?([^\s\"']{4,})",
-    rf"(?i:[\w-]*{_NAME}[\w-]*)[\"']?\s*[=:]\s*[\"']([^\"'\n]{{4,}})[\"']",
-    rf"(?i:[\w-]*{_NAME}[\w-]*)\s*[=:]\s*(?=\S*\d)([^\s\"'(]{{6,}})(?!\S)",
+    rf"(?i:[\w-]{{0,40}}{_NAME}[\w-]{{0,40}})[\"']?\s*[=:]\s*[\"']([^\"'\n]{{4,}})[\"']",
+    rf"(?i:[\w-]{{0,40}}{_NAME}[\w-]{{0,40}})\s*[=:]\s*(?=\S*\d)([^\s\"'(]{{6,}})(?!\S)",
     r"(?<![A-Za-z0-9])((?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}|hf_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{20,})",
 ))
 
@@ -56,7 +57,7 @@ def _git(cwd: str, *args: str, private: str | None = None, stdin: bytes | None =
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     if private:
         env |= {"GIT_DIR": private, "GIT_WORK_TREE": cwd, "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1", "GIT_LITERAL_PATHSPECS": "1"}
+                "GIT_CONFIG_NOSYSTEM": "1"}
     return subprocess.run(  # nosec B603, B607 - fixed git argv, list form, no shell
         ["git", *args], cwd=cwd, env=env, input=stdin, check=True, capture_output=True, timeout=MAX_SECONDS,
     ).stdout
@@ -101,7 +102,8 @@ def edit_comments(path: str, start: StartPoint | None, reported: list[str]) -> l
 def _collect(path: str, start: StartPoint, private: str, reported: list[str]) -> tuple[list[str], list[str]]:
     """The diff in comment-sized chunks, and the names of the files left out of it."""
     until = time.monotonic() + MAX_SECONDS
-    _git(private, "init", "-q", "--bare", private)
+    kind = "sha256" if len(start.commit) == 64 else "sha1"
+    _git(private, "init", "-q", "--bare", f"--object-format={kind}", private)
     Path(private, "objects", "info", "alternates").write_text(start.objects + "\n", encoding="utf-8")
     Path(private, "HEAD").write_text(start.commit + "\n", encoding="utf-8")
     Path(private, "info").mkdir(exist_ok=True)
@@ -120,22 +122,42 @@ def _collect(path: str, start: StartPoint, private: str, reported: list[str]) ->
         if diff := _diff(path, private, start.commit, name):
             diffs[name] = diff
     ignored = [n for n in dict.fromkeys(map(posixpath.normpath, reported)) if n not in names
-               and os.path.isfile(os.path.join(path, n)) and not _git(path, "ls-files", "--", n, private=private)]
+               and os.path.isfile(os.path.join(path, n)) and not _git(path, "ls-files", "--", f":(top,literal){n}", private=private)]
     chunks, too_many = _pack(diffs)
     return chunks, [n for n in names if n not in diffs] + too_many + ignored
 
 
 def _diff(path: str, private: str, commit: str, name: str) -> str | None:
     """The masked diff of one file; ``None`` when a comment cannot hold it."""
-    _git(path, "add", "-A", "-f", "--", name, private=private)
-    raw = _git(path, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
-               commit, "--", name, private=private)
-    if len(raw) > CHUNK_CHARS or b"\nBinary files " in raw or b"\0" in raw:
-        return None
     try:
-        return _mask(raw.decode("utf-8"))
-    except UnicodeDecodeError:
+        _stage(path, private, name)
+        # Without the exclusion, a file that became a folder would show what is in it.
+        raw = _git(path, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
+                   commit, "--", f":(top,literal){name}", f":(top,exclude,literal){name}/", private=private)
+        if len(raw) > CHUNK_CHARS or b"\nBinary files " in raw or b"\0" in raw:
+            return None
+        text = raw.decode("utf-8")
+    except (subprocess.SubprocessError, OSError, ValueError) as exc:
+        log.info("The edit of one file cannot be kept: %s", exc)
         return None
+    return None if any(len(line) > MAX_LINE_CHARS for line in text.split("\n")) else _mask(text)
+
+
+def _stage(path: str, private: str, name: str) -> None:
+    """Put exactly the file *name* in the private index, or its absence; never a folder's contents."""
+    full = os.path.join(path, name)
+    folder = os.path.dirname(full)
+    inside = os.path.realpath(folder) == os.path.join(os.path.realpath(path), os.path.dirname(name)).rstrip("/")
+    if not inside or not os.path.lexists(full) or (os.path.isdir(full) and not os.path.islink(full)):
+        _git(path, "update-index", "--force-remove", "--", name, private=private)
+        return
+    if os.path.islink(full):
+        mode, content, how = "120000", os.fsencode(os.readlink(full)), ["--no-filters"]
+    else:
+        mode = "100755" if os.access(full, os.X_OK) else "100644"
+        content, how = Path(full).read_bytes(), [f"--path={name}"]
+    blob = _git(path, "hash-object", "-w", "--stdin", *how, private=private, stdin=content).decode().strip()
+    _git(path, "update-index", "--add", "--replace", "--cacheinfo", f"{mode},{blob},{name}", private=private)
 
 
 def _mask(diff: str) -> str:
@@ -150,7 +172,7 @@ def _mask(diff: str) -> str:
 def _may_show(root: str, name: str) -> bool:
     """False for a secret or runtime file, a repository of its own, and one too big to read."""
     full = os.path.join(root, name)
-    if name.endswith("/") or is_protected(root, full):
+    if name.endswith("/") or is_excluded(name) or is_protected(root, full):
         return False
     return not os.path.isfile(full) or os.path.getsize(full) <= MAX_FILE_BYTES
 

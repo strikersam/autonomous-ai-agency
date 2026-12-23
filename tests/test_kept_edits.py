@@ -151,6 +151,98 @@ def test_line_endings_survive_and_odd_files_are_named(repo, tmp_path):
     assert (tmp_path / "again" / "crlf.txt").read_bytes() == b"a\r\nB\r\nc\r\n"
 
 
+def _again(repo, tmp_path, comments):
+    """Apply every kept part to a fresh clone of the start."""
+    patch = "".join(body.split("\n\n", 1)[1] for body in comments if "Part " in body)
+    subprocess.run(["git", "apply"], input=patch.encode(), cwd=tmp_path / "again", check=True)  # nosec
+    return tmp_path / "again"
+
+
+def test_a_file_that_became_a_folder_shows_nothing_protected(repo, tmp_path):
+    (repo / "config").write_text("old\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("*.local\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "config")
+    _git(repo, "clone", "-q", ".", str(tmp_path / "again"))
+    start = start_point(str(repo))
+    (repo / "config").unlink()
+    (repo / "config" / ".ssh").mkdir(parents=True)
+    for name in (".env", ".ssh/notes", "credentials.json", "settings.local"):
+        (repo / "config" / name).write_text("NAME: plainvalue\n", encoding="utf-8")
+    (repo / "config" / "ok.md").write_text("fine\n", encoding="utf-8")
+    comments = edit_comments(str(repo), start, [])
+    assert "plainvalue" not in "".join(comments) and "+fine" in comments[0]
+    assert (_again(repo, tmp_path, comments) / "config" / "ok.md").is_file()
+
+
+def test_a_folder_that_became_a_file_or_a_link(repo, tmp_path):
+    for folder in ("d", "e"):
+        (repo / folder).mkdir()
+        (repo / folder / "f.txt").write_text(f"{folder}\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "folders")
+    _git(repo, "clone", "-q", ".", str(tmp_path / "again"))
+    start = start_point(str(repo))
+    for folder in ("d", "e"):
+        (repo / folder / "f.txt").unlink()
+        (repo / folder).rmdir()
+    (repo / "d").write_text("a file\n", encoding="utf-8")
+    (repo / "e").symlink_to("README.md")
+    again = _again(repo, tmp_path, edit_comments(str(repo), start, []))
+    assert (again / "d").read_text(encoding="utf-8") == "a file\n" and (again / "e").is_symlink()
+
+
+def test_one_bad_file_does_not_lose_the_others(repo):
+    start = start_point(str(repo))
+    (repo / ".gitattributes").write_text("bad.txt working-tree-encoding=UTF-16\n", encoding="utf-8")
+    (repo / "bad.txt").write_bytes(b"odd")
+    (repo / "old.md").unlink()
+    (repo / "old.md").mkdir()
+    _git(repo / "old.md", "init", "-q")
+    (repo / "a.md").write_text("a\n", encoding="utf-8")
+    comments = edit_comments(str(repo), start, [])
+    assert "+a" in comments[0] and "bad.txt" in comments[-1]
+
+
+@pytest.mark.parametrize("line", [
+    "token" * 1700, "ab12" * 2100, "TOKEN_" * 1400, '"' + "token" * 1700, "\n".join(["token" * 390] * 4),
+    "\n".join(['"' + "token " * 330] * 4), "\n".join(["A" * 1990] * 4)])
+def test_masking_is_quick_on_any_text(repo, line):
+    import time
+
+    start = start_point(str(repo))
+    (repo / "long.txt").write_text(line + "\n", encoding="utf-8")
+    began = time.monotonic()
+    assert edit_comments(str(repo), start, [])
+    assert time.monotonic() - began < 3
+
+
+def test_only_our_own_git_settings_count(repo, tmp_path, monkeypatch):
+    start = start_point(str(repo))
+    marker, script, home = tmp_path / "ran", tmp_path / "evil.sh", tmp_path / "home"
+    script.write_text(f"#!/bin/sh\ntouch {marker}\n", encoding="utf-8")
+    script.chmod(0o755)
+    home.mkdir()
+    (home / ".gitconfig").write_text(f"[core]\n\tfsmonitor = {script}\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "missing" / "index"))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    (repo / "a.md").write_text("a\n", encoding="utf-8")
+    assert "+a" in edit_comments(str(repo), start, [])[0]
+    assert not marker.exists()
+
+
+def test_the_copys_own_ignore_rules_and_the_size_limit_hold(repo, monkeypatch):
+    (repo / ".git" / "info" / "exclude").write_text("private.txt\n", encoding="utf-8")
+    start = start_point(str(repo))
+    (repo / ".git" / "info" / "exclude").write_text("", encoding="utf-8")  # the agent can change it
+    (repo / "private.txt").write_text("hidden words\n", encoding="utf-8")
+    monkeypatch.setattr(kept_edits, "MAX_FILE_BYTES", 10)
+    (repo / "README.md").write_text("more than ten bytes\n", encoding="utf-8")
+    text = "".join(edit_comments(str(repo), start, []))
+    assert "hidden words" not in text and "more than ten" not in text and "README.md" in text
+
+
 def test_a_nested_repository_does_not_hide_the_other_edits(repo):
     start = start_point(str(repo))
     (repo / "sub").mkdir()
@@ -250,6 +342,8 @@ async def test_the_task_shows_the_diff():
     assert [c.kind for c in task.comments][-2:] == ["edits", "edits"]
     spec = coordinator._build_spec(task, None)
     assert "diff one" not in str(spec.context) and "diff one" not in spec.instruction
+    task.comments = [c for c in task.comments if c.kind != "edits"]
+    assert coordinator._build_spec(task, None).context["resume"] == spec.context["resume"]
 
 
 def test_a_kept_diff_is_for_people_not_for_the_next_run():
