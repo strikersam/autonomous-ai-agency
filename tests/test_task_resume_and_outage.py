@@ -992,6 +992,20 @@ def test_a_temporary_file_that_no_step_reported_is_not_left_on_the_host(tmp_path
     assert not (root / "a").exists()
 
 
+@pytest.mark.skipif(_bash() is None, reason="needs a POSIX shell")
+async def test_a_folder_named_like_a_removed_temporary_file_is_copied_back_and_committed(tmp_path):
+    """Unreported ``a`` was created and deleted; the redone step then reports ``a/b``."""
+    root = _repo(tmp_path / "r")
+    runner = _replaying(root, [({"a": _is("tmp")}, []), ({"a": _is(None)}, [])])
+    runner._mcp = await _seeded(tmp_path / "box", root)
+    assert runner._commit_restored(runner.resume, PLAN) == []
+    (tmp_path / "box" / "a").mkdir()
+    (tmp_path / "box" / "a" / "b").write_bytes(b"inner\n")
+    await runner._sync_sandbox_to_host()
+    assert runner._commit_step("redone step", ["a/b"])
+    assert _show(root, "a/b") == "inner\n"
+
+
 async def test_deleting_in_the_sandbox_also_removes_the_folder_it_leaves_empty(tmp_path):
     runner = _Runner(_repo(tmp_path / "r"))
     runner._mcp = SimpleNamespace(call_tool=AsyncMock(return_value='{"exit_code": 0}'))
