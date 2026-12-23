@@ -91,6 +91,7 @@ const CATALOGUE = [
   { id: 'google',     name: 'Google Gemini', tier: 'free',    keyEnv: 'GEMINI_API_KEY',     note: '1M context — the overflow escape hatch.' },
   { id: 'siliconflow', name: 'SiliconFlow',  tier: 'free',    keyEnv: 'SILICONFLOW_API_KEY', note: 'Free Qwen3 8B / R1 distill. Last free fallback.' },
   { id: 'subq',       name: 'SubQ Savant',   tier: 'free',    keyEnv: 'SUBQ_API_KEY',       note: '4M-token context, always reasons. Free Start tier.' },
+  { id: 'cloudflare', name: 'Cloudflare AI', tier: 'free',    keyEnv: 'CLOUDFLARE_API_TOKEN', note: 'Also needs CLOUDFLARE_ACCOUNT_ID. Small free daily allowance.' },
   { id: 'ollama',     name: 'Ollama',        tier: 'local',   keyEnv: null,                 note: 'Local daemon. Set OLLAMA_BASE.' },
   { id: 'lmstudio',   name: 'LM Studio',     tier: 'local',   keyEnv: null,                 note: 'Set LMSTUDIO_BASE_URL and LMSTUDIO_ENABLED.' },
   { id: 'vllm',       name: 'vLLM',          tier: 'local',   keyEnv: 'VLLM_API_KEY',       note: 'Self-hosted, batches well.' },

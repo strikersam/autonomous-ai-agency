@@ -2053,7 +2053,7 @@ async def lifespan(app_: "FastAPI"):
             # BRAIN_PREFERENCE=colibri survives a Render cold-start migration.
             # altare is opt-in (chosen in the BrainCard), so a saved choice must
             # survive a restart rather than be reset to the NVIDIA preset.
-            known_good_providers = {"nvidia", "cerebras", "groq", "colibri", "altare", "subq"}
+            known_good_providers = {"nvidia", "cerebras", "groq", "colibri", "altare", "subq", "cloudflare"}
             provider = str(cfg.primary_provider)
 
             # Dead model ids that must be migrated off (removed from the provider).

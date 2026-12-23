@@ -487,6 +487,27 @@ providers:
     candidates:
       - subq-savant-1.4
 
+  cloudflare:
+    # Added 2026-12-23: Cloudflare Workers AI, OpenAI-compatible. Needs the token
+    # and CLOUDFLARE_ACCOUNT_ID (packages/ai/brain_config.py fills it into the URL).
+    # Only models the free Workers plan serves; glm-5.x, kimi-k2.6+ and
+    # deepseek-v4 need the paid plan. Not in recommended_priority: the free
+    # allowance (10,000 neurons a day, reset 00:00 UTC) is small.
+    display_name: Cloudflare Workers AI (free daily allowance)
+    tier: free
+    key_env: CLOUDFLARE_API_TOKEN
+    base_url_env: CLOUDFLARE_BASE_URL
+    default_base_url: https://api.cloudflare.com/client/v4/accounts/CLOUDFLARE_ACCOUNT_ID/ai/v1
+    role_presets:
+      planner:   "@cf/openai/gpt-oss-120b"
+      executor:  "@cf/openai/gpt-oss-120b"
+      verifier:  "@cf/openai/gpt-oss-120b"
+      judge:     "@cf/openai/gpt-oss-120b"
+    candidates:
+      - "@cf/openai/gpt-oss-120b"
+      - "@cf/zai-org/glm-4.7-flash"
+      - "@cf/google/gemma-4-26b-a4b-it"
+
   google:
     # Free tier: a Gemini API key from a Google Cloud project without billing
     # enabled is rate-limited (per-model RPM/RPD), never charged. Treated as

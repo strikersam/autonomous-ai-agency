@@ -951,6 +951,23 @@ _PROVIDER_REGISTRY: list[dict[str, Any]] = [
         "cooldown": 30.0,
     },
     {
+        # Workers AI free plan: 10,000 neurons a day for all models together.
+        # Near the end of the free block, so the small allowance is a reserve.
+        "id": "cloudflare",
+        "name": "Cloudflare Workers AI",
+        "tier": "free",
+        "key_env": "CLOUDFLARE_API_TOKEN",
+        "base_url_env": "CLOUDFLARE_BASE_URL",
+        "default_base_url": "https://api.cloudflare.com/client/v4/accounts/CLOUDFLARE_ACCOUNT_ID/ai/v1",
+        "default_model": "@cf/openai/gpt-oss-120b",
+        "models": [
+            "@cf/openai/gpt-oss-120b",
+            "@cf/zai-org/glm-4.7-flash",
+            "@cf/google/gemma-4-26b-a4b-it",
+        ],
+        "cooldown": 60.0,
+    },
+    {
         # SubQ Savant: free on the $0 Start tier (250 RPM). Last in the free
         # block: it always reasons, so it is slow, and it is not yet probed.
         "id": "subq",
@@ -1203,6 +1220,10 @@ class BrainFailoverManager:
                     env_url = (os.environ.get(base_url_env) or "").strip()
                     if env_url:
                         base_url = env_url.rstrip("/")
+                from packages.ai.brain_config import with_cloudflare_account
+                base_url = with_cloudflare_account(base_url)
+                if not base_url:
+                    continue  # Cloudflare without its account id is not configured
 
                 # For ollama, skip if no base URL configured (not reachable on Render free)
                 if pid == "ollama" and base_url == "http://localhost:11434":

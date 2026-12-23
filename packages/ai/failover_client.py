@@ -607,7 +607,7 @@ async def _try_provider(
     opening a ticket for a provider the system successfully failed over.
     """
     from packages.ai.router import (
-        ProviderRouter, with_fixed_sampling, with_glm_flash_thinking_off,
+        ProviderRouter, with_cloudflare_output_cap, with_fixed_sampling, with_glm_flash_thinking_off,
         with_nemotron_thinking_off, with_ollama_reasoning_effort,
     )
 
@@ -670,6 +670,7 @@ async def _try_provider(
         )))
         if provider.id == "zai":  # `thinking` is Z.ai's own field
             post_payload = with_glm_flash_thinking_off(post_payload)
+        post_payload = with_cloudflare_output_cap(post_payload)
         if is_anthropic:
             post_payload = ProviderRouter._anthropic_payload(post_payload)
 

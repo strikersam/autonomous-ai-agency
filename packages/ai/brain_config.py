@@ -27,6 +27,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 from typing import Any, Callable, Literal
 
@@ -183,7 +184,7 @@ SAFE_DEFAULT_MODEL: str = "nvidia/nemotron-3-ultra-550b-a55b"
 # Provider ids the Brain card recognises. The Literal keeps the Pydantic model
 # strict so a typo in the UI ("cerebrass") fails validation instead of
 # silently storing an unusable provider.
-BrainProvider = Literal["nvidia", "tokenin", "omniroute", "cerebras", "groq", "ollama", "mistral", "siliconflow", "deepseek", "zhipu", "zai", "together", "dashscope", "moonshot", "openrouter", "anthropic", "aerolink", "altare", "subq", "google"]
+BrainProvider = Literal["nvidia", "tokenin", "omniroute", "cerebras", "groq", "ollama", "mistral", "siliconflow", "deepseek", "zhipu", "zai", "together", "dashscope", "moonshot", "openrouter", "anthropic", "aerolink", "altare", "subq", "cloudflare", "google"]
 
 # Per-provider sensible presets surfaced by the UI's "presets" dropdown.
 # Operators can still type any model id — these are just convenience defaults.
@@ -275,6 +276,14 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
         "verifier":  "gpt-oss-120b",
         "judge":     "gpt-oss-120b",
     },
+    "cloudflare": {
+        # Added 2026-12-23: Workers AI. The free plan's 10,000 neurons a day are
+        # shared by every model, about 50 requests of 4k in / 1k out on this one.
+        "planner":   "@cf/openai/gpt-oss-120b",
+        "executor":  "@cf/openai/gpt-oss-120b",
+        "verifier":  "@cf/openai/gpt-oss-120b",
+        "judge":     "@cf/openai/gpt-oss-120b",
+    },
     "subq": {
         # Added 2026-12-18: SubQ (api.subq.ai). Savant is its only chat model;
         # Snap answers only the non-OpenAI Decisions API, so it is not routed.
@@ -320,6 +329,7 @@ PROVIDER_KEY_ENV: dict[str, str | None] = {
     "aerolink": "AEROLINK_API_KEY",
     "altare": "AGENCY_ALTARE_API_KEY",
     "subq": "SUBQ_API_KEY",
+    "cloudflare": "CLOUDFLARE_API_TOKEN",
     "google": "GOOGLE_API_KEY",
     # local — no key (colibri serves GLM-5.2 744B MoE on `coli serve`, OpenAI-compat).
     # uses port 8081; COLIBRI_URL / COLIBRI_MODEL / COLIBRI_ENABLED env are read by
@@ -348,6 +358,7 @@ PROVIDER_BASE_URL_ENV: dict[str, str | None] = {
     "aerolink": "AEROLINK_BASE_URL",
     "altare": "ALTARE_BASE_URL",
     "subq": "SUBQ_BASE_URL",
+    "cloudflare": "CLOUDFLARE_BASE_URL",
     "google": "GOOGLE_BASE_URL",
     "colibri": "COLIBRI_URL",
 }
@@ -373,6 +384,8 @@ PROVIDER_DEFAULT_BASE_URL: dict[str, str] = {
     "aerolink": "https://capi.aerolink.lat/v1",
     "altare": "https://inference.altare.global/v1",
     "subq": "https://api.subq.ai/v1",
+    # with_cloudflare_account() replaces the marker with the account id.
+    "cloudflare": "https://api.cloudflare.com/client/v4/accounts/CLOUDFLARE_ACCOUNT_ID/ai/v1",
     "google": "https://generativelanguage.googleapis.com/v1beta/openai",
     # Local — port 8081 serves `coli serve` for the JustVugg/colibri GLM-5.2 runtime.
     # Override via the COLIBRI_URL env var when the operator tunnels the port.
@@ -515,6 +528,12 @@ PROVIDER_CANDIDATES: dict[str, list[str]] = {
     "subq": [
         "subq-savant-1.4",
     ],
+    # Cloudflare Workers AI — only models that work on the free Workers plan.
+    "cloudflare": [
+        "@cf/openai/gpt-oss-120b",
+        "@cf/zai-org/glm-4.7-flash",
+        "@cf/google/gemma-4-26b-a4b-it",
+    ],
     "ollama": ["qwen4:35b-a3b-q4_K_M", "north-mini-code-1.0", "deepseek-r1:32b", "qwen3-coder:30b", "qwen3-coder:7b", "llama3.3:70b"],
     # Colibri serves a single loaded model — the watchdog's failover chain stays
     # on the same id. If coli ever exposes an int8 or fp8 fallback model, append
@@ -545,6 +564,7 @@ PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "aerolink":  "Aerolink (Claude gateway)",
     "altare":    "Altare AI Platform (paid)",
     "subq":      "SubQ Savant (free tier)",
+    "cloudflare": "Cloudflare Workers AI (free daily allowance)",
     "colibri":   "Local Colibri / GLM-5.2 (no key, private, ~370 GB on disk)",
 }
 
@@ -571,6 +591,7 @@ PROVIDER_TIERS: dict[str, str] = {
     "aerolink":  "paid",
     "altare":    "paid",
     "subq":      "free",
+    "cloudflare": "free",
     "ollama":    "local",
     "colibri":   "local",
 }
@@ -695,8 +716,25 @@ def provider_base_url(provider: str) -> str:
     if env_key:
         v = (os.environ.get(env_key) or "").strip()
         if v:
-            return v.rstrip("/")
-    return PROVIDER_DEFAULT_BASE_URL.get(provider, "")
+            return with_cloudflare_account(v.rstrip("/"))
+    return with_cloudflare_account(PROVIDER_DEFAULT_BASE_URL.get(provider, ""))
+
+
+_CLOUDFLARE_ACCOUNT_MARKER = "CLOUDFLARE_ACCOUNT_ID"
+
+
+def with_cloudflare_account(url: str) -> str:
+    """*url* with the Cloudflare account id filled in; other URLs are unchanged.
+
+    Workers AI has the account id in its path. Returns "" when the id is unset or is
+    not Cloudflare's 32 hex digits, so callers treat the provider as not configured.
+    """
+    if _CLOUDFLARE_ACCOUNT_MARKER not in url:
+        return url
+    account = (os.environ.get(_CLOUDFLARE_ACCOUNT_MARKER) or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", account):
+        return ""
+    return url.replace(_CLOUDFLARE_ACCOUNT_MARKER, account)
 
 
 def provider_api_key(provider: str) -> str | None:
@@ -884,6 +922,8 @@ def provider_key_present(provider: str) -> bool:
     """True when the env var for *provider*'s key is set (or it's Ollama)."""
     if provider == "ollama":
         return True
+    if provider == "cloudflare" and not provider_base_url(provider):
+        return False  # a token is no use without the account id in the URL
     return bool(provider_api_key(provider))
 
 

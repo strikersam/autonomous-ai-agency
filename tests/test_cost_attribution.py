@@ -335,6 +335,11 @@ class TestNoFuzzyCollisionWithPaidModels:
         # Zhipu "glm-4" (free trial) is a substring of Altare's paid
         # "glm-4.7-flash"; both have exact entries, so neither falls back.
         ("glm-4", "glm-4.7-flash"),
+        # Cloudflare Workers AI (free daily allowance) vs Cerebras / Altare (paid) —
+        # the same open-weight models.
+        ("@cf/openai/gpt-oss-120b", "gpt-oss-120b"),
+        ("@cf/zai-org/glm-4.7-flash", "glm-4.7-flash"),
+        ("@cf/google/gemma-4-26b-a4b-it", "gemma-4-26b"),
     }
 
     def test_no_undocumented_fuzzy_collision(self):

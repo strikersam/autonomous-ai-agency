@@ -67,6 +67,16 @@ providers:
     limits: "Per model, shown in the Mistral admin console; phone number needed, no payment method"
     # An account moved to the pay-per-use Scale plan is billed: set this back to paid.
     data_use: "Free-plan prompts may be used to train Mistral models."
+  cloudflare:
+    billing: cloud_free_tier
+    aliases: [cloudflare-ai]
+    verified_on: "2026-12-23"
+    source: "https://developers.cloudflare.com/workers-ai/platform/pricing/"
+    limits: "10,000 neurons a day per account, shared by all models, reset 00:00 UTC; 300 requests/minute"
+    # Free only on the free Workers plan, which refuses calls past the allowance. An account
+    # on Workers Paid is billed for the excess: set this row to paid there.
+    free_models: ["@cf/openai/gpt-oss-120b", "@cf/zai-org/glm-4.7-flash", "@cf/google/gemma-4-26b-a4b-it"]
+    data_use: "Not used for training; prompts are not retained."
   huggingface:
     billing: unknown_billing
     aliases: [huggingface-serverless]
@@ -114,6 +124,5 @@ providers:
   dashscope:     {billing: unknown_billing, aliases: [qwen-dashscope]}
   moonshot:      {billing: unknown_billing}
   sambanova:     {billing: unknown_billing}
-  cloudflare-ai: {billing: unknown_billing}
   opencode-zen:  {billing: unknown_billing}
   kimi-web-bridge: {billing: unknown_billing}
