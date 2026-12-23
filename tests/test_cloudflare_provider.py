@@ -119,6 +119,8 @@ async def test_the_main_router_rests_it_for_the_day_too(monkeypatch, body, rests
         return httpx.Response(429, text=body, request=httpx.Request("POST", URL))
 
     monkeypatch.setattr(rt.ProviderRouter, "_post_chat", refuse)
+    # The real watchdog would answer these refusals by saving a switch to another brain.
+    monkeypatch.setattr(rt, "_notify_watchdog", lambda *args, **kwargs: None)
     router = rt.ProviderRouter([rt.ProviderConfig(
         provider_id="cloudflare-ai", type="openai-compatible", base_url=URL,
         api_key="test-token", default_model=DEFAULT)])

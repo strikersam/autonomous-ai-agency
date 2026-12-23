@@ -1316,16 +1316,16 @@
 10. `Glyph()` - 71 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `4. Tests (required — risky surfaces)` --references--> `_resolve_role_model()`  [INFERRED]
-  docs/plans/db-brain-switcher.md → agent/loop.py
-- `How I would make the smaller model behave like me` --references--> `AgentRunner`  [INFERRED]
-  audit/fable5/README.md → agent/loop.py
-- `Root causes (not symptoms)` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/agency-core-audit-2026-05-22.md → agent/loop.py
-- `Key findings (so we don't re-investigate)` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/agency-core-progress.md → agent/loop.py
-- `Phase 1 — Plan-PR → Implementation  *(highest leverage; closes the live gap)*` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/autonomous-sdlc-loop.md → agent/loop.py
+- `Files that change` --references--> `GateReport`  [INFERRED]
+  docs/plans/2026-10-08-agent-pr-quality-plan.md → agent/pr_gate.py
+- ``admin_auth.py` checklist` --references--> `AdminIdentity`  [INFERRED]
+  .claude/skills/risky-module-review/SKILL.md → packages/auth/admin.py
+- `HTTP API` --references--> `FreeBuffRunRequest`  [INFERRED]
+  docs/agents.md → proxy.py
+- `Scope: what was checked` --references--> `MCPClient`  [INFERRED]
+  docs/research/mcp-secret-audit-2026-12.md → agent/mcp_client.py
+- `1. Register Runtimes` --references--> `AgentDefinition`  [INFERRED]
+  docs/runbooks/agent-runtime-setup.md → agents/store.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5917,17 +5917,17 @@ Nodes (10): classify_error(), _finished(), _identity(), in_run(), _message_id(),
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `AgentRunner` connect `AgentRunner` to `backend/server.py`, `typing`, `unsafe_target_reason`, `TaskSpec`, `_do_handle_agent_mode`, `1. The Rules`, `Universality: case-coverage matrix`, `proxy.py`, `judge_brief.py`, `RepoConnection`, `ToolCall`, `WorkspaceTools`, `._run_code_mode`, `ceo_dispatcher.py`, `write_gate.py`, `Competitor Analysis — Autonomous AI Agency`, `pydantic`, `StuckDetector`, `._chat_text`, `UserMemoryStore`, `TokenBudget`, `AgentJobRequest`, `AgentSessionStore`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`, `Issue #656: Bugs`, `ceo_dispatcher.py`, `redact_secrets`, `Architecture reference`, `Killer TODO Roadmap — local-llm-server`, `Security Analysis — local-llm-server`, `workflow_orchestrator.py`, `empirical_verify.py`, `.delegate`, `Section-by-Section Acceptance Criteria`, `Agency Core — Progress & Resume Log`, `parse_event_stream`, `pr_gate.py`, `BrainConfig`, `E2BSandboxSession`, `verification_strategies.py`, `FreeBuffAgent`?**
-  _High betweenness centrality (0.023) - this node is a cross-community bridge._
+- **Why does `SessionMemory` connect `SessionMemory` to `typing`, `proxy.py`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **What connects `ADR-0008`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.006860631618699942 - nodes in this community are weakly interconnected._
-- **Why does `AgentScheduler` connect `AgentScheduler` to `backend/server.py`, `typing`, `ScheduleStore`, `.wake_all_sleeping_runtimes`, `egress_meter.py`, `proxy.py`, `.force_cleanup`, `services/background.py`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `ProviderRouter` to `unsafe_target_reason`, `typing`, `PortfolioManager`, `get_task_store`, `Active Task Tracker`, `NotificationDispatcher`, `ai/router.py`, `Completed Task Archive — October 2026`, `prompts.py`, `_process_callback`, `seo_api.py`, `_env_int`, `Completed Task Archive — October 2026`, `portfolio_api.py`, `AdminScreen.jsx`, `tasks/service.py`, `telegram_bot.py`, `MCPClient`, `ProviderConfig`, `KnowledgeScreen.jsx`?**
+  _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.006635940393366396 - nodes in this community are weakly interconnected._
-- **Why does `AgentSessionStore` connect `AgentSessionStore` to `backend/server.py`, `typing`, `diagnostics.py`, `WorkflowOrchestrator`, `_do_handle_agent_mode`, `proxy.py`, `AgentRunner`, `session_retro.py`, `StuckDetector`, `workflow_orchestrator.py`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `UserMemoryStore` connect `UserMemoryStore` to `backend/server.py`, `typing`, `unsafe_target_reason`, `WorkflowOrchestrator`, `_do_handle_agent_mode`, `proxy.py`, `AgentRunner`, `Persistent Memory System`, `WorkspaceTools`, `._run_code_mode`, `workflow_orchestrator.py`?**
+  _High betweenness centrality (0.011) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.01716405037088149 - nodes in this community are weakly interconnected._
