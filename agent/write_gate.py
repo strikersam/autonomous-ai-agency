@@ -148,16 +148,21 @@ async def _sandbox_text(runner: Any, path: str) -> str:
         text = await _governed(runner, "read_file", {"path": path},
                                lambda: runner._mcp.call_tool("read_file", {"path": path}))
     except FileNotFoundError:  # MCPFileNotFoundError: the sandbox looked and the file is absent
-        return ""
+        raise
     except Exception as exc:  # noqa: BLE001 - anything else is "could not read", never "empty"
         raise PreviewUnavailable(f"the sandbox could not read it: {str(exc)[:160]}") from exc
     return text
 
 
 async def _current_text(runner: Any, path: str) -> str:
+    """The file's whole current text; a file that is confirmed absent reads as ''."""
+    return await _existing_text(runner, path) or ""
+
+
+async def _existing_text(runner: Any, path: str) -> str | None:
     """The file's whole current text, read through the governed, sandbox-aware dispatch.
 
-    Only a file that is confirmed absent reads as ''. A governance denial, a tool
+    Only a file that is confirmed absent reads as None. A governance denial, a tool
     error or a file too large to preview raises :class:`PreviewUnavailable`, so a
     write is never verified (or shown to an approver) against a blank or partial
     baseline, and a denied read never leaks content into the Verifier prompt.
@@ -170,7 +175,7 @@ async def _current_text(runner: Any, path: str) -> str:
     except PreviewUnavailable:
         raise
     except FileNotFoundError:
-        return ""
+        return None
     except Exception as exc:  # noqa: BLE001 - any other failure is "cannot check", never "empty"
         raise PreviewUnavailable(str(exc)[:200]) from exc
     if not isinstance(text, str) or text.startswith(("[governance]", "[tool error")):
@@ -286,13 +291,14 @@ async def gated_write(runner: Any, tool: str, args: dict[str, Any], *, goal: str
     if not path:
         return GateOutcome(f"[{tool} not applied: a path is required]")
     try:
-        original = await _current_text(runner, path)
+        existing = await _existing_text(runner, path)
     except PreviewUnavailable as exc:
         return GateOutcome(f"[{tool} not applied: the current file could not be read to check the change — {exc}]")
+    original = existing or ""
     new, error = proposed_content(tool, args, original)
     if new is None:
         return GateOutcome({"path": path, "diff": "", "error": error} if tool == "edit_file" else f"[{tool} not applied: {error}]")
-    if new == original and original:  # an unchanged file must not count as this step's change
+    if new == existing:  # an unchanged file must not count as this step's change
         return GateOutcome(f"[{tool} not applied: it changes nothing in {path}]")
     passed, issues = await _verifier_verdict(runner, verifier_model, goal, step, path, original, new)
     if not passed:

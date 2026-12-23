@@ -1667,6 +1667,8 @@ class AgentRunner:
         if not target_files and edits:
             target_files = await self._ask_for_targets(executor_model, goal, step, observations)
             placed = bool(target_files)
+            if placed:
+                step["resolved_files"] = target_files
         else:
             placed = True
         # A file the tool loop already changed passed the same gate (agent/write_gate.py).
@@ -1696,9 +1698,9 @@ class AgentRunner:
                 search_hits = self.tools.search_code(step["description"], limit=3)
                 target_files = [hit["path"] for hit in search_hits if isinstance(hit.get("path"), str)]
             placed = bool(target_files)
+            if placed and edits:
+                step["resolved_files"] = target_files
 
-        if edits and target_files and not step_files.real_targets(named_files, self.tools.root):
-            step["resolved_files"] = target_files
         if not placed:
             return {
                 "step_id": step["id"],
@@ -3200,7 +3202,7 @@ class AgentRunner:
             same_file = step_files.named_path(repaired, target_file, self.tools.root) == path
             if same_file and not step_files.replaces_unseen_text(repaired, original):
                 parsed = self._parse_execution_response(repaired, target_file, original)
-        if parsed:
+        if parsed and parsed[0] == path:  # only the file that was read may be written
             return (parsed[0], self._clean_generated_file_content(parsed[1]), original), ""
         if "```" not in response:
             return None, (
@@ -3221,7 +3223,9 @@ class AgentRunner:
             raw.strip(),
             re.S,
         )
-        if not match:
+        header = step_files.reply_header(raw.strip())
+        # The path checked and read is the first header's, so only that one may be written.
+        if not match or header is None or header.start() != match.start():
             return None
         path = step_files.reply_path(match.group("path"), fallback_path, self.tools.root) or fallback_path
         action = match.group("action").strip()

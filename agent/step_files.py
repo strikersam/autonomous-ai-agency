@@ -20,7 +20,7 @@ from typing import Any
 _KNOWN_ROOTS = ("/home/user/repo", "/app")
 _PLACEHOLDER = re.compile(r"[<>{}*?|]")
 _NO_NAME = frozenset({"", ".", "tbd", "todo", "none", "n/a", "unknown", "..."})
-_EDIT_HEADER = re.compile(r"FILE:\s*(?P<path>[^\r\n]+)\s*ACTION:\s*edit\b", re.S)
+_HEADER = re.compile(r"FILE:\s*(?P<path>[^\r\n]+)\s*ACTION:\s*(?P<action>[a-z]+)\b")
 _SEARCH = re.compile(r"<{5,9} ?SEARCH\s*$")
 _DIVIDER = re.compile(r"={5,9}\s*$")
 _REPLACE = re.compile(r">{5,9} ?REPLACE\s*$")
@@ -101,9 +101,15 @@ def clip_context(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return clipped
 
 
+def reply_header(raw: str) -> re.Match[str] | None:
+    """The reply's first FILE/ACTION pair: the one place its path and action are read from."""
+    return _HEADER.search(raw)
+
+
 def is_edit_reply(raw: str) -> bool:
     """True when a reply chose ``ACTION: edit``."""
-    return _EDIT_HEADER.search(raw) is not None
+    header = reply_header(raw)
+    return header is not None and header.group("action") == "edit"
 
 
 def looks_like_edit(raw: str) -> bool:
@@ -111,27 +117,33 @@ def looks_like_edit(raw: str) -> bool:
     return _LOOKS_LIKE_EDIT.search(raw) is not None
 
 
-def _edit_blocks(text: str) -> list[tuple[list[str], list[str]]] | None:
-    """The reply's (old lines, new lines) pairs, or None when a marker is missing or extra."""
+def _edit_blocks(text: str) -> tuple[list[tuple[list[str], list[str]]] | None, str]:
+    """The reply's (old lines, new lines) pairs, and the text around them.
+
+    The pairs are None when a marker is missing or extra.
+    """
     blocks: list[tuple[list[str], list[str]]] = []
+    around: list[str] = []
     state, old, new = "outside", [], []
     for line in text.replace("\r\n", "\n").split("\n"):
         if _SEARCH.match(line):
             if state != "outside":
-                return None
+                return None, ""
             state, old, new = "old", [], []
         elif _DIVIDER.match(line):
             if state != "old":
-                return None
+                return None, ""
             state = "new"
         elif _REPLACE.match(line):
             if state != "new":
-                return None
+                return None, ""
             blocks.append((old, new))
             state = "outside"
         elif state != "outside":
             (old if state == "old" else new).append(line)
-    return blocks if state == "outside" else None
+        else:
+            around.append(line)
+    return (blocks if state == "outside" else None), "\n".join(around)
 
 
 def _replace_lines(lines: list[str], old: list[str], new: list[str]) -> tuple[list[str] | None, str]:
@@ -160,9 +172,11 @@ def apply_edit_reply(raw: str, original: str) -> tuple[str, str | None, str]:
 
     All or nothing: one block that is incomplete, missing or ambiguous refuses the reply.
     """
-    header = _EDIT_HEADER.search(raw)
+    header = reply_header(raw)
     path = header.group("path").strip() if header else ""
-    blocks = _edit_blocks(raw[header.end():] if header else raw)
+    blocks, around = _edit_blocks(raw[header.end():] if header else raw)
+    if reply_header(around):
+        return path, None, "Your reply names more than one file. Return the edits for the target file only."
     if blocks is None:
         return path, None, (
             "The SEARCH/REPLACE markers do not pair up: a block is cut off, or the text itself has a line "
@@ -183,7 +197,7 @@ def apply_edit_reply(raw: str, original: str) -> tuple[str, str | None, str]:
 
 def named_path(raw: str, target: str, root: str | Path) -> str:
     """The file a reply is about: the one it names, else the target."""
-    match = re.search(r"FILE:\s*(?P<path>[^\r\n]+)", raw)
+    match = reply_header(raw)
     return (reply_path(match.group("path"), target, root) if match else "") or target
 
 

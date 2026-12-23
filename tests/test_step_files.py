@@ -402,3 +402,106 @@ def test_a_new_file_nobody_named_is_asked_for_not_written_to_a_made_up_path(tmp_
     Model(monkeypatch, files=[])
     assert _step(runner, [], "create")["status"] == "skipped"
     assert not (root / "generated").exists()
+
+
+@pytest.mark.parametrize("sandboxed", [False, True])
+@pytest.mark.parametrize("exists", [False, True])
+def test_an_empty_write_counts_only_when_it_creates_the_file(tmp_path, monkeypatch, sandboxed, exists) -> None:
+    from agent.write_gate import gated_write
+
+    runner, root = _runner(tmp_path, **({"pkg.py": ""} if exists else {}))
+    Model(monkeypatch)
+
+    class Sandbox:
+        async def call_tool(self, name: str, args: dict[str, Any]) -> str:
+            if name == "read_file":
+                return (root / args["path"]).read_text()
+            (root / args["path"]).write_text(args["content"])
+            return "ok"
+
+    if sandboxed:
+        runner._mcp = Sandbox()
+    outcome = asyncio.run(gated_write(
+        runner, "write_file", {"path": "pkg.py", "content": ""}, goal="g", step={"id": 1},
+        verifier_model="m", user_id=None, memory_store=None))
+    assert outcome.applied_path == (None if exists else "pkg.py")
+    assert (root / "pkg.py").exists()
+
+
+@pytest.mark.parametrize("name,body", [("big.md", "line of text\n" * 4_000), ("b.txt", "b1\nb2\n")], ids=["long", "short"])
+def test_a_stray_file_line_cannot_erase_another_file(tmp_path, monkeypatch, name, body) -> None:
+    runner, root = _runner(tmp_path, **{name: body})
+    reply = f"FILE: notes.txt is fine as it is.\nFILE: {name}\nACTION: append\n```text\nlast\n```"
+    Model(monkeypatch, [reply] * 5)
+    _step(runner, ["notes.txt"])
+    written = (root / name).read_text()
+    assert written.startswith(body) and written.endswith("last\n")
+    assert (root / "notes.txt").read_text() == "one\ntwo\n"
+
+    (root / name).write_text(body)
+    Model(monkeypatch, [f"FILE: notes.txt\nACTION: keep\n{reply}"] * 9)
+    assert _step(runner, ["notes.txt"])["status"] == "failed"
+    assert (root / name).read_text() == body
+
+
+def test_edits_for_two_files_in_one_reply_are_refused(tmp_path, monkeypatch) -> None:
+    runner, root = _runner(tmp_path, **{"b.txt": "two\n"})
+    both = EDIT.format(path="notes.txt", old="one", new="1") + "\n" + EDIT.format(path="b.txt", old="two", new="B2")
+    model = Model(monkeypatch, [both] * 5)
+    assert _step(runner, ["notes.txt"])["status"] == "failed"
+    assert "more than one file" in model.prompts[1]
+    assert (root / "notes.txt").read_text() == "one\ntwo\n" and (root / "b.txt").read_text() == "two\n"
+
+
+def test_a_change_too_large_to_review_is_refused_in_a_step_and_in_the_gate(tmp_path, monkeypatch) -> None:
+    from agent.write_gate import gated_write
+
+    runner, root = _runner(tmp_path)
+    body = "\n".join(f"line {i}" for i in range(6_000))
+    Model(monkeypatch, [f"FILE: notes.txt\nACTION: replace\n```text\n{body}\n```"] * 6)
+    result = _step(runner, ["notes.txt"])
+    assert result["status"] == "failed" and "too large to review" in str(result["issues"])
+    outcome = asyncio.run(gated_write(
+        runner, "write_file", {"path": "notes.txt", "content": body}, goal="g", step={"id": 1},
+        verifier_model="m", user_id=None, memory_store=None))
+    assert outcome.applied_path is None and "too large to review" in str(outcome.result)
+    assert (root / "notes.txt").read_text() == "one\ntwo\n"
+
+
+def test_the_reward_model_never_replaces_the_verifier_on_text_it_sees_in_part(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import agent.loop as loop_mod
+
+    scored: list[str] = []
+
+    async def score(prompt: str, response: str) -> Any:
+        scored.append(response)
+        return SimpleNamespace(score=1.0, model_used="reward")
+
+    runner, _ = _runner(tmp_path)
+    monkeypatch.setattr(loop_mod, "_REWARD_ENABLED", True)
+    monkeypatch.setattr(runner, "_get_reward_scorer", lambda: SimpleNamespace(is_available=True, score=score))
+    long = "\n".join(f"line {i}" for i in range(1_000))
+    Model(monkeypatch, [f"FILE: notes.txt\nACTION: replace\n```text\n{long}\n```"] * 6,
+          verdict={"status": "fail", "issues": ["wrong"]})
+    assert _step(runner, ["notes.txt"])["status"] == "failed" and scored == []
+
+
+def test_a_run_records_the_files_a_step_found_even_when_a_tool_changed_them(tmp_path, monkeypatch) -> None:
+    from agent.models import AgentPlan
+
+    runner, _ = _runner(tmp_path)
+    plan = AgentPlan.model_validate({"goal": "g", "steps": [
+        {"id": 1, "description": "fix it", "files": ["<module>"], "type": "edit"}]})
+
+    async def fake_plan(*_a: Any, **_k: Any) -> AgentPlan:
+        return plan
+
+    monkeypatch.setattr(runner, "_generate_plan", fake_plan)
+    Model(monkeypatch, ['{"verdict":"APPROVED"}'] * 9, files=["notes.txt"],
+          tools=[{"tool": "edit_file", "args": {"path": "notes.txt", "old_string": "two", "new_string": "2"}}])
+    result = asyncio.run(runner.run(instruction="go", history=[], requested_model=None, auto_commit=False, max_steps=3))
+    step = result["steps"][0]
+    assert step["status"] == "applied" and step["changed_files"] == ["notes.txt"]
+    assert step["resolved_files"] == ["notes.txt"]
