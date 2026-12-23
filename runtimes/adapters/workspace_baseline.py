@@ -56,6 +56,10 @@ _WORKTREE_DIR = "llm-task-wt-*"
 # The longest TASK_EXECUTION_TIMEOUT_SEC allowed is 24 h; a folder's own time does not
 # change with edits deeper inside, so a younger one may still be in use by another process.
 LEFTOVER_AGE_S = 25 * 3600
+# Altare's /tmp is small: one task copy filled it, and every later task failed with "No
+# space left on device". Once it is full, Python falls back to the app folder by itself.
+ROOMY_TEMP_BYTES = 2 * 1024 ** 3
+APP_TEMP_DIR = "llm-task-tmp"
 _COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", ".venv", GENERATED_DIR)
 
 
@@ -110,6 +114,30 @@ def copy_ignore(root: str, directory: str, names: list[str]) -> set[str]:
         or is_special(os.path.join(directory, name))
         or os.path.islink(os.path.join(directory, name)) and is_protected(root, os.path.join(directory, name))
     }
+
+
+def use_roomy_temp_dir(app_root: str | os.PathLike[str]) -> str:
+    """Move the temporary folder onto the app's disk when the usual one is too small.
+
+    Returns the folder in use. Never raises: tasks can still run in the usual one.
+    """
+    current = tempfile.gettempdir()
+    target = os.path.join(os.path.abspath(app_root), APP_TEMP_DIR)
+    try:
+        free, app_free = shutil.disk_usage(current).free, shutil.disk_usage(app_root).free
+        fell_back = os.path.samefile(current, app_root)
+        if not fell_back and (free >= ROOMY_TEMP_BYTES or app_free <= free):
+            return current
+        os.makedirs(target, mode=0o700, exist_ok=True)
+        with tempfile.TemporaryFile(dir=target) as probe:
+            probe.write(b"x")
+    except OSError as exc:
+        log.warning("Temporary folder stays %s: %s", current, exc)
+        return current
+    tempfile.tempdir = target
+    log.info("Temporary folder is now %s: %s has %d MB free, the app's disk %d MB",
+             target, current, free // 2**20, app_free // 2**20)
+    return target
 
 
 def remove_leftover_task_dirs(max_age_s: float = LEFTOVER_AGE_S) -> int:
