@@ -483,23 +483,26 @@ class RunResume:
 
         Yields ``(step id, files it reported)`` while the workspace holds what that step left,
         so a later edit, move or deletion does not change what the step's commit contains.
-        *keep_deleted* leaves files that a command deleted without the step reporting it.
+        *keep_deleted* leaves committed files that a command deleted without the step reporting it.
         """
         base = {path: entry["base"] for saved in self.steps for path, entry in saved["files"].items()}
         tracked = [path for path, digest in base.items() if digest is not None]
         if tracked:  # the restore has already applied deletions that belong to later steps
             _git(self.root, "checkout", "-q", "HEAD", "--", *tracked)
+        committed = {posixpath.normpath(path) for path in tracked}
         for saved in self.steps:
             reported = list(saved["result"].get("changed_files") or [])
             named = {posixpath.normpath(path) for path in reported}  # "./a.md" is git's "a.md"
             for path, entry in saved["files"].items():
                 target = self.root / path
                 if entry["content"] is None:
-                    if posixpath.normpath(path) in named or not keep_deleted:
+                    name = posixpath.normpath(path)
+                    if name in named or name not in committed or not keep_deleted:
                         self._delete(path)
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(entry["content"].encode("utf-8"))
+            committed |= named
             yield int(saved["result"]["step_id"]), reported
 
     async def interrupted(self, reason: str) -> None:

@@ -983,6 +983,15 @@ async def test_a_swap_over_separate_steps_is_redone_and_leaves_the_name_free(tmp
     assert not (root / first).exists() and not (root / then).exists()  # no empty folder either
 
 
+def test_a_temporary_file_that_no_step_reported_is_not_left_on_the_host(tmp_path):
+    """Left there, it would block a folder of that name when the sandbox's files are copied back."""
+    root = _repo(tmp_path / "r")
+    runner = _replaying(root, [({"a": _is("tmp")}, []), ({"a": _is(None)}, []),
+                               ({"b.md": _is("two")}, ["b.md"])], sandbox=True)
+    assert len(runner._commit_restored(runner.resume, PLAN)) == 1
+    assert not (root / "a").exists()
+
+
 async def test_deleting_in_the_sandbox_also_removes_the_folder_it_leaves_empty(tmp_path):
     runner = _Runner(_repo(tmp_path / "r"))
     runner._mcp = SimpleNamespace(call_tool=AsyncMock(return_value='{"exit_code": 0}'))

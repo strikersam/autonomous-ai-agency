@@ -193,6 +193,11 @@ class _Sb:
     def __init__(self):
         self.cmds = []
         self.commands = SimpleNamespace(run=self.run)
+        self.files = SimpleNamespace(write=self.write)
+        self.written = {}
+
+    async def write(self, path, data):
+        self.written[path] = data
 
     async def run(self, cmd, timeout=60):
         self.cmds.append(cmd)
@@ -206,7 +211,7 @@ class _Sb:
         return None
 
 
-def test_checkout_pull_request_scrubs_the_token():
+def test_checkout_pull_request_never_shows_the_token():
     from services.e2b_config import E2BConfig
     from services.e2b_sandbox import E2BSandboxSession
 
@@ -215,5 +220,7 @@ def test_checkout_pull_request_scrubs_the_token():
     out = asyncio.run(s.checkout_pull_request("https://github.com/acme/shop", 42, "ghp_secret"))
     assert out == {"changed_files": ["cart.py", "index.html"], "diff": "diff --git a/cart.py", "head_sha": ""}
     clone = s._sandbox.cmds[0]
-    assert "pull/42/head" in clone and "remote set-url origin https://github.com/acme/shop 2>/dev/null; exit $rc" in clone
-    assert all("ghp_secret" not in c for c in s._sandbox.cmds[1:])
+    assert "pull/42/head" in clone and "https://github.com/acme/shop " in clone
+    assert all("ghp_secret" not in c for c in s._sandbox.cmds)
+    [(path, content)] = s._sandbox.written.items()
+    assert "ghp_secret" in content and f"rm -f {path}" in s._sandbox.cmds

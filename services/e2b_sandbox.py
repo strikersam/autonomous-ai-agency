@@ -34,12 +34,12 @@ every call raises :class:`agent.mcp_client.MCPUnavailableError` — and
 ``WorkspaceTools``. So unavailability automatically degrades to today's
 behaviour via the existing circuit-breaker pattern.
 
-The token-scrub logic mirrors :mod:`mcp_server.workspace` (clone / push
-rewrite the origin URL with the GitHub token, then restore the clean URL so
-the token is never persisted in ``.git/config``).
+GitHub tokens reach git through :mod:`services.sandbox_git_auth`, never in a
+command or in ``.git/config``.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import inspect
 import json as _json
@@ -56,6 +56,7 @@ from services.e2b_config import (
     resolve_e2b_config,
     resolve_sandbox_configs,
 )
+from services.sandbox_git_auth import git_with_credentials, split_credentials
 
 log = logging.getLogger("qwen-proxy")
 
@@ -74,16 +75,6 @@ def _scrub_token(text: str, token: str | None) -> str:
     if not token:
         return text
     return text.replace(token, "***")
-
-
-def _inject_token(repo_url: str, token: str | None) -> tuple[str, str | None]:
-    """Return ``(authed_url, clean_url)`` for a GitHub repo URL."""
-    if not token:
-        return repo_url, repo_url
-    if not repo_url.startswith("https://github.com/"):
-        return repo_url, repo_url
-    authed = repo_url.replace("https://github.com/", f"https://{token}@github.com/")
-    return authed, repo_url
 
 
 def _resolve_sandbox_path(path: str) -> str:
@@ -145,6 +136,7 @@ class E2BSandboxSession:
         # Track whether the working dir has been seeded (clone or seed_from_worktree).
         # Used by extract_changes_to_worktree to decide whether extraction is safe.
         self._seeded = False
+        self._clone_url = ""  # as given to clone_repo; may carry a login that git_push reuses
         self._base_sha: str | None = None  # commit the agent's work starts from (judge diff base)
 
     @property
@@ -175,6 +167,9 @@ class E2BSandboxSession:
             await self._sandbox.commands.run(f"mkdir -p {SANDBOX_WORKDIR}", timeout=10)
         except Exception:  # pragma: no cover - best-effort
             pass
+        except BaseException:  # cancelled: the caller never gets this session to close it
+            await asyncio.shield(self.close())
+            raise
         return self
 
     async def close(self) -> None:
@@ -461,16 +456,18 @@ class E2BSandboxSession:
             or args.get("github_token")
             or ""
         )
-        authed_url, clean_url = _inject_token(repo_url, token)
-        # Clone into SANDBOX_WORKDIR (remove any stale content first).
-        clone_cmd = (
-            f"rm -rf {SANDBOX_WORKDIR} && mkdir -p {SANDBOX_WORKDIR} && "
-            f"git clone --depth=20 --branch {branch} {authed_url} {SANDBOX_WORKDIR}"
-        )
+        clean_url, userinfo = split_credentials(repo_url)
         try:
-            result = await sb.commands.run(clone_cmd, timeout=120)
+            async with git_with_credentials(sb, repo_url, token) as git:
+                # Remove stale content first, from outside it: commands may start in
+                # SANDBOX_WORKDIR, and git refuses to run in a deleted directory.
+                result = await sb.commands.run(
+                    f"cd / && rm -rf {SANDBOX_WORKDIR} && mkdir -p {SANDBOX_WORKDIR} && "
+                    f"{git} clone --depth=20 --branch {branch} {clean_url} {SANDBOX_WORKDIR}",
+                    timeout=120,
+                )
         except Exception as exc:
-            raise MCPUnavailableError(f"git clone failed: {exc}") from exc
+            raise MCPUnavailableError(f"git clone failed: {_scrub_token(str(exc), userinfo or token)}") from exc
         stderr = getattr(result, "stderr", "") or getattr(result, "stdout", "") or ""
         if isinstance(stderr, bytes):
             stderr = stderr.decode(errors="replace")
@@ -478,15 +475,8 @@ class E2BSandboxSession:
             raise MCPUnavailableError(
                 f"git clone failed: {_scrub_token(stderr, token).strip()}"
             )
-        # Scrub token from .git/config.
-        if token and authed_url != clean_url:
-            try:
-                await sb.commands.run(
-                    f"git -C {SANDBOX_WORKDIR} remote set-url origin {clean_url}", timeout=10
-                )
-            except Exception:  # pragma: no cover - best-effort
-                log.debug("git remote set-url in E2B failed (best-effort)")
         self._seeded = True
+        self._clone_url = repo_url
         await self._remember_base(sb)
         return _json.dumps({"cloned": True, "branch": branch})
 
@@ -503,22 +493,18 @@ class E2BSandboxSession:
         """Clone *repo_url* and check out pull request *number* for verification.
 
         Returns ``{changed_files, diff}`` against the default branch. The token
-        is used for the clone and fetch only, then scrubbed from the remote and
-        from any error text. Raises :class:`MCPUnavailableError` on failure.
+        is used for the clone and fetch only and never appears in a command. Raises :class:`MCPUnavailableError` on failure.
         """
         if not self.is_open:
             raise MCPUnavailableError("E2B sandbox not open")
         await self._keepalive(self._sandbox)
-        authed_url, clean_url = _inject_token(repo_url, token)
+        clean_url, _ = split_credentials(repo_url)
         w, n = SANDBOX_WORKDIR, int(number)
-        script = (
-            f"rm -rf {w} && git clone -q --depth=50 {authed_url} {w} && cd {w} && "
-            f"git fetch -q --depth=50 origin pull/{n}/head:verify-pr-{n} && "
-            f"git checkout -q verify-pr-{n}; rc=$?; "
-            # Always drop the token from the remote, even when the fetch failed.
-            f"git -C {w} remote set-url origin {clean_url} 2>/dev/null; exit $rc"
-        )
-        out = await self._shell(script, 180)
+        async with git_with_credentials(self._sandbox, repo_url, token) as git:
+            out = await self._shell(
+                f"cd / && rm -rf {w} && {git} clone -q --depth=50 {clean_url} {w} && cd {w} && "
+                f"{git} fetch -q --depth=50 origin pull/{n}/head:verify-pr-{n} && "
+                f"git checkout -q verify-pr-{n}", 180)
         if out["exit_code"] != 0:
             raise MCPUnavailableError(f"PR checkout failed: {_scrub_token(out['stderr'] or out['stdout'], token).strip()[:400]}")
         self._seeded = True
@@ -586,34 +572,14 @@ class E2BSandboxSession:
         remote_url = (getattr(remote_result, "stdout", "") or "").strip()
         if isinstance(remote_url, bytes):
             remote_url = remote_url.decode(errors="replace")
-        authed_url = remote_url
-        if token and remote_url.startswith("https://github.com/"):
-            authed_url = remote_url.replace(
-                "https://github.com/", f"https://{token}@github.com/"
-            )
-        if authed_url != remote_url:
-            try:
-                await sb.commands.run(
-                    f"git -C {SANDBOX_WORKDIR} remote set-url origin {authed_url}", timeout=10
-                )
-            except Exception:  # pragma: no cover - best-effort
-                pass
+        if split_credentials(self._clone_url)[0] == remote_url:
+            remote_url = self._clone_url
+        target = f"push --set-upstream origin {branch}" if branch else "push"
         try:
-            if branch:
-                cmd = f"git -C {SANDBOX_WORKDIR} push --set-upstream origin {branch}"
-            else:
-                cmd = f"git -C {SANDBOX_WORKDIR} push"
-            result = await sb.commands.run(cmd, timeout=60)
+            async with git_with_credentials(sb, remote_url, token) as git:
+                result = await sb.commands.run(f"{git} -C {SANDBOX_WORKDIR} {target}", timeout=60)
         except Exception as exc:
-            raise MCPUnavailableError(f"git push failed: {exc}") from exc
-        finally:
-            if authed_url != remote_url and remote_url:
-                try:
-                    await sb.commands.run(
-                        f"git -C {SANDBOX_WORKDIR} remote set-url origin {remote_url}", timeout=10
-                    )
-                except Exception:  # pragma: no cover - best-effort
-                    pass
+            raise MCPUnavailableError(f"git push failed: {_scrub_token(str(exc), token)}") from exc
         rc = getattr(result, "exit_code", getattr(result, "returncode", 0))
         stderr = getattr(result, "stderr", "") or getattr(result, "stdout", "") or ""
         if isinstance(stderr, bytes):
