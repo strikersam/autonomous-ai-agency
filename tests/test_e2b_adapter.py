@@ -292,9 +292,9 @@ async def test_execute_with_repo_url_clones(monkeypatch, patched_async_sandbox, 
     result = await adapter.execute(spec)
     assert result.runtime_id == "e2b"
     # Verify clone was called
-    clone_cmd = next((c for c, _ in _FakeAsyncSandboxClass.next_sandbox.commands.run_log if "git clone" in c), None)
+    clone_cmd = next((c for c, _ in _FakeAsyncSandboxClass.next_sandbox.commands.run_log if " clone " in c), None)
     assert clone_cmd is not None
-    assert "ghp_test_token@github.com" in clone_cmd  # token injected
+    assert "ghp_test_token" not in clone_cmd  # git reads it from a file
     # Verify the metadata includes the E2B block
     assert "e2b" in result.metadata
     assert result.metadata["e2b"]["test_passed"] is True
@@ -318,7 +318,7 @@ async def test_execute_in_sandbox_pytest_retry(monkeypatch, patched_async_sandbo
             if call_count["n"] <= 1:
                 return _FakeCommandResult(stdout="FAILED test_foo", exit_code=1)
             return _FakeCommandResult(stdout="1 passed", exit_code=0)
-        if "git clone" in cmd:
+        if " clone " in cmd:
             return _FakeCommandResult(exit_code=0)
         if "git -C repo remote" in cmd:
             return _FakeCommandResult(exit_code=0)

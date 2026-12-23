@@ -22,7 +22,6 @@ from agent.mcp_client import MCPUnavailableError
 from services import e2b_config
 from services.e2b_sandbox import (
     E2BSandboxSession,
-    _inject_token,
     _scrub_token,
     maybe_attach_e2b,
 )
@@ -38,7 +37,7 @@ def _clean_e2b_env(monkeypatch):
     yield
 
 
-# ── _scrub_token / _inject_token helpers ──────────────────────────────────
+# ── _scrub_token helper ──────────────────────────────────
 
 
 def test_scrub_token_replaces_token():
@@ -48,24 +47,6 @@ def test_scrub_token_replaces_token():
 def test_scrub_token_noop_when_no_token():
     assert _scrub_token("error msg", None) == "error msg"
     assert _scrub_token("error msg", "") == "error msg"
-
-
-def test_inject_token_github_https():
-    authed, clean = _inject_token("https://github.com/owner/repo", "tok_123")
-    assert authed == "https://tok_123@github.com/owner/repo"
-    assert clean == "https://github.com/owner/repo"
-
-
-def test_inject_token_noop_when_no_token():
-    authed, clean = _inject_token("https://github.com/owner/repo", None)
-    assert authed == "https://github.com/owner/repo"
-    assert clean == "https://github.com/owner/repo"
-
-
-def test_inject_token_noop_for_non_github():
-    authed, clean = _inject_token("https://gitlab.com/owner/repo", "tok_123")
-    assert authed == "https://gitlab.com/owner/repo"
-    assert clean == "https://gitlab.com/owner/repo"
 
 
 # ── Fake SDK + sandbox fixtures ───────────────────────────────────────────
@@ -316,6 +297,12 @@ async def test_call_tool_when_not_open_raises(monkeypatch):
         await session.call_tool("write_file", {"path": "x", "content": "y"})
 
 
+def _assert_token_only_in_a_removed_file(sandbox, token: str) -> None:
+    assert not [c for c, _ in sandbox.commands_run if token in c]
+    [path] = [p for p, content in sandbox.files.written.items() if token in str(content)]
+    assert (f"rm -f {path}", 10) in sandbox.commands_run
+
+
 # ── clone_repo + token scrubbing ──────────────────────────────────────────
 
 
@@ -326,7 +313,6 @@ async def test_call_tool_clone_repo_success(monkeypatch, patched_async_sandbox, 
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_secret_token_abc")
     _FakeAsyncSandboxClass.next_sandbox = fake_sandbox
     fake_sandbox.set_command_result("git clone", _FakeCommandResult(stdout="", exit_code=0))
-    fake_sandbox.set_command_result("git -C /home/user/repo remote set-url", _FakeCommandResult(stdout="", exit_code=0))
     session = E2BSandboxSession()
     await session.open()
     result = await session.call_tool("clone_repo", {
@@ -335,15 +321,9 @@ async def test_call_tool_clone_repo_success(monkeypatch, patched_async_sandbox, 
     })
     data = json.loads(result)
     assert data["cloned"] is True
-    # Verify the clone command included the token-injected URL
-    clone_cmd = next((c for c, _ in fake_sandbox.commands_run if "git clone" in c), None)
-    assert clone_cmd is not None
-    assert "ghp_secret_token_abc@github.com" in clone_cmd
-    # Verify the remote URL was scrubbed back to the clean URL afterward
-    scrub_cmd = next((c for c, _ in fake_sandbox.commands_run if "remote set-url" in c), None)
-    assert scrub_cmd is not None
-    assert "ghp_secret_token_abc" not in scrub_cmd
-    assert "https://github.com/owner/repo" in scrub_cmd
+    _assert_token_only_in_a_removed_file(fake_sandbox, "ghp_secret_token_abc")
+    assert any("clone --depth=20 --branch main https://github.com/owner/repo " in c
+               for c, _ in fake_sandbox.commands_run)
 
 
 @pytest.mark.asyncio
@@ -361,7 +341,7 @@ async def test_call_tool_clone_repo_no_token(monkeypatch, patched_async_sandbox,
         "repo_url": "https://github.com/owner/repo",
         "branch": "main",
     })
-    clone_cmd = next((c for c, _ in fake_sandbox.commands_run if "git clone" in c), None)
+    clone_cmd = next((c for c, _ in fake_sandbox.commands_run if " clone " in c), None)
     assert clone_cmd is not None
     # No '@github.com' token injection
     assert "@" not in clone_cmd.split("github.com")[0]
@@ -375,7 +355,7 @@ async def test_call_tool_clone_repo_scrubs_token_from_error(monkeypatch, patched
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_secret_token_xyz")
     _FakeAsyncSandboxClass.next_sandbox = fake_sandbox
     fake_sandbox.set_command_result(
-        "git clone",
+        " clone ",
         _FakeCommandResult(stderr="fatal: bad credentials for ghp_secret_token_xyz", exit_code=1),
     )
     session = E2BSandboxSession()
@@ -415,21 +395,42 @@ async def test_call_tool_git_push_scrubs_token(monkeypatch, patched_async_sandbo
     _FakeAsyncSandboxClass.next_sandbox = fake_sandbox
     # First call: get-url returns the clean URL
     fake_sandbox.set_command_result("git -C /home/user/repo remote get-url", _FakeCommandResult(stdout="https://github.com/owner/repo\n", exit_code=0))
-    fake_sandbox.set_command_result("git -C /home/user/repo remote set-url", _FakeCommandResult(stdout="", exit_code=0))
     fake_sandbox.set_command_result("git -C /home/user/repo push", _FakeCommandResult(stdout="", exit_code=0))
     session = E2BSandboxSession()
     await session.open()
     result = await session.call_tool("git_push", {"branch": "feature-x"})
     data = json.loads(result)
     assert data["pushed"] is True
-    # Verify the push command included the token-injected URL temporarily
-    set_url_cmds = [c for c, _ in fake_sandbox.commands_run if "remote set-url" in c]
-    # Should be called twice: once to inject, once to restore
-    assert len(set_url_cmds) >= 2
-    # The first set-url should contain the token (injecting)
-    assert "ghp_push_token_abc@github.com" in set_url_cmds[0]
-    # The last set-url should NOT contain the token (restoring)
-    assert "ghp_push_token_abc" not in set_url_cmds[-1]
+    _assert_token_only_in_a_removed_file(fake_sandbox, "ghp_push_token_abc")
+
+
+@pytest.mark.asyncio
+async def test_a_login_in_the_clone_url_is_moved_out_of_the_command(
+        monkeypatch, patched_async_sandbox, fake_sandbox):
+    """internal_agent embeds the token in the URL; production showed it in docker's event log."""
+    monkeypatch.setenv("E2B_API_KEY", "e2b_test_key_abc123")
+    monkeypatch.setenv("E2B_ENABLED", "true")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_other")
+    _FakeAsyncSandboxClass.next_sandbox = fake_sandbox
+    session = await E2BSandboxSession().open()
+    await session.call_tool("clone_repo", {"repo_url": "https://ghp_in_url@github.com/o/r"})
+    _assert_token_only_in_a_removed_file(fake_sandbox, "ghp_in_url")
+    assert "ghp_other" not in str(fake_sandbox.files.written)  # the URL's own login wins
+
+
+@pytest.mark.asyncio
+async def test_cancelled_open_does_not_leave_the_sandbox_running(
+        monkeypatch, patched_async_sandbox, fake_sandbox):
+    monkeypatch.setenv("E2B_API_KEY", "e2b_test_key_abc123")
+    monkeypatch.setenv("E2B_ENABLED", "true")
+    _FakeAsyncSandboxClass.next_sandbox = fake_sandbox
+
+    async def cancelled(*_a, **_k):  # noqa: ANN002, ANN003
+        raise asyncio.CancelledError
+    monkeypatch.setattr(fake_sandbox.commands, "run", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await E2BSandboxSession().open()
+    assert fake_sandbox.killed
 
 
 # ── git_diff ──────────────────────────────────────────────────────────────

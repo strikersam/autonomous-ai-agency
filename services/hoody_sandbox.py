@@ -181,7 +181,7 @@ class HoodySandbox:
             except Exception as exc:  # noqa: BLE001 - removal is idempotent, so try once more
                 log.warning("Hoody sandbox: removing %s failed, retrying on a new connection: %s",
                             self.sandbox_id, exc)
-                self._conn.close()
+                self._conn.drop()
                 await _remove(self._conn, [self.sandbox_id])
         except Exception as exc:
             log.warning("Hoody sandbox: %s was left to expire by itself: %s", self.sandbox_id, exc)
@@ -239,6 +239,7 @@ class _Link:
     def __init__(self, config: Any, conn: Any) -> None:
         self._config, self._conn = config, conn
         self._lock = asyncio.Lock()
+        self._closed = False
 
     async def create_process(self, command: str, **kwargs: Any) -> Any:
         import asyncssh
@@ -252,12 +253,23 @@ class _Link:
                     raise  # the command may have been sent; do not run it twice
                 log.info("Hoody sandbox: SSH channel refused; reconnecting: %s", exc)
         async with self._lock:
+            if self._closed:
+                raise ConnectionError("hoody: the sandbox is closed")
             if self._conn is conn:  # else another command already reconnected
                 conn.close()
                 self._conn = await _connect(self._config)
+                if self._closed:  # closed while connecting: nobody else will close this one
+                    self._conn.close()
+                    raise ConnectionError("hoody: the sandbox is closed")
         return await self._conn.create_process(command, **kwargs)
 
+    def drop(self) -> None:
+        """Close the connection; the next command opens a new one."""
+        self._conn.close()
+
     def close(self) -> None:
+        """Close for good: later commands fail instead of reconnecting."""
+        self._closed = True
         self._conn.close()
 
 
