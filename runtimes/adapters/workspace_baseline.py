@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import fnmatch
 import logging
+import os
+import stat
 import subprocess  # nosec B404 - fixed git argv, list form, no shell
 from pathlib import Path, PurePath
 
@@ -30,6 +32,8 @@ BASELINE_EXCLUDES = (
     "service-account*.json", "secrets.json", "secrets.yaml", "secrets.yml",
     ".data/", "*.db", "*.db3", "*.sqlite", "*.sqlite3", "*-wal", "*-shm", "*-journal",
     ".instance_id", ".activation_audit.jsonl",
+    # Altare's own files in the app directory: `env` holds every secret of the deployment.
+    ".altare/",
 )
 # Templates are meant to be read and edited (.env.example is tracked on purpose
 # and CLAUDE.md rule 37 requires updating it). Excluding one made an agent's new
@@ -37,7 +41,18 @@ BASELINE_EXCLUDES = (
 TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 # The same patterns as bare, lower-case names, matched one path component at a time.
 EXCLUDED_NAMES = tuple(pattern.rstrip("/").lower() for pattern in BASELINE_EXCLUDES)
-_COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules")
+# RepowiseIntelligence writes thousands of generated pages here; git ignores it too.
+GENERATED_DIR = ".Codex"
+_COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", GENERATED_DIR)
+
+
+def is_special(path: str) -> bool:
+    """True for a pipe, socket or device: one of these fails a whole ``copytree``."""
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return False
+    return not (stat.S_ISREG(mode) or stat.S_ISDIR(mode) or stat.S_ISLNK(mode))
 
 
 def _name_excluded(name: str) -> bool:
@@ -52,17 +67,18 @@ def is_excluded(rel_path: str) -> bool:
     return any(_name_excluded(part) for part in PurePath(rel_path).parts)
 
 
-def copy_ignore(_directory: str, names: list[str]) -> set[str]:
-    """``shutil.copytree`` ignore callback: bulky dirs, secrets and runtime state."""
+def copy_ignore(directory: str, names: list[str]) -> set[str]:
+    """``shutil.copytree`` ignore callback: bulky dirs, secrets, runtime state, pipes."""
     return {
         name for name in names
         if _name_excluded(name) or any(fnmatch.fnmatchcase(name, skip) for skip in _COPY_SKIP)
+        or is_special(os.path.join(directory, name))
     }
 
 
 def _git_exclude_lines() -> list[str]:
     """Patterns for ``.git/info/exclude``, re-including the template files."""
-    return [*BASELINE_EXCLUDES, *(f"!*{suffix}" for suffix in TEMPLATE_SUFFIXES)]
+    return [*BASELINE_EXCLUDES, f"{GENERATED_DIR}/", *(f"!*{suffix}" for suffix in TEMPLATE_SUFFIXES)]
 
 _IDENTITY = ["-c", "user.email=agent@localhost", "-c", "user.name=Agent", "-c", "core.hooksPath=/dev/null",
              "-c", "commit.gpgsign=false"]

@@ -11,8 +11,10 @@ import os
 import tarfile
 from pathlib import Path
 
+from runtimes.adapters.internal_agent import InternalAgentAdapter
 from runtimes.adapters.workspace_baseline import _git
 from services import sandbox_seed as seed
+from services.sandbox_seed import pack_seed
 
 
 def _names(tar_bytes: bytes) -> set[str]:
@@ -290,3 +292,42 @@ def test_the_task_copy_drops_database_sidecars_too(tmp_path: Path) -> None:
         assert not [n for n in sidecars if n in copied], sorted(copied)
     finally:
         InternalAgentAdapter._remove_worktree(str(ws), path, tmp)
+
+
+def _altare_app(tmp_path: Path) -> Path:
+    """The app directory as Altare deploys it: no .git, the platform's own files beside ours."""
+    app = tmp_path / "app"
+    (app / ".altare" / "applogs").mkdir(parents=True)
+    (app / ".altare" / "env").write_text("ADMIN_PASSWORD=hunter2")
+    (app / ".altare" / "applogs" / "1.log").write_text("log")
+    os.mkfifo(app / ".altare" / "log.fifo")
+    docs = app / ".Codex" / "skills" / "repowise-intelligence" / "intelligence" / "documentation"
+    docs.mkdir(parents=True)
+    (docs / "generated.md").write_text("doc")
+    (app / "services").mkdir()
+    (app / "services" / "a.py").write_text("x = 1")
+    return app
+
+
+def test_altares_env_file_never_reaches_a_sandbox(tmp_path: Path) -> None:
+    """2026-12-23: every sandbox got .altare/env, the deployment's secrets."""
+    data, _ = pack_seed(str(_altare_app(tmp_path)))
+    assert _names(data) == {"services/a.py"}
+
+
+def test_a_task_on_altare_runs_in_a_copy_without_the_platforms_files(tmp_path: Path) -> None:
+    """The log pipe failed the copy, so tasks ran in the live app directory."""
+    app = _altare_app(tmp_path)
+    os.mkfifo(app / "services" / "other.fifo")
+    path, tmp = InternalAgentAdapter._create_worktree(str(app), "t1")
+    assert tmp is not None and path != str(app)
+    with tmp:
+        copied = {str(p.relative_to(path)) for p in Path(path).rglob("*") if ".git" not in p.parts and not p.is_dir()}
+        assert copied == {"services/a.py"}
+        assert _names(pack_seed(path)[0]) == {"services/a.py"}
+
+
+def test_a_walk_skips_pipes(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x")
+    os.mkfifo(tmp_path / "p")
+    assert _names(pack_seed(str(tmp_path))[0]) == {"a.py"}

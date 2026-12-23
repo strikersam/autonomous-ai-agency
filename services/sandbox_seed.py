@@ -18,7 +18,7 @@ import os
 import subprocess
 import tarfile
 
-from runtimes.adapters.workspace_baseline import is_excluded
+from runtimes.adapters.workspace_baseline import GENERATED_DIR, is_excluded, is_special
 
 log = logging.getLogger("qwen-proxy")
 
@@ -26,6 +26,7 @@ log = logging.getLogger("qwen-proxy")
 _SKIP_DIRS = frozenset({
     ".git", "node_modules", "__pycache__", ".venv", "venv", ".pytest_cache",
     ".mypy_cache", ".ruff_cache", "dist", "build", ".next", ".cache",
+    GENERATED_DIR,
 })
 _MAX_FILES = 20000
 _MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -64,7 +65,7 @@ def _walked(worktree_path: str) -> list[str]:
         )
         dirs[:] = keep
         for name in sorted(names):
-            if is_excluded(name):
+            if is_excluded(name) or is_special(os.path.join(root, name)):
                 continue
             found.append(os.path.relpath(os.path.join(root, name), worktree_path))
             if len(found) >= _MAX_FILES:
