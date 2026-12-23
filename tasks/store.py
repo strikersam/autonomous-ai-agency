@@ -455,10 +455,14 @@ class TaskStore:
             ]
             docs.sort(key=lambda d: _ts_to_float(d.get("updated_at", d.get("created_at", 0))))
             docs = docs[:window]
+        from tasks.outage import is_continuation
+
         now = time.time()
         docs = [d for d in docs if not (d.get("retry_not_before") or 0) > now]
         docs.sort(key=lambda d: (
             -_priority_rank(d.get("priority")),
+            # Finish what is half done first: behind a long queue its saved steps go stale.
+            not is_continuation(d),
             _ts_to_float(d.get("updated_at", d.get("created_at", 0))),
         ))
         return await _validate_tasks(docs[:limit])

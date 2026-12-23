@@ -815,7 +815,7 @@ class AgentRunner:
                         instruction, effective_history, requested_model, max_steps, user_id, memory_store
                     )
                 if resume is not None:
-                    await resume.planned(plan)
+                    await resume.planned(plan, self)
             self._log_event(session_id, "step_start", {"goal": plan.goal, "steps": len(plan.steps)})
 
             # ── Durable checkpoint: snapshot agent state after planning ──
@@ -1241,7 +1241,8 @@ class AgentRunner:
         if plan is None:
             return []
         await self._sync_sandbox_to_host()
-        files = sorted({path for saved in resume.steps for path in saved["files"]})
+        # Rule 20: only what a step reported, not every file a command left behind.
+        files = sorted({path for saved in resume.steps for path in saved["result"].get("changed_files") or []})
         commit = self._commit_step(f"{plan.goal[:100]} (steps done earlier)", files) if files else None
         return [commit] if commit else []
 
@@ -1519,6 +1520,7 @@ class AgentRunner:
             except Exception as exc:
                 tool_retry_count += 1
                 pending_selection_error = str(exc) or type(exc).__name__
+                selection_outage = run_resume.is_outage_error(exc)
                 if _cm_metrics.current() is not None:
                     _cm_metrics.current().selection_errors += 1
                 error_msg = f"tool selection failed: {exc}"
@@ -1645,6 +1647,7 @@ class AgentRunner:
                     "Tool selection budget ended with an unresolved model response error: "
                     f"{pending_selection_error}"
                 ],
+                "outage": selection_outage,
                 "changed_files": changed_files,
                 "observations": observations,
                 "models": {"executor": executor_model, "verifier": verifier_model},

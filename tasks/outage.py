@@ -21,6 +21,7 @@ log = logging.getLogger("qwen-proxy")
 EVENT = "brain_outage"
 CONTINUED = "run_continued"
 MAX_CONTINUATIONS = 20
+MAX_IDLE = 3  # continuations in a row that finished no further step
 _BASE_S = 120.0
 _MAX_S = 1800.0
 # Events after which an earlier outage or continuation no longer counts.
@@ -90,13 +91,22 @@ def defer(task: Task, exc: BaseException) -> bool:
     return True
 
 
+def is_continuation(doc: dict[str, Any]) -> bool:
+    """True for a stored task whose last run ended with saved steps left to continue."""
+    # Only the closing workflow entries follow it; a new run logs several more.
+    return any(e.get("event_type") == CONTINUED for e in (doc.get("execution_log") or [])[-3:])
+
+
 def continue_later(task: Task, done: int, total: int) -> bool:
     """Queue a run that ran out of time to go on from its saved steps; False at the cap."""
-    if len(_entries(task, CONTINUED, _RESETS)) >= MAX_CONTINUATIONS:
+    earlier = _entries(task, CONTINUED, _RESETS)
+    if len(earlier) >= MAX_CONTINUATIONS:
         return False
+    if len(earlier) >= MAX_IDLE and done <= int((earlier[-MAX_IDLE].metadata or {}).get("done", -1)):
+        return False  # its steps cannot be saved or need more than one run: this would repeat for ever
     _requeue(task, 0)
     task.add_log(
         f"Time for this run is up with {done} of {total} step(s) done; the next run continues from there",
-        event_type=CONTINUED, actor="system:coordinator", task_status=task.status,
+        event_type=CONTINUED, actor="system:coordinator", task_status=task.status, metadata={"done": done},
     )
     return True

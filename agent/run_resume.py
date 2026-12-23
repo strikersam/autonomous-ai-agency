@@ -25,10 +25,15 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 import shlex
+import shutil
 import subprocess  # nosec B404 - constant git argv, list form
+import tempfile
 import time
+import uuid
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +46,8 @@ MAX_STATE_BYTES = 2_000_000
 MAX_OBSERVATION_CHARS = 4_000
 # Attempts that ended without finishing one more step, and not because of an outage.
 MAX_STALLS = 3
+# Leftovers of running tools, for a repository that does not ignore them.
+_CACHES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules"})
 OUTAGE = "outage"
 TIME_BUDGET = "time_budget"
 
@@ -89,10 +96,11 @@ def _digest(content: str | None) -> str | None:
     return None if content is None else hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
-def _git(root: Path, *args: str) -> str | None:
+def _git(root: Path, *args: str, index: str | None = None) -> str | None:
+    env = {**os.environ, "GIT_INDEX_FILE": index} if index else None
     try:
         proc = subprocess.run(  # nosec B603 B607 - constant git argv, list form (no shell)
-            ["git", *args], cwd=root, capture_output=True, timeout=20)
+            ["git", *args], cwd=root, capture_output=True, timeout=60, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
     return proc.stdout.decode("utf-8", errors="replace") if proc.returncode == 0 else None
@@ -132,6 +140,10 @@ class RunResume:
         self.stalls = 0
         self._contiguous = True
         self._before: dict[str, str | None] = {}  # files a restore wrote, as they were
+        self._tree: str | None = None  # git tree of the working files after the last step
+        self._index = f"task-resume-{uuid.uuid4().hex}.index"
+        self._scratch = tempfile.mkdtemp(prefix="task-resume-")
+        weakref.finalize(self, shutil.rmtree, self._scratch, True)
 
     @classmethod
     def from_context(cls, context: dict[str, Any], root: str | Path) -> "RunResume | None":
@@ -169,6 +181,7 @@ class RunResume:
                     break
             self.restored = len(self.steps)
             await self._save()
+            self._tree = await self._working_tree(runner)
             log.info("Resuming %s: %d of %d step(s) already done", self.key, self.restored,
                      len(self.plan.steps))
             return [saved["result"] for saved in self.steps]
@@ -194,10 +207,40 @@ class RunResume:
         """True when an attached sandbox holds another commit than the workspace checked here."""
         if getattr(runner, "_mcp", None) is None:
             return False
-        raw = json.loads(await runner._mcp.call_tool("run_command", {"cmd": "git rev-parse HEAD", "timeout": 30}))
-        head = str(raw.get("stdout") or "").strip()
-        # A sandbox filled from this workspace has no commit of its own to compare.
-        return raw.get("exit_code") == 0 and bool(head) and head != self.revision
+        raw = json.loads(await runner._mcp.call_tool(
+            "run_command", {"cmd": "git log -1 --format='%H|%P|%s'", "timeout": 30}))
+        head, _, rest = str(raw.get("stdout") or "").strip().partition("|")
+        # A sandbox filled from this workspace starts at its own parentless "seed" commit
+        # (services/e2b_sandbox.py::seed_from_worktree): same files, another id.
+        return raw.get("exit_code") == 0 and bool(head) and rest != "|seed" and head != self.revision
+
+    async def _git_in(self, runner: Any, *args: str) -> str | None:
+        """git on the files the run edits (sandbox or workspace), through a private index."""
+        if getattr(runner, "_mcp", None) is None:
+            index = str(Path(self._scratch) / self._index)
+            return await asyncio.to_thread(_git, self.root, *args, index=index)
+        cmd = f"GIT_INDEX_FILE=/tmp/{self._index} git {shlex.join(args)}"  # nosec B108 - inside the sandbox
+        raw = json.loads(await runner._mcp.call_tool("run_command", {"cmd": cmd, "timeout": 60}))
+        return str(raw.get("stdout") or "") if raw.get("exit_code") == 0 else None
+
+    async def _working_tree(self, runner: Any) -> str | None:
+        """Tree id of every file that is not ignored, or ``None`` when git cannot tell."""
+        if await self._git_in(runner, "add", "-A") is None:
+            return None
+        return (await self._git_in(runner, "write-tree") or "").strip() or None
+
+    async def _changes(self, runner: Any) -> dict[str, str] | None:
+        """``{path: status}`` of what really changed since the last step, by whatever means:
+        a shell command or a sub-agent does not report the files it edits."""
+        last, self._tree = self._tree, await self._working_tree(runner)
+        if last is None or self._tree is None:
+            return None
+        out = await self._git_in(runner, "-c", "core.quotePath=false", "diff", "--no-renames",
+                                 "--name-status", last, self._tree)
+        if out is None:
+            return None
+        pairs = (line.split("\t", 1) for line in out.splitlines() if "\t" in line)
+        return {path: status for status, path in pairs if not _CACHES & set(path.split("/"))}
 
     async def _restore_step(self, runner: Any, saved: dict[str, Any], same_revision: bool) -> bool:
         files: dict[str, dict[str, Any]] = saved.get("files") or {}
@@ -213,19 +256,20 @@ class RunResume:
         before = {path: self._snapshot(path) for path in files}
         for path, entry in files.items():
             self._before.setdefault(path, before[path])
-            await _apply(runner, path, entry["content"])
+            await self._write(runner, path, entry["content"])
         result = dict(saved["result"])
+        reported = [path for path in files if path in (result.get("changed_files") or [])]
         if files and not same_revision:
-            issues = await runner._empirical_verify_async(list(files))
+            issues = await runner._empirical_verify_async([p for p, e in files.items() if e["content"] is not None])
             if issues:
                 log.info("Resume of %s redoes step %s: its checks no longer pass", self.key, result.get("step_id"))
                 await self._put_back(runner, before)
                 return False
             result["executed_checks"] = list(getattr(runner, "_last_executed_checks", []))
         runner._applied_content = {**(getattr(runner, "_applied_content", {}) or {}),
-                                   **{path: entry["content"] for path, entry in files.items()}}
-        if files and not same_revision:
-            result.update(runner._step_evidence(list(files)))
+                                   **{path: files[path]["content"] or "" for path in reported}}
+        if reported and not same_revision:
+            result.update(runner._step_evidence(reported))
         self.steps.append({"result": result, "files": files})
         self.done.add(int(result["step_id"]))
         return True
@@ -249,14 +293,20 @@ class RunResume:
 
     async def _put_back(self, runner: Any, contents: dict[str, str | None]) -> None:
         for path, content in contents.items():
-            if content is None:
-                # The file did not exist before this attempt. Remove it everywhere,
-                # or the next step still sees the empty file a restore created.
-                await _remove(runner, path)
-                (self.root / path).unlink(missing_ok=True)
-                continue
-            await _apply(runner, path, content)
-            (self.root / path).write_bytes(content.encode("utf-8"))  # keep the line endings
+            await self._write(runner, path, content)
+
+    async def _write(self, runner: Any, path: str, content: str | None) -> None:
+        """Make *path* hold exactly *content* everywhere; ``None`` means it does not exist."""
+        target = (self.root / path).resolve()
+        if not target.is_relative_to(self.root.resolve()):
+            raise ValueError("saved path leaves the workspace")
+        if content is None:
+            await _remove(runner, path)
+            target.unlink(missing_ok=True)
+            return
+        await _apply(runner, path, content)
+        if target.exists():
+            target.write_bytes(content.encode("utf-8"))  # the write above translates line endings
 
     async def _undo(self, runner: Any) -> None:
         """Take back only the files this restore wrote; the workspace may hold other work."""
@@ -274,7 +324,7 @@ class RunResume:
 
     # ── save ─────────────────────────────────────────────────────────────────
 
-    async def planned(self, plan: AgentPlan) -> None:
+    async def planned(self, plan: AgentPlan, runner: Any) -> None:
         """Save a fresh plan: planning alone takes minutes on a slow model."""
         from packages.runs.redaction import redact_value
 
@@ -287,7 +337,11 @@ class RunResume:
             self.plan, self._contiguous = None, False
             log.info("The plan of %s cannot be resumed; an interrupted run starts over", self.key)
             return
-        await self._save()
+        try:
+            self._tree = await self._working_tree(runner)
+            await self._save()
+        except Exception:
+            log.warning("Could not save the plan of %s", self.key, exc_info=True)
 
     async def record(self, runner: Any, result: dict[str, Any]) -> None:
         """Save an applied step. Steps after one that could not be saved are not saved."""
@@ -313,12 +367,18 @@ class RunResume:
 
         if result.get("status") != "applied":
             return None
+        changes = await self._changes(runner)
+        if changes is None:
+            log.info("Step %s of %s is not resumable: its changes are unknown", result.get("step_id"), self.key)
+            return None
         files: dict[str, dict[str, Any]] = {}
-        for path in dict.fromkeys(result.get("changed_files") or []):
-            content = await self._current(runner, path)
-            if content is None or redact_text(content) != content:
+        for path in dict.fromkeys([*(result.get("changed_files") or []), *changes]):
+            content = None if changes.get(path) == "D" else await self._current(runner, path)
+            # Empty and not seen by git: absent, or ignored. The sandbox cannot say which.
+            unknown = path not in changes and not content
+            if unknown or (content is not None and redact_text(content) != content):
                 log.info("Step %s of %s is not resumable: %s", result.get("step_id"), self.key,
-                         "contents unknown" if content is None else "contents look like a credential")
+                         "contents unknown" if unknown else "contents look like a credential")
                 return None
             files[path] = {"content": content, "base": await self._original(path)}
         return {"result": _keep_fingerprints(result, redact_value(_slim(result))), "files": files}

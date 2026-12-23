@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -16,9 +18,10 @@ from packages.config import settings
 from packages.runs import checkpoints
 from runtimes.base import RuntimeExecutionError, TaskResult, TaskSpec
 from runtimes.routing import RoutingDecision, RoutingPolicy, RuntimeRoutingPolicyEngine
+from services.e2b_sandbox import SANDBOX_WORKDIR, E2BSandboxSession
 from tasks import outage
 from tasks import service as svc
-from tasks.models import Task, TaskStatus
+from tasks.models import Task, TaskPriority, TaskStatus
 
 DOWN = "All 1 brain provider attempt(s) failed: nvidia: nvidia HTTP 429"
 PLAN = AgentPlan(goal="g", steps=[
@@ -540,3 +543,167 @@ async def test_nothing_is_restored_when_the_attempt_cannot_be_counted(tmp_path, 
     runner = _Runner(root)
     assert await runner.resume.restore(runner, 30) == [] and runner.resume.plan is None
     assert not (root / "f1.md").exists()
+
+
+# ── sandboxes, shell edits and the queue ─────────────────────────────────────
+
+def _bash() -> str | None:
+    found = shutil.which("bash")
+    if found and "system32" not in found.lower() and "windowsapps" not in found.lower():
+        return found
+    git_bash = Path(r"C:\Program Files\Git\bin\bash.exe")
+    return str(git_bash) if git_bash.exists() else None
+
+
+class _LocalBox:
+    """An E2B sandbox played by a local folder and a real shell."""
+
+    def __init__(self, box):
+        self.box, self.commands, self.files = box, self, SimpleNamespace(write=self.write, read=self.read)
+
+    def _local(self, text):
+        box = self.box.as_posix()
+        return text.replace("/tmp/", f"{box}-").replace(SANDBOX_WORKDIR, box).replace("C:/", "/c/")  # nosec B108
+
+    def _path(self, path):
+        return Path(self._local(str(path).replace("\\", "/")).replace("/c/", "C:/"))
+
+    async def run(self, cmd, timeout=0):
+        done = subprocess.run([_bash(), "-c", self._local(cmd)], capture_output=True, text=True)  # nosec - test shell
+        return SimpleNamespace(exit_code=done.returncode, stdout=done.stdout, stderr=done.stderr)
+
+    async def write(self, path, content):
+        target = self._path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content if isinstance(content, bytes) else content.encode())
+
+    async def read(self, path, **_):
+        return self._path(path).read_bytes().decode()
+
+    async def set_timeout(self, *_):
+        return None
+
+
+async def _seeded(box, host):
+    """A session filled by the real ``seed_from_worktree``."""
+    box.mkdir()
+    session = E2BSandboxSession.__new__(E2BSandboxSession)
+    vars(session).update(_configs=[], _config=SimpleNamespace(timeout_sec=600, provider="e2b"), _closed=False,
+                         _sandbox=_LocalBox(box), _leak_watch=None, _last_keepalive=time.time() + 1e9,
+                         _preview_hosts={}, _seeded=False, _base_sha=None)
+    assert await session.seed_from_worktree(str(host))
+    return session
+
+
+class _ShellRunner(_Runner):
+    """Step 2 edits step 1's file, adds one and deletes one with a command, and reports none of it."""
+
+    async def _execute_step(self, goal, step, *a, **kw):
+        result = await super()._execute_step(goal, step, *a, **kw)
+        if step["id"] == 2 and result["status"] == "applied":
+            cmd = "echo ADDED >> f1.md; echo n > extra.md; rm README.md"
+            if self._mcp is not None:
+                await self._mcp.call_tool("run_command", {"cmd": cmd})
+            else:
+                subprocess.run([_bash(), "-c", cmd], cwd=self.tools.root, check=True)  # nosec - test shell
+        return result
+
+
+@pytest.mark.skipif(_bash() is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("sandbox", [False, True])
+async def test_what_a_command_did_survives_a_resume(tmp_path, sandbox):
+    """With a sandbox this also proves that one filled from the host resumes at all."""
+    async def attempt(name, fail_at):
+        root = _repo(tmp_path / name)
+        runner = _ShellRunner(root, fail_at=fail_at)
+        work = root
+        if sandbox:
+            work = tmp_path / f"{name}-box"
+            runner._mcp = await _seeded(work, root)
+            runner.tools.apply_diff = lambda path, text: (work / path).write_text(text, encoding="utf-8")
+        await runner.go()
+        return runner, work
+
+    await attempt("a", 3)
+    second, work = await attempt("b", None)
+    assert second.planned == 0 and second.ran == [3]
+    assert (work / "f1.md").read_text(encoding="utf-8").strip() == "v1ADDED"
+    assert (work / "extra.md").read_text(encoding="utf-8").split() == ["n"]
+    assert not (work / "README.md").exists()
+
+
+async def test_a_restored_file_keeps_its_bytes(tmp_path):
+    root = _repo(tmp_path / "r")
+    resume, runner = RunResume("t1", "fp", root), _Runner(root)
+    await resume._write(runner, "dos.bat", "a\r\nb\r\n")
+    assert (root / "dos.bat").read_bytes() == b"a\r\nb\r\n"
+    with pytest.raises(ValueError):
+        await resume._write(runner, "../outside.txt", "x")
+
+
+async def test_an_outage_on_the_last_tool_call_of_a_step_is_an_outage(tmp_path, monkeypatch):
+    monkeypatch.setattr("agent.loop._max_explore_calls", lambda: 1)
+    runner = AgentRunner(ollama_base="http://localhost:1", workspace_root=_repo(tmp_path / "r"))
+    monkeypatch.setattr(runner, "_chat_json", AsyncMock(side_effect=RuntimeError(DOWN)))
+    result = await runner._execute_step(
+        goal="g", step={"id": 1, "description": "d", "files": ["f.md"], "type": "create"}, requested_model=None)
+    assert result["status"] == "failed" and result["outage"] is True
+
+
+async def test_a_gated_tool_edit_is_what_later_checks_see(tmp_path, monkeypatch):
+    root = _repo(tmp_path / "r")
+    runner = AgentRunner(ollama_base="http://localhost:1", workspace_root=root)
+    replies = iter([{"tool": "edit_file", "args": {"path": "README.md", "old_string": "base", "new_string": "new"}},
+                    {"status": "pass", "issues": [], "confidence": 0.9}, {"tool": "finish", "args": {"reason": "x"}}])
+    monkeypatch.setattr(runner, "_chat_json", AsyncMock(side_effect=lambda *a, **k: next(replies)))
+    runner._applied_content = {"README.md": "stale"}
+    await runner._execute_step(
+        goal="g", step={"id": 1, "description": "d", "files": [], "type": "analyze"}, requested_model=None)
+    assert runner._applied_content["README.md"].split() == ["new"]
+
+
+async def test_a_saved_step_keeps_its_digests(tmp_path):
+    root = _repo(tmp_path / "r")
+    runner = _Runner(root)
+    await runner.resume.restore(runner, 30)
+    await runner.resume.planned(PLAN.model_copy(deep=True), runner)
+    (root / "f1.md").write_text("v1", encoding="utf-8")
+    prints = {"auth/token": "abc"}
+    await runner.resume.record(runner, {"step_id": 1, "status": "applied", "changed_files": ["f1.md"],
+                                        "file_fingerprints": prints})
+    assert runner.resume.steps[0]["result"]["file_fingerprints"] == prints
+
+
+async def test_the_internal_agent_hands_the_resume_key_to_the_loop(tmp_path, monkeypatch):
+    from runtimes.adapters import internal_agent
+
+    seen = []
+
+    async def _run(self, *a, **kw):
+        seen.append(self.resume)
+        return {"steps": [], "report": "r" * 100, "judge": {}}
+
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", _run)
+    adapter = internal_agent.InternalAgentAdapter({"workspace_root": str(tmp_path)})
+    await adapter.execute(TaskSpec(task_id="t", instruction="x", workspace_path=str(tmp_path),
+                                   context={"resume": {"key": "t9", "fingerprint": "fp"}}))
+    assert seen and seen[0].key == "task-resume-t9"
+
+
+def test_a_run_that_never_gets_further_is_not_continued_for_ever():
+    task = Task(owner_id="o", title="t")
+    assert [outage.continue_later(task, 2, 5) for _ in range(4)] == [True, True, True, False]
+    moving = Task(owner_id="o", title="t")
+    assert all(outage.continue_later(moving, done, 9) for done in range(6))
+
+
+async def test_a_half_finished_task_goes_before_new_ones_of_its_priority():
+    from tasks.store import TaskStore
+
+    store = TaskStore()
+    new, half, urgent = (Task(owner_id="o", title=title, pending_agent_run=True) for title in ("new", "half", "urgent"))
+    urgent.priority = TaskPriority.URGENT
+    outage.continue_later(half, 1, 3)
+    for task in (new, half, urgent):
+        await store.create(task)
+    assert [t.title for t in await store.list_pending(limit=3)] == ["urgent", "half", "new"]
