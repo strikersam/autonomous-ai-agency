@@ -212,13 +212,25 @@ def permits(provider_id: str, base_url: str = "", model: str | None = None) -> b
     return decide(classify(provider_id, base_url, model)).allowed
 
 
+def canonical_id(provider_id: str) -> str:
+    """billing.yaml's id for *provider_id* (aliases resolved); unknown ids unchanged."""
+    pid = (provider_id or "").strip().lower()
+    return str((_load_registry().get(pid) or {}).get("id") or pid)
+
+
+def free_models(provider_id: str) -> list[str]:
+    """The only models of *provider_id* that are free, when billing.yaml names them."""
+    row = _load_registry().get((provider_id or "").strip().lower()) or {}
+    return [str(m) for m in row.get("free_models") or []]
+
+
 def filter_providers(
     providers: Iterable[T], model: str | None = None,
 ) -> tuple[list[T], list[tuple[str, str]]]:
     """Split ``ProviderConfig``-like objects into (allowed, [(provider_id, reason)]).
 
-    A provider is kept when its default model or the requested *model* is permitted;
-    the caller must still check each model it actually sends (``permits``), since a
+    A provider is kept when its default model, the requested *model* or one of its
+    listed free models is permitted; the caller must still check each model it actually sends (``permits``), since a
     kept provider can serve a model the mode forbids.
 
     Order is kept, except that under ``local_first_free_cloud`` local endpoints move to
@@ -237,6 +249,9 @@ def filter_providers(
         if not d.allowed and model:
             requested = decide(classify(pid, url, model), mode)
             d = requested if requested.allowed else d
+        if not d.allowed:
+            free = (decide(classify(pid, url, m), mode) for m in free_models(pid))
+            d = next((f for f in free if f.allowed), d)
         if d.allowed:
             allowed.append((d.classification.local, p))
         else:
