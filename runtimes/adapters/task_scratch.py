@@ -17,12 +17,14 @@ import stat
 import tempfile
 import threading
 import time
+import uuid
 from typing import Any, Callable
 
 log = logging.getLogger("qwen-proxy")
 
 # The folders ``InternalAgentAdapter`` and ``clone_repo_workspace`` make.
-COPY_PREFIXES = ("llm-task-wt-", "llm-task-copy-", "llm-task-clone-")
+_TRASH_PREFIX = "llm-task-old-"
+COPY_PREFIXES = ("llm-task-wt-", "llm-task-copy-", "llm-task-clone-", _TRASH_PREFIX)
 MIN_AGE_S = 2 * 3600.0
 BEAT_S = 600.0
 
@@ -43,7 +45,11 @@ def hold(path: str) -> None:
         if _beating:
             return
         _beating = True
-    threading.Thread(target=_beat_forever, name="task-copy-heartbeat", daemon=True).start()
+    try:
+        threading.Thread(target=_beat_forever, name="task-copy-heartbeat", daemon=True).start()
+    except RuntimeError as exc:  # no thread to spare: the task still runs, the next copy tries again
+        _beating = False
+        log.warning("Task copies: heartbeat not started: %s", exc)
 
 
 def _beat_forever() -> None:
@@ -70,17 +76,31 @@ def _is_leftover(entry: os.DirEntry[str], cutoff: float) -> bool:
     """True for a task copy nobody claims or has refreshed since *cutoff*. Links never are."""
     if not entry.name.startswith(COPY_PREFIXES) or not entry.is_dir(follow_symlinks=False):
         return False
-    with _lock:
-        if _key(entry.path) in _held:
-            return False
+    if _key(entry.path) in _held:
+        return False
     # ctime too: copytree gives a new copy the old mtime of its source.
     info = os.lstat(entry.path)
     return max(info.st_mtime, info.st_ctime) < cutoff
 
 
+def _take_leftover(entry: os.DirEntry[str], cutoff: float) -> str | None:
+    """Move a leftover to a name nobody uses and return it, or ``None`` when it is in use.
+
+    A retry makes its worktree at the same path again. It claims the path first, so
+    under the lock it is either seen as claimed or gets a path that is already free.
+    """
+    with _lock:
+        if not _is_leftover(entry, cutoff):
+            return None
+        trash = os.path.join(os.path.dirname(entry.path), f"{_TRASH_PREFIX}{uuid.uuid4().hex}")
+        os.rename(entry.path, trash)
+        return trash
+
+
 def _retry_writable(func: Callable[..., Any], path: str, exc: BaseException) -> None:
     """Git's object files are read-only, which stops a delete on Windows."""
-    if not isinstance(exc, PermissionError) or func not in (os.unlink, os.rmdir):
+    refused = isinstance(exc, PermissionError) and func in (os.unlink, os.rmdir)
+    if not refused or os.path.islink(path):  # chmod would change the file a link points to
         raise exc
     os.chmod(path, stat.S_IRWXU)
     func(path)
@@ -99,8 +119,9 @@ def sweep_leftover_copies() -> list[str]:
         return removed
     for entry in found:
         try:
-            if _is_leftover(entry, cutoff):
-                shutil.rmtree(entry.path, onexc=_retry_writable)
+            trash = _take_leftover(entry, cutoff)
+            if trash is not None:
+                shutil.rmtree(trash, onexc=_retry_writable)
                 removed.append(entry.name)
         except OSError as exc:
             failed.append(f"{entry.name}: {exc}")
