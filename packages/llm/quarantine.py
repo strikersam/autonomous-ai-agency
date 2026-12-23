@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 
 log = logging.getLogger("llm.quarantine")
 
@@ -34,7 +35,7 @@ _FUNDS_SIGNALS: tuple[str, ...] = (
     "out of credit", "credits", "credit",
     "billing", "payment required", "payment", "card on file",
     "top up", "top-up", "upgrade your account", "upgrade your plan",
-    "free plan",
+    "free plan", "daily free allocation",
 )
 # Phrases that mean a quota window that resets by itself. Checked first for
 # 429s: Gemini's free-tier 429 says "exceeded your current quota, please check
@@ -77,7 +78,9 @@ def _provider_message(body: str) -> str | None:
     if not isinstance(data, dict):
         return None if isinstance(data, list) else body
     parts: list[str] = []
-    for container in (data, data.get("error")):
+    # Cloudflare lists its errors: {"errors": [{"code": 3036, "message": "…"}]}.
+    listed = data.get("errors") if isinstance(data.get("errors"), list) else []
+    for container in (data, data.get("error"), *listed):
         if isinstance(container, str):
             parts.append(container)
         elif isinstance(container, dict):
@@ -86,7 +89,10 @@ def _provider_message(body: str) -> str | None:
 
 
 def is_model_not_allowed(status: int | None, body: str = "") -> bool:
-    """True for a 403 whose structured error code is ``model_not_allowed``.
+    """True for a 403 whose structured error code says this key may not use the model.
+
+    ``model_not_allowed``, or Cloudflare's 5035 (needs the paid Workers plan), 5018
+    and 3041 (account not allowed).
 
     Only the parsed ``code`` field counts, never the raw body: a funds refusal
     that echoes request text containing the token must stay a funds refusal.
@@ -101,7 +107,10 @@ def is_model_not_allowed(status: int | None, body: str = "") -> bool:
         return False
     error = data.get("error")
     codes = [data.get("code"), error.get("code") if isinstance(error, dict) else None]
-    return "model_not_allowed" in codes
+    listed = data.get("errors") if isinstance(data.get("errors"), list) else []
+    return "model_not_allowed" in codes or any(
+        isinstance(e, dict) and e.get("code") in (5035, 5018, 3041) for e in listed
+    )
 
 
 def is_funds_refusal(status: int | None, body: str = "") -> bool:
@@ -139,6 +148,20 @@ def quarantine_seconds() -> float:
         return 24 * 3600.0
 
 
+def _until_daily_reset(provider_id: str, ttl: float) -> float:
+    """Shorten *ttl* to 00:00 UTC for Cloudflare, whose free allowance resets then."""
+    if ttl <= 0 or provider_id != "cloudflare":
+        return ttl
+    return min(ttl, seconds_to_utc_midnight() + 60)
+
+
+def seconds_to_utc_midnight() -> float:
+    """Seconds until the next 00:00 UTC."""
+    now = datetime.now(timezone.utc)
+    midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return (midnight - now).total_seconds()
+
+
 def quarantine_provider(provider_id: str, reason: str) -> None:
     """Take *provider_id* out of the brain chain for the configured window.
 
@@ -147,7 +170,7 @@ def quarantine_provider(provider_id: str, reason: str) -> None:
     """
     if not provider_id:
         return
-    ttl = quarantine_seconds()
+    ttl = _until_daily_reset(provider_id, quarantine_seconds())
     try:
         from services import brain_failover
         if ttl <= 0:

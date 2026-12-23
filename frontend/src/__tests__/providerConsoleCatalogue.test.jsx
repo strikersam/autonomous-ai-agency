@@ -8,6 +8,7 @@ import { mergeProviders, CATALOGUE } from '../v5/components/ProviderConsole';
 test.each([
   ['altare', 'AGENCY_ALTARE_API_KEY', 'cheap'],
   ['subq', 'SUBQ_API_KEY', 'free'],
+  ['cloudflare', 'CLOUDFLARE_API_TOKEN', 'free'],
 ])('%s is listed with its key env and tier', (id, keyEnv, tier) => {
   const entry = CATALOGUE.find(e => e.id === id);
   expect(entry).toBeDefined();

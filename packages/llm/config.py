@@ -386,6 +386,8 @@ def _load_providers(raw: dict[str, Any]) -> dict[str, ProviderConfig]:
         provider = _build(
             ProviderConfig, body, id=str(pid), key_env=[str(k) for k in key_env]
         )
+        from packages.ai.brain_config import with_cloudflare_account
+        provider.base_url = with_cloudflare_account(provider.base_url)
         if provider.enabled and not provider.base_url.strip():
             # `base_url: ${VAR}` with VAR unset yields "". Admitting it gives a
             # provider every request routed to it will fail against, which the

@@ -229,7 +229,7 @@ def test_all_provider_ids_returns_literal_args():
     expected = set(typing.get_args(BrainProvider))
     actual = set(all_provider_ids())
     assert actual == expected
-    assert len(actual) == 20  # 20 supported providers (siliconflow 2026-10-02, altare 2026-12-11, subq 2026-12-18)
+    assert len(actual) == 21  # 21 supported providers (siliconflow 2026-10-02, altare 2026-12-11, subq 2026-12-18, cloudflare 2026-12-23)
 
 
 def test_get_provider_candidates_returns_copy():
