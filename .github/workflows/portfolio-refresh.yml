@@ -2,7 +2,8 @@ name: Portfolio Refresh
 
 # Autonomous portfolio management: on a schedule, re-sweep real signals
 # (roadmap backlog, bug log, open PRs/issues, optional research trends) into
-# WSJF-ranked initiatives, publish a digest, and refresh the live dashboard.
+# WSJF-ranked initiatives and publish them in the run summary. The live board
+# rebuilds itself inside the backend (tasks/autonomy_triage.py).
 
 on:
   schedule:
@@ -43,7 +44,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PORTFOLIO_REPO: ${{ github.repository }}
-          # Backend origin to refresh — reuses the existing RENDER_BACKEND_URL secret.
-          BACKEND_URL: ${{ secrets.RENDER_BACKEND_URL }}
           PORTFOLIO_RESEARCH: ${{ github.event.inputs.research == 'true' && '1' || '0' }}
         run: python3 .github/scripts/portfolio_refresh.py
