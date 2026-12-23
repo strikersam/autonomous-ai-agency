@@ -48,6 +48,7 @@ _ceo_supervisor_task: "asyncio.Task | None" = None
 # Module-level handle to the single Render platform-monitoring task (idempotency):
 # a duplicate would double every Render API call the loop makes.
 _render_ops_task: "asyncio.Task | None" = None
+_altare_ops_task: "asyncio.Task | None" = None
 
 _memory_guard_task: "asyncio.Task | None" = None
 _pr_approval_gate_task: "asyncio.Task | None" = None
@@ -247,7 +248,8 @@ class BackgroundServices:
                 if isinstance(result, Exception) and not isinstance(result, asyncio.CancelledError):
                     log.warning("Autonomy task shutdown error: %s", result)
         global _trend_watch_task, _ephemeral_reaper_task, _ceo_supervisor_task
-        global _render_ops_task
+        global _render_ops_task, _altare_ops_task
+        _altare_ops_task = None
         _trend_watch_task = None
         _ephemeral_reaper_task = None
         _ceo_supervisor_task = None
@@ -634,6 +636,21 @@ def _start_autonomy_loops(scheduler: "AgentScheduler") -> list:
             )
     except Exception as exc:  # noqa: BLE001
         log.warning("Render ops monitor could not start: %s", exc)
+
+    # 7b. Altare platform monitor — the same view for the platform we run on now.
+    #     Started whenever a token exists; the live switch is checked every tick.
+    global _altare_ops_task
+    try:
+        from packages.config import settings as _settings
+        from services.altare_ops import altare_ops_loop
+        if not _settings.altare_token:
+            log.info("Altare ops monitor disabled (set ALTARE_TOKEN to enable)")
+        elif _altare_ops_task is None or _altare_ops_task.done():
+            _altare_ops_task = asyncio.get_running_loop().create_task(altare_ops_loop())
+            tasks.append(_altare_ops_task)
+            log.info("Altare ops monitor started — failed and stalled deploys self-heal")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Altare ops monitor could not start: %s", exc)
 
     # 8. Memory guard — periodic gc + glibc malloc_trim to return freed pages to
     #    the OS. Without it, RSS creeps monotonically on the 512MB dyno (glibc
