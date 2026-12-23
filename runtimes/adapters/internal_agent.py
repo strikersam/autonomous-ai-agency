@@ -28,7 +28,7 @@ from agent.run_resume import RunResume
 from packages.ai.router import ProviderConfig, _normalize_nvidia_base_url
 from packages.task_dirs import TaskDir, claim, release
 from runtimes.adapters.delivery import assess_delivery, clone_repo_workspace
-from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline, only_vanished_files
+from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline, only_vanished_files, remove_tree
 from runtimes.adapters.harness_sync import persist_spec, seed_spec
 from runtimes.base import (
     IntegrationMode,
@@ -374,6 +374,22 @@ class InternalAgentAdapter(RuntimeAdapter):
         Raises:
             RuntimeExecutionError: If the AgentRunner fails during execution.
         """
+        base_workspace = spec.workspace_path or self._workspace_root
+        worktree_path, worktree_tmp = await self._open_workspace(spec, base_workspace)
+        try:
+            return await self._execute_in(spec, base_workspace, worktree_path, worktree_tmp)
+        except BaseException:
+            # Most failures have removed the folder by now; one raised in between has not.
+            if os.path.isdir(worktree_path):
+                await _finish_through_cancels(asyncio.to_thread(
+                    self._remove_worktree, base_workspace, worktree_path, worktree_tmp))
+            raise
+
+    async def _execute_in(
+        self, spec: TaskSpec, base_workspace: str, worktree_path: str,
+        _worktree_tmp: "tempfile.TemporaryDirectory | None",
+    ) -> TaskResult:
+        """Run the task in its own folder, *worktree_path*, and remove that folder."""
         nvidia_chain = _nvidia_provider_chain()
 
         # Resolve LLM provider through the per-surface policy (honours allow_paid
@@ -398,8 +414,6 @@ class InternalAgentAdapter(RuntimeAdapter):
         # Each task executes in its own git worktree (or a temp dir copy if
         # the workspace is not a git repo).  This prevents concurrent tasks
         # from clobbering each other's in-flight edits.
-        base_workspace = spec.workspace_path or self._workspace_root
-        worktree_path, _worktree_tmp = await self._open_workspace(spec, base_workspace)
         # A task shipped to an external repo must not exchange harness state with
         # the agency's own workspace.
         _sync_harness = not spec.context.get("repo_url")
@@ -689,7 +703,21 @@ class InternalAgentAdapter(RuntimeAdapter):
             if tmp is not None:
                 return tmp.name, tmp
         # In a thread: git plus a full workspace copy froze the event loop.
-        return await asyncio.to_thread(self._create_worktree, base_workspace, spec.task_id or "adhoc")
+        making = asyncio.ensure_future(
+            asyncio.to_thread(self._create_worktree, base_workspace, spec.task_id or "adhoc"))
+        try:
+            return await asyncio.shield(making)
+        except asyncio.CancelledError:
+            # The thread goes on: wait for its folder, which nobody else knows about.
+            await _finish_through_cancels(self._discard_workspace(making, base_workspace))
+            raise
+
+    async def _discard_workspace(self, making: "asyncio.Future", base_workspace: str) -> None:
+        try:
+            path, tmp = await making
+        except Exception:  # noqa: BLE001 - nothing was made
+            return
+        await asyncio.to_thread(self._remove_worktree, base_workspace, path, tmp)
 
     @staticmethod
     def _create_worktree(
@@ -912,5 +940,9 @@ class InternalAgentAdapter(RuntimeAdapter):
             )
         except Exception as exc:
             _log.debug("git worktree remove failed: %s", exc)
-        shutil.rmtree(worktree_path, ignore_errors=True)
-        release(worktree_path)
+        try:
+            remove_tree(worktree_path)
+        except OSError as exc:
+            _log.warning("Task folder not removed, the regular cleanup will retry: %s", exc)
+        finally:
+            release(worktree_path)

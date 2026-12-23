@@ -199,6 +199,22 @@ def _is_leftover(entry: os.DirEntry[str], max_age_s: float) -> bool:
     return age >= max_age_s or age >= ABANDONED_AGE_S and is_abandoned(entry.path)
 
 
+def remove_tree(path: str) -> None:
+    """``shutil.rmtree`` that also gets rid of read-only folders, which a copy keeps."""
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        return
+    except PermissionError:
+        os.chmod(path, 0o700)
+        for dirpath, dirnames, _files in os.walk(path):
+            for name in dirnames:
+                full = os.path.join(dirpath, name)
+                if not os.path.islink(full):
+                    os.chmod(full, 0o700)
+        shutil.rmtree(path)
+
+
 def _forget_worktrees(app_dir: str) -> None:
     """Let git drop its record of worktrees whose folder is gone."""
     try:
@@ -221,7 +237,7 @@ def remove_leftover_task_dirs(max_age_s: float = LEFTOVER_AGE_S, app_dir: str | 
         for entry in _task_dirs_in(place):
             try:
                 if _is_leftover(entry, max_age_s):
-                    shutil.rmtree(entry.path)
+                    remove_tree(entry.path)
                     removed += 1
                     worktree = worktree or fnmatch.fnmatchcase(entry.name, _WORKTREE_DIR)
             except OSError as exc:

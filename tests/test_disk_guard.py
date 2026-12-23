@@ -220,3 +220,126 @@ def test_the_doctor_shows_disk_use(client):
     checks = client.get("/api/doctor/public").json()["checks"]
     disk = next(check for check in checks if check["id"] == "disk")
     assert disk["status"] in ("pass", "warn") and "MB" in disk["detail"]
+
+
+def test_the_alert_really_reaches_the_notifier(app, monkeypatch):
+    """The real class: a method that does not exist would only have been logged."""
+    from telegram_service import NotificationDispatcher
+
+    sent = []
+    monkeypatch.setattr(NotificationDispatcher, "_notify_telegram", lambda _self, text: sent.append(text))
+    disk_guard._alert("task folders use 9 MB", str(app))
+    assert len(sent) == 1 and "task folders use 9 MB" in sent[0]
+
+
+def test_hard_links_count_once(app):
+    _fill(app / "store", 5)
+    for i in range(4):
+        os.link(app / "store" / "big.bin", app / f"link{i}")
+    assert disk_guard.folder_mb(str(app)) == 5
+
+
+def test_read_only_folders_are_removed_too(app, monkeypatch):
+    left = Path(tempfile.mkdtemp(prefix="llm-task-copy-"))
+    inner = left / "ro" / "deeper"
+    inner.mkdir(parents=True)
+    (inner / "file").write_text("x", encoding="utf-8")
+    outside = app / "outside"
+    outside.mkdir(mode=0o500)
+    (left / "link").symlink_to(outside, target_is_directory=True)
+    for folder in (inner, inner.parent):
+        folder.chmod(0o500)
+    _age(left, 48 * 3600)
+    if os.geteuid() == 0:  # root ignores modes: refuse the way a normal account would
+        real = wb.shutil.rmtree
+
+        def rmtree(path, *args, **kwargs):
+            if any(not d.is_symlink() and d.is_dir() and not d.stat().st_mode & 0o200 for d in Path(path).rglob("*")):
+                raise PermissionError(13, "Permission denied")
+            real(path, *args, **kwargs)
+
+        monkeypatch.setattr(wb.shutil, "rmtree", rmtree)
+    assert wb.remove_leftover_task_dirs(app_dir=str(app)) == 1
+    assert not left.exists() and outside.stat().st_mode & 0o777 == 0o500
+
+
+def test_the_doctor_does_not_queue_behind_a_measurement(app, monkeypatch):
+    monkeypatch.setattr(disk_guard, "APP_DIR", str(app))
+    disk_guard.health()
+    with disk_guard._measure_lock:
+        assert "MB" in disk_guard.health()[1]  # answers from the last result
+        monkeypatch.setattr(disk_guard, "_cache", None)
+        assert disk_guard.health() == ("pass", "Disk use in MB is being measured.")
+
+
+def _worktree_repo(app, monkeypatch):
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(disk_guard, "require_room", lambda *_a: None)
+    repo = app / "repo"
+    repo.mkdir()
+    wb._git(str(repo), "init", "-q")
+    wb._git(str(repo), *wb._IDENTITY, "commit", "-q", "--allow-empty", "-m", "x")
+    return repo
+
+
+def _assert_nothing_left(app):
+    assert wb.task_dir_paths(str(app)) == []
+    assert not [path for path in task_dirs._claims if "llm-task-wt-" in path]
+
+
+@pytest.mark.asyncio
+async def test_a_run_cancelled_while_its_folder_is_made_leaves_nothing(app, monkeypatch):
+    from runtimes.adapters.internal_agent import InternalAgentAdapter
+    from runtimes.base import TaskSpec
+
+    repo = _worktree_repo(app, monkeypatch)
+    make, begun = InternalAgentAdapter._create_worktree, []
+
+    def slow(*args):
+        begun.append(1)
+        time.sleep(0.3)
+        return make(*args)
+
+    monkeypatch.setattr(InternalAgentAdapter, "_create_worktree", staticmethod(slow))
+    adapter = InternalAgentAdapter({"workspace_root": str(repo)})
+    run = asyncio.create_task(adapter.execute(TaskSpec(task_id="c1", instruction="x", workspace_path=str(repo))))
+    while not begun:
+        await asyncio.sleep(0.01)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    _assert_nothing_left(app)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["seed_spec", "persist_spec"])
+async def test_an_error_before_or_after_the_run_leaves_nothing(app, monkeypatch, where):
+    from runtimes.adapters import internal_agent
+    from runtimes.base import TaskSpec
+
+    async def fake_run(self, *args, **kwargs):
+        return {"steps": [], "report": "a report of more than twenty letters", "commits": [],
+                "pr_url": None, "judge": {"verdict": "APPROVED"}}
+
+    def fail(*_args):
+        raise OSError("disk full")
+
+    repo = _worktree_repo(app, monkeypatch)
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", fake_run)
+    monkeypatch.setattr(internal_agent, where, fail)
+    adapter = internal_agent.InternalAgentAdapter({"workspace_root": str(repo)})
+    with pytest.raises(OSError, match="disk full"):
+        await adapter.execute(TaskSpec(task_id="c2", instruction="x", workspace_path=str(repo)))
+    _assert_nothing_left(app)
+
+
+@needs_locks
+def test_a_removed_worktree_gives_its_mark_back(app, monkeypatch):
+    from runtimes.adapters.internal_agent import InternalAgentAdapter
+
+    repo = _worktree_repo(app, monkeypatch)
+    path, tmp = InternalAgentAdapter._create_worktree(str(repo), "c3")
+    assert path in task_dirs._claims
+    InternalAgentAdapter._remove_worktree(str(repo), path, tmp)
+    _assert_nothing_left(app)

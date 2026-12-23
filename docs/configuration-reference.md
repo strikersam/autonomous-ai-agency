@@ -455,7 +455,7 @@ the 512MB free-instance OOM ceiling.
 | `MALLOC_TRIM_THRESHOLD_` | `100000` (Dockerfile/render.yaml) | Bytes of free space at the top of the heap before glibc returns it to the OS. Low value keeps the baseline down; mid-arena fragmentation is handled by the memory guard's explicit `malloc_trim(0)`. |
 | `MEMORY_GUARD_ENABLED` | `true` | In-process loop that periodically runs `gc.collect()` + glibc `malloc_trim(0)` to hand freed pages back to the kernel — the piece automatic top-of-heap trimming misses. Fail-soft; skips the trim on non-glibc libc. |
 | `MEMORY_GUARD_INTERVAL_SEC` | `180` | How often the memory guard sweeps, floored at 30s so a bad value cannot busy-loop. A trim is microseconds, so the cost is negligible. |
-| `DISK_GUARD_ENABLED` | `true` | Deletes task folders that no live process uses, at startup and regularly, and refuses a new task while the disk is nearly full (task folders over budget, app above 85% of the plan, or under 500 MB free). Off: only the startup cleanup runs. Also in Settings → Platform controls. |
+| `DISK_GUARD_ENABLED` | `true` | Deletes task folders whose run has ended, at startup and regularly, and refuses a new task while the disk is nearly full (task folders over budget, app above 85% of the plan, or under 500 MB free). Off: only the startup cleanup runs. Also in Settings → Platform controls. |
 | `DISK_GUARD_INTERVAL_SEC` | `600` | Seconds between two cleanups (60–86400). |
 | `TASK_DISK_BUDGET_MB` | `5120` | The most all task folders together may use (at least 256). |
 | `APP_DISK_LIMIT_MB` | `0` | Disk size of the hosting plan. `0` is automatic: 15360 (15 GB) on Altare, no limit elsewhere. Altare does not stop writes at the plan's size, so the app measures its own use. |

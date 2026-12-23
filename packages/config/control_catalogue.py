@@ -1989,7 +1989,7 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         "Disk space for task folders (MB)",
         "platform_ops",
         "5120",
-        "The most all task folders together may use. Above it, new tasks wait for a retry.",
+        "The most all task folders together may use. Above it, new tasks are refused.",
         live=True,
         minimum=256,
         maximum=1048576,

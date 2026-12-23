@@ -61,16 +61,22 @@ class DiskUse:
 
 
 def folder_mb(path: str) -> int:
-    """Disk space used below *path* in MB; links are not followed."""
+    """Disk space used below *path* in MB; links are not followed, hard links count once."""
     total, stack = 0, [path]
+    linked: set[tuple[int, int]] = set()
     while stack:
         try:
             with os.scandir(stack.pop()) as entries:
                 for entry in entries:
                     try:
                         info = entry.stat(follow_symlinks=False)
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                        if info.st_nlink > 1 and not is_dir:
+                            if (info.st_dev, info.st_ino) in linked:
+                                continue
+                            linked.add((info.st_dev, info.st_ino))
                         total += getattr(info, "st_blocks", 0) * 512 or info.st_size
-                        if entry.is_dir(follow_symlinks=False):
+                        if is_dir:
                             stack.append(entry.path)
                     except OSError:
                         continue  # removed while we looked
@@ -89,19 +95,23 @@ def limit_mb(app_dir: str) -> int:
 
 def measure(app_dir: str = APP_DIR, fresh: bool = False) -> DiskUse:
     """Current use, at most a minute old unless *fresh*. Blocking: call it in a thread."""
-    global _cache
     with _measure_lock:
-        if not fresh and _cache and _cache[1] == app_dir and time.monotonic() - _cache[0] < _CACHE_S:
-            return _cache[2]
-        limit = limit_mb(app_dir)
-        use = DiskUse(
-            task_mb=sum(folder_mb(path) for path in wb.task_dir_paths(app_dir)),
-            app_mb=folder_mb(app_dir) if limit else 0,
-            limit_mb=limit,
-            free_mb=shutil.disk_usage(app_dir).free // _MB,
-        )
-        _cache = (time.monotonic(), app_dir, use)
-        return use
+        return _measure(app_dir, fresh)
+
+
+def _measure(app_dir: str, fresh: bool) -> DiskUse:
+    global _cache
+    if not fresh and _cache and _cache[1] == app_dir and time.monotonic() - _cache[0] < _CACHE_S:
+        return _cache[2]
+    limit = limit_mb(app_dir)
+    use = DiskUse(
+        task_mb=sum(folder_mb(path) for path in wb.task_dir_paths(app_dir)),
+        app_mb=folder_mb(app_dir) if limit else 0,
+        limit_mb=limit,
+        free_mb=shutil.disk_usage(app_dir).free // _MB,
+    )
+    _cache = (time.monotonic(), app_dir, use)
+    return use
 
 
 def largest_folders(app_dir: str = APP_DIR, count: int = 5) -> str:
@@ -136,10 +146,22 @@ def require_room(app_dir: str = APP_DIR) -> None:
 
 
 def health() -> tuple[str, str]:
-    """``(pass|warn, detail)`` for the Doctor. Blocking: call it in a thread."""
-    use = measure()
+    """``(pass|warn, detail)`` for the Doctor. Blocking: call it in a thread.
+
+    The Doctor needs no login: while one call measures, the others use the last result
+    instead of each holding a thread.
+    """
+    if _measure_lock.acquire(blocking=False):
+        try:
+            use = _measure(APP_DIR, fresh=False)
+        finally:
+            _measure_lock.release()
+    elif _cache:
+        use = _cache[2]
+    else:
+        return "pass", "Disk use in MB is being measured."
     if problem := use.problem():
-        return "warn", f"New tasks wait: {problem}."
+        return "warn", f"New tasks are refused: {problem}."
     app = f"app uses {use.app_mb} of {use.limit_mb} MB, " if use.limit_mb else f"{use.free_mb} MB free, "
     return "pass", f"{app}task folders {use.task_mb} of {disk_settings.task_disk_budget_mb()} MB."
 
@@ -150,8 +172,8 @@ def _alert(problem: str, app_dir: str) -> None:
     try:
         from telegram_service import NotificationDispatcher
 
-        NotificationDispatcher().dispatch(
-            f"Disk nearly full: {problem}. New tasks wait until there is room.", channel="telegram")
+        NotificationDispatcher().send_manual_notification(
+            f"Disk nearly full: {problem}. New tasks are refused until there is room.")
     except Exception as exc:  # noqa: BLE001 - an alert must not stop the cleanup
         log.warning("Disk alert not sent: %s", exc)
 

@@ -111,7 +111,7 @@ class TestInternalAgentAdapterProviderChain:
 
         # Verify execute() source code does not reference provider_chain=
         import textwrap
-        src = _inspect.getsource(InternalAgentAdapter.execute)
+        src = _inspect.getsource(InternalAgentAdapter._execute_in)
         assert "provider_chain=" not in src, (
             "InternalAgentAdapter.execute() still passes provider_chain= to AgentRunner; "
             "this crashes at runtime"
