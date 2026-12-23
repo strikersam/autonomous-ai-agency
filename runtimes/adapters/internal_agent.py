@@ -30,6 +30,7 @@ from packages.task_dirs import TaskDir, claim, release
 from runtimes.adapters.delivery import assess_delivery, clone_repo_workspace
 from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline, only_vanished_files, remove_tree
 from runtimes.adapters.harness_sync import persist_spec, seed_spec
+from runtimes.adapters.kept_edits import edit_comments, start_point
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -414,6 +415,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         # Each task executes in its own git worktree (or a temp dir copy if
         # the workspace is not a git repo).  This prevents concurrent tasks
         # from clobbering each other's in-flight edits.
+        _start = await asyncio.to_thread(start_point, worktree_path)
         # A task shipped to an external repo must not exchange harness state with
         # the agency's own workspace.
         _sync_harness = not spec.context.get("repo_url")
@@ -630,6 +632,9 @@ class InternalAgentAdapter(RuntimeAdapter):
 
         # Clean up the isolated worktree once the agent is done.
         try:
+            if did_work and not auto_commit:
+                metadata["edit_comments"] = await asyncio.to_thread(
+                    edit_comments, worktree_path, _start, unique_files)
             if _sync_harness:
                 await asyncio.to_thread(persist_spec, worktree_path, base_workspace, _harness_seeded)
         finally:
