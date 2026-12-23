@@ -880,7 +880,7 @@ def test_altare_ops_controls_are_live_and_take_effect(clean_overrides, monkeypat
     from packages.config import settings
 
     # A refresh re-reads the environment, so the token has to live there.
-    monkeypatch.setenv("ALTARE_TOKEN", "alt_test")
+    monkeypatch.setenv("AGENCY_ALTARE_TOKEN", "alt_test")
     for key in ("ALTARE_OPS_ENABLED", "ALTARE_OPS_INTERVAL_SECONDS"):
         assert get_control(key).live is True
     control_overrides.apply_overrides({"ALTARE_OPS_ENABLED": "true", "ALTARE_OPS_INTERVAL_SECONDS": "120"})

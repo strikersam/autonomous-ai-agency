@@ -10,9 +10,11 @@ the same self-healing path the [Render monitor](render-mcp.md) uses.
 1. Altare console → **Team → Settings → API tokens → Create token**.
 2. Choose **Custom** with only `servers:view` and `servers:console`, and limit it to
    this app. Nothing here needs more.
-3. Add it to the backend app as `ALTARE_TOKEN`. Saving redeploys the app.
+3. Add it to the backend app as `AGENCY_ALTARE_TOKEN`. Saving redeploys the app.
 
-`ALTARE_TOKEN` is not `ALTARE_API_KEY`. The latter is a key for Altare's model API.
+Altare reserves every variable name that starts with `ALTARE` and refuses to save it,
+which is why ours start with `AGENCY_`. `AGENCY_ALTARE_TOKEN` is not
+`AGENCY_ALTARE_API_KEY`: the latter is a key for Altare's model API.
 
 ## What it does
 
@@ -42,7 +44,7 @@ Also available once the token is set:
 - `altr` is downloaded on first use at a pinned version and refused if its SHA-256 differs.
   To upgrade, change `ALTR_VERSION` and `ALTR_SHA256` together.
   An `altr` already on PATH is used as it is, unchecked.
-- The `altr` process receives `ALTARE_TOKEN` and no other variable of the backend.
+- The `altr` process receives this token (as `ALTARE_TOKEN`) and no other variable of the backend.
 
 ## Coding sessions
 

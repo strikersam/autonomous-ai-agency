@@ -281,11 +281,11 @@ class Settings:
 
         # ── Altare MCP (the platform the backend runs on) ──
         # A read-only team API token (Team → Settings → API tokens). Everything
-        # below stays dormant without it. Not ALTARE_API_KEY: that one is for
+        # below stays dormant without it. Not AGENCY_ALTARE_API_KEY: that one is for
         # Altare's model API and cannot see deploys.
-        self.altare_token: str = os.environ.get("ALTARE_TOKEN", "").strip()
+        self.altare_token: str = os.environ.get("AGENCY_ALTARE_TOKEN", "").strip()
         # Comma-separated app names or ids to watch; empty = all the token can see.
-        self.altare_apps: str = os.environ.get("ALTARE_APPS", "")
+        self.altare_apps: str = os.environ.get("AGENCY_ALTARE_APPS", "")
         self.altare_ops_enabled: str = os.environ.get("ALTARE_OPS_ENABLED", "true").lower()
         self.altare_ops_interval_seconds: int = _env_int("ALTARE_OPS_INTERVAL_SECONDS", 600)
 

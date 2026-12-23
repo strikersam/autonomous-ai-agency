@@ -13,7 +13,10 @@ provider (2026-12-11). Checks every sync point a new provider touches:
 """
 from __future__ import annotations
 
+import os
 import pathlib
+import subprocess
+import sys
 
 import yaml
 
@@ -45,7 +48,7 @@ GATED = {"glm-5.3", "deepseek-v4.1-flash"}
 
 def test_altare_in_literal_and_catalog():
     assert "altare" in all_provider_ids()
-    assert PROVIDER_KEY_ENV["altare"] == "ALTARE_API_KEY"
+    assert PROVIDER_KEY_ENV["altare"] == "AGENCY_ALTARE_API_KEY"
     assert PROVIDER_DEFAULT_BASE_URL["altare"] == "https://inference.altare.global/v1"
     assert get_provider_tier("altare") == "paid"
 
@@ -68,7 +71,7 @@ def test_yaml_mirrors_brain_config():
     cfg = yaml.safe_load((REPO_ROOT / "config" / "models.yaml").read_text())
     entry = cfg["providers"]["altare"]
     assert entry["tier"] == "paid"
-    assert entry["key_env"] == "ALTARE_API_KEY"
+    assert entry["key_env"] == "AGENCY_ALTARE_API_KEY"
     assert entry["base_url_env"] == "ALTARE_BASE_URL"
     assert entry["default_base_url"] == PROVIDER_DEFAULT_BASE_URL["altare"]
     assert entry["candidates"] == EXPECTED_MODELS
@@ -82,7 +85,7 @@ def test_brain_failover_registry_entry():
     reg = {p["id"]: p for p in bf._PROVIDER_REGISTRY}
     entry = reg["altare"]
     assert entry["tier"] == "paid"
-    assert entry["key_env"] == "ALTARE_API_KEY"
+    assert entry["key_env"] == "AGENCY_ALTARE_API_KEY"
     assert entry["base_url_env"] == "ALTARE_BASE_URL"
     assert entry["default_base_url"] == "https://inference.altare.global/v1"
     assert entry["models"] == EXPECTED_MODELS
@@ -174,3 +177,31 @@ def test_echoed_model_not_allowed_token_does_not_hide_a_funds_refusal():
     assert is_model_not_allowed(403, '{"code":"model_not_allowed"}')
     assert not is_model_not_allowed(400, '{"error":{"code":"model_not_allowed"}}')
     assert not is_model_not_allowed(403, "model_not_allowed")  # unparsed text
+
+
+def _key_seen_by_a_fresh_process(**env: str) -> str:
+    code = (
+        "import os; from packages.ai.brain_config import PROVIDER_KEY_ENV as k; "
+        "print(os.environ.get(k['altare'], ''))"
+    )
+    base = {k: v for k, v in os.environ.items() if "ALTARE" not in k}
+    done = subprocess.run(
+        [sys.executable, "-c", code], env={**base, **env}, capture_output=True, text=True, check=True,
+    )
+    return done.stdout.strip().splitlines()[-1] if done.stdout.strip() else ""
+
+
+def test_old_key_name_still_works_and_the_new_one_wins():
+    assert _key_seen_by_a_fresh_process(ALTARE_API_KEY="old") == "old"
+    assert _key_seen_by_a_fresh_process(ALTARE_API_KEY="old", AGENCY_ALTARE_API_KEY="new") == "new"
+    assert _key_seen_by_a_fresh_process() == ""
+
+
+def test_operator_secrets_avoid_the_prefix_altare_refuses():
+    from packages.config.control_catalogue import CONTROLS
+    from packages.integrations.mcp_registry import _specs
+
+    names = {PROVIDER_KEY_ENV["altare"]}
+    names |= {r for s in _specs() if s.server_id == "altare" for r in s.requires}
+    names |= {r for c in CONTROLS if c.key.startswith("ALTARE") for r in c.requires}
+    assert names == {"AGENCY_ALTARE_API_KEY", "AGENCY_ALTARE_TOKEN"}
