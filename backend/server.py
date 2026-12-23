@@ -1989,6 +1989,15 @@ async def lifespan(app_: "FastAPI"):
     except Exception as exc:  # pragma: no cover - defensive
         log.warning("Could not schedule deferred startup cleanup: %s", exc)
 
+    # Task folders a killed process left behind fill the disk, and a full disk
+    # stops the host from starting the app at all. In a thread: they can be big.
+    try:
+        from runtimes.adapters.workspace_baseline import remove_leftover_task_dirs
+
+        extra_tasks.append(asyncio.create_task(asyncio.to_thread(remove_leftover_task_dirs)))
+    except Exception as exc:  # pragma: no cover - defensive
+        log.warning("Leftover task folder cleanup not started (non-fatal): %s", exc)
+
     # One-shot boot purge (PURGE_BACKLOG_ON_BOOT nonce) — background task so
     # draining a large Mongo backlog never blocks startup or the health check.
     # Kept in extra_tasks: create_task results are only weakly referenced by

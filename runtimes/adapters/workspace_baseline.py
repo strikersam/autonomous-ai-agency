@@ -14,6 +14,8 @@ import os
 import shutil
 import stat
 import subprocess  # nosec B404 - fixed git argv, list form, no shell
+import tempfile
+import time
 from pathlib import Path, PurePath
 
 log = logging.getLogger("qwen-proxy")
@@ -44,7 +46,14 @@ TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 EXCLUDED_NAMES = tuple(pattern.rstrip("/").lower() for pattern in BASELINE_EXCLUDES)
 # RepowiseIntelligence writes thousands of generated pages here; git ignores it too.
 GENERATED_DIR = ".Codex"
-_COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", GENERATED_DIR)
+# Folders one run makes under the temporary folder and removes itself when it ends.
+OWN_TEMP_DIRS = ("llm-task-copy-*", "llm-task-clone-*", "task-resume-*")
+# On Altare the temporary folder is the app folder, so each copy also held every earlier
+# task folder, nested ever deeper, until the disk was full and the site went down.
+TASK_DIRS = (*OWN_TEMP_DIRS, "llm-task-wt-*")
+# Far longer than a task runs without touching its folder.
+LEFTOVER_AGE_S = 6 * 3600
+_COPY_SKIP = (".git", "__pycache__", "*.pyc", "node_modules", ".venv", GENERATED_DIR, *TASK_DIRS)
 
 
 def is_special(path: str) -> bool:
@@ -91,6 +100,31 @@ def copy_ignore(root: str, directory: str, names: list[str]) -> set[str]:
         or is_special(os.path.join(directory, name))
         or os.path.islink(os.path.join(directory, name)) and is_protected(root, os.path.join(directory, name))
     }
+
+
+def remove_leftover_task_dirs(max_age_s: float = LEFTOVER_AGE_S) -> int:
+    """Delete task folders a killed process left in the temporary folder; return how many."""
+    removed = 0
+    try:
+        entries = list(os.scandir(tempfile.gettempdir()))
+    except OSError as exc:
+        log.warning("Could not look for leftover task folders: %s", exc)
+        return 0
+    for entry in entries:
+        if not any(fnmatch.fnmatchcase(entry.name, pattern) for pattern in OWN_TEMP_DIRS):
+            continue
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            if time.time() - entry.stat(follow_symlinks=False).st_mtime < max_age_s:
+                continue
+            shutil.rmtree(entry.path)
+            removed += 1
+        except OSError as exc:
+            log.warning("Could not remove leftover task folder %s: %s", entry.name, exc)
+    if removed:
+        log.info("Removed %d leftover task folder(s)", removed)
+    return removed
 
 
 def only_vanished_files(exc: Exception) -> bool:
