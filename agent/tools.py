@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from agent.user_memory import UserMemoryStore
 
 from agent.repowise import RepowiseIntelligence
+from packages.security.git_dirs import names_git_dir
 from runtimes.adapters.workspace_baseline import is_excluded, is_protected, is_special
 
 
@@ -92,12 +93,15 @@ class WorkspaceTools:
 
         Uses a strict realpath prefix comparison so that ``..`` segments,
         absolute paths, and sibling-prefix directories (e.g. ``/tmp/root_evil``
-        for root ``/tmp/root``) are all rejected.
+        for root ``/tmp/root``) are all rejected. So is git's own folder, by the name
+        used or through a link: the host runs git here, and its config names programs.
         """
         root = os.path.realpath(self.workspace_root)
         target = os.path.realpath(os.path.join(root, filepath))
         if not target.startswith(root + os.sep) and target != root:
             raise ValueError(f"Security: path traversal attempt rejected: {filepath!r}")
+        if names_git_dir(filepath.removeprefix(root)) or names_git_dir(os.path.relpath(target, root)):
+            raise ValueError(f"Security: {filepath!r} is inside git's own folder")
         return target
 
     def _searchable(self, full: Path) -> bool:
