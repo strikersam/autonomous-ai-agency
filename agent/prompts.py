@@ -305,7 +305,8 @@ _WRITE_FORMAT = (
     "ACTION: <create|append|replace>\n"
     "```text\n"
     "<content>\n"
-    "```\n"
+    "```\n\n"
+    "If the content itself has ``` lines, open and close with ```` instead.\n"
 )
 
 

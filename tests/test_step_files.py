@@ -92,7 +92,7 @@ def test_append_keeps_everything_in_a_file_over_the_old_read_limit(tmp_path):
     (tmp_path / "CHANGES.txt").write_text(text, encoding="utf-8")
     result = _step(tmp_path, Script(["FILE: CHANGES.txt\nACTION: append\n```text\nnew entry\n```"]), ["CHANGES.txt"])
     assert result["status"] == "applied", result
-    assert (tmp_path / "CHANGES.txt").read_text() == text + "new entry\n"
+    assert (tmp_path / "CHANGES.txt").read_text() == text + "\nnew entry\n"
 
 
 def test_an_edit_that_does_not_match_once_is_explained_and_retried(repo):
@@ -166,7 +166,23 @@ def test_an_empty_answer_never_blanks_a_file_but_can_create_one(repo):
 def test_append_keeps_the_blank_lines_that_separate_it(repo):
     raw = "FILE: app.py\nACTION: append\n```python\n\n\ndef b():\n    pass\n```"
     assert _step(repo, Script([raw]), ["app.py"])["status"] == "applied"
-    assert (repo / "app.py").read_text() == "import os\n\nx = 1\ny = 2\n\n\ndef b():\n    pass\n"
+    assert (repo / "app.py").read_text() == "import os\n\nx = 1\ny = 2\n\n\n\ndef b():\n    pass\n"
+
+
+def test_an_addition_is_set_apart_and_an_empty_one_is_refused(repo):
+    raw = "FILE: notes.md\nACTION: append\n```md\n{}\n```"
+    (repo / "notes.md").write_text("first.\n", encoding="utf-8")
+    assert _step(repo, Script([raw.format("second.")]), ["notes.md"])["status"] == "applied"
+    assert (repo / "notes.md").read_text() == "first.\n\nsecond.\n"
+    assert _step(repo, Script([raw.format("")] * 3), ["notes.md"])["status"] == "failed"
+
+
+@pytest.mark.parametrize("fence", ["```", "````"])
+def test_markdown_with_plain_code_blocks_is_written_whole(repo, fence):
+    doc = "# T\n\n```\nls\n```\n\nmore\n\n```bash\ncd\n```"
+    raw = f"FILE: a.md\nACTION: create\n{fence}md\n{doc}\n{fence}"
+    assert _step(repo, Script([raw]), ["a.md"])["status"] == "applied"
+    assert (repo / "a.md").read_text() == doc + "\n"
 
 
 def test_a_lost_sandbox_keeps_this_runs_edits_under_any_spelling(repo):
@@ -254,6 +270,11 @@ def test_the_boundary_check_still_refuses(repo, path):
     result = _step(repo, script, [path])
     assert result["status"] == "failed" and "Security" in result["issues"][0], result
     assert script.prompts["write"] == []
+
+
+def test_one_file_has_one_spelling(repo):
+    assert [sf.project_path(repo, p) for p in ("./app.py", "a/../app.py", "../x", "agent/", ".", "", "/etc/x")] == [
+        "app.py", "app.py", "../x", "agent/", ".", "", "/etc/x"]
 
 
 def test_a_workspace_that_really_is_under_app_keeps_its_own_paths(repo, monkeypatch):

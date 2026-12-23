@@ -51,7 +51,8 @@ def project_path(root: str | os.PathLike[str], path: Any) -> str:
         if os.path.realpath(clean).startswith(real_root + os.sep) or os.path.realpath(clean) == real_root:
             return text  # the workspace really is there: already a valid path
         return clean[len(base) + 1:] or "."
-    return text
+    # One spelling per file: "./app.py" and "app.py" are the same edit history.
+    return text if not text or text.startswith("/") or text.endswith("/") else clean
 
 
 def with_project_path(root: str | os.PathLike[str], args: dict[str, Any]) -> dict[str, Any]:
@@ -273,7 +274,11 @@ def parse_answer(raw: str, fallback_path: str) -> Answer | None:
         return None
     content, after = block
     if path.lower().endswith((".md", ".mdx")) and after and not after.startswith("FILE:"):
-        return None  # that fence belonged to the document itself, so where the file ends is a guess
+        # That fence belonged to the document itself. The answer's last line closes the file, or nothing does.
+        whole = body.replace("\r\n", "\n").strip().split("\n")
+        if not re.fullmatch(r"`{3,}\s*", whole[-1]):
+            return None
+        content = "\n".join(whole[1:-1])
     return Answer(path, header.group("action"), content=content)
 
 
@@ -354,8 +359,9 @@ def apply_answer(answer: Answer, view: FileView, clean: Any) -> tuple[str | None
     if answer.action == "edit":
         return _apply_edits(answer.edits, view.text)
     if answer.action == "append":
-        joint = "" if not view.text or view.text.endswith("\n") else "\n"
-        # Leading blank lines are part of the addition: they separate it from what is there.
+        if not answer.content.strip():
+            return None, "Your answer adds nothing. Return the text to add, or use ACTION: edit."
+        joint = "\n" if view.text else ""  # a blank line between a finished last line and the addition
         return view.text + joint + answer.content.rstrip("\n") + "\n", ""
     if view.partial:
         return None, (f"{answer.path} is too large to replace whole and you saw only part of it. "
