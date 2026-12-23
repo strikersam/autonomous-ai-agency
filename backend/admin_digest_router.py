@@ -12,7 +12,7 @@ Endpoints:
 
 Auth: X-Admin-Secret header compared (constant-time) against the env var
 DIGEST_SECRET (preferred) with ADMIN_SECRET as a fallback. If neither is
-configured the endpoint refuses with 503 so we never accept a no-secret
+configured every request is refused with 401 so we never accept a no-secret
 default.
 
 Self-registration:

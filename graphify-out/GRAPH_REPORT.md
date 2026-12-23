@@ -1,17 +1,17 @@
 # Graph Report - qwen-server-sched  (2026-12-23)
 
 ## Corpus Check
-- 1391 files · ~1,567,265 words
+- 1391 files · ~1,567,382 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
+- Unclassified: 135 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
 ## Summary
-- 29206 nodes · 57162 edges · 1341 communities (1124 shown, 217 thin omitted)
+- 29206 nodes · 57162 edges · 1340 communities (1124 shown, 216 thin omitted)
 - Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3332 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `624405ac`
+- Built from commit: `69f884e3`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -142,7 +142,7 @@
 - AppShell.jsx
 - ModelConfig
 - hoody_sandbox.py
-- seo_fetch.py
+- FetchResult
 - MCPClient
 - operational_incidents.py
 - RunDetail.jsx
@@ -171,12 +171,12 @@
 - Provider
 - local_inference.py
 - services/self_company.py
-- skill_bindings.py
+- seo_report_pdf.py
 - directive_dedupe.py
 - rag_context.py
 - policy.py
 - ResearchTask
-- urllib_parse
+- _build_pdf
 - facade.py
 - anthropic_compat.py
 - OnboardingScreen.jsx
@@ -893,10 +893,9 @@
 - check_guidance_paths.py
 - BackgroundServices
 - TracerFactory
-- CapacityAllocation
+- SeoCheckDefinition
 - set_setting
 - _build_direct_chat_schedule_suggestion
-- Skill: Agentic Portfolio Management
 - /drill — clear the board, keep master green
 - codeql-config.yml
 - commercial_equivalent.py
@@ -1293,22 +1292,22 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `3a. Apply the slop-gate to the sibling auto-PR scripts ✅  (size: S)` --references--> `_select_brain()`  [INFERRED]
-  docs/plans/autonomy-uplift-roadmap.md → .github/scripts/autonomous_fix.py
-- `What this document is for` --references--> `validate()`  [INFERRED]
-  docs/QUICK_NOTE_CONTEXT_RULEBOOK.md → .github/scripts/context_rules.py
-- `Hard constraints` --references--> `allow_paid()`  [INFERRED]
-  docs/autonomy/MASTER_PROMPT.md → .github/scripts/provider_policy.py
-- `SELF-CONTAINED AGENT PROMPT (paste to run cold)` --references--> `allow_paid()`  [INFERRED]
-  docs/context/free-brain-provider-policy.md → .github/scripts/provider_policy.py
-- `What this does not do` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/architecture.md → .github/scripts/provider_policy.py
+- `Tests` --references--> `NotificationDispatcher`  [INFERRED]
+  docs/autonomy/IMPLEMENTATION_PLAN.md → telegram_service.py
+- `3e. Phase 4 — reliability spine ✅  (size: M)` --references--> `NotificationDispatcher`  [INFERRED]
+  docs/plans/autonomy-uplift-roadmap.md → telegram_service.py
+- `Auth flows` --references--> `_user_or_service_token()`  [INFERRED]
+  docs/reference/repo-reference.md → backend/server.py
+- `Root causes (not symptoms)` --references--> `AgentRunner`  [INFERRED]
+  docs/architecture/agency-core-audit-2026-05-22.md → agent/loop.py
+- `Key findings (so we don't re-investigate)` --references--> `AgentRunner`  [INFERRED]
+  docs/architecture/agency-core-progress.md → agent/loop.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
 - 3-file cycle: `tasks/__init__.py -> tasks/api.py -> tasks/service.py -> tasks/__init__.py`
 
-## Communities (1341 total, 217 thin omitted)
+## Communities (1340 total, 216 thin omitted)
 
 ### Community 0 - "typing"
 Cohesion: 0.01
@@ -1383,8 +1382,8 @@ Cohesion: 0.05
 Nodes (62): build_scheduled_tasks_router(), admin_user(), list_scheduled_tasks(), stop_run(), _in_flight(), InFlightRun, _loops(), ScheduledTasksView (+54 more)
 
 ### Community 18 - "services/seo_audit.py"
-Cohesion: 0.04
-Nodes (44): _run_audit_in_background(), run_seo_audit(), SeoAuditReport, SeoAuditRequest, SeoAuditSummary, SeoDelegationTask, SeoIssueInstance, SeoIssueReportRow (+36 more)
+Cohesion: 0.03
+Nodes (35): SeoAuditRequest, SeoIssueInstance, SeoIssueReportRow, SeoPageAudit, SeoSiteFindings, main(), run_local_audit(), _is_blocked_host() (+27 more)
 
 ### Community 19 - "RepoConnection"
 Cohesion: 0.03
@@ -1444,7 +1443,7 @@ Nodes (11): What this maps to (real code, not a generic scaffold), Specialist, S
 
 ### Community 33 - "PortfolioManager"
 Cohesion: 0.04
-Nodes (19): plan_next_sprint(), SprintPlan, AgileManager, PortfolioService, InitiativeProgress, PortfolioManager, PortfolioMetrics, RoadmapHorizon (+11 more)
+Nodes (22): plan_next_sprint(), AgileManager, PortfolioService, InitiativeProgress, PortfolioManager, PortfolioMetrics, Key Classes, Purpose (+14 more)
 
 ### Community 34 - "MongoDBStore"
 Cohesion: 0.05
@@ -1463,8 +1462,8 @@ Cohesion: 0.05
 Nodes (12): _build_result(), Composer, _Ctx, _gather_all_or_none(), _Group, _group_state(), SpawnRefused, child_run_id() (+4 more)
 
 ### Community 38 - "portfolio_intelligence.py"
-Cohesion: 0.04
-Nodes (32): _bullets(), generate_backlog_retro(), generate_sprint_retro(), generate_standup(), retrospective_to_markdown(), StandupReport, Retrospective, SprintHealth (+24 more)
+Cohesion: 0.03
+Nodes (39): _bullets(), generate_backlog_retro(), generate_sprint_retro(), generate_standup(), retrospective_to_markdown(), SprintPlan, StandupReport, Retrospective (+31 more)
 
 ### Community 40 - "DurableLedger"
 Cohesion: 0.04
@@ -1543,8 +1542,8 @@ Cohesion: 0.04
 Nodes (36): 1. Audit and gap matrix status, 2. Architecture (text), 3. Changed files (phase 7), 5. APIs and example requests, 6. Test results (real output), 7. Failure injection evidence, 8. Security and governance impact, 9. Known limitations and deferred work (+28 more)
 
 ### Community 59 - "_execute_skill_impl"
-Cohesion: 0.04
-Nodes (8): EdgeType, KnowledgeGraph, KnowledgeNode, ConsolidationPhase, DreamMemory, MemoryKind, PatternConsolidation, _execute_skill_impl()
+Cohesion: 0.03
+Nodes (18): EdgeType, KnowledgeGraph, KnowledgeNode, ConsolidationPhase, DreamMemory, MemoryKind, PatternConsolidation, _execute_skill_impl() (+10 more)
 
 ### Community 60 - "ai/router.py"
 Cohesion: 0.05
@@ -1723,8 +1722,8 @@ Cohesion: 0.06
 Nodes (25): e2b_enabled(), E2BConfig, _env_falsy(), _env_int(), _env_truthy(), is_e2b_sdk_importable(), _provider_config(), _provider_key() (+17 more)
 
 ### Community 105 - "seo_api.py"
-Cohesion: 0.06
-Nodes (24): build_seo_roadmap(), delegate_seo_findings(), _expire_stale_pending_report(), get_seo_audit(), list_seo_audits(), plan_seo_sprint(), run_seo_fixes(), run_seo_pipeline() (+16 more)
+Cohesion: 0.04
+Nodes (37): build_seo_roadmap(), delegation_plan_to_initiatives(), plan_seo_sprint(), run_seo_to_agile_pipeline(), build_seo_roadmap(), delegate_seo_findings(), _expire_stale_pending_report(), export_seo_audit() (+29 more)
 
 ### Community 106 - "user_token_quota.py"
 Cohesion: 0.06
@@ -1760,7 +1759,7 @@ Nodes (24): _activity_log(), cancel_company_tasks(), _cancel_task(), company_id_
 
 ### Community 114 - "AgileSprint"
 Cohesion: 0.05
-Nodes (10): AgileSprint, SprintMetrics, UserStory, Agile improvements shipped alongside, Capacity & roadmap, Context: Agentic Agile + Portfolio Management, Extension ideas (not yet built), Prioritisation model — WSJF (SAFe) (+2 more)
+Nodes (4): AgileSprint, SprintMetrics, UserStory, SeoSprintPlan
 
 ### Community 115 - "TrafficDirector"
 Cohesion: 0.07
@@ -1806,9 +1805,9 @@ Nodes (12): AgentPolicy, get_config(), LLMConfig, ModelConfig, get_limiter(), ge
 Cohesion: 0.07
 Nodes (16): _Commands, _connect(), _ensure_image(), _Files, HoodyCommandResult, HoodySandbox, HoodyTarget, _Link (+8 more)
 
-### Community 126 - "seo_fetch.py"
-Cohesion: 0.06
-Nodes (12): _is_blocked_host(), _is_safe_url(), ssrf_request_hook(), _guard(), browser_backend_available(), _browser_ssrf_guard(), BrowserFetcher, FetchResult (+4 more)
+### Community 126 - "FetchResult"
+Cohesion: 0.12
+Nodes (8): _build_curl_cffi_fetcher(), get(), get_text(), head(), _sess(), FetchResult, HttpxFetcher, looks_blocked()
 
 ### Community 127 - "MCPClient"
 Cohesion: 0.07
@@ -1914,9 +1913,9 @@ Nodes (26): local_warm(), _auth(), _checked(), EndpointStatus, _failure(), _fits
 Cohesion: 0.09
 Nodes (24): admin_email(), public_site_url(), self_company_consolidate_enabled(), clean_priorities(), _activate(), _adopt_priorities(), _connect_repo(), _consolidate() (+16 more)
 
-### Community 155 - "skill_bindings.py"
-Cohesion: 0.07
-Nodes (10): _get_portfolio_manager(), _run_council_review(), _run_graphify(), RuntimeSkill, set_skill_bindings(), SkillBindings, SkillCategory, SkillInput (+2 more)
+### Community 155 - "seo_report_pdf.py"
+Cohesion: 0.16
+Nodes (14): loss_share_from_pressure(), _appendix_full_findings(), _appendix_worst_pages(), _appendix_wsjf_roadmap(), _cell(), _cover_page(), _executive_summary(), _findings_table() (+6 more)
 
 ### Community 156 - "directive_dedupe.py"
 Cohesion: 0.07
@@ -1934,9 +1933,9 @@ Nodes (17): _egress_policy_reason(), governance_enabled(), _action_matches(), _b
 Cohesion: 0.06
 Nodes (12): AgentRole, ResearchAgent, ResearchOrchestrator, ResearchTask, ResearchTaskStatus, 467 Skill Inventory — load / wire / test status, Agent Specialties (not skills per se, but referenced in spec §B), Core Agency Skills (load/wire/test) (+4 more)
 
-### Community 160 - "urllib_parse"
-Cohesion: 0.07
-Nodes (21): export_seo_audit(), _build_curl_cffi_fetcher(), get(), get_text(), head(), _sess(), _build_pdf(), findings_block() (+13 more)
+### Community 160 - "_build_pdf"
+Cohesion: 0.28
+Nodes (5): _build_pdf(), findings_block(), hr(), S(), section()
 
 ### Community 161 - "facade.py"
 Cohesion: 0.06
@@ -4586,6 +4585,10 @@ Nodes (3): extract_refusal(), is_strict(), system_instruction()
 Cohesion: 0.31
 Nodes (3): candidate_paths(), main(), missing_paths()
 
+### Community 880 - "SeoCheckDefinition"
+Cohesion: 0.22
+Nodes (6): seo_check_catalog(), SeoCheckDefinition, auto_fixable_checks(), _c(), get_check(), list_checks()
+
 ### Community 881 - "set_setting"
 Cohesion: 0.25
 Nodes (4): set_setting(), _maybe_boot_purge(), _purge_backlog_core(), _purge_summary_clean()
@@ -4593,10 +4596,6 @@ Nodes (4): set_setting(), _maybe_boot_purge(), _purge_backlog_core(), _purge_sum
 ### Community 882 - "_build_direct_chat_schedule_suggestion"
 Cohesion: 0.32
 Nodes (8): _build_direct_chat_schedule_suggestion(), _build_direct_chat_tags(), _build_direct_chat_task_suggestion(), _derive_work_item_title(), _direct_chat_agent_handoff(), _infer_schedule_cron(), _infer_task_priority(), _looks_like_recurring_automation()
-
-### Community 883 - "Skill: Agentic Portfolio Management"
-Cohesion: 0.25
-Nodes (7): Purpose, Related, Skill actions (via SkillBindings), Skill: Agentic Portfolio Management, Testing, Usage, WSJF
 
 ### Community 884 - "/drill — clear the board, keep master green"
 Cohesion: 0.25
@@ -5807,24 +5806,24 @@ Cohesion: 0.67
 Nodes (3): name, runs-on, image-scan
 
 ## Knowledge Gaps
-- **31 isolated node(s):** `altr`, `DEBIAN_FRONTEND`, `react-app`, `ADR-0008`, `ADR-0008` (+26 more)
+- **31 isolated node(s):** `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE`, `OPENAI_API_KEY`, `ADR-0008` (+26 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 14561 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **217 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **216 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Settings` connect `Settings` to `typing`, `REWRITE_PLAN.md — Phased Migration Strategy`, `egress_identity_reason`, `brain_config.py`, `ui_evidence.py`, `Technical Debt Register — local-llm-server`?**
-  _High betweenness centrality (0.023) - this node is a cross-community bridge._
-- **What connects `altr`, `DEBIAN_FRONTEND`, `react-app` to the rest of the system?**
+- **Why does `Completed Task Archive — October 2026` connect `ProviderRouter` to `._dispatch_tool`, `KnowledgeScreen.jsx`, `harness_routing.py`, `Task`, `get_webhook_info`, `portfolio_intelligence.py`, `_process_callback`, `seo_api.py`, `cost_tracker.py`, `get_company_access`, `probe_catalogues.py`, `telegram_bot.py`, `Settings`, `verification.py`, `NotificationDispatcher`, `ai/router.py`, `loop.py`, `MCPClient`?**
+  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.012974909526633665 - nodes in this community are weakly interconnected._
-- **Why does `AgentJobRequest` connect `AgentJobRequest` to `backend/server.py`?**
-  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **Why does `listCompanies()` connect `KnowledgeScreen.jsx` to `Glyph`, `ProviderRouter`, `WorkspaceTools`, `api.js`?**
+  _High betweenness centrality (0.019) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.011227421743478096 - nodes in this community are weakly interconnected._
-- **Why does `Roadmap` connect `AgentJobRequest` to `Platform Guide — the full tour`, `AgentsScreen.jsx`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **Should `Task` be split into smaller, more focused modules?**
   _Cohesion score 0.01645086208844598 - nodes in this community are weakly interconnected._
+- **Should `workflow_orchestrator.py` be split into smaller, more focused modules?**
+  _Cohesion score 0.016361848574237954 - nodes in this community are weakly interconnected._
