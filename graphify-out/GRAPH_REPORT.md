@@ -1,17 +1,17 @@
 # Graph Report - qwen-server-gate  (2026-12-23)
 
 ## Corpus Check
-- 1385 files · ~1,557,407 words
+- 1385 files · ~1,557,609 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
 ## Summary
-- 29022 nodes · 56513 edges · 1364 communities (1124 shown, 240 thin omitted)
+- 29022 nodes · 56513 edges · 1365 communities (1125 shown, 240 thin omitted)
 - Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3153 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `f3303c76`
+- Built from commit: `698823e5`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1286,6 +1286,7 @@
 - siliconflow
 - should_big_paste
 - _resolve_nvidia_default_model
+- .__init__
 
 ## God Nodes (most connected - your core abstractions)
 1. `RunStore` - 124 edges
@@ -1300,22 +1301,22 @@
 10. `TaskWorkflowService` - 72 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `9. Which runtime adapters run without paid third-party services?` --references--> `RuntimeCapability`  [INFERRED]
+  docs/research/local-first-durable-agency-audit.md → runtimes/base.py
 - `Prime Agent runtime — opt-in external executor` --references--> `RuntimeManager`  [INFERRED]
   docs/configuration-reference.md → runtimes/manager.py
 - `Transport notes` --references--> `RenderMCPClient`  [INFERRED]
   docs/render-mcp.md → packages/integrations/render_mcp.py
 - `Phase 2 — Review-comment resolution (Codex / CodeRabbit)` --references--> `GitHubClient`  [INFERRED]
   docs/architecture/autonomous-sdlc-loop.md → packages/bounty/github_client.py
-- `(2) & (3): Company creation flow / non-admin gate placement` --references--> `Company`  [INFERRED]
-  docs/architecture/onboarding-flow-fixes-plan-2026-06-13.md → models/company_graph.py
-- ``models/company_graph.py`` --references--> `Company`  [INFERRED]
-  docs/plans/onboarding-gate-admin-setting.md → models/company_graph.py
+- `Files that change` --references--> `GateReport`  [INFERRED]
+  docs/plans/2026-10-08-agent-pr-quality-plan.md → agent/pr_gate.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
 - 3-file cycle: `tasks/__init__.py -> tasks/api.py -> tasks/service.py -> tasks/__init__.py`
 
-## Communities (1364 total, 240 thin omitted)
+## Communities (1365 total, 240 thin omitted)
 
 ### Community 0 - "typing"
 Cohesion: 0.01
@@ -1330,7 +1331,7 @@ Cohesion: 0.02
 Nodes (96): action_hash(), already_executed(), _close_github_issue(), _fetch_github_quick_notes(), _gh_repo(), _gh_token(), _CallFailed, _failed() (+88 more)
 
 ### Community 3 - "InternalAgentAdapter"
-Cohesion: 0.04
+Cohesion: 0.06
 Nodes (14): Runtime Selection Policy, 3b. Hermes — **our own** Hermes server (in-repo), UI-wired ✅  (size: M), resolve_hermes_base_url(), _normalize_nvidia_base_url(), assess_delivery(), clone_repo_workspace(), DeliveryOutcome, _git() (+6 more)
 
 ### Community 4 - "TaskSpec"
@@ -1454,8 +1455,8 @@ Cohesion: 0.07
 Nodes (20): _build_anthropic_response(), _content_block_to_text(), _emit_safely(), _finish_reason_to_stop_reason(), handle_anthropic_messages(), _messages_to_openai(), _normalize_anthropic_output_format(), _openai_choice_to_anthropic_content() (+12 more)
 
 ### Community 35 - "PrimeAgentAdapter"
-Cohesion: 0.06
-Nodes (10): _accumulate_usage(), _assistant_messages(), _child_env(), _iter_events(), _kill_and_reap(), _message_text(), parse_event_stream(), ParsedRun (+2 more)
+Cohesion: 0.09
+Nodes (4): _child_env(), _kill_and_reap(), PrimeAgentAdapter, RuntimeValidationIssue
 
 ### Community 36 - "gateway.py"
 Cohesion: 0.04
@@ -5813,6 +5814,10 @@ Nodes (3): together, aliases, billing
 Cohesion: 0.67
 Nodes (3): vllm, billing, notes
 
+### Community 1364 - ".__init__"
+Cohesion: 0.07
+Nodes (6): _accumulate_usage(), _assistant_messages(), _iter_events(), _message_text(), parse_event_stream(), ParsedRun
+
 ## Knowledge Gaps
 - **30 isolated node(s):** `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE`, `OPENAI_API_KEY`, `ADR-0008` (+25 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 14466 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
@@ -5821,17 +5826,17 @@ Nodes (3): vllm, billing, notes
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `._dispatch_tool`, `_env_int`, `gateway.py`, `get_task_store`, `_resume_approved_run`, `NotificationDispatcher`, `company_api.py`, `tasks/service.py`, `ProviderRouter`, `KnowledgeScreen.jsx`, `harness_routing.py`, `MCPClient`, `prompts.py`, `telegram_bot.py`, `seo_api.py`, `PortfolioManager`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `RuntimeManager` connect `runtimes/manager.py` to `Worker Service — Operations Runbook`, `TaskSpec`, `Prime Agent Runtime`, `tasks/service.py`, `Configuration Reference`, `services/background.py`, `Pending Activities — Implementation Playbook`, `runtimes/api.py`?**
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _30 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.009391668979126199 - nodes in this community are weakly interconnected._
-- **Why does `services` connect `services` to `ngrok`, `ollama`, `hermes`, `dashboard-backend`, `goose`, `jcode`, `mcp-server`, `mongo`, `ollama`, `cloudflared`, `opencode`, `task-harness`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `B. Make runtime activation non-blocking (`runtimes/control.py`,` connect `runtimes/api.py` to `company_api.py`, `OnboardingScreen.jsx`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **Should `runtimes/manager.py` be split into smaller, more focused modules?**
   _Cohesion score 0.03103448275862069 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `KnowledgeScreen.jsx` to `Completed Task Archive — October 2026`, `fmtErr`, `api.js`, `SkillsScreen.jsx`, `WorkspaceTools`, `Glyph`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `Settings` connect `Settings` to `typing`, `_env_int`, `._truthy`, `.agent_empirical_verify`, `.task_resume_enabled`, `guard_enabled`, `Phase 1: Foundation (Weeks 1-2)`, `ui_evidence.py`, `.governance_auto_approve`, `.model_auto_heal_enabled`, `.provider_auto_disable_reprobe_sec`, `.verification_policy_enforced`, `.browser_automation_enabled`, `.agent_sandbox_install_deps`, `.web_reach_enabled`, `.agent_tool_output_offload`, `protected_identities`, `.code_graph_enabled`, `resolve_provider_for`, `.improvement_test_scan_enabled`, `.agency_review_autopilot`, `Technical Debt Register — local-llm-server`, `.agency_state_persistence_enabled`, `.agent_max_explore_calls`, `.browserbase_connect_url`, `.anthropic_default_effort_value`, `.governance_baseline_enforced`, `.is_self_repo_auto_commit_enabled`, `.role_reasoning_effort_enabled`, `mcp_server/skills.py`, `.is_render_ops_enabled`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Should `hashlib` be split into smaller, more focused modules?**
   _Cohesion score 0.017738659444820584 - nodes in this community are weakly interconnected._

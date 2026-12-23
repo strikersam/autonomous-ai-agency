@@ -27,6 +27,9 @@ MAX_ARTIFACT_FILE_BYTES = 10 * 1024 * 1024
 _SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv"})
 _MAX_REMEMBERED = 256
 
+# Windows has no SIGKILL; there terminate() already ends the process outright.
+_SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
 
 @dataclass
 class RuntimeTaskStatus:
@@ -82,6 +85,8 @@ async def spawn_process(*cmd: str, **kwargs: Any) -> asyncio.subprocess.Process:
 def _leads_own_group(proc: Any) -> bool:
     """True when *proc* is a process group leader other than ours (``spawn_process``)."""
     pid = getattr(proc, "pid", None)
+    if not hasattr(os, "getpgid"):  # Windows has no process groups
+        return False
     try:
         return isinstance(pid, int) and pid > 1 and os.getpgid(pid) == pid \
             and pid != os.getpgrp()
@@ -93,7 +98,7 @@ def _signal_tree(proc: Any, sig: int, group: bool) -> None:
     """Signal the whole group when *group*, else only *proc*. May raise ProcessLookupError."""
     if group:
         os.killpg(proc.pid, sig)  # the group outlives its reaped leader while members live
-    elif sig == signal.SIGKILL:
+    elif sig == _SIGKILL:
         proc.kill()
     else:
         proc.terminate()
@@ -111,7 +116,7 @@ async def terminate_process(proc: Any, grace: float) -> None:
         except asyncio.TimeoutError:
             log.warning("runtime process %s ignored SIGTERM for %.1fs; killing", proc.pid, grace)
         if group or proc.returncode is None:
-            _signal_tree(proc, signal.SIGKILL, group)  # also reaps grandchildren
+            _signal_tree(proc, _SIGKILL, group)  # also reaps grandchildren
         await proc.wait()
     except ProcessLookupError:
         pass

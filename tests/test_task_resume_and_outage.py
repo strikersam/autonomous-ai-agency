@@ -707,3 +707,68 @@ async def test_a_half_finished_task_goes_before_new_ones_of_its_priority():
     for task in (new, half, urgent):
         await store.create(task)
     assert [t.title for t in await store.list_pending(limit=3)] == ["urgent", "half", "new"]
+
+
+async def test_a_link_out_of_the_workspace_is_never_saved(tmp_path):
+    root = _repo(tmp_path / "r")
+    (tmp_path / "secret.txt").write_text("outside", encoding="utf-8")
+    try:
+        (root / "link.txt").symlink_to(tmp_path / "secret.txt")
+    except OSError:
+        pytest.skip("this account may not create symlinks")
+    with pytest.raises(ValueError):
+        RunResume("t1", "fp", root)._snapshot("link.txt")
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (":000000 100644 0 1 A\tnew.md\n:100755 100755 1 2 M\trun.sh\n:100644 000000 1 0 D\told.md\n",
+     {"new.md": "A", "run.sh": "M", "old.md": "D"}),
+    (":000000 120000 0 1 A\tlink\n", None),
+    (":000000 160000 0 1 A\tmodule\n", None),
+    (":100644 100755 1 1 M\trun.sh\n", None),
+    (':000000 100644 0 1 A\t"odd\\tname"\n', None),
+    (":000000 100644 0 1 A\tpkg/__pycache__/x.pyc\n", {}),
+])
+async def test_only_plain_text_files_are_saved(tmp_path, raw, expected):
+    resume = RunResume("t1", "fp", tmp_path)
+    resume._tree, resume._working_tree = "a", AsyncMock(return_value="b")
+    resume._git_in = AsyncMock(return_value=raw)
+    assert await resume._changes(None) == expected
+
+
+async def test_edits_of_a_sandbox_with_another_checkout_are_not_saved(tmp_path):
+    """Host clone failed, sandbox clone worked: a later attempt on the host must not get them."""
+    first = _Runner(_repo(tmp_path / "a"), fail_at=2)
+    first._mcp = SimpleNamespace(call_tool=AsyncMock(return_value='{"exit_code": 0, "stdout": "0123abc|9|x"}'))
+    await first.resume.restore(first, 30)
+    await first.resume.planned(PLAN.model_copy(deep=True), first)
+    assert await checkpoints.load_latest(first.resume.key) == []
+
+
+def test_a_deferral_does_not_end_a_continuation():
+    task = Task(owner_id="o", title="t")
+    outage.continue_later(task, 1, 3)
+    for _ in range(4):
+        task.add_log("no brain", event_type="brain_unavailable")
+    assert outage.is_continuation(task.model_dump())
+    task.add_log("started", event_type="execution_context")
+    assert not outage.is_continuation(task.model_dump())
+
+
+async def test_an_agent_that_timed_out_is_stopped_before_the_next_one_starts(tmp_path):
+    import sys
+
+    from runtimes.adapters.goose import GooseAdapter
+    from runtimes.tracking import spawn_process
+
+    procs = []
+
+    class _Hangs(GooseAdapter):
+        async def execute(self, spec):
+            procs.append(await spawn_process(sys.executable, "-c", "import time; time.sleep(60)"))
+            self.track_process(spec.task_id, procs[0])
+            raise RuntimeExecutionError(self.RUNTIME_ID, "Timeout after 1s", spec.task_id)
+
+    with pytest.raises(RuntimeExecutionError):
+        await _Hangs({}).execute(TaskSpec(task_id="t", instruction="x", workspace_path=str(tmp_path)))
+    assert procs[0].returncode is not None

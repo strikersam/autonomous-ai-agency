@@ -139,6 +139,7 @@ class RunResume:
         self.restored = 0
         self.stalls = 0
         self._contiguous = True
+        self._bound = False  # the run edits the checkout that the fingerprint names
         self._before: dict[str, str | None] = {}  # files a restore wrote, as they were
         self._tree: str | None = None  # git tree of the working files after the last step
         self._index = f"task-resume-{uuid.uuid4().hex}.index"
@@ -166,8 +167,9 @@ class RunResume:
             # The clone can fail and leave another checkout here: bind to what it really is.
             origin = (await asyncio.to_thread(_git, self.root, "remote", "get-url", "origin") or "").strip()
             self.fingerprint = task_fingerprint(self.fingerprint, re.sub(r"//[^/@]*@", "//", origin))
-            state = await self._load()
-            if state is None or await self._sandbox_differs(runner):
+            self._bound = not await self._sandbox_differs(runner)
+            state = await self._load() if self._bound else None
+            if state is None:
                 return []
             # Counted before anything is written, so progress that cannot be restored is
             # dropped after MAX_STALLS attempts even when each of them ends right here.
@@ -204,7 +206,11 @@ class RunResume:
         return None
 
     async def _sandbox_differs(self, runner: Any) -> bool:
-        """True when an attached sandbox holds another commit than the workspace checked here."""
+        """True unless an attached sandbox is known to hold the workspace checked here.
+
+        The host clone can fail while the sandbox's succeeds. Its edits then belong to another
+        repository than the fingerprint says, so they are neither restored nor saved.
+        """
         if getattr(runner, "_mcp", None) is None:
             return False
         raw = json.loads(await runner._mcp.call_tool(
@@ -212,7 +218,7 @@ class RunResume:
         head, _, rest = str(raw.get("stdout") or "").strip().partition("|")
         # A sandbox filled from this workspace starts at its own parentless "seed" commit
         # (services/e2b_sandbox.py::seed_from_worktree): same files, another id.
-        return raw.get("exit_code") == 0 and bool(head) and rest != "|seed" and head != self.revision
+        return raw.get("exit_code") != 0 or not head or (rest != "|seed" and head != self.revision)
 
     async def _git_in(self, runner: Any, *args: str) -> str | None:
         """git on the files the run edits (sandbox or workspace), through a private index."""
@@ -236,11 +242,23 @@ class RunResume:
         if last is None or self._tree is None:
             return None
         out = await self._git_in(runner, "-c", "core.quotePath=false", "diff", "--no-renames",
-                                 "--name-status", last, self._tree)
+                                 "--raw", last, self._tree)
         if out is None:
             return None
-        pairs = (line.split("\t", 1) for line in out.splitlines() if "\t" in line)
-        return {path: status for status, path in pairs if not _CACHES & set(path.split("/"))}
+        changes: dict[str, str] = {}
+        for line in out.splitlines():
+            meta, _, path = line.partition("\t")
+            if not path or _CACHES & set(path.split("/")):
+                continue
+            old_mode, new_mode, _, _, status = meta.lstrip(":").split()
+            # Only text can be put back: no link (it may lead outside the workspace),
+            # submodule, new executable bit, or name that git has to quote.
+            plain = status == "D" or new_mode == "100644" or (new_mode == old_mode == "100755")
+            if not plain or path.startswith('"'):
+                log.info("%s cannot be saved: %s is not a plain file", self.key, path)
+                return None
+            changes[path] = status
+        return changes
 
     async def _restore_step(self, runner: Any, saved: dict[str, Any], same_revision: bool) -> bool:
         files: dict[str, dict[str, Any]] = saved.get("files") or {}
@@ -280,6 +298,8 @@ class RunResume:
         ``None`` means it does not exist, and a rollback deletes it. A file that cannot be
         read therefore raises: the restore stops before it has written anything there.
         """
+        if not (self.root / path).resolve().is_relative_to(self.root.resolve()):
+            raise ValueError("path leaves the workspace")
         try:
             return (self.root / path).read_bytes().decode("utf-8")
         except FileNotFoundError:
@@ -331,9 +351,10 @@ class RunResume:
         self._forget()
         self.plan = plan
         ids = [step.id for step in plan.steps]
-        self._contiguous = len(ids) == len(set(ids))  # step ids are how progress is matched
+        self._contiguous = self._bound and len(ids) == len(set(ids))  # ids are how progress is matched
         if not self._contiguous or redact_value(plan.model_dump()) != plan.model_dump():
-            # Repeated ids would skip a step; a redacted plan would ask for something else.
+            # Repeated ids would skip a step; a redacted plan would ask for something else;
+            # edits of another checkout must not be saved under this one.
             self.plan, self._contiguous = None, False
             log.info("The plan of %s cannot be resumed; an interrupted run starts over", self.key)
             return

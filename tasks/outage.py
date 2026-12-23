@@ -93,8 +93,12 @@ def defer(task: Task, exc: BaseException) -> bool:
 
 def is_continuation(doc: dict[str, Any]) -> bool:
     """True for a stored task whose last run ended with saved steps left to continue."""
-    # Only the closing workflow entries follow it; a new run logs several more.
-    return any(e.get("event_type") == CONTINUED for e in (doc.get("execution_log") or [])[-3:])
+    for entry in reversed(doc.get("execution_log") or []):
+        if entry.get("event_type") == CONTINUED:
+            return True
+        if entry.get("event_type") in ("execution_context", "runtime_retry_reset"):
+            return False  # a newer run started; a deferral before it starts logs neither
+    return False
 
 
 def continue_later(task: Task, done: int, total: int) -> bool:
