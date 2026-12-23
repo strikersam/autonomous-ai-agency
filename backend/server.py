@@ -1810,6 +1810,10 @@ async def lifespan(app_: "FastAPI"):
     from services.background import BackgroundServices
     bg: Optional[BackgroundServices] = None
     warmup_deadline = asyncio.get_running_loop().time() + _STARTUP_WARMUP_BUDGET_SEC
+    # Before anything makes a temporary folder: tasks cannot run in one that is too small.
+    from runtimes.adapters.workspace_baseline import use_roomy_temp_dir
+
+    use_roomy_temp_dir()
     # First thing, so a stall during startup is named too: when the loop stops
     # answering, this logs the exact call that is blocking it.
     try:
