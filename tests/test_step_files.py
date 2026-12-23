@@ -105,6 +105,63 @@ def test_an_edit_that_does_not_match_once_is_explained_and_retried(repo):
     assert (repo / "app.py").read_text() == "a = 1\nb = 0\na = 2\n"
 
 
+@pytest.mark.parametrize("head", ["**FILE:** `app.py`\n**ACTION:** edit", "### FILE: app.py\n### ACTION: edit",
+                                  "**FILE: app.py**\n**ACTION: edit**"])
+def test_decorated_headers_are_read_without_a_second_request(repo, head):
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 5").replace("FILE: app.py\nACTION: edit", head)])
+    result = _step(repo, script, ["app.py"])
+    assert result["status"] == "applied" and result["changed_files"] == ["app.py"], result
+    assert script.prompts["reformat"] == [] and (repo / "app.py").read_text() == "import os\n\nx = 5\ny = 2\n"
+
+
+def test_an_edit_is_never_reshaped_into_a_whole_file(repo):
+    edit = "Here is the change:\n<<<<<<< SEARCH\nx = 1\n=======\nx = 5\n>>>>>>> REPLACE"
+    script = Script([edit, "FILE: app.py\nACTION: replace\n```\nx = 5\n```"] * 3)
+    assert _step(repo, script, ["app.py"])["status"] == "failed"
+    assert (repo / "app.py").read_text() == "import os\n\nx = 1\ny = 2\n"
+
+
+@pytest.mark.parametrize("second", ["FILE: b.txt\nACTION: edit", "**FILE:** b.txt\n**ACTION:** edit", "### b.txt"])
+def test_an_edit_for_a_second_file_never_lands_in_the_first(repo, second):
+    (repo / "b.txt").write_text("y = 2\n", encoding="utf-8")
+    raw = EDIT.format(p="app.py", a="x = 1", b="x = 5") + f"\n\n{second}\n" + EDIT.split("edit\n")[1].format(a="y = 2", b="y = 7")
+    assert _step(repo, Script([raw]), ["app.py"])["status"] == "applied"
+    assert (repo / "app.py").read_text() == "import os\n\nx = 5\ny = 2\n"
+
+
+def test_an_answer_that_changes_nothing_is_not_a_change(repo):
+    same = EDIT.format(p="app.py", a="x = 1", b="x = 1")
+    script = Script([same, "FILE: app.py\nACTION: replace\n```\nimport os\n\nx = 1\ny = 2\n```", same])
+    result = _step(repo, script, ["app.py"])
+    assert result["status"] == "failed" and result["changed_files"] == [] and "changes nothing" in result["issues"][0]
+
+
+def test_a_run_hands_each_step_what_the_earlier_ones_found(repo):
+    """Through the real run loop: nothing here sets the runner's attributes by hand."""
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=repo)
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 5"), '{"verdict":"APPROVED"}', "ok", "ok"],
+                    tools=[{"tool": "read_file", "args": {"path": "note.txt"}}])
+    (repo / "note.txt").write_text("the magic number is 42\n", encoding="utf-8")
+    runner._chat_text, runner._chat_json = script.text, script.json
+    runner._empirical_verify_async = _no_checks
+
+    async def fake_plan(*_a, **_k):
+        return AgentPlan.model_validate({"goal": "g", "steps": [
+            {"id": 1, "description": "look", "files": ["note.txt"], "type": "analyze"},
+            {"id": 2, "description": "fix", "files": ["app.py"], "type": "edit"}]})
+
+    runner._generate_plan = fake_plan
+    asyncio.run(runner.run(instruction="go", history=[], requested_model=None, auto_commit=False, max_steps=3))
+    assert "the magic number is 42" in script.prompts["write"][0]
+
+
+def test_an_absolute_workspace_path_is_the_same_file(repo):
+    assert sf.project_path(repo, f"{repo.as_posix()}/src/a.py") == "src/a.py"
+    other = f"{repo.as_posix()}-other/a.py"
+    assert sf.project_path(repo, other) == other
+    assert sf.parse_answer("FILE:__init__.py\nACTION: none", "x").path == "__init__.py"
+
+
 def test_a_cut_off_answer_is_never_closed_by_the_reformatting_pass(repo):
     cut = "FILE: app.py\nACTION: replace\n```python\nimport os\n"
     script = Script([cut, cut, cut])
@@ -292,8 +349,8 @@ def test_one_file_has_one_spelling(repo):
 
 
 def test_a_workspace_that_really_is_under_app_keeps_its_own_paths(repo, monkeypatch):
-    monkeypatch.setattr(sf, "_CONTAINER_ROOTS", (str(repo.parent),))
-    assert sf.project_path(repo, str(repo / "app.py")) == str(repo / "app.py")
+    monkeypatch.setattr(sf, "_CONTAINER_ROOTS", (repo.parent.as_posix(),))
+    assert sf.project_path(repo, (repo / "app.py").as_posix()) == "app.py"
 
 
 # ── 4: made-up names never reach a file ────────────────────────────────────────

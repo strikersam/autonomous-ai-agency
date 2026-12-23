@@ -46,6 +46,9 @@ def project_path(root: str | os.PathLike[str], path: Any) -> str:
     """*path* relative to the workspace when it names a file under a known container root."""
     text = str(path if path is not None else "").strip()
     clean = posixpath.normpath(text) if text else ""
+    for own in {os.fspath(root).replace("\\", "/"), os.path.realpath(root).replace("\\", "/")}:
+        if own.strip("/") and clean.startswith(own.rstrip("/") + "/"):
+            return clean[len(own.rstrip("/")) + 1:]  # the same file, as tool output may spell it
     for base in _CONTAINER_ROOTS:
         if clean != base and not clean.startswith(base + "/"):
             continue
@@ -266,7 +269,14 @@ class Answer:
     edits: list[tuple[list[str], list[str]]] = field(default_factory=list)
 
 
-_HEADER = re.compile(r"FILE:\s*(?P<path>[^\r\n]+)\s*ACTION:\s*(?P<action>create|replace|append|edit|none)\b")
+# Models decorate the two header lines: **FILE:** `a.py`, ### FILE: a.py, or a bold line.
+_DECOR = r"[*_#>`]{0,4}"
+_FILE_LINE = re.compile(rf"\s{{0,3}}{_DECOR} ?FILE:")
+_HEADER = re.compile(
+    r"FILE:[*`]{0,4}[ \t]*(?P<path>[^\r\n]+)"
+    rf"\s*{_DECOR} ?ACTION:{_DECOR}[ \t]*{_DECOR}"
+    r"(?P<action>create|replace|append|edit|none)\b(?:[*_`]{1,4}(?=\s|$))?")
+_OTHER_FILE = re.compile(r"#{1,6} +[*`]*[\w./-]+\.\w+[*`:]*$")  # "### b.txt" between two blocks
 _SEARCH, _SPLIT, _REPLACE = "<<<<<<< SEARCH", "=======", ">>>>>>> REPLACE"
 
 
@@ -275,7 +285,7 @@ def parse_answer(raw: str, fallback_path: str) -> Answer | None:
     header = _HEADER.search(raw)
     if not header:
         return None
-    path = header.group("path").strip().strip("`'\"") or fallback_path
+    path = header.group("path").strip().strip("`'\"* ") or fallback_path
     if header.group("action") == "none":
         return Answer(path, "none")
     body = raw[header.end():]
@@ -286,7 +296,7 @@ def parse_answer(raw: str, fallback_path: str) -> Answer | None:
     if block is None:
         return None
     content, after = block
-    if path.lower().endswith((".md", ".mdx")) and after and not after.startswith("FILE:"):
+    if path.lower().endswith((".md", ".mdx")) and after and not _FILE_LINE.match(after):
         # Either that fence belonged to the document or chatter follows it: asking again is the only safe answer.
         return None
     return Answer(path, header.group("action"), content=content)
@@ -340,8 +350,8 @@ def _parse_edits(body: str) -> list[tuple[list[str], list[str]]] | None:
             search.append(line)
         elif part == "replace":
             replace.append(line)
-        elif mark.startswith("FILE:"):
-            break
+        elif _FILE_LINE.match(mark) or _OTHER_FILE.match(mark):
+            break  # what follows belongs to another file, never to this one
     return None if part is not None else edits or None
 
 
@@ -368,7 +378,7 @@ def apply_answer(answer: Answer, view: FileView, clean: Any) -> tuple[str | None
     if answer.action == "none":
         return None, "ACTION: none is not accepted here: the target file still needs this step's edit."
     if answer.action == "edit":
-        return _apply_edits(answer.edits, view.text)
+        return _changed(answer, view, *_apply_edits(answer.edits, view.text))
     if answer.action == "append":
         if not answer.content.strip():
             return None, "Your answer adds nothing. Return the text to add, or use ACTION: edit."
@@ -379,7 +389,15 @@ def apply_answer(answer: Answer, view: FileView, clean: Any) -> tuple[str | None
                       "Use ACTION: edit with SEARCH/REPLACE blocks, or ACTION: append.")
     if view.text.strip() and not answer.content.strip():
         return None, f"Your answer would leave {answer.path} empty. Return its content, or use ACTION: edit."
-    return clean(answer.content), ""
+    return _changed(answer, view, clean(answer.content), "")
+
+
+def _changed(answer: Answer, view: FileView, text: str | None, problem: str) -> tuple[str | None, str]:
+    """Refuse an answer that leaves an existing file as it is: it is not this step's change."""
+    if text is not None and view.text and text == view.text:
+        return None, (f"Your answer changes nothing in {answer.path}. Return the edit this step needs, or "
+                      "ACTION: none if an earlier edit in this run already made it.")
+    return text, problem
 
 
 def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str) -> tuple[str | None, str]:
@@ -421,6 +439,8 @@ async def generate_answer(runner: Any, model: str, messages: list[dict[str, str]
     # A cut-off answer must be asked for again: reformatting would close it and pass it off as whole.
     if answer is None and not was_cut_off(response):
         answer = parse_answer(await runner._chat_text(model, build_reformat_prompt(response)), target)
+        if answer is not None and _SEARCH in response and answer.action != "edit":
+            answer = None  # small edits reshaped into a whole file would drop every line they left out
     if answer is not None:
         answer.path = project_path(runner.tools.root, answer.path)
     return answer, response
