@@ -71,7 +71,7 @@ loops:
     pattern: ci-sweeper
     level: L3
     trigger: event
-    cadence: on CI failure (workflow_run)
+    cadence: when CI fails
     runs_per_day: 0
     cost: very_high
     source: .github/workflows/ci-failure-autofix.yml
@@ -110,7 +110,7 @@ loops:
     pattern: self-heal
     level: L3
     trigger: daemon
-    cadence: continuous (RENDER_OPS_INTERVAL_SECONDS, default 10m)
+    cadence: every 10 min
     runs_per_day: 144
     cost: low
     source: services/render_ops.py
@@ -123,7 +123,7 @@ loops:
     pattern: self-heal
     level: L3
     trigger: daemon
-    cadence: continuous (ALTARE_OPS_INTERVAL_SECONDS, default 10m)
+    cadence: every 10 min
     runs_per_day: 144
     cost: low
     source: services/altare_ops.py
@@ -136,7 +136,7 @@ loops:
     pattern: self-heal
     level: L3
     trigger: daemon
-    cadence: continuous (LOG_WATCHER_INTERVAL)
+    cadence: continuous
     runs_per_day: 24
     cost: medium
     source: log_watcher.py

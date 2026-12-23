@@ -20,7 +20,9 @@ kill switch is off. Each tick (plan section 2.3):
    cancel requested.
 4. **Due requeues.** A queued run whose ``not_before`` has passed gets its task
    put back on the dispatch queue, the same way the stranded task reconciler
-   does it (``TODO``, ``pending_agent_run``).
+   does it (``TODO``, ``pending_agent_run``). A task closed meanwhile stays closed.
+5. **Leftover runs.** A waiting run whose task is closed or deleted is settled to match,
+   so it neither shows as in flight nor counts as work.
 
 Runs without a ``task_id`` (orchestrator mirrors) hold no lease in phase 2 and
 are left alone. Memory mode has no shared lease and recovers nothing.
@@ -48,6 +50,7 @@ ACTOR = "system:run-recovery"
 _ACTIVE = (RunState.STARTING, RunState.RUNNING, RunState.VERIFYING, RunState.RECOVERING)
 _NON_TERMINAL = tuple(s for s in RunState if s not in TERMINAL_STATES)
 _SETTLED_TASK = frozenset({"done", "in_review", "failed", "blocked", "wont_do"})
+_CLOSED_TASK = frozenset({"done", "failed", "wont_do"})
 _SCAN_LIMIT = 200
 
 
@@ -103,7 +106,7 @@ class RecoveryService:
             return report
         now = self._clock() if now is None else now
         for step in (self._recover_abandoned, self._wake_parked_parents,
-                     self._enforce_deadlines, self._requeue_due):
+                     self._enforce_deadlines, self._requeue_due, self._settle_leftovers):
             try:
                 await step(now, report)
             except Exception:
@@ -292,8 +295,31 @@ class RecoveryService:
             if await self._lease_live(run.task_id, now):
                 continue
             task = await self._tasks.get(run.task_id)
-            if task is not None:
+            if task is not None and not _is_closed(task):
                 await self._requeue(run.run_id, task, report)
+
+    # ── 5. leftover runs ──────────────────────────────────────────────────────
+
+    async def _settle_leftovers(self, now: float, report: RecoveryReport) -> None:
+        ttl = runs_settings.lease_ttl_s()
+        for run in await self._scan((RunState.QUEUED, RunState.RETRYING)):
+            if not run.task_id or run.updated_at > now - ttl:
+                continue
+            task = await self._tasks.get(run.task_id)
+            if task is not None and not _is_closed(task):
+                continue
+            if await self._composition_owned(run) or await self._lease_live(run.task_id, now):
+                continue
+            state, reason = (RunState.CANCELLED, "task deleted") if task is None else final_state(task)
+            try:
+                await walk(self._runs, run.run_id, state, token=None, reason=reason, actor=ACTOR)
+                report.settled.append(run.run_id)
+            except Exception:
+                log.warning("run recovery: could not settle run %s", run.run_id, exc_info=True)
+
+
+def _is_closed(task: Any) -> bool:
+    return getattr(task.status, "value", task.status) in _CLOSED_TASK
 
 
 def _task_status(value: str) -> Any:
