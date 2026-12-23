@@ -227,6 +227,29 @@ def _get_director() -> Any | None:
         return None
 
 
+async def _rest_if_daily_allowance_spent(provider_id: str, response: httpx.Response) -> None:
+    """Rest Cloudflare until its 00:00 UTC reset when a 429 says the day's allowance is gone.
+
+    The rest is stored under the brain chain's id, so the gateway, the failover chain and
+    this router (``_resting_for_the_day``) share it.
+    """
+    if inference_policy.canonical_id(provider_id) != "cloudflare":
+        return
+    from packages.llm.quarantine import is_funds_refusal, quarantine_provider
+
+    if is_funds_refusal(response.status_code, response.text):
+        await asyncio.to_thread(quarantine_provider, "cloudflare", "429 daily allowance spent")
+
+
+def _resting_for_the_day(provider_id: str) -> bool:
+    """True while Cloudflare is quarantined or switched off in the shared provider state."""
+    if inference_policy.canonical_id(provider_id) != "cloudflare":
+        return False
+    from services.brain_failover import disabled_providers
+
+    return "cloudflare" in disabled_providers()
+
+
 async def is_provider_on_cooldown(provider_id: str) -> bool:
     """Return True if provider_id is currently on cooldown."""
     from services.shared_state import cooldown_get
@@ -558,6 +581,21 @@ def with_glm_flash_thinking_off(payload: dict[str, Any]) -> dict[str, Any]:
 
 # Output-token floor for SubQ Savant, which always reasons before answering.
 SAVANT_MIN_OUTPUT_TOKENS = 8192
+# Output cap sent to Cloudflare Workers AI when the caller sets none.
+CLOUDFLARE_DEFAULT_OUTPUT_TOKENS = 8192
+
+
+def with_cloudflare_output_cap(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return *payload* with an output cap for Cloudflare Workers AI models.
+
+    Workers AI stops at 256 tokens when the request names no cap. No-op (the SAME
+    object) for other models or when the caller set one.
+    """
+    if not str(payload.get("model") or "").startswith("@cf/") or (
+        payload.get("max_tokens") or payload.get("max_completion_tokens")
+    ):
+        return payload
+    return {**payload, "max_tokens": CLOUDFLARE_DEFAULT_OUTPUT_TOKENS}
 
 
 def with_fixed_sampling(payload: dict[str, Any]) -> dict[str, Any]:
@@ -643,6 +681,7 @@ _FREE_CLOUD_PROVIDER_IDS = {
     # The seeded Gemini record: the operator's Google key is on the free tier.
     "google-gemini",
     "cloudflare-ai",
+    "cloudflare",
     "opencode-zen",
     # Kimi (Moonshot) reached via a no-API-key web bridge — classified FREE so the
     # routing policy permits it without triggering paid-escalation refusal.
@@ -1171,15 +1210,16 @@ class ProviderRouter:
             )
 
         cloudflare_token = os.environ.get("CLOUDFLARE_API_TOKEN")
-        cloudflare_account = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
-        if cloudflare_token and cloudflare_account:
+        from packages.ai.brain_config import provider_base_url
+        cloudflare_base = provider_base_url("cloudflare")
+        if cloudflare_token and cloudflare_base:
             providers.append(
                 ProviderConfig(
                     provider_id="cloudflare-ai",
                     type="openai-compatible",
-                    base_url=f"https://api.cloudflare.com/client/v4/accounts/{cloudflare_account}/ai/v1",
+                    base_url=cloudflare_base,
                     api_key=cloudflare_token,
-                    default_model=os.environ.get("CLOUDFLARE_MODEL") or "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                    default_model=os.environ.get("CLOUDFLARE_MODEL") or "@cf/openai/gpt-oss-120b",
                     priority=43,
                 )
             )
@@ -1594,6 +1634,7 @@ class ProviderRouter:
                         # Standard rate-limit (provider/account level):
                         # cool the provider and fail over immediately.
                         rate_limited = True
+                        await _rest_if_daily_allowance_spent(provider.provider_id, response)
                         retry_after_sec = self._parse_retry_after(response)
                         # Capture any quota headers the provider sent with the 429
                         # so the next pre_flight_check knows when to retry.
@@ -1838,6 +1879,10 @@ class ProviderRouter:
         budget_checks_enabled = director is not None and len(candidates) > 1
 
         for provider in candidates:
+            if _resting_for_the_day(provider.provider_id):
+                log.info("Skipping provider %s (daily allowance spent, or switched off)",
+                         provider.provider_id)
+                continue
             if await is_provider_on_cooldown(provider.provider_id):
                 log.info(
                     "Skipping provider %s (on cooldown)",
@@ -2065,6 +2110,7 @@ class ProviderRouter:
             )))
             if inference_policy.canonical_id(provider.provider_id) == "zai":
                 post_payload = with_glm_flash_thinking_off(post_payload)
+            post_payload = with_cloudflare_output_cap(post_payload)
             response = await client.post(url, json=post_payload, headers=headers)
             if response.status_code == 404 and provider.type == "ollama":
                 native = await client.post(

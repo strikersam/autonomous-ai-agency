@@ -169,6 +169,13 @@ async def probe_model_liveness(
             reason=f"Provider API key not configured (set {env_var})",
         )
 
+    if not resolved_base:
+        needs = "CLOUDFLARE_ACCOUNT_ID" if provider_norm == "cloudflare" else "its base URL"
+        return ProbeResult(
+            provider=provider, model=model, live=False,
+            reason=f"Provider not configured (set {needs})",
+        )
+
     start = time.monotonic()
     try:
         if provider_norm == "ollama":

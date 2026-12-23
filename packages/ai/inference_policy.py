@@ -185,9 +185,10 @@ def classify(provider_id: str, base_url: str = "", model: str | None = None) -> 
     if free_models is not None:
         # The row's billing holds only for the listed models; any other model (or none
         # named) has not been verified free and is treated as possibly paid.
-        name = str(model or "").strip().lower().rsplit("/", 1)[-1]
+        full = str(model or "").strip().lower()
+        names = {full, full.rsplit("/", 1)[-1]}
         listed = {str(m).strip().lower() for m in free_models}
-        billing = row["billing"] if name in listed else UNKNOWN_BILLING
+        billing = row["billing"] if names & listed else UNKNOWN_BILLING
         return Classification(pid, billing, local, host, "model")
     return Classification(pid, row["billing"], local, host, "registry")
 

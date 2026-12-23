@@ -156,6 +156,9 @@ and on a per-model `429` the failover chain rotates to the next model in
 | `SUBQ_API_KEY` | (unset) | **Secret, env-only.** Key from console.subq.ai. Makes the `subq` brain provider (SubQ Savant 1.4, 4M-token context) selectable, and adds it last in the free failover block. Free on the $0 Start tier (250 RPM); buying credits raises limits. |
 | `SUBQ_BASE_URL` | `https://api.subq.ai/v1` | Base URL override for the SubQ provider. |
 | `SUBQ_DEFAULT_MODEL` | `subq-savant-1.4` | SubQ's `default_model` in the LLM gateway (`config/llm/providers.yaml`). |
+| `CLOUDFLARE_API_TOKEN` | (unset) | **Secret, env-only.** Token with Workers AI Read and Edit. With `CLOUDFLARE_ACCOUNT_ID` it makes the `cloudflare` brain provider selectable and adds it near the end of the free failover block. Free on the free Workers plan: 10,000 neurons a day, reset 00:00 UTC, then calls are refused. An account on Workers Paid is billed past the allowance. |
+| `CLOUDFLARE_ACCOUNT_ID` | (unset) | Cloudflare account id, 32 hex digits. Without a valid one the provider counts as not configured. |
+| `CLOUDFLARE_BASE_URL` | Workers AI for the account | Base URL override for the Cloudflare provider. |
 | `ALTARE_DEFAULT_MODEL` | `qwen3.8-27b` | Altare's `default_model` in the LLM gateway (`config/llm/providers.yaml`). The router uses it only when the model registry lists no Altare models; otherwise a request that names no model chooses among the registered Altare models. |
 | `SILICONFLOW_API_KEY` | (unset) | **Secret, env-only.** SiliconFlow key. Adds SiliconFlow (free tier, gateway priority 52) with its two zero-cost chat models, `Qwen/Qwen3-8B` and `deepseek-ai/DeepSeek-R1-Distill-Qwen-7B`. |
 | `SILICONFLOW_BASE_URL` | `https://api.siliconflow.com/v1` | International endpoint. A key issued at `cloud.siliconflow.cn` needs `https://api.siliconflow.cn/v1`; the wrong one answers HTTP 401. |

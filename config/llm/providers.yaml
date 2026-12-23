@@ -252,6 +252,18 @@ providers:
     timeout_sec: 180
     default_model: ${SUBQ_DEFAULT_MODEL:-subq-savant-1.4}
 
+  # Cloudflare Workers AI: 10,000 free neurons a day, shared by all models. The
+  # loader fills the account id in; without it the provider is disabled.
+  cloudflare:
+    kind: openai
+    base_url: ${CLOUDFLARE_BASE_URL:-https://api.cloudflare.com/client/v4/accounts/CLOUDFLARE_ACCOUNT_ID/ai/v1}
+    key_env: [CLOUDFLARE_API_TOKEN]
+    tier: free
+    priority: 56
+    max_concurrency: 4
+    timeout_sec: 60
+    default_model: "@cf/openai/gpt-oss-120b"
+
   # ── Premium cloud (tier: premium) ──────────────────────────────────────
   # Last resort. ALLOW_PAID_BRAIN must be explicitly true (packages/ai/brain.py).
 

@@ -59,6 +59,7 @@ const PROVIDER_LABEL_FALLBACK = {
   aerolink:  'Aerolink',
   altare:    'Altare',
   subq:      'SubQ',
+  cloudflare: 'Cloudflare',
   google:    'Google Gemini',
 };
 

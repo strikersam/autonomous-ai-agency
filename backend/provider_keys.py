@@ -58,6 +58,8 @@ def spec_key_present(spec: dict[str, Any]) -> bool:
     from packages.ai.brain_config import env_key_present, provider_key_present
 
     pid = str(spec["id"])
+    if pid == "cloudflare":
+        return provider_key_present(pid)  # needs the account id as well as the token
     return provider_key_present(pid) or env_key_present(spec.get("key_env"))
 
 
