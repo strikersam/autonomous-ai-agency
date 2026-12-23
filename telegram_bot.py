@@ -62,6 +62,9 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 
+# Before our own imports: packages.config reads the environment when imported.
+load_dotenv(Path(__file__).resolve().parent / ".env")
+
 # UNIT 6: import the component-level resolver so /setbrain can derive the
 # per-role preset models from the catalog (config/models.yaml) instead of
 # keeping a duplicate preset table inline. The catalog is the single source
@@ -71,8 +74,6 @@ from packages.ai.brain_config import (
     all_provider_ids,
     resolve_component_role_models,
 )
-
-load_dotenv(Path(__file__).resolve().parent / ".env")
 
 log = logging.getLogger("qwen-telegram")
 logging.basicConfig(

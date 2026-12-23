@@ -151,8 +151,8 @@ and on a per-model `429` the failover chain rotates to the next model in
 | `TOKENIN_BASE_URL` | `https://tokenin.my.id/v1` | Base URL override. The router appends `/chat/completions`. |
 | `TOKENIN_MODEL` | `myt/glm-5.3-free` | Default model for the `router.from_env` path when no model is requested. Role presets and the full failover list live in `config/models.yaml`. |
 | `TOKENIN_KEY_ROTATION` | `false` | Opt-in per-key rotation across `TOKENIN_API_KEY`, `_2`, `_3`… (see `<PROVIDER>_KEY_ROTATION` below). |
-| `ALTARE_API_KEY` | (unset) | **Secret, env-only.** `alt_inf_…` key for the Altare AI Platform (inference.altare.global). Makes the `altare` brain provider selectable (paid tier: it joins automatic failover only when paid providers are allowed). Billed by Token Plan or API credit. |
-| `ALTARE_BASE_URL` | `https://inference.altare.global/v1` | Base URL override for the Altare provider. |
+| `AGENCY_ALTARE_API_KEY` | (unset) | **Secret, env-only.** `alt_inf_…` key for the Altare AI Platform (inference.altare.global). Makes the `altare` brain provider selectable (paid tier: it joins automatic failover only when paid providers are allowed). Billed by Token Plan or API credit. |
+| `ALTARE_BASE_URL` | `https://inference.altare.global/v1` | Base URL override for the Altare provider. Altare itself refuses this name and `ALTARE_DEFAULT_MODEL` on apps it hosts. |
 | `SUBQ_API_KEY` | (unset) | **Secret, env-only.** Key from console.subq.ai. Makes the `subq` brain provider (SubQ Savant 1.4, 4M-token context) selectable, and adds it last in the free failover block. Free on the $0 Start tier (250 RPM); buying credits raises limits. |
 | `SUBQ_BASE_URL` | `https://api.subq.ai/v1` | Base URL override for the SubQ provider. |
 | `SUBQ_DEFAULT_MODEL` | `subq-savant-1.4` | SubQ's `default_model` in the LLM gateway (`config/llm/providers.yaml`). |
@@ -363,9 +363,9 @@ The same view for Altare, which hosts the backend since 2026-12. Guide:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ALTARE_TOKEN` | (empty) | **Secret, env-only.** Altare team API token (Team → Settings → API tokens) with `servers:view` and `servers:console`. Not `ALTARE_API_KEY`, which is for Altare's model API. |
-| `ALTARE_APPS` | (empty) | Comma-separated app names or ids to watch. Empty means every app the token can see. |
-| `ALTARE_OPS_ENABLED` | `true` | Deploy monitor on/off. Live Platform control. Dormant without `ALTARE_TOKEN`. |
+| `AGENCY_ALTARE_TOKEN` | (empty) | **Secret, env-only.** Altare team API token (Team → Settings → API tokens) with `servers:view` and `servers:console`. Not `AGENCY_ALTARE_API_KEY`, which is for Altare's model API. |
+| `AGENCY_ALTARE_APPS` | (empty) | Comma-separated app names or ids to watch. Empty means every app the token can see. |
+| `ALTARE_OPS_ENABLED` | `true` | Deploy monitor on/off. Live Platform control. Dormant without `AGENCY_ALTARE_TOKEN`. |
 | `ALTARE_OPS_INTERVAL_SECONDS` | `600` | Poll interval, floored at 60s. Live Platform control. |
 
 ## Browser automation for agents

@@ -351,7 +351,7 @@ def _describe_http_status(status_code: int, body: str, provider: str) -> str:
     if status_code == 404:
         return f"HTTP 404 Not Found — model id not recognised ({body_excerpt})"
     if status_code == 401 or status_code == 403:
-        return f"HTTP {status_code} — auth failed (check {provider.upper()}_API_KEY)"
+        return f"HTTP {status_code} — auth failed (check {PROVIDER_KEY_ENV.get(provider) or 'the API key'})"
     if status_code == 429:
         return f"HTTP 429 — rate-limited (provider is up, but quota hit)"
     if 200 <= status_code < 300:
