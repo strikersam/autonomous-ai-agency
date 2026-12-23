@@ -360,6 +360,8 @@ def apply_answer(answer: Answer, view: FileView, clean: Any) -> tuple[str | None
     if view.partial:
         return None, (f"{answer.path} is too large to replace whole and you saw only part of it. "
                       "Use ACTION: edit with SEARCH/REPLACE blocks, or ACTION: append.")
+    if view.text.strip() and not answer.content.strip():
+        return None, f"Your answer would leave {answer.path} empty. Return its content, or use ACTION: edit."
     return clean(answer.content), ""
 
 

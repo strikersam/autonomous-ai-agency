@@ -156,6 +156,13 @@ def test_a_second_code_block_after_the_file_is_not_part_of_it(repo, path):
     assert (repo / path).read_text() == "a = 1\n"
 
 
+def test_an_empty_answer_never_blanks_a_file_but_can_create_one(repo):
+    raw = "FILE: {}\nACTION: {}\n```python\n```"
+    result = _step(repo, Script([raw.format("app.py", "replace")] * 3), ["app.py"])
+    assert result["status"] == "failed" and "x = 1" in (repo / "app.py").read_text()
+    assert _step(repo, Script([raw.format("pkg/__init__.py", "create")]), ["pkg/__init__.py"])["status"] == "applied"
+
+
 def test_append_keeps_the_blank_lines_that_separate_it(repo):
     raw = "FILE: app.py\nACTION: append\n```python\n\n\ndef b():\n    pass\n```"
     assert _step(repo, Script([raw]), ["app.py"])["status"] == "applied"
