@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess  # nosec B404
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -82,48 +84,20 @@ async def test_a_running_tasks_clone_is_kept(app_is_temp, monkeypatch):
 
 
 def test_a_running_tasks_git_worktree_is_kept(app_is_temp, monkeypatch):
-    import subprocess  # nosec B404
-
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "core.hooksPath=/dev/null"]
     for args in (["init", "-q"], ["add", "pkg"], ["commit", "-q", "-m", "x"]):
         subprocess.run([*git, *args], cwd=app_is_temp, check=True, capture_output=True)  # nosec B603 - constant git argv
     path, tmp = InternalAgentAdapter._create_worktree(str(app_is_temp), "long")
-    assert tmp is None and os.path.basename(path) == "llm-task-wt-long"
+    assert tmp is None and os.path.basename(path).startswith("llm-task-wt-long-")
     _later(monkeypatch, 24 * 3600)
     assert task_scratch.sweep_leftover_copies() == []
 
-    task_scratch._held.clear()  # its process was killed: swept, then a retry uses the same path
-    assert task_scratch.sweep_leftover_copies() == ["llm-task-wt-long"]
     again, tmp = InternalAgentAdapter._create_worktree(str(app_is_temp), "long")
-    assert tmp is None and again == path and os.path.isfile(os.path.join(path, "pkg", "a.py"))
+    assert tmp is None and again != path, "a second attempt must not get the first one's folder"
     InternalAgentAdapter._remove_worktree(str(app_is_temp), path, tmp)
-
-
-def test_a_retry_that_reuses_the_path_during_the_delete_keeps_its_folder(app_is_temp, monkeypatch):
-    old = app_is_temp / "llm-task-wt-t"
-    old.mkdir()
-    real = task_scratch.shutil.rmtree
-
-    def retry_first(path, **kwargs):
-        task_scratch.hold(str(old))
-        old.mkdir()
-        (old / "new.txt").write_text("new work")
-        real(path, **kwargs)
-
-    monkeypatch.setattr(task_scratch, "shutil", SimpleNamespace(rmtree=retry_first))
-    _later(monkeypatch, task_scratch.MIN_AGE_S + 60)
-    assert task_scratch.sweep_leftover_copies() == ["llm-task-wt-t"]
-    assert (old / "new.txt").read_text() == "new work"
-    assert not list(app_is_temp.glob("llm-task-old-*"))
-
-
-def test_a_path_claimed_before_the_delete_is_left_alone(app_is_temp, monkeypatch):
-    old = app_is_temp / "llm-task-wt-t"
-    old.mkdir()
-    entry = next(e for e in os.scandir(app_is_temp) if e.name == old.name)
-    task_scratch.hold(str(old))
-    assert task_scratch._take_leftover(entry, time.time() + 60) is None
-    assert old.is_dir()
+    assert os.path.isfile(os.path.join(again, "pkg", "a.py"))
+    task_scratch._held.clear()  # its process was killed
+    assert task_scratch.sweep_leftover_copies() == [os.path.basename(again)]
 
 
 def test_another_process_sees_the_heartbeat_and_a_deleted_copy_is_forgotten(app_is_temp, monkeypatch):
@@ -163,6 +137,47 @@ def test_a_refused_delete_never_changes_what_a_link_points_to(app_is_temp, monke
     with pytest.raises(PermissionError):
         task_scratch._retry_writable(os.unlink, str(app_is_temp / "link"), PermissionError())
     assert changed == []
+
+
+_OTHER_PROCESS = """
+import sys, tempfile, time
+from types import SimpleNamespace
+from runtimes.adapters import task_scratch
+tempfile.tempdir = sys.argv[1]
+later = time.time() + 26 * 3600
+task_scratch.time = SimpleNamespace(time=lambda: later)
+print(",".join(task_scratch.sweep_leftover_copies()))
+"""
+
+
+def test_another_process_keeps_a_copy_whose_heartbeat_could_not_start(app_is_temp, monkeypatch):
+    def no_thread(**_kwargs):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(task_scratch, "_beating", False)
+    monkeypatch.setattr(task_scratch, "threading", SimpleNamespace(Thread=no_thread))
+    path, tmp = InternalAgentAdapter._create_worktree(str(app_is_temp), "long")
+    (app_is_temp / "llm-task-copy-killed-1").mkdir()
+    try:
+        done = subprocess.run(  # nosec B603 - this interpreter, constant script
+            [sys.executable, "-c", _OTHER_PROCESS, str(app_is_temp)],
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            capture_output=True, text=True, timeout=60, check=True)
+        assert done.stdout.split() == ["llm-task-copy-killed-1"]
+        assert os.path.isfile(os.path.join(path, "pkg", "a.py"))
+    finally:
+        tmp.cleanup()
+
+
+def test_a_keep_file_holds_for_a_week_and_then_goes(app_is_temp, monkeypatch):
+    copy = app_is_temp / "llm-task-copy-a-1"
+    copy.mkdir()
+    task_scratch._write_keep_file(str(copy))
+    _later(monkeypatch, 6 * 24 * 3600)
+    assert task_scratch.sweep_leftover_copies() == []
+    _later(monkeypatch, 8 * 24 * 3600)
+    assert task_scratch.sweep_leftover_copies() == [copy.name]
+    assert not list(app_is_temp.glob("*.keep"))
 
 
 def test_a_copy_is_made_when_no_heartbeat_thread_can_start(app_is_temp, monkeypatch):

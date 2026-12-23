@@ -17,16 +17,17 @@ import stat
 import tempfile
 import threading
 import time
-import uuid
 from typing import Any, Callable
 
 log = logging.getLogger("qwen-proxy")
 
 # The folders ``InternalAgentAdapter`` and ``clone_repo_workspace`` make.
-_TRASH_PREFIX = "llm-task-old-"
-COPY_PREFIXES = ("llm-task-wt-", "llm-task-copy-", "llm-task-clone-", _TRASH_PREFIX)
+COPY_PREFIXES = ("llm-task-wt-", "llm-task-copy-", "llm-task-clone-")
 MIN_AGE_S = 2 * 3600.0
 BEAT_S = 600.0
+# Next to a copy whose owner has no heartbeat: other processes leave that copy alone.
+KEEP_SUFFIX = ".keep"
+KEEP_S = 7 * 24 * 3600.0
 
 _lock = threading.Lock()
 _held: set[str] = set()
@@ -50,6 +51,28 @@ def hold(path: str) -> None:
     except RuntimeError as exc:  # no thread to spare: the task still runs, the next copy tries again
         _beating = False
         log.warning("Task copies: heartbeat not started: %s", exc)
+        _write_keep_file(path)
+
+
+def _write_keep_file(path: str) -> None:
+    """A file beside the copy, since the copy's own time stamp changes with its contents."""
+    try:
+        with open(path + KEEP_SUFFIX, "w", encoding="utf-8"):
+            pass
+    except OSError as exc:
+        log.warning("Task copy %s: not marked as in use: %s", os.path.basename(path), exc)
+
+
+def _has_keep_file(path: str, now: float) -> bool:
+    """True while the copy's keep file is under a week old; an older one is deleted."""
+    keep = path + KEEP_SUFFIX
+    try:
+        if now - os.lstat(keep).st_mtime < KEEP_S:
+            return True
+        os.unlink(keep)
+    except FileNotFoundError:
+        pass
+    return False
 
 
 def _beat_forever() -> None:
@@ -72,29 +95,16 @@ def refresh_held() -> None:
             log.warning("Task copy %s: time stamp not refreshed: %s", os.path.basename(path), exc)
 
 
-def _is_leftover(entry: os.DirEntry[str], cutoff: float) -> bool:
-    """True for a task copy nobody claims or has refreshed since *cutoff*. Links never are."""
+def _is_leftover(entry: os.DirEntry[str], now: float) -> bool:
+    """True for a task copy nobody has claimed or refreshed for ``MIN_AGE_S``. Links never are."""
     if not entry.name.startswith(COPY_PREFIXES) or not entry.is_dir(follow_symlinks=False):
         return False
-    if _key(entry.path) in _held:
-        return False
+    with _lock:
+        if _key(entry.path) in _held:
+            return False
     # ctime too: copytree gives a new copy the old mtime of its source.
     info = os.lstat(entry.path)
-    return max(info.st_mtime, info.st_ctime) < cutoff
-
-
-def _take_leftover(entry: os.DirEntry[str], cutoff: float) -> str | None:
-    """Move a leftover to a name nobody uses and return it, or ``None`` when it is in use.
-
-    A retry makes its worktree at the same path again. It claims the path first, so
-    under the lock it is either seen as claimed or gets a path that is already free.
-    """
-    with _lock:
-        if not _is_leftover(entry, cutoff):
-            return None
-        trash = os.path.join(os.path.dirname(entry.path), f"{_TRASH_PREFIX}{uuid.uuid4().hex}")
-        os.rename(entry.path, trash)
-        return trash
+    return max(info.st_mtime, info.st_ctime) < now - MIN_AGE_S and not _has_keep_file(entry.path, now)
 
 
 def _retry_writable(func: Callable[..., Any], path: str, exc: BaseException) -> None:
@@ -108,7 +118,7 @@ def _retry_writable(func: Callable[..., Any], path: str, exc: BaseException) -> 
 
 def sweep_leftover_copies() -> list[str]:
     """Delete the task copies of processes that are gone; return the names removed."""
-    cutoff = time.time() - MIN_AGE_S
+    now = time.time()
     removed: list[str] = []
     failed: list[str] = []
     try:
@@ -119,9 +129,8 @@ def sweep_leftover_copies() -> list[str]:
         return removed
     for entry in found:
         try:
-            trash = _take_leftover(entry, cutoff)
-            if trash is not None:
-                shutil.rmtree(trash, onexc=_retry_writable)
+            if _is_leftover(entry, now):
+                shutil.rmtree(entry.path, onexc=_retry_writable)
                 removed.append(entry.name)
         except OSError as exc:
             failed.append(f"{entry.name}: {exc}")

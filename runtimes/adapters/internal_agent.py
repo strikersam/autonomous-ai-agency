@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -706,34 +707,20 @@ class InternalAgentAdapter(RuntimeAdapter):
         import logging as _logging
         _log = _logging.getLogger("qwen-proxy")
 
+        # A name of its own per attempt: two overlapping attempts must not share a folder.
         task_slug = str(task_id).replace("/", "-")[:40]
-        wt_path = os.path.join(tempfile.gettempdir(), f"llm-task-wt-{task_slug}")
-
-        hold(wt_path)  # before it exists: the cleanup must not take the path meanwhile
-        # Prune any stale worktree from a previous crash before adding a new one.
-        if os.path.exists(wt_path):
-            try:
-                subprocess.run(  # nosec B603, B607 — constant git argv, list form, no shell
-                    ["git", "worktree", "prune"],
-                    cwd=workspace,
-                    capture_output=True,
-                    timeout=10,
-                )
-                shutil.rmtree(wt_path, ignore_errors=True)
-            except Exception:
-                pass
+        wt_path = os.path.join(tempfile.gettempdir(), f"llm-task-wt-{task_slug}-{uuid.uuid4().hex[:8]}")
 
         try:
             result = subprocess.run(  # nosec B603, B607 — constant git argv, list form, no shell
-                # --force: git still lists a worktree whose folder the cleanup removed.
-                ["git", "worktree", "add", "--force", "--detach", wt_path, "HEAD"],
+                ["git", "worktree", "add", "--detach", wt_path, "HEAD"],
                 cwd=workspace,
                 capture_output=True,
                 text=True,
                 timeout=30,
             )
             if result.returncode == 0:
-                hold(wt_path)  # again: a heartbeat forgets a path that does not exist yet
+                hold(wt_path)
                 _log.debug("Worktree created at %s for task %s", wt_path, task_id)
                 return wt_path, None
             _log.debug(
