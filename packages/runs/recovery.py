@@ -20,7 +20,9 @@ kill switch is off. Each tick (plan section 2.3):
    cancel requested.
 4. **Due requeues.** A queued run whose ``not_before`` has passed gets its task
    put back on the dispatch queue, the same way the stranded task reconciler
-   does it (``TODO``, ``pending_agent_run``).
+   does it (``TODO``, ``pending_agent_run``). A task closed meanwhile stays closed.
+5. **Leftover runs.** A waiting run whose task is done, declined or deleted is cancelled.
+   A failed task keeps its run: a retry resumes it, with its record of side effects.
 
 Runs without a ``task_id`` (orchestrator mirrors) hold no lease in phase 2 and
 are left alone. Memory mode has no shared lease and recovers nothing.
@@ -39,7 +41,7 @@ from packages.config import runs_settings
 from packages.runs.lease import RunLease, remaining_s
 from packages.runs.models import TERMINAL_STATES, RunRecord, RunState
 from packages.runs.operations import TOO_EARLY, UNKNOWN, OperationLedger, ReconcileResult
-from packages.runs.store import RunStore
+from packages.runs.store import FencedOut, RunStore
 from packages.runs.task_binding import final_state, run_store_for, walk
 
 log = logging.getLogger("qwen-proxy")
@@ -48,6 +50,8 @@ ACTOR = "system:run-recovery"
 _ACTIVE = (RunState.STARTING, RunState.RUNNING, RunState.VERIFYING, RunState.RECOVERING)
 _NON_TERMINAL = tuple(s for s in RunState if s not in TERMINAL_STATES)
 _SETTLED_TASK = frozenset({"done", "in_review", "failed", "blocked", "wont_do"})
+_CLOSED_TASK = frozenset({"done", "failed", "wont_do"})
+_FINISHED_TASK = frozenset({"done", "wont_do"})  # nothing will resume its run
 _SCAN_LIMIT = 200
 
 
@@ -86,6 +90,7 @@ class RecoveryService:
         self._lease = RunLease(getattr(task_store, "_db", None))
         self._ledger = OperationLedger(self._runs)
         self._clock = clock
+        self._leftover_skip = 0  # where the next leftover pass starts reading
         self.holder = holder or f"recovery-{os.getpid()}-{uuid.uuid4().hex[:8]}"
 
     async def tick(self, now: float | None = None) -> RecoveryReport:
@@ -103,7 +108,7 @@ class RecoveryService:
             return report
         now = self._clock() if now is None else now
         for step in (self._recover_abandoned, self._wake_parked_parents,
-                     self._enforce_deadlines, self._requeue_due):
+                     self._enforce_deadlines, self._requeue_due, self._settle_leftovers):
             try:
                 await step(now, report)
             except Exception:
@@ -292,8 +297,62 @@ class RecoveryService:
             if await self._lease_live(run.task_id, now):
                 continue
             task = await self._tasks.get(run.task_id)
-            if task is not None:
+            if task is not None and not _is_closed(task):
                 await self._requeue(run.run_id, task, report)
+
+    # ── 5. leftover runs ──────────────────────────────────────────────────────
+
+    async def _settle_leftovers(self, now: float, report: RecoveryReport) -> None:
+        ttl = runs_settings.lease_ttl_s()
+        # One page per tick, so older runs are reached behind a full page of wanted ones.
+        pages = [await self._runs.list(state=state, limit=_SCAN_LIMIT, skip=self._leftover_skip)
+                 for state in (RunState.QUEUED, RunState.RETRYING)]
+        more = any(len(page) == _SCAN_LIMIT for page in pages)
+        self._leftover_skip = self._leftover_skip + _SCAN_LIMIT if more else 0
+        for run in [r for page in pages for r in page]:
+            if not run.task_id or run.updated_at > now - ttl:
+                continue
+            task = await self._tasks.get(run.task_id)
+            if task is not None and _status(task) not in _FINISHED_TASK:
+                continue
+            if await self._composition_owned(run):
+                continue
+            try:
+                if await self._settle_leftover(run, now):
+                    report.settled.append(run.run_id)
+            except Exception:
+                log.warning("run recovery: could not settle run %s", run.run_id, exc_info=True)
+
+    async def _settle_leftover(self, run: RunRecord, now: float) -> bool:
+        """Cancel *run*, holding the task's lease so no dispatcher can start it."""
+        task_id = str(run.task_id)
+        token = await self._lease.acquire(task_id, self.holder, runs_settings.lease_ttl_s(),
+                                          run.run_id, now=now)
+        if token is None:
+            return False
+        try:
+            # Read again: the task may have been retried before the lease was ours.
+            fresh, task = await self._runs.get(run.run_id), await self._tasks.get(task_id)
+            if fresh is None or fresh.updated_at != run.updated_at or fresh.state is not run.state:
+                return False
+            if task is not None and _status(task) not in _FINISHED_TASK:
+                return False
+            reason = "task deleted" if task is None else f"task already {_status(task)}"
+            await walk(self._runs, run.run_id, RunState.CANCELLED, token=None, reason=reason, actor=ACTOR,
+                       expect={"lease_token": run.lease_token})
+            return True
+        except FencedOut:
+            return False
+        finally:
+            await self._lease.release(task_id, self.holder, token)
+
+
+def _status(task: Any) -> str:
+    return str(getattr(task.status, "value", task.status))
+
+
+def _is_closed(task: Any) -> bool:
+    return _status(task) in _CLOSED_TASK
 
 
 def _task_status(value: str) -> Any:

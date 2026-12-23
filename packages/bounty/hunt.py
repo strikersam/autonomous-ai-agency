@@ -170,7 +170,7 @@ async def attempt(gh: GitHubClient, settings: BountySettings, item: TriageInput,
     record = HuntRecord(bounty=bounty, agent_id=verdict.agent_id, state=BountyState.FAILED,
                         score=verdict.score, reasons=list(verdict.reasons))
     diff = test_log = ""
-    with tempfile.TemporaryDirectory(prefix="bounty-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="llm-task-bounty-") as tmp:
         workdir = Path(tmp) / "repo"
         try:
             result, patch, base = await _solve_in(workdir, gh, item, settings, chat, verdict.agent_id)

@@ -760,6 +760,8 @@ class InternalAgentAdapter(RuntimeAdapter):
                     "internal_agent", "could not make a private copy of the workspace", task_id) from exc
             _log.info("Some files were removed while the workspace was copied")
         _log.debug("Workspace copied to %s for task %s", tmp.name, task_id)
+        # copytree gave the folder the workspace's age; startup cleanup goes by it.
+        os.utime(tmp.name)
         git_baseline(tmp.name)
         return tmp.name, tmp
 

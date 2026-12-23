@@ -18,7 +18,8 @@
 #   source       backing workflow file or module
 #   self_heal    true if it detects & repairs failures/drift
 #   gate         human-approval gate — none | telegram | human
-#   purpose      one-line intent
+#   purpose      one-line intent, for developers
+#   summary      the same in plain words, shown on the Scheduled tasks page
 #
 # See loops/LOOP.md for the governance narrative.
 
@@ -28,6 +29,7 @@ loops:
   # ── Core autonomy tick ──────────────────────────────────────────────────
   - id: autonomous-cycle
     name: Autonomous Agency Cycle
+    summary: "Gives the agency its regular nudge to plan, do and check the next piece of work."
     pattern: autonomy-tick
     level: L3
     trigger: schedule
@@ -41,6 +43,7 @@ loops:
 
   - id: autonomous-agent
     name: Autonomous Agent
+    summary: "Works through queued issues and tasks on GitHub."
     pattern: issue-triage
     level: L3
     trigger: schedule
@@ -55,6 +58,7 @@ loops:
   # ── Self-healing loops ──────────────────────────────────────────────────
   - id: autonomous-fix
     name: Autonomous Fix
+    summary: "Looks for pull requests with failing checks and adds a fix to them."
     pattern: ci-sweeper
     level: L3
     trigger: schedule
@@ -68,10 +72,11 @@ loops:
 
   - id: ci-failure-autofix
     name: CI Failure Auto-Fix
+    summary: "When the automated tests fail, finds out why and pushes a fix."
     pattern: ci-sweeper
     level: L3
     trigger: event
-    cadence: on CI failure (workflow_run)
+    cadence: when CI fails
     runs_per_day: 0
     cost: very_high
     source: .github/workflows/ci-failure-autofix.yml
@@ -81,6 +86,7 @@ loops:
 
   - id: openclaw-auto-fix
     name: OpenClaw Auto-Fix
+    summary: "Scans the code for security problems and drafts a pull request for the one kind it can fix."
     pattern: ci-sweeper
     level: L3
     trigger: schedule
@@ -94,6 +100,7 @@ loops:
 
   - id: log-monitor
     name: Log Monitor (in-agent)
+    summary: "Watches the app for errors and reports new ones with a suggested fix."
     pattern: self-heal
     level: L3
     trigger: daemon
@@ -107,10 +114,11 @@ loops:
 
   - id: render-ops-monitor
     name: Render Platform Monitor (MCP)
+    summary: "Watches the old Render hosting for failed deploys and memory problems."
     pattern: self-heal
     level: L3
     trigger: daemon
-    cadence: continuous (RENDER_OPS_INTERVAL_SECONDS, default 10m)
+    cadence: every 10 min by default
     runs_per_day: 144
     cost: low
     source: services/render_ops.py
@@ -120,10 +128,11 @@ loops:
 
   - id: altare-ops-monitor
     name: Altare Platform Monitor (MCP)
+    summary: "Watches the Altare hosting and creates a repair task when a deploy fails or gets stuck."
     pattern: self-heal
     level: L3
     trigger: daemon
-    cadence: continuous (ALTARE_OPS_INTERVAL_SECONDS, default 10m)
+    cadence: every 10 min by default
     runs_per_day: 144
     cost: low
     source: services/altare_ops.py
@@ -133,10 +142,11 @@ loops:
 
   - id: log-watcher
     name: Log Watcher (proxy daemon)
+    summary: "Turns errors from the AI proxy into issues or fixes."
     pattern: self-heal
     level: L3
     trigger: daemon
-    cadence: continuous (LOG_WATCHER_INTERVAL)
+    cadence: continuous
     runs_per_day: 24
     cost: medium
     source: log_watcher.py
@@ -146,6 +156,7 @@ loops:
 
   - id: self-healing
     name: Self-Healing Agent
+    summary: "Diagnoses failures while the platform runs and tries a safe repair."
     pattern: self-heal
     level: L3
     trigger: daemon
@@ -160,6 +171,7 @@ loops:
   # ── Reliability spine ────────────────────────────────────────────────────
   - id: brain-watchdog
     name: Brain Health Watchdog
+    summary: "Switches to another AI provider when the current one keeps failing, then tells you."
     pattern: self-heal
     level: L3
     trigger: daemon
@@ -173,6 +185,7 @@ loops:
 
   - id: weekly-readiness-digest
     name: Weekly Readiness Digest
+    summary: "Sends you a weekly summary of how the scheduled jobs are doing, on Telegram."
     pattern: daily-triage
     level: L3
     trigger: schedule
@@ -186,6 +199,7 @@ loops:
 
   - id: crispy-burn-in-check
     name: CRISPY Burn-In Check
+    summary: "Checks whether the newer team workflow has proven itself enough to become the standard."
     pattern: daily-triage
     level: L3
     trigger: schedule
@@ -199,6 +213,7 @@ loops:
 
   - id: agent-evals
     name: Agent Config Evals
+    summary: "Replays past agent mistakes to make sure they are still caught."
     pattern: daily-triage
     level: L1
     trigger: schedule
@@ -212,6 +227,7 @@ loops:
 
   - id: control-bands
     name: Control Bands
+    summary: "Raises an issue when the automated tests fail more often than usual."
     pattern: daily-triage
     level: L3
     trigger: schedule
@@ -226,6 +242,7 @@ loops:
   # ── Learn / improve loops ───────────────────────────────────────────────
   - id: continuous-improvement
     name: Continuous Improvement
+    summary: "Scans and tests the code each day and reports anything that got worse."
     pattern: daily-triage
     level: L3
     trigger: schedule
@@ -239,6 +256,7 @@ loops:
 
   - id: improvement-loop
     name: Improvement Loop (in-agent)
+    summary: "Finds small improvements to the code and creates tasks for them."
     pattern: daily-triage
     level: L3
     trigger: daemon
@@ -252,6 +270,7 @@ loops:
 
   - id: trend-watcher
     name: Trend Watcher (in-agent)
+    summary: "Follows industry news and checks what matters for this project."
     pattern: learn-scan
     level: L3
     trigger: daemon
@@ -265,6 +284,7 @@ loops:
 
   - id: ceo-supervisor
     name: CEO Supervisor (24x7 babysitter)
+    summary: "Closes finished goals, restarts stuck ones and gives up on ones that ran out of attempts."
     pattern: infra-heartbeat
     level: L3
     trigger: daemon
@@ -278,6 +298,7 @@ loops:
 
   - id: ephemeral-company-reaper
     name: Ephemeral Company Reaper
+    summary: "Removes temporary guest companies once they expire."
     pattern: infra-heartbeat
     level: L3
     trigger: daemon
@@ -291,6 +312,7 @@ loops:
 
   - id: daily-industry-update
     name: Daily Industry Update
+    summary: "Meant to collect the day's AI and industry news. Not working: the backend does not offer it yet."
     pattern: learn-scan
     level: L3
     trigger: schedule
@@ -304,6 +326,7 @@ loops:
 
   - id: weekly-trend-digest
     name: Weekly AI Trend Digest
+    summary: "Sums up the week's AI trends and flags the ones that need action."
     pattern: learn-scan
     level: L3
     trigger: schedule
@@ -317,6 +340,7 @@ loops:
 
   - id: user-research-scan
     name: Weekly User-Research Scan
+    summary: "Looks through the code for unfinished spots and opens an issue with suggestions."
     pattern: learn-scan
     level: L3
     trigger: schedule
@@ -331,6 +355,7 @@ loops:
   # ── Triage / orchestration loops ────────────────────────────────────────
   - id: agency-cycle
     name: Agency Cycle
+    summary: "Runs the tests and a security scan, then has an agent fix the tests that fail."
     pattern: daily-triage
     level: L3
     trigger: schedule
@@ -344,6 +369,7 @@ loops:
 
   - id: process-quick-note
     name: Process Quick Note
+    summary: "Turns your quick notes into planned work and pull requests."
     pattern: issue-triage
     level: L3
     trigger: schedule
@@ -357,6 +383,7 @@ loops:
 
   - id: enrich-quick-note-context
     name: Enrich Quick-Note Context
+    summary: "Adds background to quick notes that do not have any yet."
     pattern: issue-triage
     level: L3
     trigger: schedule
@@ -370,6 +397,7 @@ loops:
 
   - id: issue-context-generator
     name: Issue Context Generator
+    summary: "Writes a plan for each new issue."
     pattern: issue-triage
     level: L3
     trigger: event
@@ -383,6 +411,7 @@ loops:
 
   - id: agile-ceremonies
     name: Agile Ceremonies
+    summary: "Prepares the daily stand-up and the team's look back."
     pattern: daily-triage
     level: L3
     trigger: schedule
@@ -396,6 +425,7 @@ loops:
 
   - id: portfolio-refresh
     name: Portfolio Refresh
+    summary: "Re-ranks the list of ideas and turns the most valuable ones into tasks."
     pattern: daily-triage
     level: L3
     trigger: schedule
@@ -409,6 +439,7 @@ loops:
 
   - id: daily-digest
     name: Daily Digest
+    summary: "Meant to send a short report of the day's activity. Not working: the backend does not offer it yet."
     pattern: daily-triage
     level: L3
     trigger: schedule
@@ -423,6 +454,7 @@ loops:
   # ── Housekeeping / hygiene loops ────────────────────────────────────────
   - id: quick-note-claim-sweeper
     name: Quick-Note Claim TTL Sweeper
+    summary: "Frees quick notes that an agent picked up but never finished."
     pattern: post-merge-cleanup
     level: L3
     trigger: schedule
@@ -437,6 +469,7 @@ loops:
   # ── Revenue ─────────────────────────────────────────────────────────────
   - id: bounty-hunter
     name: Bounty Hunter
+    summary: "Finds paid open source work, solves it, and claims it once you approve. Off unless you turn it on."
     pattern: issue-triage
     level: L2
     trigger: schedule
@@ -450,6 +483,7 @@ loops:
 
   - id: delete-merged-branch
     name: Delete Merged Branch
+    summary: "Tidies up code branches after they are merged."
     pattern: post-merge-cleanup
     level: L3
     trigger: event
@@ -463,6 +497,7 @@ loops:
 
   - id: orphaned-pr-sweep
     name: Orphaned Context PR Sweep
+    summary: "Rescues planned work whose issue was closed, so it is not forgotten."
     pattern: issue-triage
     level: L3
     trigger: schedule
@@ -481,6 +516,7 @@ loops:
 
   - id: dependabot-auto-merge
     name: Dependabot Auto-merge
+    summary: "Merges routine library updates once their tests pass."
     pattern: dependency-sweeper
     level: L3
     trigger: schedule
@@ -494,6 +530,7 @@ loops:
 
   - id: auto-merge
     name: Auto-merge PR
+    summary: "Merges pull requests once their tests pass."
     pattern: pr-babysitter
     level: L3
     trigger: event
@@ -508,6 +545,7 @@ loops:
   # ── Quality / safety gate loops ─────────────────────────────────────────
   - id: nightly-regression
     name: Nightly Regression
+    summary: "Clicks through the website in a real browser each night, tests Telegram approvals, and reports failures."
     pattern: ci-sweeper
     level: L3
     trigger: schedule
@@ -521,6 +559,7 @@ loops:
 
   - id: security-scan
     name: Security Scan
+    summary: "Checks weekly for security holes and leaked secrets."
     pattern: security-scan
     level: L3
     trigger: schedule
@@ -534,6 +573,7 @@ loops:
 
   - id: loop-audit
     name: Loop Audit (meta)
+    summary: "Checks that this list of schedules is complete and healthy."
     pattern: self-heal
     level: L3
     trigger: schedule
@@ -547,10 +587,11 @@ loops:
 
   - id: keepalive
     name: Keep-alive Heartbeat
+    summary: "Pings the backend during the day so it does not go to sleep."
     pattern: infra-heartbeat
     level: L3
     trigger: schedule
-    cadence: every 5 min
+    cadence: every 5 min, 06:00-21:59 UTC
     runs_per_day: 288
     cost: low
     source: .github/workflows/keepalive.yml
@@ -561,6 +602,7 @@ loops:
   # ── Inbound intake + retrospective (signal loop) ─────────────────────────
   - id: inbound-issue-triage
     name: Inbound Issue Triage
+    summary: "Sorts new GitHub issues and passes them on to be fixed. Off unless you turn it on."
     pattern: issue-triage
     level: L2
     trigger: daemon
@@ -574,6 +616,7 @@ loops:
 
   - id: session-retrospective
     name: Session Retrospective Mining
+    summary: "Looks for problems that agents keep running into."
     pattern: learn-scan
     level: L2
     trigger: daemon
@@ -587,6 +630,7 @@ loops:
 
   - id: agent-built-proof-refresh
     name: Refresh Agent-Built Proof
+    summary: "Updates the public count of work the agents have merged."
     pattern: changelog-drafter
     level: L3
     trigger: schedule
@@ -600,6 +644,7 @@ loops:
 
   - id: catalogue-probe
     name: Provider Catalogue Probe
+    summary: "Checks each day that the main model of NVIDIA, Cerebras, Groq and Anthropic still answers."
     pattern: infra-heartbeat
     level: L1
     trigger: schedule
@@ -613,6 +658,7 @@ loops:
 
   - id: feature-scout
     name: Competitor Feature Scout
+    summary: "Reads competitor releases and suggests up to two features a week."
     pattern: learn-scan
     level: L2
     trigger: schedule
