@@ -144,6 +144,7 @@ class RunResume:
         self._before: dict[str, str | None] = {}  # files a restore wrote, as they were
         self._tree: str | None = None  # git tree of the working files after the last step
         self._indexed = False
+        self._base_paths: frozenset[str] | None = None
         self._index = f"task-resume-{uuid.uuid4().hex}.index"
         self._scratch = tempfile.mkdtemp(prefix="task-resume-")
         weakref.finalize(self, shutil.rmtree, self._scratch, True)
@@ -253,17 +254,26 @@ class RunResume:
         changes: dict[str, str] = {}
         for line in out.splitlines():
             meta, _, path = line.partition("\t")
-            if not path or any(p in _CACHES or p.startswith(".coverage.") for p in path.split("/")):
+            leftover = any(p in _CACHES or p.startswith(".coverage.") for p in path.split("/"))
+            if not path or (leftover and path not in await self._tracked()):
                 continue
             old_mode, new_mode, _, _, status = meta.lstrip(":").split()
-            # Only text can be put back: no link (it may lead outside the workspace),
+            # Only text can be put back: no link (writing or deleting it would hit its target),
             # submodule, new executable bit, or name that git has to quote.
-            plain = status == "D" or new_mode == "100644" or (new_mode == old_mode == "100755")
+            plain = {old_mode, new_mode} <= {"000000", "100644", "100755"} and (
+                new_mode != "100755" or old_mode == "100755")
             if not plain or path.startswith('"'):
                 log.info("%s cannot be saved: %s is not a plain file", self.key, path)
                 return None
             changes[path] = status
         return changes
+
+    async def _tracked(self) -> frozenset[str]:
+        if self._base_paths is None:
+            names = await asyncio.to_thread(_git, self.root, "-c", "core.quotePath=false", "ls-tree",
+                                            "-r", "--name-only", str(self.revision))
+            self._base_paths = frozenset((names or "").splitlines())
+        return self._base_paths
 
     async def _restore_step(self, runner: Any, saved: dict[str, Any], same_revision: bool) -> bool:
         files: dict[str, dict[str, Any]] = saved.get("files") or {}
@@ -277,6 +287,11 @@ class RunResume:
         # file: runner._safe_read() stops at 200 000 characters, and writing that
         # prefix back left a truncated file for the next step.
         before = {path: self._snapshot(path) for path in files}
+        if getattr(runner, "_mcp", None) is not None and any(
+                before[path] is not None and entry.get("base") is None and path not in known
+                for path, entry in files.items()):
+            log.info("Resume of %s stops: the workspace has a file the sandbox was not given", self.key)
+            return False  # a rollback would send its contents to the sandbox
         for path, entry in files.items():
             self._before.setdefault(path, before[path])
             await self._write(runner, path, entry["content"])
@@ -408,7 +423,13 @@ class RunResume:
                 log.info("Step %s of %s is not resumable: %s", result.get("step_id"), self.key,
                          "contents unknown" if unknown else "contents look like a credential")
                 return None
-            files[path] = {"content": content, "base": await self._original(path)}
+            base = await self._original(path)
+            if changes.get(path) == "A" and base is not None and not any(path in s["files"] for s in self.steps):
+                # The seed left this file out (a secret, or too large). A rollback would send it.
+                log.info("Step %s of %s is not resumable: %s was withheld from the sandbox",
+                         result.get("step_id"), self.key, path)
+                return None
+            files[path] = {"content": content, "base": base}
         return {"result": _keep_fingerprints(result, redact_value(_slim(result))), "files": files}
 
     async def _current(self, runner: Any, path: str) -> str | None:

@@ -732,13 +732,17 @@ async def test_a_link_out_of_the_workspace_is_never_saved(tmp_path):
      {"new.md": "A", "run.sh": "M", "old.md": "D"}),
     (":000000 120000 0 1 A\tlink\n", None),
     (":000000 160000 0 1 A\tmodule\n", None),
+    (":120000 000000 1 0 D\tlink\n", None),
+    (":120000 100644 1 2 T\tlink\n", None),
     (":100644 100755 1 1 M\trun.sh\n", None),
     (':000000 100644 0 1 A\t"odd\\tname"\n', None),
     (":000000 100644 0 1 A\tpkg/__pycache__/x.pyc\n", {}),
+    (":100644 100644 0 1 M\tdocs/.tox/kept.md\n", {"docs/.tox/kept.md": "M"}),
 ])
 async def test_only_plain_text_files_are_saved(tmp_path, raw, expected):
     resume = RunResume("t1", "fp", tmp_path)
     resume._tree, resume._working_tree = "a", AsyncMock(return_value="b")
+    resume._base_paths = frozenset({"docs/.tox/kept.md"})
     resume._git_in = AsyncMock(return_value=raw)
     assert await resume._changes(None) == expected
 
@@ -818,3 +822,66 @@ async def test_a_binary_file_is_never_saved_as_text(tmp_path, monkeypatch, conte
     monkeypatch.setattr(runner.resume, "_current", AsyncMock(return_value=content))
     await runner.resume.record(runner, {"step_id": 1, "status": "applied", "changed_files": []})
     assert runner.resume.steps == []
+
+
+@pytest.mark.skipif(_bash() is None, reason="needs a POSIX shell")
+async def test_the_seed_commit_holds_a_tracked_file_that_gitignore_names(tmp_path):
+    root = _repo(tmp_path / "r")
+    (root / "gen.md").write_bytes(b"old\n")
+    (root / ".gitignore").write_bytes(b"gen.md\n")
+    _git(root, "add", "-f", ".")
+    _git(root, "commit", "-qm", "tracked and ignored")
+    runner = _Runner(root)
+    runner._mcp = await _seeded(tmp_path / "box", root)
+    await runner.resume.restore(runner, 30)
+    await runner.resume.planned(PLAN.model_copy(deep=True), runner)
+    (tmp_path / "box" / "gen.md").write_bytes(b"new\n")
+    assert await runner.resume._changes(runner) == {"gen.md": "M"}
+
+
+async def test_a_file_withheld_from_the_sandbox_is_never_sent_to_it(tmp_path):
+    """A rollback writes the host's version to the sandbox, so such a step is not saved or restored."""
+    root = _repo(tmp_path / "r")
+    runner = await _tracking(root)
+    runner.resume._changes = AsyncMock(return_value={"README.md": "A"})  # the host has it, the seed did not
+    await runner.resume.record(runner, {"step_id": 1, "status": "applied", "changed_files": []})
+    assert runner.resume.steps == []
+
+    (root / ".env").write_text("KEY=host", encoding="utf-8")  # on the host only, not in git
+    runner._mcp = SimpleNamespace(call_tool=AsyncMock())
+    saved = {"result": {"step_id": 1}, "files": {".env": {"content": "KEY=box", "base": None}}}
+    assert await runner.resume._restore_step(runner, saved, True) is False
+    runner._mcp.call_tool.assert_not_awaited()
+    assert (root / ".env").read_text(encoding="utf-8") == "KEY=host"
+
+
+@pytest.mark.parametrize("module,name", [("claude_code", "ClaudeCodeAdapter"), ("prime_agent", "PrimeAgentAdapter"),
+                                         ("task_harness", "TaskHarnessAdapter")])
+def test_no_adapter_kills_only_the_leader_of_a_timed_out_run(module, name):
+    """Killing the leader first hides its children from ``terminate_process``."""
+    import importlib
+    import inspect
+
+    adapter = getattr(importlib.import_module(f"runtimes.adapters.{module}"), name)
+    source = inspect.getsource(adapter)
+    assert "proc.kill()" not in source and "await terminate_process(proc" in source
+
+
+async def test_a_second_cancel_does_not_leave_the_task_registered(tmp_path, monkeypatch):
+    from runtimes.adapters.goose import GooseAdapter
+
+    async def _slow(*_):
+        await asyncio.sleep(0.3)
+
+    class _Fails(GooseAdapter):
+        async def execute(self, spec):
+            raise RuntimeExecutionError(self.RUNTIME_ID, "Timeout", spec.task_id)
+
+    monkeypatch.setattr("runtimes.base.terminate_process", _slow)
+    adapter = _Fails({})
+    run = asyncio.create_task(adapter.execute(TaskSpec(task_id="t", instruction="x", workspace_path=str(tmp_path))))
+    await asyncio.sleep(0.05)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert adapter._execution_tracker().status("t").state != "running"

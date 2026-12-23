@@ -684,8 +684,10 @@ class E2BSandboxSession:
             # If the worktree is a git repo, init a git repo in the sandbox
             # too so git diff / git commit work for change extraction.
             try:
+                # Forced: a tracked file that .gitignore also names is part of the seed,
+                # and an edit to it must show up as a change.
                 await self._sandbox.commands.run(
-                    f"cd {SANDBOX_WORKDIR} && git init && git add -A && "
+                    f"cd {SANDBOX_WORKDIR} && git init && git add -A -f && "
                     f"git -c user.email='agent@e2b' -c user.name='E2B Agent' "
                     f"commit -m 'seed' --allow-empty",
                     timeout=30,

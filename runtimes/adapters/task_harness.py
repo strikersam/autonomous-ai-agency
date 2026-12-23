@@ -27,7 +27,7 @@ import shutil
 import time
 from typing import Any, AsyncIterator
 
-from runtimes.tracking import spawn_process
+from runtimes.tracking import spawn_process, terminate_process
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -279,7 +279,7 @@ class TaskHarnessAdapter(RuntimeAdapter):
                     spec.task_id,
                 )
         except asyncio.TimeoutError as exc:
-            proc.kill()
+            await terminate_process(proc, self.CANCEL_GRACE_SEC)  # its whole group, not only the leader
             raise RuntimeExecutionError(
                 self.RUNTIME_ID, f"Timeout after {spec.timeout_sec}s", spec.task_id
             ) from exc
