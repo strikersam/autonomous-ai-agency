@@ -676,4 +676,4 @@ class PrimeAgentAdapter(RuntimeAdapter):
                     if delta:
                         yield str(delta)
         finally:
-            await _kill_and_reap(proc)
+            await asyncio.shield(terminate_process(proc, self.CANCEL_GRACE_SEC))  # its whole group

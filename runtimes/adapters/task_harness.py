@@ -270,7 +270,9 @@ class TaskHarnessAdapter(RuntimeAdapter):
                         str(event.get("message") or "task harness stream error"),
                         spec.task_id,
                     )
-            stderr = await proc.stderr.read() if proc.stderr else b""
+            # Bounded: a process that the harness left behind can hold stderr open for ever.
+            stderr = await asyncio.wait_for(
+                proc.stderr.read(), timeout=float(spec.timeout_sec)) if proc.stderr else b""
             await asyncio.wait_for(proc.wait(), timeout=5.0)
             if proc.returncode != 0:
                 raise RuntimeExecutionError(

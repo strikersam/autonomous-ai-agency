@@ -79,7 +79,13 @@ async def spawn_process(*cmd: str, **kwargs: Any) -> asyncio.subprocess.Process:
     ``setsid`` (or otherwise leaves the group) escapes it and keeps running.
     """
     kwargs.setdefault("start_new_session", True)
-    return await asyncio.create_subprocess_exec(*cmd, **kwargs)
+    proc = await asyncio.create_subprocess_exec(*cmd, **kwargs)
+    if kwargs["start_new_session"] and hasattr(os, "killpg") and isinstance(
+            proc, asyncio.subprocess.Process):
+        # Its pid names the group. Noted now: once the leader is reaped, the group cannot
+        # be looked up any more, although its other members may still be running.
+        proc.owns_group = True  # type: ignore[attr-defined]
+    return proc
 
 
 def _leads_own_group(proc: Any) -> bool:
@@ -106,9 +112,11 @@ def _signal_tree(proc: Any, sig: int, group: bool) -> None:
 
 async def terminate_process(proc: Any, grace: float) -> None:
     """SIGTERM *proc*'s process group, then SIGKILL after *grace* seconds. Never raises."""
-    if proc is None or getattr(proc, "returncode", None) is not None:
+    if proc is None:
         return
-    group = _leads_own_group(proc)
+    group = getattr(proc, "owns_group", None) is True or _leads_own_group(proc)
+    if getattr(proc, "returncode", None) is not None and not group:
+        return
     try:
         _signal_tree(proc, signal.SIGTERM, group)
         try:

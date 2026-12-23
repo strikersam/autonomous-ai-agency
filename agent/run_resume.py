@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -35,7 +36,7 @@ import time
 import uuid
 import weakref
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from agent.models import AgentPlan
 
@@ -255,30 +256,42 @@ class RunResume:
         for line in out.splitlines():
             meta, _, path = line.partition("\t")
             leftover = any(p in _CACHES or p.startswith(".coverage.") for p in path.split("/"))
-            if not path or (leftover and path not in await self._tracked()):
+            if leftover and (tracked := await self._tracked()) is None:
+                return None
+            if not path or (leftover and path not in tracked):
                 continue
             old_mode, new_mode, _, _, status = meta.lstrip(":").split()
             # Only text can be put back: no link (writing or deleting it would hit its target),
-            # submodule, new executable bit, or name that git has to quote.
+            # submodule, change of the executable bit, or name that git has to quote.
             plain = {old_mode, new_mode} <= {"000000", "100644", "100755"} and (
-                new_mode != "100755" or old_mode == "100755")
+                old_mode == new_mode or new_mode == "000000" or (old_mode, new_mode) == ("000000", "100644"))
             if not plain or path.startswith('"'):
                 log.info("%s cannot be saved: %s is not a plain file", self.key, path)
                 return None
             changes[path] = status
         return changes
 
-    async def _tracked(self) -> frozenset[str]:
+    async def _tracked(self) -> frozenset[str] | None:
+        """Paths in the base revision, or ``None`` when git cannot tell."""
         if self._base_paths is None:
             names = await asyncio.to_thread(_git, self.root, "-c", "core.quotePath=false", "ls-tree",
                                             "-r", "--name-only", str(self.revision))
-            self._base_paths = frozenset((names or "").splitlines())
+            if names is None:
+                return None
+            self._base_paths = frozenset(names.splitlines())
         return self._base_paths
 
     async def _restore_step(self, runner: Any, saved: dict[str, Any], same_revision: bool) -> bool:
         files: dict[str, dict[str, Any]] = saved.get("files") or {}
-        known = {path for step in self.steps for path in step["files"]}
+        # A step may report "./a.md" where git says "a.md".
+        written = {posixpath.normpath(path) for step in self.steps for path in step["files"]}
+        known = {path for path in files if posixpath.normpath(path) in written}
         for path, entry in files.items():
+            target = self.root / path
+            if target.is_dir() or any(parent.is_file() for parent in target.parents):
+                log.info("Resume of %s stops before step %s: %s swaps a file and a folder", self.key,
+                         saved["result"].get("step_id"), path)
+                return False  # redone instead; the steps before it are kept
             if path not in known and await self._original(path) != entry.get("base"):
                 log.info("Resume of %s stops before step %s: %s changed since", self.key,
                          saved["result"].get("step_id"), path)
@@ -453,23 +466,35 @@ class RunResume:
             return False
         return await checkpoints.save(state)
 
-    def reported_files(self) -> tuple[list[str], dict[str, str]]:
-        """``(files to commit, contents of those that a later command moved or deleted)``.
+    def replay(self, keep_deleted: bool) -> Iterator[tuple[int, list[str]]]:
+        """Put the workspace through the restored steps again, one at a time, for committing.
 
-        An uninterrupted run commits a step before the next one runs, so its file is in the
-        history as the step reported it, whatever a command did to it afterwards.
+        Yields ``(step id, files it reported)`` while the workspace holds what that step left,
+        so a later edit, move or deletion does not change what the step's commit contains.
+        *keep_deleted* leaves files that a command deleted without the step reporting it.
         """
-        last: dict[str, dict[str, Any]] = {}
-        said: dict[str, dict[str, Any]] = {}
+        base = {path: entry["base"] for saved in self.steps for path, entry in saved["files"].items()}
+        for path, digest in base.items():
+            if digest is None:
+                (self.root / path).unlink(missing_ok=True)
+        tracked = [path for path, digest in base.items() if digest is not None]
+        if tracked:  # also brings back the executable bit of a file that a step deleted
+            _git(self.root, "checkout", "-q", "HEAD", "--", *tracked)
         for saved in self.steps:
-            last.update(saved["files"])
-            said.update({path: saved["files"][path] for path in saved["result"].get("changed_files") or []
-                         if path in saved["files"]})
-        # Neither there now nor in the base revision: git has no such path to commit.
-        files = sorted(p for p, entry in said.items() if entry["content"] is not None or entry["base"] is not None)
-        gone = {p: said[p]["content"] for p in files
-                if last[p]["content"] is None and said[p]["content"] is not None}
-        return files, gone
+            reported = list(saved["result"].get("changed_files") or [])
+            named = {posixpath.normpath(path) for path in reported}  # "./a.md" is git's "a.md"
+            for path, entry in saved["files"].items():
+                target = self.root / path
+                if entry["content"] is None:
+                    if posixpath.normpath(path) in named or not keep_deleted:
+                        target.unlink(missing_ok=True)
+                    continue
+                for parent in target.parents:
+                    if parent.is_file():  # kept above, but this step made a folder of it
+                        parent.unlink()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(entry["content"].encode("utf-8"))
+            yield int(saved["result"]["step_id"]), reported
 
     async def interrupted(self, reason: str) -> None:
         """The run stopped early; an outage is not the plan's fault, so it is no stall."""
@@ -485,30 +510,22 @@ class RunResume:
 
 
 async def _remove(runner: Any, path: str) -> None:
-    """Delete *path* from the sandbox when attached, then from the workspace."""
-    if getattr(runner, "_mcp", None) is not None:
-        from agent.mcp_client import MCPUnavailableError
+    """Delete *path* from the sandbox, when one is attached.
 
-        try:
-            raw = await runner._mcp.call_tool(
-                "run_command", {"cmd": f"rm -f -- {shlex.quote(path)}", "timeout": 30},
-            )
-        except MCPUnavailableError:
-            log.debug("sandbox unavailable while removing %s; using the workspace", path)
-            return
-        if json.loads(raw).get("exit_code"):  # a failed command is an answer, not an exception
-            raise RuntimeError(f"could not remove {path} from the sandbox")
+    An unavailable sandbox raises: the remaining steps run there, so a change that only
+    the workspace got must not count as restored.
+    """
+    if getattr(runner, "_mcp", None) is None:
+        return
+    raw = await runner._mcp.call_tool("run_command", {"cmd": f"rm -f -- {shlex.quote(path)}", "timeout": 30})
+    if json.loads(raw).get("exit_code"):  # a failed command is an answer, not an exception
+        raise RuntimeError(f"could not remove {path} from the sandbox")
 
 
 async def _apply(runner: Any, path: str, content: str) -> None:
-    """Write *content* where the edits live: the sandbox when attached, else the workspace."""
+    """Write *content* to the sandbox, when one is attached (else raises), and the workspace."""
     if getattr(runner, "_mcp", None) is not None:
-        from agent.mcp_client import MCPUnavailableError
-
-        try:
-            await runner._mcp.call_tool("apply_diff", {"path": path, "new_content": content})
-        except MCPUnavailableError:
-            log.debug("sandbox unavailable while restoring %s; using the workspace", path)
+        await runner._mcp.call_tool("apply_diff", {"path": path, "new_content": content})
     await asyncio.to_thread(runner.tools.apply_diff, path, content)
 
 

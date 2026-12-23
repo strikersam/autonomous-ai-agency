@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import subprocess
 import time
@@ -737,6 +738,7 @@ async def test_a_link_out_of_the_workspace_is_never_saved(tmp_path):
     (":120000 000000 1 0 D\tlink\n", None),
     (":120000 100644 1 2 T\tlink\n", None),
     (":100644 100755 1 1 M\trun.sh\n", None),
+    (":100755 100644 1 1 M\trun.sh\n", None),
     (':000000 100644 0 1 A\t"odd\\tname"\n', None),
     (":000000 100644 0 1 A\tpkg/__pycache__/x.pyc\n", {}),
     (":100644 100644 0 1 M\tdocs/.tox/kept.md\n", {"docs/.tox/kept.md": "M"}),
@@ -889,50 +891,174 @@ async def test_a_second_cancel_does_not_leave_the_task_registered(tmp_path, monk
     assert adapter._execution_tracker().status("t").state != "running"
 
 
-def _saved(files, reported):
-    return {"result": {"changed_files": reported}, "files": files}
-
-
-def _show(root, path):
-    argv = ["git", "show", f"HEAD:{path}"]
+def _show(root, path, rev="HEAD"):
+    argv = ["git", "show", f"{rev}:{path}"]
     done = subprocess.run(argv, cwd=root, capture_output=True, text=True)  # nosec - constant git argv
     return done.stdout if done.returncode == 0 else None
 
 
-async def test_a_refused_file_does_not_drop_the_others_from_the_commit(tmp_path):
-    root = _repo(tmp_path / "r")
-    (root / ".gitignore").write_text("f1.md\n", encoding="utf-8")  # git add fails for it
-    for name in ("f1.md", "f2.md"):
-        (root / name).write_text("x", encoding="utf-8")
+def _log(root, path):
+    """Contents of *path* in each commit after the first, oldest first."""
+    argv = ["git", "rev-list", "--reverse", "HEAD"]
+    shas = subprocess.run(argv, cwd=root, capture_output=True, text=True).stdout.split()  # nosec - constant git argv
+    return [_show(root, path, sha) for sha in shas[1:]]
+
+
+def _replaying(root, steps, sandbox=False):
     runner = _Runner(root)
-    runner._sync_sandbox_to_host = AsyncMock()
-    runner.resume.steps = [_saved({p: {"content": "x", "base": None}}, [p]) for p in ("f1.md", "f2.md")]
-    assert await runner._commit_restored(runner.resume, PLAN)
-    assert _show(root, "f2.md") == "x" and _show(root, "f1.md") is None
+    if sandbox:
+        runner._mcp = SimpleNamespace(extract_changes_to_worktree=AsyncMock())
+    runner.resume.steps = [{"result": {"step_id": n, "changed_files": reported}, "files": files}
+                           for n, (files, reported) in enumerate(steps, 1)]
+    return runner
+
+
+def _is(content, base=None):
+    return {"content": content, "base": base}
 
 
 @pytest.mark.parametrize("sandbox", [False, True])
 @pytest.mark.parametrize("path,base", [("f1.md", None), ("README.md", "digest")])
-async def test_a_file_that_a_later_command_moved_is_committed_as_reported(tmp_path, path, base, sandbox):
+def test_a_file_that_a_later_command_moved_is_committed_as_reported(tmp_path, path, base, sandbox):
     """As in an uninterrupted run, which commits the step before the command runs."""
     root = _repo(tmp_path / "r")
-    (root / path).unlink(missing_ok=True)
-    (root / "f2.md").write_text("two", encoding="utf-8")
+    runner = _replaying(root, [({path: _is("one", base)}, [path]), ({"f2.md": _is("two")}, ["f2.md"]),
+                               ({path: _is(None, base), "moved.md": _is("one")}, [])], sandbox)
+    assert len(runner._commit_restored(runner.resume, PLAN)) == 2
+    assert _show(root, path) == "one" and _show(root, "f2.md") == "two" and _show(root, "moved.md") is None
+    assert (root / path).exists() is sandbox and (root / "moved.md").exists()
+
+
+def test_an_unreported_later_edit_is_not_committed_under_the_earlier_report(tmp_path):
+    root = _repo(tmp_path / "r")
+    runner = _replaying(root, [({"f1.md": _is("reported")}, ["f1.md"]), ({"f1.md": _is("by a command")}, []),
+                               ({"f2.md": _is("two")}, ["f2.md"])])
+    assert len(runner._commit_restored(runner.resume, PLAN)) == 2
+    assert _log(root, "f1.md") == ["reported", "reported"] and _log(root, "f2.md") == [None, "two"]
+    assert (root / "f1.md").read_text(encoding="utf-8") == "by a command"
+
+
+def test_a_file_reported_twice_gets_a_commit_per_step_and_a_reported_deletion_counts(tmp_path):
+    root = _repo(tmp_path / "r")
+    runner = _replaying(root, [({"f1.md": _is("one")}, ["f1.md"]), ({"f1.md": _is("two")}, ["f1.md"]),
+                               ({"f1.md": _is(None)}, ["f1.md"])], sandbox=True)
+    assert len(runner._commit_restored(runner.resume, PLAN)) == 3
+    assert _log(root, "f1.md") == ["one", "two", None] and not (root / "f1.md").exists()
+
+
+@pytest.mark.parametrize("sandbox", [False, True])
+def test_a_file_reported_with_a_leading_dot_is_the_same_file(tmp_path, sandbox):
+    root = _repo(tmp_path / "r")
+    both = {"./a.md": _is("one"), "a.md": _is("one")}
+    runner = _replaying(root, [(both, ["./a.md"]), ({"a.md": _is(None), "c.md": _is("one")}, []),
+                               ({"b.md": _is("two")}, ["b.md"])], sandbox)
+    assert len(runner._commit_restored(runner.resume, PLAN)) == 2
+    assert _show(root, "a.md") == "one" and _show(root, "b.md") == "two"
+    gone = {"./b.md": _is(None), "b.md": _is(None)}
+    runner = _replaying(root, [({"b.md": _is("two")}, ["b.md"]), (gone, ["./b.md"])], sandbox)
+    runner._commit_restored(runner.resume, PLAN)
+    assert _show(root, "b.md") is None and not (root / "b.md").exists()
+
+
+def test_a_file_that_git_refuses_does_not_drop_the_files_of_other_steps(tmp_path):
+    root = _repo(tmp_path / "r")
+    (root / ".gitignore").write_text("f1.md\n", encoding="utf-8")
+    runner = _replaying(root, [({p: _is("x")}, [p]) for p in ("f1.md", "f2.md")])
+    assert len(runner._commit_restored(runner.resume, PLAN)) == 1
+    assert _show(root, "f2.md") == "x" and _show(root, "f1.md") is None
+
+
+def test_a_recreated_executable_keeps_its_mode_in_the_commit(tmp_path):
+    root = _repo(tmp_path / "r")
+    (root / "run.sh").write_bytes(b"old")
+    _git(root, "add", "run.sh")
+    _git(root, "update-index", "--chmod=+x", "run.sh")
+    _git(root, "commit", "-qm", "script")
+    _git(root, "checkout", "-q", "HEAD", "--", "run.sh")
+    (root / "run.sh").unlink()  # the restore has already applied the later deletion
+    runner = _replaying(root, [({"run.sh": _is("new", "digest")}, ["run.sh"]), ({"run.sh": _is(None, "digest")}, [])])
+    assert runner._commit_restored(runner.resume, PLAN)
+    argv = ["git", "ls-tree", "HEAD", "run.sh"]
+    out = subprocess.run(argv, cwd=root, capture_output=True, text=True).stdout  # nosec - constant git argv
+    assert out.startswith("100755") and _show(root, "run.sh") == "new"
+
+
+def test_a_file_that_became_a_folder_is_replayed_in_a_sandbox_run(tmp_path):
+    root = _repo(tmp_path / "r")
+    runner = _replaying(root, [({"a": _is("file")}, ["a"]), ({"a": _is(None)}, []),
+                               ({"a/b": _is("inner")}, ["a/b"])], sandbox=True)
+    runner._commit_restored(runner.resume, PLAN)
+    assert _show(root, "a/b") == "inner"
+
+
+async def test_a_step_that_swaps_a_file_and_a_folder_is_redone_and_earlier_steps_are_kept(tmp_path):
+    root = _repo(tmp_path / "r")
+    (root / "a").write_text("file", encoding="utf-8")
     runner = _Runner(root)
-    runner._sync_sandbox_to_host = AsyncMock()
-    if sandbox:
-        runner._mcp = SimpleNamespace(extract_changes_to_worktree=AsyncMock())
-    runner.resume.steps = [_saved({path: {"content": "one", "base": base}}, [path]),
-                           _saved({"f2.md": {"content": "two", "base": None}}, ["f2.md"]),
-                           _saved({path: {"content": None, "base": base}}, [])]
-    assert len(await runner._commit_restored(runner.resume, PLAN)) == 1
-    assert _show(root, path) == "one" and _show(root, "f2.md") == "two"
-    assert (root / path).exists() is sandbox
+    runner.resume.revision = "HEAD"
+    swap = {"result": {"step_id": 2}, "files": {"a": _is(None), "a/b": _is("inner")}}
+    assert await runner.resume._restore_step(runner, swap, True) is False
+    assert (root / "a").read_text(encoding="utf-8") == "file"
 
 
-def test_a_file_that_a_step_itself_deleted_is_committed_as_deleted(tmp_path):
-    resume = RunResume("t1", "fp", tmp_path)
-    resume.steps = [_saved({"old.md": {"content": None, "base": "digest"}}, ["old.md"]),
-                    _saved({"tmp.md": {"content": "x", "base": None}}, ["tmp.md"]),
-                    _saved({"tmp.md": {"content": None, "base": None}}, ["tmp.md"])]
-    assert resume.reported_files() == (["old.md"], {})
+async def test_a_change_the_sandbox_did_not_confirm_is_not_restored(tmp_path):
+    from agent.mcp_client import MCPUnavailableError
+
+    root = _repo(tmp_path / "r")
+    runner = _Runner(root)
+    runner._mcp = SimpleNamespace(call_tool=AsyncMock(side_effect=MCPUnavailableError("down")))
+    for content in (None, "new"):
+        with pytest.raises(MCPUnavailableError):
+            await runner.resume._write(runner, "README.md", content)
+    assert (root / "README.md").exists()
+
+
+async def test_changes_are_unknown_when_the_tracked_files_cannot_be_listed(tmp_path):
+    resume = RunResume("t1", "fp", tmp_path)  # not a git repository
+    assert await resume._tracked() is None and resume._base_paths is None
+    resume._tree, resume._working_tree = "a", AsyncMock(return_value="b")
+    resume._git_in = AsyncMock(return_value=":100644 100644 0 1 M\t.tox/kept.md\n")
+    assert await resume._changes(None) is None
+
+
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs process groups")
+async def test_the_group_is_stopped_after_its_leader_has_exited(tmp_path):
+    from runtimes.tracking import spawn_process, terminate_process
+
+    # The child holds stderr open and outlives the shell that started it.
+    proc = await spawn_process("sh", "-c", "sleep 60 >/dev/null & echo $!", stdout=asyncio.subprocess.PIPE,
+                               stderr=asyncio.subprocess.PIPE)
+    child = int(await proc.stdout.readline())
+    await proc.wait()
+    os.kill(child, 0)  # still there
+    await terminate_process(proc, 1.0)
+    await asyncio.wait_for(proc.stderr.read(), timeout=5)  # ends only once the child is gone
+
+
+async def test_a_harness_leftover_holding_stderr_cannot_hang_the_stream(tmp_path, monkeypatch):
+    from runtimes.adapters import task_harness
+
+    class _Pipe:
+        def __init__(self, lines=()):
+            self.lines = list(lines)
+
+        async def readline(self):
+            return self.lines.pop(0)
+
+        async def read(self):
+            await asyncio.sleep(60)
+
+    proc = SimpleNamespace(pid=None, returncode=0, stdout=_Pipe([b'{"type": "done", "text": "ok"}\n']), stderr=_Pipe())
+    stopped = AsyncMock()
+    monkeypatch.setattr(task_harness, "spawn_process", AsyncMock(return_value=proc))
+    monkeypatch.setattr(task_harness, "terminate_process", stopped)
+    monkeypatch.setattr(task_harness.shutil, "which", lambda _name: "harness")
+    adapter = task_harness.TaskHarnessAdapter({})
+    spec = TaskSpec(task_id="t", instruction="x", workspace_path=str(tmp_path), timeout_sec=1)
+
+    async def _run():
+        return [chunk async for chunk in adapter.stream_execute(spec)]
+
+    with pytest.raises(RuntimeExecutionError):
+        await asyncio.wait_for(_run(), timeout=10)
+    stopped.assert_awaited()

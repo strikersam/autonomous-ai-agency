@@ -808,7 +808,7 @@ class AgentRunner:
             if resume is not None:
                 step_results = await resume.restore(self, max_steps)
                 plan = resume.plan
-                commits = await self._commit_restored(resume, plan) if auto_commit else commits
+                commits = self._commit_restored(resume, plan) if auto_commit else commits
             if plan is None:
                 async with _timed_phase("planning", session_id=session_id):
                     plan = await self._generate_plan(
@@ -1236,29 +1236,16 @@ class AgentRunner:
             # Clear the ephemeral session marker to avoid accidental cross-session writes
             self._current_session_id = None
 
-    async def _commit_restored(self, resume: Any, plan: Any) -> list[str]:
-        """Commit the restored steps, as the attempt that did them would have."""
+    def _commit_restored(self, resume: Any, plan: Any) -> list[str]:
+        """Commit each restored step on its own, as the attempt that did it would have."""
         if plan is None:
             return []
-        await self._sync_sandbox_to_host()
-        # Rule 20: only what a step reported, not every file a command left behind.
-        files, gone = resume.reported_files()
-        root = Path(self.tools.root)
-        for path, content in gone.items():
-            (root / path).parent.mkdir(parents=True, exist_ok=True)
-            (root / path).write_bytes(content.encode("utf-8"))
-        try:
-            title = f"{plan.goal[:100]} (steps done earlier)"
-            commit = self._commit_step(title, files) if files else None
-            if commit or len(files) < 2:
-                return [commit] if commit else []
-            # One path that git refuses makes it add none of the others.
-            return [sha for path in files if (sha := self._commit_step(f"{title}: {path}", [path]))]
-        finally:
-            # A sandbox run leaves the file in the host copy; a host run had removed it.
-            if getattr(self._mcp, "extract_changes_to_worktree", None) is None:
-                for path in gone:
-                    (root / path).unlink(missing_ok=True)
+        titles = {step.id: step.description for step in plan.steps}
+        # A sandbox run never deletes from the host copy what a command deleted in the sandbox.
+        sandbox = getattr(self._mcp, "extract_changes_to_worktree", None) is not None
+        shas = [self._commit_step(titles.get(step_id, "restored step"), reported)
+                for step_id, reported in resume.replay(keep_deleted=sandbox) if reported]
+        return [sha for sha in shas if sha]
 
     async def _interrupted(self, resume: Any, plan: Any, steps: list[dict[str, Any]],
                            commits: list[str], reason: str) -> dict[str, Any]:
