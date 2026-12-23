@@ -59,12 +59,13 @@ def test_openrouter_free_models_route_without_paid(monkeypatch):
     try:
         assert not llm_config.get_config().providers["openrouter"].is_paid
         free = {m.id for m in llm_registry.get_registry().candidates(provider_id="openrouter", allow_paid=False)}
-        assert "nvidia/nemotron-3-super-120b-a12b:free" in free
+        assert "nvidia/nemotron-3-ultra-550b-a55b:free" in free
         assert "openrouter/free" in free
         tools = {m.id for m in llm_registry.get_registry().candidates(
             provider_id="openrouter", allow_paid=False, require_tools=True)}
         # North Mini Code was removed 2026-12-05: OpenRouter returned 404 for it.
-        assert tools == {"nvidia/nemotron-3-super-120b-a12b:free"}
+        # Nemotron 3 Super stopped being free on 2026-12-23 (404); these two answered a tool call.
+        assert tools == {"nvidia/nemotron-3-ultra-550b-a55b:free", "nvidia/nemotron-3.5-super-vl:free"}
     finally:
         llm_config.reset()
         llm_registry.reset()

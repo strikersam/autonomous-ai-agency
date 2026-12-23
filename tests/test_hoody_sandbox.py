@@ -257,7 +257,8 @@ async def test_the_cap_holds_under_concurrent_opens_and_a_closed_sandbox_frees_i
 
 @pytest.mark.skipif(not _docker_up(), reason="needs a Docker daemon")
 async def test_an_abandoned_sandbox_removes_itself_and_keepalive_postpones_it(ssh_box):
-    config = replace(ssh_box[0], timeout_sec=1)
+    # The deadline counts whole clock seconds: a 1 s life can end while the container starts.
+    config = replace(ssh_box[0], timeout_sec=5)
     kept, orphan = [await hoody_sandbox.open_hoody_sandbox(config) for _ in range(2)]
     try:
         await kept.set_timeout(120)
