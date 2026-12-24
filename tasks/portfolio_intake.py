@@ -97,6 +97,43 @@ _DEFINITION_OF_DONE = (
     "both changelogs carry the entry."
 )
 
+# Attribute names a signal may use for its backing article/issue URL.
+_URL_ATTRS = ("source_url", "url", "link", "evidence_url")
+
+
+def _first_attr(initiative: Any, names: tuple[str, ...], default: str) -> str:
+    """First non-empty string attribute of *initiative*, else *default*."""
+    for name in names:
+        try:
+            value = getattr(initiative, name, None)
+        except Exception:
+            continue
+        text = "" if value is None else str(value).strip()
+        if text:
+            return text
+    return default
+
+
+def provenance_lines(
+    initiative: Any, *, horizon: str, source: str, wsjf: float,
+) -> str:
+    """Explicit, verifiable trust metadata for a materialised initiative task.
+
+    Every field degrades to a stated default when the initiative does not carry
+    it, so the record is never silently absent -- an auditor can see what is
+    known and what is not.
+    """
+    return "\n".join([
+        f"**Initiative source ID:** {portfolio_source_id(initiative)}",
+        f"**Source article/URL:** {_first_attr(initiative, _URL_ATTRS, 'not recorded')}",
+        f"**Source signal:** {source or 'unknown'}",
+        f"**Score (WSJF):** {wsjf:.2f}",
+        f"**Horizon:** {horizon or 'unscheduled'}",
+        "**Acceptance expectations:** cite the real changed file paths; ship tests "
+        "in tests/test_<module>.py; add the same entry under '## [Unreleased]' in "
+        "CHANGELOG.md and docs/changelog.md (byte-identical).",
+    ])
+
 
 def map_initiative_to_task(initiative: Any) -> Task:
     """Build a Task from a portfolio Initiative dataclass."""
@@ -106,12 +143,13 @@ def map_initiative_to_task(initiative: Any) -> Task:
     horizon_val = horizon.value if hasattr(horizon, "value") else str(horizon or "unscheduled")
     source = getattr(initiative, "source", "manual") or "manual"
     wsjf = _wsjf(initiative)
+    provenance = provenance_lines(
+        initiative, horizon=horizon_val, source=source, wsjf=wsjf,
+    )
 
     prompt = (
         f"## Portfolio Initiative: {title}\n\n"
-        f"**Horizon:** {horizon_val}\n"
-        f"**Source:** {source}\n"
-        f"**WSJF Score:** {wsjf:.2f}\n\n"
+        f"{provenance}\n\n"
         f"**Description:**\n{description[:3000]}\n\n"
         f"{_DEFINITION_OF_DONE}"
     )
@@ -119,7 +157,7 @@ def map_initiative_to_task(initiative: Any) -> Task:
     return Task(
         owner_id="system",
         title=f"{_TITLE_PREFIX}{title[:_TITLE_MAX]}",
-        description=f"Portfolio initiative: {title}",
+        description=f"Portfolio initiative: {title}\n{provenance}",
         prompt=prompt[:4000],
         task_type="portfolio_initiative",
         priority=TaskPriority.HIGH if horizon_val == "now" else TaskPriority.MEDIUM,

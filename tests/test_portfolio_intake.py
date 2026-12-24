@@ -130,6 +130,51 @@ def test_map_initiative_to_task(initiatives):
     assert "Implement auth" in task.title
 
 
+def test_task_description_carries_provenance(initiatives):
+    """The materialised Task description states the trust metadata explicitly."""
+    from tasks.portfolio_intake import provenance_lines
+
+    i = initiatives[0]
+    i.source_url = "https://example.com/post/trust-problem"
+    task = map_initiative_to_task(i)
+
+    expected = provenance_lines(
+        i, horizon="now", source=i.source, wsjf=i.wsjf(),
+    )
+    assert expected in task.description
+    assert task.description.startswith("Portfolio initiative: ")
+    # Verifiable fields are present, not merely implied.
+    assert f"**Initiative source ID:** {portfolio_source_id(i)}" in task.description
+    assert "**Source article/URL:** https://example.com/post/trust-problem" in task.description
+    assert "**Source signal:** signal" in task.description
+    assert f"**Score (WSJF):** {i.wsjf():.2f}" in task.description
+    assert "**Horizon:** now" in task.description
+    assert "**Acceptance expectations:**" in task.description
+    assert "CHANGELOG.md and docs/changelog.md" in task.description
+    # The prompt keeps the same provenance block.
+    assert "**Source article/URL:** https://example.com/post/trust-problem" in task.prompt
+
+
+def test_provenance_defaults_when_attributes_missing():
+    """A bare initiative still yields a complete, defaulted trust record."""
+    from tasks.portfolio_intake import provenance_lines
+
+    class Bare:
+        title = "Bare initiative"
+
+    bare = Bare()
+    lines = provenance_lines(bare, horizon="", source="", wsjf=0.0)
+    assert "**Source article/URL:** not recorded" in lines
+    assert "**Source signal:** unknown" in lines
+    assert "**Score (WSJF):** 0.00" in lines
+    assert "**Horizon:** unscheduled" in lines
+    assert "**Acceptance expectations:**" in lines
+
+    task = map_initiative_to_task(bare)
+    assert task.description.count("**Source article/URL:** not recorded") == 1
+    assert "portfolio_initiative" == task.task_type
+
+
 @pytest.mark.asyncio
 async def test_materialize_creates_tasks(store, initiatives):
     """materialize_committed creates tasks from committed initiatives."""
