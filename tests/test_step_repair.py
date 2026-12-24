@@ -49,7 +49,9 @@ def _run(repo: Path, model: Model, checks: list[list[str]]) -> tuple[dict[str, A
 
     async def check(changed: list[str]) -> list[str]:
         seen.append(sorted(set(changed)))
-        return next(outcomes)
+        issues = next(outcomes)
+        runner._last_check_results = [{"check_id": "unit:pytest", "status": "failed" if issues else "passed"}]
+        return issues
 
     async def plan(*_a: Any, **_k: Any) -> AgentPlan:
         return AgentPlan.model_validate({"goal": "g", "steps": [
@@ -89,6 +91,19 @@ def test_a_repair_that_gets_stuck_reports_the_failing_tests_too(repo):
     assert step["changed_files"] == ["test_calc.py"]
 
 
+def _failed(*checks: tuple[str, str], issue: str = "assert 0 == 2") -> dict[str, Any]:
+    return {"status": "failed", "failure_phase": "empirical_verification", "issues": [issue], "changed_files": ["a.py"],
+            "check_results": [{"check_id": c, "status": s} for c, s in checks]}
+
+
+def _applied(*checks: tuple[str, str]) -> dict[str, Any]:
+    return {**_failed(*checks), "status": "applied", "failure_phase": None, "issues": []}
+
+
+COMPILED, NOT_COMPILED = ("static:py_compile", "passed"), ("static:py_compile", "failed")
+TESTS_FAILED = _failed(COMPILED, ("unit:pytest", "failed"))
+
+
 def _fake(results: list[dict[str, Any]], out_of_time: bool = False) -> tuple[dict[str, Any], int]:
     calls: list[dict[str, Any]] = []
 
@@ -97,15 +112,15 @@ def _fake(results: list[dict[str, Any]], out_of_time: bool = False) -> tuple[dic
         return results[len(calls) - 1]
 
     step = {"id": 1, "description": "d", "files": ["a.py"], "type": "edit"}
-    return asyncio.run(step_repair.execute_with_repairs(step, execute, lambda: out_of_time)), len(calls)
+    return asyncio.run(step_repair.execute_with_repairs(step, execute, lambda _expected: out_of_time)), len(calls)
 
 
 def test_only_failing_tests_are_repaired_and_only_in_time():
-    failed = {"status": "failed", "failure_phase": "empirical_verification", "issues": ["x"], "changed_files": ["a.py"]}
+    failed = TESTS_FAILED
     assert _fake([{"status": "applied", "changed_files": ["a.py"]}])[1] == 1
     assert _fake([{"status": "failed", "issues": ["verifier said no"], "changed_files": []}])[1] == 1
     assert _fake([failed], out_of_time=True)[1] == 1
-    assert _fake([failed, {"status": "applied", "changed_files": ["a.py", "a.py"]}])[0]["changed_files"] == ["a.py"]
+    assert _fake([failed, {**_applied(COMPILED, ("unit:pytest", "passed")), "changed_files": ["a.py", "a.py"]}])[0]["changed_files"] == ["a.py"]
 
 
 def test_a_lost_brain_during_a_repair_is_still_an_outage():
@@ -115,4 +130,53 @@ def test_a_lost_brain_during_a_repair_is_still_an_outage():
         return {"status": "failed", "failure_phase": "empirical_verification", "issues": ["x"], "changed_files": ["a.py"]}
 
     with pytest.raises(RuntimeError, match="no brain"):
-        asyncio.run(step_repair.execute_with_repairs({"id": 1}, execute, lambda: False))
+        asyncio.run(step_repair.execute_with_repairs({"id": 1}, execute, lambda _expected: False))
+
+
+@pytest.mark.parametrize("after", [
+    (COMPILED, ("unit:pytest", "unavailable")),  # the test file was emptied, or an import broken
+    (COMPILED, ("unit:pytest", "not_run")),  # the test file is gone
+    (),  # the sandbox died
+])
+def test_a_repair_that_stops_the_tests_from_running_does_not_pass(after):
+    step, calls = _fake([TESTS_FAILED, _applied(*after), _applied(*after)])
+    assert step["status"] == "failed" and step["failure_phase"] == "empirical_verification" and calls == 3
+    assert "assert 0 == 2" in step["issues"] and "no longer ran" in step["issues"][0]
+
+
+def test_the_next_repair_can_still_recover_from_that():
+    step, _ = _fake([TESTS_FAILED, _applied(COMPILED, ("unit:pytest", "unavailable")),
+                     _applied(COMPILED, ("unit:pytest", "passed"))])
+    assert step["status"] == "applied"
+
+
+def test_a_file_that_did_not_compile_needs_no_tests_unless_they_failed_too():
+    broken = _failed(NOT_COMPILED)
+    untested = _applied(COMPILED, ("unit:pytest", "not_run"))
+    assert _fake([broken, untested])[0]["status"] == "applied"
+    assert _fake([broken, _applied(COMPILED, ("unit:pytest", "unavailable")), untested])[0]["status"] == "failed"
+    assert _fake([broken, TESTS_FAILED, untested])[0]["status"] == "failed"
+
+
+def test_an_outage_reported_by_the_repair_pauses_the_run():
+    from agent.run_resume import is_outage_step
+
+    step, _ = _fake([TESTS_FAILED, {"status": "failed", "issues": ["no brain"], "changed_files": [], "outage": True}])
+    assert is_outage_step(step) and step["changed_files"] == ["a.py"]
+
+
+def test_the_judge_is_told_that_the_tests_failed_first():
+    step, _ = _fake([TESTS_FAILED, _applied(COMPILED, ("unit:pytest", "passed"))])
+    [note] = step_repair.notes_for_judge([step, {"status": "applied"}])
+    assert "assert 0 == 2" in note and "weakened" in note
+
+
+def test_a_repair_starts_only_if_one_as_long_as_the_last_attempt_still_fits():
+    asked: list[float] = []
+
+    async def execute(_step: dict[str, Any]) -> dict[str, Any]:
+        await asyncio.sleep(0.05)
+        return TESTS_FAILED
+
+    asyncio.run(step_repair.execute_with_repairs({"id": 1}, execute, lambda s: asked.append(s) or True))
+    assert len(asked) == 1 and asked[0] >= 0.04

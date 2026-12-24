@@ -268,6 +268,7 @@ class Answer:
     content: str = ""
     edits: list[tuple[list[str], list[str]]] = field(default_factory=list)
     others: list[str] = field(default_factory=list)  # further files the same reply also changes
+    target: str = ""  # the file this request was for, when others were asked for separately
 
 
 # Models decorate these two lines: **FILE:** `a.py`, ### File: a.py, **ACTION: edit**.
@@ -301,7 +302,7 @@ def _label_value(line: str) -> str | None:
     value = value.strip()
     if len(value) > 4 and value.startswith("**") and value.endswith("**"):
         value = value[2:-2]
-    return value.strip("`'\" ")
+    return re.sub(r"[`'\"]?[ ]*[,;|][ ]*$", "", value).strip("`'\" ")  # FILE: `a.py`, ACTION: edit
 
 
 def _read_header(lines: list[str], start: int = 0) -> _Header | None:
@@ -359,8 +360,9 @@ def _spelling(root: str | os.PathLike[str] | None, path: str) -> str:
 def _names_file(lines: list[str], at: int, own: str, root: str | os.PathLike[str] | None) -> str | None:
     """The file (in its one spelling) that line *at* introduces between two edit blocks; None for prose.
 
-    A full header always counts. A bare heading (``### b.txt``) or lone label counts only for
-    the answer's own file or one that exists, so ``### 1.2`` or a quoted note changes nothing.
+    A full header always counts, and so does a lone ``FILE:`` label with a file-like name: the file
+    may exist only in the sandbox. A bare heading (``### b.txt``) counts only for the answer's own
+    file or one that exists here, so ``### 1.2`` or a quoted note changes nothing.
     """
     header = _read_header(lines, at)
     if header:
@@ -368,8 +370,11 @@ def _names_file(lines: list[str], at: int, own: str, root: str | os.PathLike[str
     text = lines[at].strip()
     if not text or len(text) > 300:
         return None
+    label = _label_value(text)
+    if label and re.search(r"[\w\])]\.\w{1,10}$|\w/[\w.]", label) and " " not in label:
+        return _spelling(root, label)
     bare = re.sub(r"^[#>\s]*(?:\d{1,3}[.)]\s+)?", "", text)
-    for name in dict.fromkeys((_label_value(text), bare, bare.strip("*`: "), bare.strip("*_`: "))):
+    for name in dict.fromkeys((label, bare, bare.strip("*`: "), bare.strip("*_`: "))):
         if name and ("." in name or "/" in name or name == own):
             spelled = _spelling(root, name)
             if spelled == own or _is_file(root, spelled):
@@ -466,7 +471,7 @@ def apply_answer(answer: Answer, view: FileView, clean: Any) -> tuple[str | None
         return None, "ACTION: none is not accepted here: the target file still needs this step's edit."
     if answer.others:
         return None, (f"Your answer also changes {', '.join(answer.others[:3])}, and nothing was written. This request "
-                      f"is for one file: return only the change to {view.path or answer.path}.")
+                      f"is for one file: return only the change to {answer.target or view.path or answer.path}.")
     if answer.action == "edit":
         return _changed(answer, view, *_apply_edits(answer.edits, view.text))
     if answer.action == "append":
@@ -537,6 +542,8 @@ async def generate_answer(runner: Any, model: str, messages: list[dict[str, str]
             answer = None  # small edits reshaped into a whole file would drop every line they left out
     if answer is not None:
         answer.path = project_path(root, answer.path)
-        separate = {_spelling(root, f) for f in own_turn or []}
+        answer.target = target
+        # The target's own turn is this one: leaving its edit out would lose it.
+        separate = {_spelling(root, f) for f in own_turn or []} - {_spelling(root, target)}
         answer.others = [f for f in answer.others if _spelling(root, f) not in separate]
     return answer, response

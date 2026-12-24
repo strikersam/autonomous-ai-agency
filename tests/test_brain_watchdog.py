@@ -303,3 +303,38 @@ def test_the_failover_notice_really_goes_out(monkeypatch):
     monkeypatch.setattr(telegram_service.NotificationDispatcher, "_notify_telegram", lambda self, m: sent.append(m))
     BrainWatchdog(max_failures=3)._notify_failover("ollama", "nvidia")
     assert len(sent) == 1 and "ollama -> nvidia" in sent[0]
+
+
+async def test_the_notice_does_not_depend_on_the_run_that_triggered_it(monkeypatch):
+    import asyncio
+    import contextvars
+
+    run = contextvars.ContextVar("run", default="none")
+    seen: list[str] = []
+
+    async def written(_provider):
+        return True
+
+    monkeypatch.setattr(_bw, "_persist_preset", written)
+    monkeypatch.setattr(BrainWatchdog, "_notify_failover", lambda self, old, new: seen.append(f"{old}>{new} {run.get()}"))
+    run.set("a finished run")
+    BrainWatchdog(max_failures=3)._persist_failover("ollama", "nvidia")
+    await asyncio.sleep(0.05)
+    assert seen == ["ollama>nvidia none"]
+
+
+def test_a_notice_telegram_refuses_is_logged_without_the_token(monkeypatch, caplog):
+    import httpx
+    import telegram_service
+
+    class Now:
+        def __init__(self, target, daemon):
+            self.start = target
+
+    monkeypatch.setenv("ALLOW_TEST_TELEGRAM", "1")
+    monkeypatch.setattr(telegram_service.threading, "Thread", Now)
+    monkeypatch.setattr(httpx.Client, "post", lambda self, url, json: httpx.Response(401, request=httpx.Request("POST", url)))
+    sender = telegram_service.NotificationDispatcher()
+    sender.telegram_token, sender.telegram_chat_ids = "not-a-real-token", [7]
+    sender._notify_telegram("hello")
+    assert "HTTP 401" in caplog.text and "not-a-real-token" not in caplog.text

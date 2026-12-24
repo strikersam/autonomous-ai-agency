@@ -601,3 +601,35 @@ def test_github_reads_use_the_repo_name_the_tools_advertise(repo):
     asyncio.run(runner._dispatch_tool("github_read_repo_file", {"repo_name": "o/r", "path": "a"}))
     asyncio.run(runner._dispatch_tool("github_list_branches", {"repo_name": "o/r"}))
     assert [c["repo_name"] for c in calls] == ["o/r", "o/r"]
+
+
+def test_a_labelled_file_that_only_the_sandbox_has_still_owns_its_edit(repo):
+    raw = EDIT.format(p="app.py", a="x = 1", b="x = 5") + "\nFILE: only_there.txt\n" + BLOCK.format(a="y = 2", b="y = 7")
+    answer = sf.parse_answer(raw, "app.py", repo)
+    assert len(answer.edits) == 1 and answer.others == ["only_there.txt"]
+
+
+def test_an_absolute_planned_path_is_in_scope(repo, monkeypatch):
+    import agent.pr_gate as pr_gate
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(pr_gate, "run_pr_gate", lambda *_a, **kw: seen.update(kw) or pr_gate.GateReport())
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=repo)
+    plan = AgentPlan.model_validate({"goal": "g", "steps": [
+        {"id": 1, "description": "d", "files": [f"{repo.as_posix()}/app.py"], "type": "edit"}]})
+    asyncio.run(runner._pr_blockers([{"status": "applied", "changed_files": ["app.py"]}], plan))
+    assert seen["planned_files"] == ["app.py"]
+
+
+def test_the_targets_own_edit_is_not_lost_behind_another_files(repo):
+    (repo / "b.txt").write_text("one\n", encoding="utf-8")
+    both = EDIT.format(p="b.txt", a="one", b="two") + "\n" + EDIT.format(p="app.py", a="x = 1", b="x = 5")
+    script = Script([both, EDIT.format(p="app.py", a="x = 1", b="x = 5"), EDIT.format(p="b.txt", a="one", b="two")])
+    result = _step(repo, script, ["app.py", "b.txt"])
+    assert result["status"] == "applied" and "return only the change to app.py" in script.prompts["write"][1], result
+    assert "x = 5" in (repo / "app.py").read_text() and (repo / "b.txt").read_text() == "two\n"
+
+
+def test_a_comma_between_the_labels_is_not_part_of_the_name(repo):
+    raw = EDIT.format(p="app.py", a="x = 1", b="x = 5").replace("FILE: app.py\nACTION", "FILE: `app.py`, ACTION")
+    assert sf.parse_answer(raw, "other.py", repo).path == "app.py"

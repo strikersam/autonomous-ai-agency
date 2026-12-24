@@ -956,7 +956,7 @@ class AgentRunner:
                         result = await step_repair.execute_with_repairs(
                             step_data,
                             lambda s: self._execute_step(plan.goal, s, requested_model, user_id, memory_store),
-                            lambda: self._exploration_time_up(0.8))
+                            lambda expected_s: self._exploration_time_up(0.8, expected_s))
                 except Exception as exc:
                     if resume is None or not run_resume.is_outage_error(exc):
                         raise
@@ -1408,8 +1408,8 @@ class AgentRunner:
         plan.steps = plan.steps[:max_steps]
         return step_files.reject_placeholders(plan)
 
-    def _exploration_time_up(self, share: float = 0.6) -> bool:
-        """True once *share* (60%) of the run's time budget is spent (never without a budget).
+    def _exploration_time_up(self, share: float = 0.6, expected_s: float = 0.0) -> bool:
+        """True once *share* (60%), counting *expected_s* of work still to start, of the run's time budget is spent (never without a budget).
 
         The remaining 40% covers the write and verify calls of the current step
         and the judge, which cannot be skipped the way exploration can.
@@ -1418,7 +1418,7 @@ class AgentRunner:
         started = getattr(self, "_run_started", None)
         if budget <= 0 or started is None:
             return False
-        return time.perf_counter() - started > budget * share
+        return time.perf_counter() - started + expected_s > budget * share
 
     async def _execute_step(
         self,
@@ -3504,6 +3504,7 @@ class AgentRunner:
         else:
             diff = await self._judge_diff(step_results, commits)
             lines.append(f"Diff:\n```diff\n{diff}\n```" if diff else "Diff: (unavailable)")
+            lines += step_repair.notes_for_judge(step_results)
         changed = [f for s in step_results if s.get("status") == "applied" for f in (s.get("changed_files") or [])]
         policy = await asyncio.to_thread(review_policy, self.tools.root, 4000, changed)
         if policy:
@@ -3530,7 +3531,8 @@ class AgentRunner:
         # A file the executor chose for a placeholder counts only for the step that changed it.
         chosen = [f for step in applied for f in (step.get("resolved_files") or [])
                   if f in (step.get("changed_files") or [])]
-        planned = [f for s in plan.steps for f in s.files] if plan else None
+        # The same spelling as the changed files, or an absolute planned path looks unplanned.
+        planned = [step_files.project_path(self.tools.root, f) for s in plan.steps for f in s.files] if plan else None
         try:
             base = None
             if commits:
