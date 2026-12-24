@@ -140,7 +140,7 @@ async def test_an_abandoned_attempt_does_not_publish_its_late_outcome(monkeypatc
     orch._phase_handlers[Phase.CLASSIFY] = _stuck_classify
     req = ExecutionRequest(request="do it", auto_approve=True)
     task = asyncio.create_task(orch.execute(req, resume_run_id="wf-abandoned"))
-    await asyncio.wait_for(entered.wait(), 5)
+    await asyncio.wait_for(entered.wait(), 60)  # the first run also imports, for seconds on a busy machine
 
     queue.active, queue.cancellable = True, False  # the supervisor finds it hung and not cancellable
     run = orch.get_run("wf-abandoned")
@@ -149,7 +149,7 @@ async def test_an_abandoned_attempt_does_not_publish_its_late_outcome(monkeypatc
     writes_at_abandon = col.writes
 
     release.set()  # the stuck handler finally returns
-    await asyncio.wait_for(task, 5)
+    await asyncio.wait_for(task, 60)
     assert orch.get_run("wf-abandoned").status == "failed"
     assert ran == [Phase.CLASSIFY]  # it did not go on to later phases
     assert col.writes == writes_at_abandon  # nor checkpoint over the failure
