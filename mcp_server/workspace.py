@@ -14,6 +14,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from packages.security.git_dirs import is_gits_own
+
 log = logging.getLogger("mcp-server")
 
 WORKSPACE_BASE = Path(os.environ.get("MCP_WORKSPACE_BASE", "/workspaces"))
@@ -97,7 +99,7 @@ def workspace_path(ws_id: str) -> Path:
 
 
 def _safe_path(root: Path, rel: str) -> Path:
-    """Resolve rel against root, reject path traversal."""
+    """Resolve rel against root, reject path traversal and git's own files."""
     # Resolve both root and target to the same canonical form (follows macOS
     # /var → /private/var symlinks) so relative_to() never mismatches.
     resolved_root = root.resolve()
@@ -106,6 +108,8 @@ def _safe_path(root: Path, rel: str) -> Path:
         target.relative_to(resolved_root)
     except ValueError:
         raise ValueError(f"Path traversal rejected: {rel!r}")
+    if is_gits_own(str(resolved_root), rel):
+        raise ValueError(f"Path to one of git's own files rejected: {rel!r}")
     return target
 
 
