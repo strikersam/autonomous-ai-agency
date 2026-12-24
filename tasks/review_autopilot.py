@@ -261,7 +261,7 @@ def _requeue(workflow: TaskWorkflowService) -> Apply:
     return apply
 
 
-_ANSWER = re.compile(r"^>[ \t]*[*_]*(NOT USEFUL|USEFUL)[*_]*:[*_]*[ \t]*(.+)$", re.MULTILINE)
+_ANSWER = re.compile(r"^>[ \t]*(?:(?:[-*+#]+|\d+[.)])[ \t]+)*[*_]*(NOT USEFUL|USEFUL)[*_]*:[*_]*[ \t]*(.+)$", re.MULTILINE)
 
 
 def _not_useful(task: Task) -> str:
@@ -275,7 +275,7 @@ def _not_useful(task: Task) -> str:
     said = discussion(task)[-1:]
     report = said[0].body.partition("### Findings")[2] if said else ""
     answers = _ANSWER.findall(report)
-    return answers[-1][1].strip()[:300] if answers and answers[-1][0] == "NOT USEFUL" else ""
+    return answers[-1][1].strip(" \t\r*_")[:300] if answers and answers[-1][0] == "NOT USEFUL" else ""
 
 
 def _close_not_useful(workflow: TaskWorkflowService, why: str) -> Apply:
@@ -298,13 +298,14 @@ async def _review_one(task: Task, workflow: TaskWorkflowService,
         return "failed", _fail(workflow, _failed_verdict_reason(task))
     if _logged(task, DECLINED):  # left in review by an earlier version of this pass
         return "failed", _fail(workflow, "The verifier could not pass it")
+    # Before the pull request check: such a report may link another project's pull request.
+    if why := _not_useful(task):
+        return "not_useful", _close_not_useful(workflow, why)
     if _pull_request_linked(task):
         if budget["runs"] <= 0:
             return None
         budget["runs"] -= 1
         return await _verify_run(task, workflow)
-    if why := _not_useful(task):
-        return "not_useful", _close_not_useful(workflow, why)
     if task.agent_id and not _logged(task, REQUEUED):
         if budget["requeues"] <= 0:
             return None

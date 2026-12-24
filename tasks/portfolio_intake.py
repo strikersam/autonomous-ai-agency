@@ -109,8 +109,8 @@ _EVALUATE_FIRST = (
     "   NOT USEFUL: <why, naming what this product does instead>\n"
     "   or\n"
     "   USEFUL: <the smallest change that existing code would really use, with its file paths>\n"
-    "4. Only if the task discussion already holds a USEFUL line from an earlier run: build exactly that change, wired "
-    "into the code that uses it, with tests in tests/test_<module>.py and the same entry under '## [Unreleased]' in "
+    "4. Only if the task discussion already holds a USEFUL line from an earlier run, or a person "
+    "there asks to build it: build exactly that change, wired into the code that uses it, with tests in tests/test_<module>.py and the same entry under '## [Unreleased]' in "
     "CHANGELOG.md and docs/changelog.md."
 )
 _OUTSIDE = "research"
@@ -314,6 +314,8 @@ async def refresh_waiting_ideas(portfolio: Any, index: dict[str, list[Task]], st
             try:
                 full = await store.get(task.task_id)
                 if full is None or full.status is not TaskStatus.TODO:
+                    continue
+                if not (full.prompt or "").endswith(_DEFINITION_OF_DONE):  # edited since the index was read
                     continue
                 full.prompt = map_initiative_to_task(initiative).prompt
                 await store.update(full)

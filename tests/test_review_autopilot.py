@@ -289,11 +289,13 @@ async def _after_pass(store, task: Task) -> Task:
 
 
 @pytest.mark.parametrize("line", ["NOT USEFUL: Ollama decodes itself.", "**NOT USEFUL:** Ollama decodes itself.",
-                                  "I read the source.\n\nNOT USEFUL: Ollama decodes itself."])
+                                  "I read the source.\n\nNOT USEFUL: Ollama decodes itself.", "- NOT USEFUL: Ollama decodes itself.",
+                                  "See https://github.com/ollama/ollama/pull/99\nNOT USEFUL: Ollama decodes itself.",
+                                  "**NOT USEFUL: Ollama decodes itself.**"])
 async def test_an_idea_judged_not_useful_is_closed_with_its_reason(store, line):
     saved = await _after_pass(store, _evaluated(line))
     assert saved.status is TaskStatus.WONT_DO and saved.verification is None and not saved.pending_agent_run
-    assert any("Ollama decodes itself" in e.message for e in saved.execution_log)
+    assert any(e.message.endswith("Ollama decodes itself.") for e in saved.execution_log)
 
 
 async def test_a_useful_idea_gets_its_run_to_build_it(store):
@@ -306,8 +308,10 @@ async def test_a_useful_idea_gets_its_run_to_build_it(store):
     lambda: _evaluated("NOT USEFUL: no", tags=("portfolio", "roadmap")),
     lambda: _evaluated("", body="## Goal: answer NOT USEFUL: when it does not fit"),
     lambda: _evaluated("NOT USEFUL: at first\nUSEFUL: after reading more"),
+    lambda: _evaluated("NOT USEFUL: the whole engine\n- USEFUL: only the retry in agent/loop.py"),
+    lambda: _evaluated("NOT USEFUL: the engine\n## USEFUL: only the retry"),
     lambda: _evaluated("The template says NOT USEFUL: reason"),
-], ids=["not approved", "our own work", "no findings", "changed its mind", "only mentioned"])
+], ids=["not approved", "our own work", "no findings", "changed its mind", "partly useful, list", "partly useful, heading", "only mentioned"])
 async def test_nothing_else_is_closed_as_not_useful(store, task):
     assert (await _after_pass(store, task())).status is not TaskStatus.WONT_DO
 

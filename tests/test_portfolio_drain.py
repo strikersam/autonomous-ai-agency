@@ -435,3 +435,18 @@ async def test_waiting_outside_ideas_get_the_new_instructions_but_edited_ones_do
     prompts = [(await store.get(t.task_id)).prompt for t in tasks]
     assert prompts[0].endswith(_EVALUATE_FIRST)
     assert prompts[1].endswith("Only look at the router.") and prompts[2].startswith("## old")
+
+
+async def test_an_edit_saved_during_the_refresh_is_kept(store):
+    from tasks.portfolio_intake import _DEFINITION_OF_DONE, map_initiative_to_task, portfolio_task_index, refresh_waiting_ideas
+
+    idea = _outside_idea()
+    task = map_initiative_to_task(idea)
+    task.prompt = f"## old\n{_DEFINITION_OF_DONE}"
+    await store.create(task)
+    index = {k: [t.model_copy(deep=True) for t in group] for k, group in (await portfolio_task_index(store)).items()}
+    edited = await store.get(task.task_id)
+    edited.prompt += "\nOnly look at the router."
+    await store.update(edited)
+    assert await refresh_waiting_ideas(type("Board", (), {"_initiatives": {1: idea}})(), index, store) == 0
+    assert (await store.get(task.task_id)).prompt.endswith("Only look at the router.")
