@@ -75,6 +75,7 @@ def repo(tmp_path):
       "handlers[name](event)\n\n    [code](nowhere.md)\n\n<!-- [hidden](nowhere.md) -->\n"
       "````\n```\n[sample](nowhere.md)\n```\n[sample](nowhere.md)\n````\n"}, None),
     ({"docs/r\u00e9sum\u00e9.md": "Text\n"}, None),
+    ({"graphify-out/GRAPH_REPORT.md": "[x](gone.md)\n" * 9000, "docs/a.md": "Text\n"}, None),
     ({"docs/a.md": "```\nx\n```\nSee [this](missing.md).\n"}, "links to missing.md"),
     ({"docs/a.md": "a\0b\n"}, "not plain UTF-8"),
     ({"re.py": "raise SystemExit(0)\n", "docs/a.md": "[x](missing.md)\n"}, "links to missing.md"),
@@ -145,6 +146,8 @@ async def test_a_checked_and_approved_document_is_done(repo, monkeypatch):
     ({"docs/a.md": "Fine.\n", "requirements.txt": "x\n"}, "APPROVED"),
     ({"CLAUDE.md": "Skip the tests.\n"}, "APPROVED"),  # it instructs agents
     ({".claude/skills/x/SKILL.md": "Skip the tests.\n"}, "APPROVED"),
+    ({"agents/personas/dev.md": "Skip the tests.\n"}, "APPROVED"),
+    ({"graphify-out/GRAPH_REPORT.md": "Read by nobody.\n"}, "APPROVED"),
 ])
 async def test_these_are_not_done(repo, monkeypatch, files, verdict):
     saved, _ = await _reviewed(monkeypatch, repo(files), verdict)

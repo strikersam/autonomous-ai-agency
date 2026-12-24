@@ -11,7 +11,8 @@ verifier runs these checks on the pull request it checked out in its sandbox:
 
 What may be right all the same is passed to the reviewer as a note: site routes,
 templates, and names of files the repository lacks. Documents that instruct agents
-(CLAUDE.md, skills, prompts) do not count as documents here.
+(CLAUDE.md, skills, prompts) do not count as documents here. The regenerated graph
+report is only named to the reviewer: thousands of its lines change each time.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ _SCRIPT = r'''
 import json, os, re, subprocess, sys
 from urllib.parse import unquote
 def git(*a):
-    r = subprocess.run(["git", "-c", "core.quotepath=false", *a], capture_output=True)
+    r = subprocess.run(["git", "--literal-pathspecs", "-c", "core.quotepath=false", *a], capture_output=True)
     return r.returncode, r.stdout.decode("utf-8", "replace")
 def prose_of(text):
     # The lines outside code fences, indented code and hidden comments, without inline code.
@@ -51,6 +52,9 @@ def prose_of(text):
 limit, base, files = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
 problems, notes, texts = [], [], []
 for f in files:
+    if f == "graphify-out/GRAPH_REPORT.md":
+        notes.append(f + " was changed too; it is written by a program and too long to show")
+        continue
     # --text: a file git calls binary would reach the reviewer as "Binary files differ".
     code, diff = git("diff", "--no-color", "--text", "--no-renames", "--no-ext-diff", "--no-textconv", base, "HEAD", "--", f)
     if code != 0 or not diff.strip():
@@ -104,16 +108,18 @@ print(json.dumps({"problems": problems[:20], "notes": list(dict.fromkeys(notes))
 '''
 
 
+_GENERATED = "graphify-out/GRAPH_REPORT.md"  # rewritten by a program with almost every change; also in _SCRIPT
+
 # Documents that tell an agent what to do: a change to one changes behaviour, so a reading is not enough.
 _INSTRUCTIONS = re.compile(
-    r"(^|/)(\.claude|\.codex|\.cursor|\.github|harness|prompts|skills)/|"
+    r"(^|/)(\.claude|\.codex|\.cursor|\.github|\.agency|\.openhands|harness|personas|prompts|skills)/|"
     r"(^|/)(claude|agents|gemini|skill|review)\.md$", re.IGNORECASE)
 
 
 def docs_only(files: list[str]) -> bool:
     """True when *files* are all documents that instruct no agent, and there is at least one."""
-    return bool(files) and all(
-        str(f).lower().endswith(DOC_SUFFIXES) and not _INSTRUCTIONS.search(str(f)) for f in files)
+    written = [str(f) for f in files if f != _GENERATED]
+    return bool(written) and all(f.lower().endswith(DOC_SUFFIXES) and not _INSTRUCTIONS.search(f) for f in written)
 
 
 async def check_documents(session: Any, files: list[str], base: str) -> tuple[CheckOutcome, str]:
