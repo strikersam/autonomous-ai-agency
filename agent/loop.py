@@ -955,7 +955,6 @@ class AgentRunner:
                 self._log_event(session_id, "step_start", {"step_id": step_data["id"], "description": step_data["description"]})
                 cm_token = _cm_metrics.begin_step(_cm_metrics.assign_arm(cm_seed, step_data["id"]))
                 result = {}
-                files_before = await step_effects.look(self._mcp)
                 try:
                     async with _timed_phase("execute_step", step_id=step_data["id"]):
                         result = await step_repair.execute_with_repairs(
@@ -972,7 +971,7 @@ class AgentRunner:
                 # the orchestrator's context stays lean.  (1-2k token budget.)
                 condensed = ContextManager.condense_step_result(result)
                 self._log_event(session_id, "step_complete", condensed)
-                await step_effects.note(self._mcp, files_before, result)
+                await step_effects.note(self._mcp, step_results, result)
                 if step_data.get("resolved_files"):
                     result["resolved_files"] = step_data["resolved_files"]
                 step_results.append(result)
@@ -3573,7 +3572,6 @@ class AgentRunner:
         session_id = self._current_session_id
         before = dict(self._applied_content)
         self._earlier_steps = step_results
-        files_before = await step_effects.look(self._mcp)
         self._log_event(session_id, "step_start", {"step_id": step["id"], "description": step["description"]})
         try:
             result = await step_repair.execute_with_repairs(
@@ -3588,7 +3586,7 @@ class AgentRunner:
                           "issues": [f"unexpected {type(exc).__name__}"], "observations": []}
         # Its checks covered every file so far; what it reports, commits and is allowed is only its own.
         result["changed_files"] = judge_repair.own_changes(before, self._applied_content)
-        await step_effects.note(self._mcp, files_before, result)
+        await step_effects.note(self._mcp, step_results, result)
         result["revision"] = True
         if step.get("resolved_files"):
             result["resolved_files"] = step["resolved_files"]
@@ -3675,7 +3673,8 @@ class AgentRunner:
             )
             self._gate_base = base
             left = left_out(self._mcp, changed)
-            return self._gate_report.blockers + ([too_large(left)] if left else [])
+            return self._gate_report.blockers + step_effects.blockers(step_results) + (
+                [too_large(left)] if left else [])
         except Exception:
             log.warning("PR gate failed to run; not opening a PR", exc_info=True)
             return ["The pre-PR checks could not run."]
@@ -3705,8 +3704,9 @@ class AgentRunner:
         from services.sandbox_extract import left_out, project_name
         left = left_out(self._mcp, changed_files)
         changed_files = [f for f in changed_files if project_name(f) not in left]  # git refuses all for one missing
-        unknown = {f for f in deleted if not os.path.lexists(os.path.join(self.tools.root, f)) and not subprocess.run(
-            ["git", "--literal-pathspecs", "ls-files", "--", f],  # nosec - constant git argv, list form (no shell)
+        gone = set(deleted)
+        unknown = {f for f in changed_files if project_name(f) in gone and not os.path.lexists(os.path.join(self.tools.root, f)) and not subprocess.run(
+            ["git", "--literal-pathspecs", "ls-files", "--", project_name(f)],  # nosec - constant git argv, list form (no shell)
             cwd=self.tools.root, capture_output=True, text=True).stdout}
         changed_files = [f for f in changed_files if f not in unknown]
         if not changed_files:

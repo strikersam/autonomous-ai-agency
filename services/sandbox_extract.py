@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 from typing import Any, Callable
 
 log = logging.getLogger("qwen-proxy")
@@ -73,8 +74,23 @@ async def deleted(session: Any) -> frozenset[str]:
     return frozenset(gone) - frozenset(here)
 
 
+async def absent(session: Any, paths: list[str]) -> set[str]:
+    """Those of *paths* (as git names them) that are not in the sandbox; none when it has no baseline."""
+    if not paths or not _has_baseline(session):
+        return set()
+    from services.e2b_sandbox import SANDBOX_WORKDIR
+
+    names = " ".join(shlex.quote(path) for path in paths)
+    listed = await session._sandbox.commands.run(
+        f"cd {SANDBOX_WORKDIR} && for f in {names}; do [ -e \"$f\" ] || [ -L \"$f\" ] || printf '%s\\n' \"$f\"; done",
+        timeout=30)
+    if getattr(listed, "exit_code", 0):
+        raise RuntimeError("the sandbox could not say which files exist")
+    return set(_text(getattr(listed, "stdout", "")).splitlines())
+
+
 async def _undone(session: Any, workdir: str, changed: list[str], gone: frozenset[str]) -> tuple[list[str], set[str]]:
-    """Files copied back earlier that are no longer changed: ``(as in the source again, removed)``."""
+    """Files written or removed here earlier that are no longer changed: ``(as in the source again, removed)``."""
     stale = set(getattr(session, "copied", None) or ()) - set(changed) - gone
     if not stale or not _has_baseline(session):
         return [], set()
@@ -120,15 +136,14 @@ def _remove(root: str, path: str) -> None:
             folder = os.path.dirname(folder)
 
 
-def _is_text(content: str, host_path: str) -> bool:
+async def _is_text(session: Any, full_path: str, content: str) -> bool:
     """False for a file that is not text: the sandbox hands those out damaged, as U+FFFD."""
-    if "\ufffd" not in content and "\0" not in content:
-        return True
-    try:
-        with open(host_path, "rb") as handle:
-            return "\ufffd" in content and "\0" not in content and "\ufffd".encode() in handle.read()
-    except OSError:
-        return False
+    if "\0" in content or "\ufffd" not in content:
+        return "\0" not in content
+    # A text may hold that character itself: then it is there as often as it was read.
+    counted = await session._sandbox.commands.run(
+        f"LC_ALL=C grep -aoF \"$(printf '\\357\\277\\275')\" {shlex.quote(full_path)} | wc -l", timeout=30)
+    return _text(getattr(counted, "stdout", "")).strip() == str(content.count("\ufffd"))
 
 
 async def copy_back(
@@ -148,7 +163,7 @@ async def copy_back(
     for path in sorted(gone | removed):  # first: a new file may need the name of a deleted one
         if host_path_of(root, path) is not None:
             _remove(root, path)
-    session.copied = (set(getattr(session, "copied", None) or ()) | set(changed)) - gone - removed
+    session.copied = (set(getattr(session, "copied", None) or ()) | set(changed) | gone) - removed
     for path in [*changed, *restored]:
         if path in session.left_behind:
             continue
@@ -158,7 +173,7 @@ async def copy_back(
             continue
         try:
             content = _text(await session._sandbox.files.read(os.path.join(workdir, path)))
-            if not _is_text(content, host_path):
+            if not await _is_text(session, os.path.join(workdir, path), content):
                 log.warning("Sandbox extract: not text, left in the sandbox: %s", path)
                 session.left_behind |= {path}
                 continue

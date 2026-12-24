@@ -453,7 +453,10 @@ class RunResume:
             log.info("Step %s of %s is not resumable: its changes are unknown", result.get("step_id"), self.key)
             return None
         files: dict[str, dict[str, Any]] = {}
+        gone = set(result.get("deleted_files") or [])
         for path in dict.fromkeys([*(result.get("changed_files") or []), *changes]):
+            if path not in changes and posixpath.normpath(path) in gone:
+                continue  # written and moved away within this step: nothing to put back
             content = None if changes.get(path) == "D" else await self._current(runner, path)
             # Empty and not seen by git: absent, or ignored. The sandbox cannot say which.
             # A sandbox decodes bytes that are not text into U+FFFD: that is not the file.

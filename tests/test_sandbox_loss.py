@@ -417,12 +417,50 @@ async def _run_with_commands(tmp_path, agent, monkeypatch, commands, *, drop_at=
     (f"git mv src.py new.py && {_COMMIT}", ["A\tnew.py", "D\tsrc.py"]),
     ("mv src.py new.py && mkdir __pycache__ && echo x > __pycache__/a.pyc", ["A\tnew.py", "D\tsrc.py"]),
     ("echo log > run.log", []),
+    ("mv f2.md moved.md", ["A\tmoved.md", "f2.md never"]),
 ])
 async def test_what_a_command_moves_or_deletes_is_committed_whole(
         tmp_path, agent, monkeypatch, drop_at, command, committed):
     """Also when the sandbox is lost afterwards and the next run commits the restored steps."""
     seen = await _run_with_commands(tmp_path, agent, monkeypatch, {2: command}, drop_at=drop_at)
-    assert sorted(seen.log) == sorted(["A\tf1.md", "A\tf2.md", "A\tf3.md", *committed])
+    expected = ["A\tf1.md", "A\tf2.md", "A\tf3.md", *committed]
+    if "f2.md never" in expected:  # the step reported it, then its command moved it
+        expected = [line for line in expected if "f2.md" not in line]
+    assert sorted(seen.log) == sorted(expected)
+
+
+@pytest.mark.parametrize("commands", [
+    {1: "mkdir lib && cp src.py lib/src.py", 2: "rm src.py"},
+    {1: "mkdir lib && cp src.py lib/src.py", 3: "rm src.py"},
+    {1: "rm src.py", 2: "mkdir lib && echo 'x = 1' > lib/src.py"},
+])
+@pytest.mark.parametrize("drop_at", [None, 3])
+async def test_a_move_spread_over_steps_is_never_only_a_deletion(tmp_path, agent, monkeypatch, commands, drop_at):
+    seen = await _run_with_commands(tmp_path, agent, monkeypatch, commands, drop_at=drop_at)
+    assert "D\tsrc.py" in seen.log and "A\tlib/src.py" in seen.log
+
+
+async def test_a_file_put_back_is_put_back_in_the_pull_request(tmp_path, agent, monkeypatch):
+    seen = await _run_with_commands(
+        tmp_path, agent, monkeypatch, {1: "rm src.py", 2: "git checkout -q HEAD -- src.py"})
+    assert [line for line in seen.log if "src.py" in line] == ["D\tsrc.py", "A\tsrc.py"]
+
+
+@pytest.mark.parametrize("fails_until, blocked", [(3, False), (9, True)])
+async def test_a_failed_look_is_made_up_for_by_the_next_or_stops_the_pull_request(
+        tmp_path, agent, monkeypatch, fails_until, blocked):
+    looks, real = [], sandbox_extract.absent
+
+    async def _absent(session, paths):
+        looks.append(paths)
+        if len(looks) < fails_until:
+            raise OSError("no answer")
+        return await real(session, paths)
+
+    monkeypatch.setattr(sandbox_extract, "absent", _absent)
+    seen = await _run_with_commands(tmp_path, agent, monkeypatch, {2: "mv src.py new.py"})
+    assert ("A\tnew.py" in seen.log and "D\tsrc.py" in seen.log) is not blocked
+    assert any("may be incomplete" in b for b in seen.blockers) is blocked
 
 
 async def test_the_gate_sees_what_a_command_deleted(tmp_path, agent, monkeypatch):
@@ -451,6 +489,18 @@ async def test_a_moved_file_that_cannot_be_delivered_stops_the_task(tmp_path, ag
     assert any("big.bin" in blocker for blocker in seen.blockers)
 
 
+async def test_a_run_that_only_deleted_can_be_revised_and_a_move_is_judged_as_two_files(tmp_path):
+    from agent import judge_repair, pr_gate
+
+    steps = [{"step_id": 1, "status": "applied", "changed_files": [], "deleted_files": ["a.md"]}]
+    assert judge_repair.can_be_revised({"verdict": "REJECTED", "notes": "x"}, steps, 0)
+    repo = _repo(tmp_path / "repo")
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    _git(repo, "mv", "README.md", "b.md")
+    report = pr_gate.run_pr_gate(repo, ["README.md", "b.md"], goal="add x", base_ref=base)
+    assert any("README.md" in b and "deleted" in b for b in report.blockers)
+
+
 async def test_a_revision_that_only_deletes_is_a_fix_and_is_committed(tmp_path, agent, monkeypatch):
     seen = await _run_with_commands(
         tmp_path, agent, monkeypatch, {4: "rm f2.md"}, verdicts=("REJECTED", "APPROVED"))
@@ -471,6 +521,7 @@ async def test_the_copy_follows_what_happened_since_the_last_one(tmp_path, comma
     await session.extract_changes_to_worktree(str(host))
     await session.call_tool("run_command", {"cmd": command})
     await session.extract_changes_to_worktree(str(host))
+    assert "README.md" not in await sandbox_extract.deleted(session) or not command.startswith("git rm")
     assert all((host / name).is_file() for name in there)
     assert not any((host / name).exists() for name in not_there)
 
@@ -493,6 +544,19 @@ async def test_a_file_that_is_not_text_is_never_written_damaged_and_a_script_sta
     await session.extract_changes_to_worktree(str(host))
     assert not (host / "logo.png").exists() and "logo.png" in session.left_behind
     assert (host / "go.sh").stat().st_mode & 0o111
+
+
+@pytest.mark.parametrize("raw, is_text", [("a \ufffd b\n".encode(), True), (b"a \xff b\n", False)])
+async def test_a_text_that_holds_the_replacement_character_itself_is_delivered(tmp_path, raw, is_text):
+    session, host = await _session(tmp_path)
+    (tmp_path / "box" / "odd.md").write_bytes(raw)
+
+    async def _read(path):  # as the real sandboxes do
+        return (tmp_path / "box" / "odd.md").read_bytes().decode("utf-8", "replace")
+
+    session._sandbox = SimpleNamespace(commands=session._sandbox.commands, files=SimpleNamespace(read=_read))
+    await session.extract_changes_to_worktree(str(host))
+    assert (host / "odd.md").exists() is is_text and ("odd.md" in session.left_behind) is not is_text
 
 
 async def test_losing_the_sandbox_after_the_last_step_repeats_no_step(tmp_path, agent, monkeypatch):
