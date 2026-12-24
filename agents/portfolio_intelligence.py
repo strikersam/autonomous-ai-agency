@@ -155,13 +155,13 @@ def _status_for(raw: str) -> InitiativeStatus:
 
 # ── Signal → Initiative builders ─────────────────────────────────────────────
 def _mk(title: str, scores: tuple, *, source: str, rationale: str,
-        status: InitiativeStatus = InitiativeStatus.PROPOSED) -> Initiative:
+        status: InitiativeStatus = InitiativeStatus.PROPOSED, source_url: str = "") -> Initiative:
     bv, tc, rr, js = scores
     return Initiative(
         initiative_id=uuid4().hex[:12],
         title=title.strip()[:140],
         business_value=bv, time_criticality=tc, risk_reduction=rr, job_size=js,
-        status=status, source=source, rationale=rationale,
+        status=status, source=source, rationale=rationale, source_url=source_url,
     )
 
 
@@ -267,6 +267,7 @@ def initiatives_from_research(alerts: List[Dict]) -> List[Initiative]:
             source="research",
             rationale=f"{a.get('source', 'trend')} signal (relevance {relevance:.2f})",
             status=InitiativeStatus.PROPOSED,
+            source_url=str(a.get("url") or ""),
         ))
     return out
 
@@ -383,6 +384,7 @@ def fetch_research_alerts(*, limit: int = 6, min_relevance: float = 0.35) -> Lis
             "title": getattr(a, "title", ""),
             "source": getattr(a, "source", "trend"),
             "relevance_score": score,
+            "url": getattr(a, "url", ""),
         })
     return out[:limit]
 
