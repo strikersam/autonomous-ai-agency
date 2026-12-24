@@ -3570,7 +3570,8 @@ class AgentRunner:
         """
         await self._sync_sandbox_to_host()
         left = await asyncio.to_thread(pr_gate.uncommitted, self.tools.root, judge_repair.changed(steps))
-        every = list(dict.fromkeys([*files, *left]))
+        back = [f for f in sorted(getattr(self, "_deleted", ())) if (Path(self.tools.root) / f).is_file()]
+        every = list(dict.fromkeys([*files, *left, *back]))  # *back*: deleted before, then written again
         self._late_issues = []
         if not every:
             return ""
@@ -3584,7 +3585,8 @@ class AgentRunner:
 
         The result is kept with *newest*, the latest step, so a pass on the old content no longer counts.
         A failure is not kept as a check: the review is told, it blocks the pull request, and a revision's
-        own checks can settle it. *ours* are all files of this run; one of them may need a deleted file.
+        own checks can settle it. *ours* are all files of this run, checked together: another one may need the
+        changed file, and a step that changed several needs one check that covers them all.
         """
         from agent.verification_evidence import fingerprint_content
 
@@ -3597,7 +3599,7 @@ class AgentRunner:
         kept = {f: text for f, text in self._applied_content.items() if f not in gone}
         self._applied_content = {**kept, **{f: now[f] for f in late}}
         self._deleted = (getattr(self, "_deleted", set()) | gone) - set(late)
-        again = [f for f in ours if (root / f).is_file()] if gone else late
+        again = [f for f in ours if (root / f).is_file()]
         self._late_issues = list(await self._empirical_verify_async(again))
         evidence = self._step_evidence([*again, *gone])
         await self._sync_sandbox_to_host()

@@ -534,3 +534,23 @@ async def test_a_key_file_the_reviewer_names_is_never_committed(tmp_path):
     names = subprocess.run(["git", "log", "--all", "--format=", "--name-only"],  # nosec B603 B607
                            cwd=root, capture_output=True, text=True, check=True).stdout.split()
     assert judge["verdict"] == "APPROVED" and "f1.md" in names and "credentials.json" not in names
+
+
+async def test_a_late_edit_to_one_of_a_steps_files_keeps_the_step_verified(tmp_path):
+    """Only the edited file was checked again, so a step that wrote code and its test stayed unverified."""
+    files = {"calc.py": CALC, "tests/test_calc.py": PATHS + TEST}
+    runner, _, gaps, stale = await _late(tmp_path, files, {"calc.py": "X = 2\n"})
+    assert not gaps and not stale and not runner._late_issues
+
+
+async def test_a_deleted_file_that_a_command_writes_again_is_delivered(tmp_path):
+    """It passed its checks on disk while the pull request lacked it."""
+    import subprocess  # nosec B404 - fixed git argv in a tmp repo
+
+    files = {"calc.py": CALC, "tests/test_calc.py": PATHS + TEST}
+    runner, steps, _, _ = await _late(tmp_path, files, {"calc.py": None})
+    (tmp_path / "a" / "calc.py").write_text("X = 5\n", encoding="utf-8")
+    assert await runner._commit_reviewed("back", [], steps)
+    held = subprocess.run(["git", "show", "HEAD:calc.py"], cwd=tmp_path / "a",  # nosec B603 B607
+                          capture_output=True, text=True, check=True).stdout
+    assert held == "X = 5\n" and not runner._late_issues and "calc.py" not in runner._deleted
