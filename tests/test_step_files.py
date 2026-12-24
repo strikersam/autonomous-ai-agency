@@ -693,7 +693,7 @@ def test_lines_added_under_a_heading_need_only_the_heading(search, replace, text
     ending = "\r\n" if "\r" in text else "\n"
     head, other = f"intro{ending}## [Unreleased]{ending}", f"## [1.0]{ending}- x"
     edit = (["## [Unreleased]", *search], ["## [Unreleased]", *replace])
-    assert sf._apply_edits([edit], head + text + other) == (head + expected + other, "")
+    assert sf._apply_edits([edit], head + text + other, "docs/changelog.md") == (head + expected + other, "")
 
 
 @pytest.mark.parametrize("search,replace,text", [
@@ -701,8 +701,14 @@ def test_lines_added_under_a_heading_need_only_the_heading(search, replace, text
     (["## A", "- wrong"], ["## A", "- wrong", "- new"], "## A\n- old"),            # added after a line not found
     (["## A", "- wrong"], ["## A", "- new", "- wrong"], "## A\n- old\n## A\n- b"),  # two such headings
     (["## A", "- wrong"], ["## B", "- new", "- wrong"], "## A\n- old"),            # changes the heading too
-    (["# a", "x = 0"], ["# a", "y = 1", "x = 0"], "# a\nx = 2"),                    # a comment in code
+    (["## A", "- wrong"], ["## A", "- new", "- wrong"], "## A\r\n- old\r\n## A"),    # the same, other line endings
+    (["## A", "- wrong"], ["## A", "- new", "- wrong"], "## A\n- new\n- old"),       # is already there
     (["## A", "- wrong"], ["## A", "- wrong"], "## A\n- old"),                     # adds nothing
 ])
 def test_an_inexact_edit_under_a_heading_is_refused_when_it_leaves_doubt(search, replace, text):
-    assert sf._apply_edits([(search, replace)], text)[0] is None
+    assert sf._apply_edits([(search, replace)], text, "docs/changelog.md")[0] is None
+
+
+def test_a_comment_in_code_is_not_a_heading():
+    edit = (["## helpers", "def x():"], ["## helpers", "@cache", "def x():"])
+    assert sf._apply_edits([edit], "## helpers\ndef b():\n    pass", "app.py")[0] is None

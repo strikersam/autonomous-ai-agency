@@ -488,7 +488,7 @@ def apply_answer(answer: Answer, view: FileView, clean: Any) -> tuple[str | None
         return None, (f"Your answer also changes {', '.join(answer.others[:3])}, and nothing was written. This request "
                       f"is for one file: return only the change to {answer.target or view.path or answer.path}.")
     if answer.action == "edit":
-        return _changed(answer, view, *_apply_edits(answer.edits, view.text))
+        return _changed(answer, view, *_apply_edits(answer.edits, view.text, answer.path))
     if answer.action == "append":
         if not answer.content.strip():
             return None, "Your answer adds nothing. Return the text to add, or use ACTION: edit."
@@ -513,7 +513,7 @@ def _changed(answer: Answer, view: FileView, text: str | None, problem: str) -> 
 _MIN_LINE_START = 20  # characters; a shorter start of a line says too little about which line is meant
 
 
-def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str) -> tuple[str | None, str]:
+def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str, path: str = "") -> tuple[str | None, str]:
     if not text:
         return None, "That file does not exist yet, so there is nothing to edit. Use ACTION: create."
     lines = text.split("\n")
@@ -523,7 +523,7 @@ def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str) -> tuple[s
         places = _places(lines, search)
         if not places:
             places, search, replace = _line_starts(lines, search, replace)
-        if not places:
+        if not places and path.lower().endswith(".md"):
             places, search, replace = _under_heading(lines, search, replace)
         if len(places) != 1:
             advice = ("Add surrounding lines to it." if places else
@@ -574,7 +574,7 @@ def _line_starts(lines: list[str], search: list[str],
     return places, [*search[:-1], whole], [*replace[:-1], whole]
 
 
-_HEADING = re.compile(r"#{2,6} \S")  # two or more: a single # is also a comment in code
+_HEADING = re.compile(r"#{1,6} \S")
 
 
 def _under_heading(lines: list[str], search: list[str],
@@ -582,15 +582,16 @@ def _under_heading(lines: list[str], search: list[str],
     """The edit reduced to lines added right below a heading, when what it quotes after that is inexact.
 
     It counts only when the replacement keeps every quoted line, so the added lines are the whole change,
-    and when the heading occurs once. The misquoted lines stay in the file as they are.
+    when the heading occurs once and when they are not in the file yet. The misquoted lines stay as they are.
     """
     blanks = next((i for i, line in enumerate(search[1:]) if line.strip()), len(search) - 1)
     kept = search[1 + blanks:]
     if not _HEADING.match(search[0]) or not kept or replace[:1 + blanks] != search[:1 + blanks]:
         return [], search, replace
     added = replace[1 + blanks:len(replace) - len(kept)]
-    places = _places(lines, search[:1])
-    if replace[1 + blanks + len(added):] != kept or not any(line.strip() for line in added) or len(places) != 1:
+    present = [line.rstrip() for line in lines]
+    places = [i for i, line in enumerate(present) if line == search[0].rstrip()]
+    if replace[1 + blanks + len(added):] != kept or len(places) != 1 or all(a.rstrip() in ("", *present) for a in added):
         return [], search, replace
     top = places[0] + 1
     while top < len(lines) and top <= places[0] + blanks and not lines[top].strip():
