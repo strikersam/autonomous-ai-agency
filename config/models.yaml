@@ -90,13 +90,11 @@ providers:
       #   meta/llama-4-scout-17b-16e-instruct (404),
       #   nvidia/nemotron-3.5-lightning-30b-a3b (404),
       #   nvidia/nemotron-3-super-120b-a12b (404, retired 2026-10-30, issue #1813)
-      # Probed 2026-12-24 (runs 51574612699, 51575295020, 51581954664): the first
-      # answered 8 of 8 calls in about 3 s each. The rest answered but hung at
-      # least once, least often first. nvidia/nemotron-3-ultra-550b-a55b left the
-      # list: HTTP 404 on every call that day. It is still listed by NVIDIA and
-      # came back once before, so re-add it after a probe returns HTTP 200.
+      # Probed 2026-12-24 (runs 51627413361, 51627868278): 12 of 12 calls served
+      # and 12 of 12 tool calls. nvidia/nemotron-3-ultra-550b-a55b left the list:
+      # HTTP 404 on every call that day. NVIDIA still lists it and it came back
+      # once before, so re-add it after a probe returns HTTP 200.
       - nvidia/nemotron-3.5-super-vl-120b-a12b
-      - qwen/qwen4-35b-a3b
       # mistralai/mistral-nemotron and openai/gpt-oss-120b removed 2026-10-01: NVIDIA
       # answers HTTP 410 for both on every attempt (gpt-oss-120b stays on Groq).
       # openai/gpt-oss-20b and mistralai/mistral-large-4-1t-a52b removed 2026-12-22:
@@ -104,8 +102,8 @@ providers:
       # deepseek-ai/deepseek-v4.1-flash removed 2026-09-27: never probed, and
       # every production attempt timed out (5 of 5). Re-add after a live probe.
       # Added 2026-12-22: HTTP 200 + tool_calls on run 51170313298.
-      - poolside/laguna-xs-2.1
       - thinkingmachines/inkling-2-small
+      - poolside/laguna-xs-2.1
 
   # tokenin.my.id — free OpenAI-compatible gateway fronting a rotating pool of
   # frontier models (GPT-5.6, Claude Opus 4.8, Gemini 3.5 Flash, GLM 5.3,

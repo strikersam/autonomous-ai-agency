@@ -51,7 +51,6 @@ _DEFAULT_COST_TABLE: dict[str, tuple[float, float]] = {
     # Nemotron 3 Ultra 550B on NVIDIA NIM — intermittent (404'd on some probes).
     "nvidia/nemotron-3-ultra-550b-a55b": (0.0, 0.0),
     "nvidia/nemotron-3.5-super-vl-120b-a12b": (0.0, 0.0),
-    "qwen/qwen4-35b-a3b": (0.0, 0.0),
     # DeepSeek V4 Pro — live in NIM catalog Aug 2026 (free tier).
     "deepseek-ai/deepseek-v4-pro": (0.0, 0.0),
     # --- TokenIn (tokenin.my.id, free frontier gateway) ---

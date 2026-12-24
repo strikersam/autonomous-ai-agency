@@ -32,8 +32,9 @@ SETTINGS = REPO_ROOT / "packages/config/settings.py"
 #
 # It is intermittent, not retired, and this list means retired. Keeping a
 # working model here blocked it for no reason, which is the mirror image of the
-# defect the file exists to catch. It is a rotation candidate, not the default:
-# `nvidia/nemotron-3-super-120b-a12b` has answered on every probe.
+# defect the file exists to catch. It answers 404 again since 2026-12-24 (run
+# 51574612699), so it is neither a default nor a candidate; DEFAULTS_NOT_SERVING
+# below pins that without calling it retired for good.
 RETIRED = [
     "meta/llama-3.3-70b-instruct",
     "z-ai/glm-5.2",
@@ -51,10 +52,15 @@ RETIRED = [
     "deepseek-ai/deepseek-v4-pro",
 ]
 
-# The NVIDIA id confirmed to answer live completions AND tool_calls (probe run
-# 33220369591, 2026-08-28) and promoted as platform default 2026-10-31 after
-# nemotron-3-super-120b-a12b answered HTTP 404 (issue #1813).
-EXPECTED = "nvidia/nemotron-3-ultra-550b-a55b"
+# The NVIDIA id confirmed to answer live completions AND tool_calls, 12 of 12
+# each (probe runs 51627413361 and 51627868278, 2026-12-24).
+EXPECTED = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+
+# HTTP 404 on both providers on 2026-12-24. Still listed, so not RETIRED.
+DEFAULTS_NOT_SERVING = {
+    "nvidia": "nvidia/nemotron-3-ultra-550b-a55b",
+    "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
+}
 
 
 def _nvidia_default(source: str, anchor: str) -> str:
@@ -183,3 +189,17 @@ class TestNoNvidiaFallbackIsRetired:
         for role, model_id in preset.items():
             assert model_id not in RETIRED, f"switch_brain nvidia {role} is retired: {model_id}"
             assert model_id == EXPECTED, f"switch_brain nvidia {role} is {model_id}, not {EXPECTED}"
+
+
+@pytest.mark.parametrize("provider, dead", sorted(DEFAULTS_NOT_SERVING.items()))
+def test_a_model_that_stopped_answering_is_no_default_or_candidate(provider, dead) -> None:
+    """Live check, 2026-12-24: both providers looked broken because every
+    surface led with one model that answered 404, with a valid key behind it."""
+    from packages.ai.brain_config import PROVIDER_CANDIDATES, PROVIDER_PRESETS
+    from services.brain_failover import _PROVIDER_REGISTRY
+
+    record = next(p for p in _PROVIDER_REGISTRY if p["id"] == provider)
+    assert dead not in PROVIDER_CANDIDATES[provider]
+    assert dead not in PROVIDER_PRESETS[provider].values()
+    assert record["default_model"] != dead
+    assert dead not in record["models"]

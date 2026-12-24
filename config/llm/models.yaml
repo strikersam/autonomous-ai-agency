@@ -120,8 +120,8 @@ models:
     priority: 99
     speed_tier: slow
 
-  # Default since 2026-12-24. Answered 8 of 8 probe calls in about 3 s each (runs
-  # 51574612699, 51575295020, 51581954664) and returned tool_calls.
+  # Default since 2026-12-24: 12 of 12 calls served and 12 of 12 tool calls
+  # returned (probe runs 51627413361, 51627868278).
   nvidia/nemotron-3.5-super-vl-120b-a12b:
     provider: nvidia
     display_name: Nemotron 3.5 Super VL 120B (NVIDIA NIM, free)
@@ -132,19 +132,6 @@ models:
     supports_streaming: true
     priority: 10
     speed_tier: medium
-
-  # Answered every completion on 2026-12-24 with tool_calls; one of its eight
-  # tool requests hung (run 51581951368), so it is the first fallback.
-  qwen/qwen4-35b-a3b:
-    provider: nvidia
-    display_name: Qwen4 35B-A3B (NVIDIA NIM, free)
-    context_window: 131072          # conservative: not published by the endpoint
-    max_output_tokens: 16384
-    supports_tools: true            # probed: returned tool_calls[get_weather]
-    supports_function_calling: true
-    supports_streaming: true
-    priority: 26
-    speed_tier: fast
 
   # deepseek-ai/deepseek-v4.1-flash was declared here on 2026-09-22 without a
   # live probe. In production on 2026-09-27 every attempt to it timed out at

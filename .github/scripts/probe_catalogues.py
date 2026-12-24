@@ -107,6 +107,7 @@ def _request(provider, path: str, key: str, payload: dict | None = None) -> dict
     if (provider.auth_style or "").lower() == "query" and key:
         url = f"{url}?{urllib.parse.urlencode({'key': key})}"
 
+    payload = _as_production(payload)
     data = json.dumps(payload).encode() if payload is not None else None
     headers = {
         "Accept": "application/json",
