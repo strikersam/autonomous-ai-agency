@@ -385,7 +385,7 @@ async def test_an_earlier_file_changed_by_a_later_step_is_committed_before_the_r
     runner = _Reviewed(root, [YES])
     runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
     if not commits_work:
-        runner._commit_step = lambda text, files: None
+        runner._commit_step = lambda text, files, deleted=(): None
     steps, commits = [{"step_id": 1, "status": "applied", "changed_files": ["[id].md"]}], ["base"]
     judge, _ = await runner._judge_and_revise(
         PLAN, steps, commits, None, resume=None, restored=0, auto_commit=True, user_id=None, memory_store=None)
