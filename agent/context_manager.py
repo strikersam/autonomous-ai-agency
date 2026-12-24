@@ -20,6 +20,7 @@ management.  As models get more capable the harness should *stop* doing
 orchestration work, but it should *keep* doing context engineering.
 """
 
+import json
 import logging
 from typing import Any
 
@@ -32,6 +33,7 @@ log = logging.getLogger("qwen-agent")
 # ---------------------------------------------------------------------------
 _DEFAULT_MASK_AFTER = 4      # Keep last N observations fully; mask earlier ones
 _DEFAULT_MASK_CONTENT_LIMIT = 300   # chars to keep from a masked observation result
+_UNMASKED_BUDGET = 30_000    # est. tokens of unmasked results before masking early (see mask_step)
 _DEFAULT_COMPACT_AFTER = 16  # Compact history when it exceeds this many messages
 _DEFAULT_JIT_FILE_LIMIT = 80  # Lines — switch to head_file below this threshold hint
 _DEFAULT_RECENT_LIMIT = 12000  # chars of one recent (unmasked) observation result
@@ -48,6 +50,13 @@ def _recent_limit() -> int:
         return _DEFAULT_RECENT_LIMIT
 
 
+def _estimated_tokens(text: str) -> int:
+    """Rough token count of *text* as JSON shows it; digits cost Qwen one token each."""
+    shown = json.dumps(text)
+    digits = sum(map(shown.count, "0123456789"))
+    return digits + (len(shown) - digits) // 3
+
+
 class ContextManager:
     """Manages context window state for a single agent run.
 
@@ -59,6 +68,7 @@ class ContextManager:
         self,
         *,
         mask_after: int = _DEFAULT_MASK_AFTER,
+        mask_step: int = 1,
         mask_content_limit: int = _DEFAULT_MASK_CONTENT_LIMIT,
         compact_after: int = _DEFAULT_COMPACT_AFTER,
         jit_file_limit: int = _DEFAULT_JIT_FILE_LIMIT,
@@ -67,6 +77,9 @@ class ContextManager:
         # Binds offloaded tool output to one agent run (see tool_output_store).
         self.owner = owner
         self.mask_after = mask_after
+        # Mask this many at a time, sooner when the results are large. Each newly masked one
+        # changes the prompt before the end, and a local model then reads all after it again.
+        self.mask_step = max(1, mask_step)
         self.mask_content_limit = mask_content_limit
         self.compact_after = compact_after
         self.jit_file_limit = jit_file_limit
@@ -85,15 +98,15 @@ class ContextManager:
         already tried) while dropping bulky *results* that are no longer needed
         for the current decision.
 
-        The last ``self.mask_after`` observations keep their result up to
-        ``AGENT_OBSERVATION_MAX_CHARS`` characters each (the rest is offloaded);
-        earlier ones have their ``result`` field replaced with a short summary.
+        At least the last ``self.mask_after`` observations (up to ``mask_step - 1`` more)
+        keep their result up to ``AGENT_OBSERVATION_MAX_CHARS`` characters each (the rest
+        is offloaded); earlier ones have it replaced with a short summary.
         """
-        if len(observations) <= self.mask_after:
+        cutoff = self._mask_cutoff(observations)
+        if cutoff == 0:
             return [self._cap_recent(obs) for obs in observations]
 
         masked: list[dict[str, Any]] = []
-        cutoff = len(observations) - self.mask_after
 
         for i, obs in enumerate(observations):
             if i < cutoff:
@@ -117,6 +130,21 @@ class ContextManager:
                 masked.append(self._cap_recent(obs))
 
         return masked
+
+    def _mask_cutoff(self, observations: list[dict[str, Any]]) -> int:
+        """How many of the oldest observations to mask; it only ever moves as the list grows."""
+        if self.mask_step == 1:
+            return max(0, len(observations) - self.mask_after)
+        limit = _recent_limit()
+        sizes = [_estimated_tokens(stringify(obs.get("result", ""))[:limit]) for obs in observations]
+        cutoff = 0
+        for count in range(self.mask_after + 1, len(observations) + 1):
+            if count - cutoff <= self.mask_after:
+                continue
+            full = count - cutoff >= self.mask_after + self.mask_step
+            if full or sum(sizes[cutoff:count]) > _UNMASKED_BUDGET:
+                cutoff = count - self.mask_after
+        return cutoff
 
     def _cap_recent(self, obs: dict[str, Any]) -> dict[str, Any]:
         """Copy of *obs* whose result is at most AGENT_OBSERVATION_MAX_CHARS long.
