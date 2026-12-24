@@ -1,0 +1,51 @@
+/**
+ * Which task pages the board and Home read, and how they are put together.
+ *
+ * GET /api/tasks/ returns one page, newest first by creation date. With hundreds of
+ * closed tasks, an old task that still waits for a person falls off that page: its
+ * column counted it but showed nothing to approve. Statuses that need someone, or that
+ * the board counts, are therefore also read on their own.
+ */
+const page = (status, limit = 200) => `/api/tasks/?status=${status}&limit=${limit}`;
+
+export const NEWEST_TASKS = '/api/tasks/?limit=200';
+
+/** Statuses that wait for a person. */
+export const WAITING_PAGES = {
+  inReview: page('in_review'),
+  needsClarification: page('needs_clarification'),
+  blocked: page('blocked'),
+};
+
+export const BOARD_PAGES = {
+  ...WAITING_PAGES,
+  todo: page('todo'),
+  inProgress: page('in_progress'),
+  done: page('done', 50),
+};
+
+const idOf = (t) => t.task_id || t.id;
+
+/** One list from several responses: each task once, in its latest version, newest first. */
+export function mergeTaskPages(...responses) {
+  const byId = new Map();
+  responses.forEach((response) => (response?.tasks || []).forEach((task) => {
+    const seen = byId.get(idOf(task));
+    // The pages are read separately, so a task that just moved can be in two of them.
+    if (!seen || (task.updated_at || 0) > (seen.updated_at || 0)) byId.set(idOf(task), task);
+  }));
+  return [...byId.values()].sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+}
+
+/** Whether the task lists in `keys` are still loading, and the first error among them. */
+export function listState(states, keys) {
+  return {
+    loading: keys.some((key) => states[key]?.loading),
+    error: keys.map((key) => states[key]?.error).find(Boolean) || null,
+  };
+}
+
+/** The tasks of `data` (a useSafeData result) read through `pages`, plus the newest page. */
+export function tasksFrom(data, pages) {
+  return mergeTaskPages(data.tasks, ...Object.keys(pages).map((key) => data[key]));
+}

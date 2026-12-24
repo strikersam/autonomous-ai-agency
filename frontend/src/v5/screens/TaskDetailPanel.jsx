@@ -136,6 +136,7 @@ function TaskDetailPanel({ taskId, onClose, onTaskUpdated }) {
   };
 
   const saveTitle = async () => {
+    if (!editTitle.trim()) { setEditTitle(task?.title || ''); return; } // a task always has a title
     if (editTitle.trim() === task?.title) return;
     setSavingField('title');
     try { await patchTask({ title: editTitle.trim() }); } catch (e) { setActionError(errText(e)); }
