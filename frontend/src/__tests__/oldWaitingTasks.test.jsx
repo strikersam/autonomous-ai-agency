@@ -171,6 +171,8 @@ test('a link with a task id opens that task', async () => {
   try {
     render(<TaskBoardScreen />);
     await waitFor(() => expect(api.getTask).toHaveBeenCalledWith('task_linked'));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(window.location.search).toBe(''); // closed stays closed
   } finally {
     window.history.pushState({}, '', '/');
   }

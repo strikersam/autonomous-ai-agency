@@ -1292,8 +1292,8 @@ async def _process_task_callback(
         return
 
     try:
-        from tasks.approval_notice import stale_reason
-        from tasks.service import TaskWorkflowService
+        from tasks.approval_notice import awaits_execution_approval, stale_reason
+        from tasks.service import TaskExecutionCoordinator, TaskWorkflowService
         from telegram_service import _escape_md_v1
 
         try:
@@ -1356,6 +1356,8 @@ async def _process_task_callback(
                 f"\u26a0\ufe0f *Nothing was decided* \u2014 `{task_id}`\n{stale} "
                 "Open it on the dashboard to see where it stands.",
             )
+            if awaits_execution_approval(task):
+                TaskExecutionCoordinator._notify_execution_gate(task)  # the request as it is now
             return
 
         if action == "task_approve":

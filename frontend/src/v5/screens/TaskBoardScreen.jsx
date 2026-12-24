@@ -778,7 +778,10 @@ function TaskBoardScreen() {
       {selectedTaskId && (
         <TaskDetailPanel
           taskId={selectedTaskId}
-          onClose={() => setSelectedTaskId(null)}
+          onClose={() => {
+            setSelectedTaskId(null);
+            if (window.location.search) window.history.replaceState(window.history.state, '', window.location.pathname);
+          }}
           onTaskUpdated={fetchAll}
         />
       )}

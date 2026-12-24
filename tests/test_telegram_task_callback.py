@@ -148,7 +148,8 @@ async def test_non_admin_tap_gets_visible_alert_not_silent_toast(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["task_approve", "task_reject"])
 @pytest.mark.parametrize("change", [
-    {"description": "Something else entirely"}, {"prompt": "rm"}, {"agent_id": "agent_other"},
+    {"description": "Something else entirely"}, {"prompt": "rm"}, {"agent_id": "agent_other"}, {"goal": "Another goal"},
+    {"blocked_reason": "A side effect has an unknown outcome"},
     {"execution_approved": True}, {"status": TaskStatus.DONE}, {"requires_approval": False}, None])
 async def test_a_button_on_an_outdated_message_decides_nothing(store, recorder, action, change):
     task = await _parked_task(store)
@@ -164,22 +165,63 @@ async def test_a_button_on_an_outdated_message_decides_nothing(store, recorder, 
     assert "Nothing was decided" in recorder.edits[0]
 
 
-@pytest.mark.asyncio
-async def test_the_button_that_is_sent_is_the_one_that_works(store, recorder, monkeypatch):
-    from tasks.service import TaskExecutionCoordinator
+@pytest.fixture()
+def requests_sent(monkeypatch) -> list:
     from telegram_service import NotificationDispatcher
 
-    rows: list = []
+    sent: list = []
     monkeypatch.setattr(NotificationDispatcher, "__init__",
                         lambda self: self.__dict__.update(telegram_token=str(1), telegram_chat_ids=[1]))
-    monkeypatch.setattr(NotificationDispatcher, "_send_telegram_keyboard", lambda self, _t, keys: rows.extend(keys))
-    task = await _parked_task(store)
+    monkeypatch.setattr(NotificationDispatcher, "_send_telegram_keyboard",
+                        lambda self, _text, keys: sent.append(keys[0][0]["callback_data"]))
+    return sent
+
+
+async def _park(store: TaskStore, task_id: str) -> None:
+    from tasks.service import TaskExecutionCoordinator
+
+    task = await store.get(task_id)
     task.pending_agent_run = True
     await store.update(task)
-    await TaskExecutionCoordinator(store=store, runtime_manager=object()).execute(task.task_id)
-    data = rows[0][0]["callback_data"]
-    assert len(data.encode()) <= 64  # Telegram's limit
+    await TaskExecutionCoordinator(store=store, runtime_manager=object()).execute(task_id)
 
+
+async def _press(data: str) -> None:
     await telegram_bot._process_task_callback("tok", "cb1", 1, 2, *telegram_bot._parse_callback(data))
 
+
+@pytest.mark.asyncio
+async def test_the_button_that_is_sent_is_the_one_that_works(store, recorder, requests_sent):
+    task = await _parked_task(store)
+    await _park(store, task.task_id)
+    await _park(store, task.task_id)  # unchanged: no second message
+    [data] = requests_sent
+    assert len(data.encode()) <= 64  # Telegram's limit
+    await _press(data)
     assert (await store.get(task.task_id)).execution_approved is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by", ["parking again", "pressing the old button"])
+async def test_a_changed_request_gets_a_new_message_that_works(store, recorder, requests_sent, by):
+    task = await _parked_task(store)
+    await _park(store, task.task_id)
+    changed = await store.get(task.task_id)
+    changed.description = "Deploy to staging instead"
+    await store.update(changed)
+    await (_park(store, task.task_id) if by == "parking again" else _press(requests_sent[0]))
+    old, new = requests_sent
+    assert old != new and not (await store.get(task.task_id)).execution_approved
+    await _press(new)
+    assert (await store.get(task.task_id)).execution_approved is True
+
+
+@pytest.mark.asyncio
+async def test_an_old_button_does_not_answer_the_question_after_a_crash(store, recorder, requests_sent):
+    task = await _parked_task(store)
+    await _park(store, task.task_id)
+    parked = await store.get(task.task_id)
+    parked.add_log("Run parked", event_type="run_parked", actor="system", task_status=parked.status)
+    await store.update(parked)
+    await _press(requests_sent[0])
+    assert not (await store.get(task.task_id)).execution_approved

@@ -937,9 +937,11 @@ class TaskExecutionCoordinator:
             # a decision (reject) followed by a human Retry starts a NEW cycle
             # that deserves a fresh notification.
             already_notified = False
+            token = request_token(task)
             for e in task.execution_log:
                 if e.event_type == "approval_gate":
-                    already_notified = True
+                    # A changed request needs a new message: the old buttons refuse it.
+                    already_notified = (e.metadata or {}).get("token") == token
                 elif (
                     e.event_type == "approval_decision"
                     and (e.metadata or {}).get("gate") == "pre_execution"
@@ -952,7 +954,7 @@ class TaskExecutionCoordinator:
                 event_type="approval_gate",
                 actor="system:dispatcher",
                 task_status=task.status,
-                metadata={"gate": "pre_execution"},
+                metadata={"gate": "pre_execution", "token": token},
             )
             await self.store.update(task)
             if not already_notified:
