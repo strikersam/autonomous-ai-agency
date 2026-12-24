@@ -345,6 +345,18 @@ def test_the_requirement_needs_a_sandbox_and_follows_the_control(monkeypatch, sa
     assert not sandbox_loss.sandbox_required() and "this server" in sandbox_loss.health()[1]
 
 
+@pytest.mark.parametrize("value, on", [("auto", True), (" Auto ", True), ("true", True), ("", False), ("false", False)])
+def test_auto_turns_sandboxes_on_once_a_provider_is_set_up(monkeypatch, value, on):
+    for key in ("RUNTIME_E2B_ENABLED", "AGENT_SANDBOX_MODE", "SANDBOX_PROVIDER", "E2B_API_KEY", "FREESTYLE_API_KEY",
+                "DAYTONA_API_KEY", "INSTABOX_API_KEY", "HOODY_SSH_HOST", "HOODY_SSH_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("E2B_ENABLED", value)
+    assert not sandbox_loss.sandbox_required(), "no provider: nothing to wait for"
+    monkeypatch.setenv("HOODY_SSH_HOST", "agency@box")
+    monkeypatch.setenv("HOODY_SSH_KEY", "k")
+    assert sandbox_loss.sandbox_required() is on
+
+
 def test_the_dashboard_switch_takes_effect_at_once(sandbox_set_up):
     from packages.config import control_overrides
 
