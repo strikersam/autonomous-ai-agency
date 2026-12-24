@@ -49,6 +49,7 @@ import time
 from typing import Any
 
 from agent.mcp_client import MCPFileNotFoundError, MCPUnavailableError
+from packages.security.git_dirs import is_gits_own
 from runtimes.adapters.workspace_baseline import is_protected
 from services.e2b_config import (
     E2BConfig,
@@ -104,7 +105,7 @@ def _contained_host_path(root: str, rel: str) -> str | None:
     target = os.path.realpath(os.path.join(root, rel))
     if not target.startswith(root + os.sep):
         return None
-    if os.path.relpath(target, root).split(os.sep)[0] == ".git":
+    if is_gits_own(root, rel):
         return None
     if os.path.lexists(target) and is_protected(root, os.path.join(root, rel)):
         return None

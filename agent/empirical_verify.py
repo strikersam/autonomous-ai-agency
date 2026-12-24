@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shlex
 import subprocess  # nosec B404 - list-form argv only, no shell
@@ -149,31 +150,42 @@ async def ensure_dependencies(session: Any) -> str | None:
 # recorded at seed time; never the root commit, which on a shallow clone is an
 # arbitrary old commit and showed the judge weeks of unrelated history.
 _UNTRACKED_DIFF = (
-    "git ls-files -z --others --exclude-standard | "
+    "{ git ls-files -z --others --exclude-standard || echo 'fatal: new files not listed' >&2; } | "
     "xargs -0 -r -n 1 git diff --no-index -- /dev/null; true"
 )
+
+
+INCOMPLETE_DIFF = "(INCOMPLETE: some changes could not be read, so files not shown here may have changed too)"
 
 
 def _sandbox_diff_cmd(session: Any) -> str:
     base = getattr(session, "_base_sha", None)
     base = base if isinstance(base, str) and re.fullmatch(r"[0-9a-f]{40}", base) else "HEAD"
-    return f"git diff --stat --patch {base}; {_UNTRACKED_DIFF}"
+    # The last command always succeeds, so each part says on stderr that it failed.
+    return f"git diff --ignore-cr-at-eol --stat --patch {base} || echo 'fatal: no diff' >&2; {_UNTRACKED_DIFF}"
 
 
-async def sandbox_diff(session: Any, max_chars: int = 12000) -> str:
+async def sandbox_diff(session: Any, max_chars: int = 12000, unread: str | None = "") -> str | None:
     """The diff of the agent's edits inside the E2B sandbox, for the judge.
 
     The edits live in the sandbox, not on the host, so a host ``git diff``
     sees nothing; without this the judge saw "Diff: (unavailable)" and
-    rejected every sandbox run. Returns "" when the diff cannot be read.
+    rejected every sandbox run. Returns *unread* when the diff cannot be read;
+    a diff that was read only in part starts with ``INCOMPLETE_DIFF``.
     """
     try:
         raw = await session.call_tool("run_command", {"cmd": _sandbox_diff_cmd(session), "timeout": 60})
-        out = json.loads(raw).get("stdout") or ""
+        data = json.loads(raw)
+        out = data.get("stdout") or ""
+        failed = bool(data.get("exit_code")) or bool(
+            re.search(r"^(fatal|error):", data.get("stderr") or "", re.MULTILINE))
+        if failed and not out.strip():
+            return unread
     except Exception as exc:  # noqa: BLE001 - no diff is a gap, not a crash
         log.warning("empirical verify: could not read the sandbox diff: %s", exc)
-        return ""
-    return out if len(out) <= max_chars else out[:max_chars] + f"\n… diff truncated ({len(out)} chars total)"
+        return unread
+    shown = out if len(out) <= max_chars else out[:max_chars] + f"\n… diff truncated ({len(out)} chars total)"
+    return f"{INCOMPLETE_DIFF}\n{shown}" if failed else shown
 
 
 async def verify_in_sandbox(session: Any, py_files: list[str]) -> CheckOutcome:
@@ -278,6 +290,18 @@ def _host_targets(root: Path, py_files: list[str]) -> list[str]:
         else:
             targets.extend(str(p.relative_to(root)) for p in root.glob(f"tests/test_{Path(f).stem}*.py"))
     return list(dict.fromkeys(targets))
+
+
+# Agent-written code runs during the host-side checks, so it gets no secrets:
+# only what an interpreter needs to start, plus TESTING=true.
+_CHECK_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "PYTHONPATH", "VIRTUAL_ENV", "TMPDIR", "SYSTEMROOT")
+
+
+def check_env() -> dict[str, str]:
+    """The environment for running agent-written code: no secrets and no live database address."""
+    env = {k: os.environ[k] for k in _CHECK_ENV_KEYS if k in os.environ}
+    env["TESTING"] = "true"
+    return env
 
 
 def verify_on_host(root: Path, py_files: list[str], env: dict[str, str]) -> CheckOutcome:

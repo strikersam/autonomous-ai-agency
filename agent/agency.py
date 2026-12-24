@@ -932,6 +932,7 @@ class Agency:
     def _run_one_cycle(self) -> None:
         """Run one CEO cycle with the per-cycle time cap. Never raises."""
         future = None
+        limit = _cycle_timeout_s()
         try:
             if self._main_loop is not None:
                 # Dispatch onto the FastAPI main loop so coroutines can
@@ -939,16 +940,16 @@ class Agency:
                 future = asyncio.run_coroutine_threadsafe(
                     self._run_cycle_as_ceo(), self._main_loop
                 )
-                future.result(timeout=_CYCLE_TIMEOUT_S)  # 5-min cap per cycle
+                future.result(timeout=limit)
             else:
                 # Fallback: fresh loop (only used before attach_main_loop)
-                asyncio.run(self._run_cycle_as_ceo())
+                asyncio.run(asyncio.wait_for(self._run_cycle_as_ceo(), limit))
         except TimeoutError:
             # The timeout error has an empty message, and the cycle kept running on
             # the main loop while the next tick started another (2026-11-15 13:16).
             if future is not None:
                 future.cancel()
-            log.error("Agency tick error: cycle exceeded %ds and was cancelled", _CYCLE_TIMEOUT_S)
+            log.error("Agency tick error: cycle exceeded %ds and was cancelled", limit)
         except Exception as exc:
             log.error("Agency tick error: %s: %s", type(exc).__name__, exc)
 
@@ -974,7 +975,16 @@ async def _company_repo_url(store: Any, company: Any) -> str:
     return "N/A"
 
 
-_CYCLE_TIMEOUT_S = 300  # cap on one CEO cycle
+def _cycle_timeout_s() -> float:
+    """Cap on one CEO cycle (live control ``AGENCY_CYCLE_TIMEOUT_SEC``).
+
+    A cycle asks the brain once per company and once overall. On a local model that is also
+    working on tasks each call takes minutes, and a cancelled cycle loses all its directives.
+    """
+    from packages.config import settings
+
+    return settings.agency_cycle_timeout_sec
+
 
 # ── CEO LLM prompt helpers ─────────────────────────────────────────────────────
 

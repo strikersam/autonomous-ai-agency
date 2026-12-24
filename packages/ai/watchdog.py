@@ -18,6 +18,7 @@ Or as a standalone probe::
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import os
 import time
@@ -253,7 +254,9 @@ class BrainWatchdog:
                 # Announce only a switch that happened: a kept operator config
                 # means the agency is still on the saved provider.
                 if await _persist_preset(new_provider):
-                    self._notify_failover(failed_provider, new_provider)
+                    # In a fresh context: the run that triggered this may have ended by now, and
+                    # its expired lease would stop the notice.
+                    contextvars.Context().run(self._notify_failover, failed_provider, new_provider)
             except Exception as exc:
                 log.error("Brain watchdog: failed to persist failover: %s", exc)
 
@@ -268,14 +271,13 @@ class BrainWatchdog:
         try:
             from telegram_service import NotificationDispatcher
             dispatcher = NotificationDispatcher()
-            dispatcher.dispatch(
+            dispatcher.send_manual_notification(
                 f"Brain watchdog: FAILOVER {old} -> {new} "
                 f"after {self.max_failures} consecutive failures. "
-                f"The agency is now using {new}.",
-                channel="telegram",
+                f"The agency is now using {new}."
             )
         except Exception as exc:
-            log.debug("Brain watchdog: Telegram notify failed (non-fatal): %s", exc)
+            log.warning("Brain watchdog: Telegram notify failed (non-fatal): %s", exc)
 
     @property
     def failover_log(self) -> list[dict[str, Any]]:

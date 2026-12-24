@@ -384,6 +384,10 @@ class Settings:
             "AGENT_MAX_EXPLORE_CALLS", "15"
         )
 
+        # AGENCY_CYCLE_TIMEOUT_SEC — cap on one CEO cycle. The fixed 300 s cancelled
+        # cycles whose few brain calls queued behind tasks on a local model.
+        self.agency_cycle_timeout_sec_raw: str = os.environ.get("AGENCY_CYCLE_TIMEOUT_SEC", "900")
+
         # AGENCY_STATE_PERSISTENCE_ENABLED — mirror the per-user token ledger,
         # sticky approval grants and the tool-output offload store into the
         # shared DB so they survive restarts and hold across workers. Default on.
@@ -744,6 +748,14 @@ class Settings:
     def agent_tool_output_offload(self) -> bool:
         """False only when an operator switched tool-output offload off."""
         return self.agent_tool_output_offload_raw.strip().lower() not in {"0", "false", "no", "off"}
+
+    @property
+    def agency_cycle_timeout_sec(self) -> int:
+        """Seconds one CEO cycle may take (60-3600; bad value → 900)."""
+        try:
+            return min(3600, max(60, int(self.agency_cycle_timeout_sec_raw.strip())))
+        except (TypeError, ValueError):
+            return 900
 
     @property
     def agent_max_explore_calls(self) -> int:

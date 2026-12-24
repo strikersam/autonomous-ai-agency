@@ -105,6 +105,112 @@ def test_an_edit_that_does_not_match_once_is_explained_and_retried(repo):
     assert (repo / "app.py").read_text() == "a = 1\nb = 0\na = 2\n"
 
 
+@pytest.mark.parametrize("head", ["**FILE:** `app.py`\n**ACTION:** edit", "### FILE: app.py\n### ACTION: edit",
+                                  "**FILE: app.py**\n**ACTION: edit**"])
+def test_decorated_headers_are_read_without_a_second_request(repo, head):
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 5").replace("FILE: app.py\nACTION: edit", head)])
+    result = _step(repo, script, ["app.py"])
+    assert result["status"] == "applied" and result["changed_files"] == ["app.py"], result
+    assert script.prompts["reformat"] == [] and (repo / "app.py").read_text() == "import os\n\nx = 5\ny = 2\n"
+
+
+def test_an_edit_is_never_reshaped_into_a_whole_file(repo):
+    edit = "Here is the change:\n<<<<<<< SEARCH\nx = 1\n=======\nx = 5\n>>>>>>> REPLACE"
+    script = Script([edit, "FILE: app.py\nACTION: replace\n```\nx = 5\n```"] * 3)
+    assert _step(repo, script, ["app.py"])["status"] == "failed"
+    assert (repo / "app.py").read_text() == "import os\n\nx = 1\ny = 2\n"
+
+
+BLOCK = EDIT.split("edit\n")[1]
+
+
+@pytest.mark.parametrize("second", ["FILE: b.txt\nACTION: edit", "**FILE:** b.txt\n**ACTION:** edit", "### b.txt",
+                                    "**b.txt**", "`b.txt`:", "b.txt", "### File: b.txt", "**File: b.txt**", "### 2. b.txt"])
+def test_an_edit_for_a_second_file_is_never_misplaced_or_dropped_unsaid(repo, second):
+    (repo / "b.txt").write_text("y = 2\n", encoding="utf-8")
+    both = EDIT.format(p="app.py", a="x = 1", b="x = 5") + f"\n\n{second}\n" + BLOCK.format(a="y = 2", b="y = 7")
+    script = Script([both, EDIT.format(p="app.py", a="x = 1", b="x = 5")])
+    assert _step(repo, script, ["app.py"])["status"] == "applied"
+    assert "also changes b.txt" in script.prompts["write"][1]
+    assert (repo / "app.py").read_text() == "import os\n\nx = 5\ny = 2\n" and (repo / "b.txt").read_text() == "y = 2\n"
+
+
+def test_a_second_file_with_its_own_turn_costs_no_retry(repo):
+    (repo / "b.txt").write_text("y = 2\n", encoding="utf-8")
+    second = EDIT.format(p="b.txt", a="y = 2", b="y = 7")
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 5") + "\n" + second, second])
+    result = _step(repo, script, ["app.py", "b.txt"])
+    assert result["changed_files"] == ["app.py", "b.txt"] and len(script.prompts["write"]) == 2, result
+    assert (repo / "b.txt").read_text() == "y = 7\n"
+
+
+@pytest.mark.parametrize("between", ["FILE: app.py\nACTION: edit", "**FILE:** app.py\n**ACTION:** edit", "### app.py",
+                                     "### `app.py`:", "### 1.2", "### os.path", "> FILE: note", "Then the other:"])
+def test_every_edit_of_the_same_file_is_applied(repo, between):
+    raw = (f"FILE: app.py\nACTION: edit\n{between}\n" + BLOCK.format(a="x = 1", b="x = 5") + f"\n{between}\n"
+           + BLOCK.format(a="y = 2", b="y = 7"))
+    assert _step(repo, Script([raw]), ["app.py"])["status"] == "applied"
+    assert (repo / "app.py").read_text() == "import os\n\nx = 5\ny = 7\n"
+
+
+@pytest.mark.parametrize("line,path", [
+    ("FILE:__init__.py", "__init__.py"), ("**FILE:** pkg/__init__.py", "pkg/__init__.py"), ("__FILE:__ new.py", "new.py"),
+    ("**FILE**: a.py", "a.py"), ("**FILE: `a.py`**", "a.py"), ("FILE: **a.py**", "a.py"), ("FILE: _private_", "_private_"),
+    ("FILE: app/[id]/my page.tsx", "app/[id]/my page.tsx"), ("FILE: *.py", "*.py"), ("### File: .github/x.yml", ".github/x.yml")])
+def test_file_names_are_read_exactly(line, path):
+    assert sf.parse_answer(f"{line}\n**ACTION:** `none`", "x").path == path
+    assert sf.parse_answer(f"{line} ACTION: none", "x").path == path
+
+
+def test_a_reply_of_spaces_or_labels_is_read_quickly():
+    import time
+
+    start = time.perf_counter()
+    for raw in ("FILE:" + " " * 50_000, "FILE:" + "\n" * 20_000, "FILE: a\n" * 5_000, "**" * 30_000, "FILE: a" + "_" * 50_000):
+        assert sf.parse_answer(raw, "x") is None
+    assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize("mark", ["<<<<<<<SEARCH", "<<<<<<< ORIGINAL", "<<<<<<< search", "<<<<<< SEARCH"])
+def test_other_marker_spellings_are_not_reshaped_into_a_whole_file(repo, mark):
+    raw = EDIT.format(p="app.py", a="x = 1", b="x = 5").replace("<<<<<<< SEARCH", mark)
+    whole = "FILE: app.py\nACTION: replace\n```\nx = 5\n```"
+    assert _step(repo, Script([raw, whole] * 3), ["app.py"])["status"] == "failed"
+    assert (repo / "app.py").read_text() == "import os\n\nx = 1\ny = 2\n"
+
+
+def test_an_answer_that_changes_nothing_is_not_a_change(repo):
+    same = EDIT.format(p="app.py", a="x = 1", b="x = 1")
+    script = Script([same, "FILE: app.py\nACTION: replace\n```\nimport os\n\nx = 1\ny = 2\n```", same])
+    result = _step(repo, script, ["app.py"])
+    assert result["status"] == "failed" and result["changed_files"] == [] and "changes nothing" in result["issues"][0]
+
+
+def test_a_run_hands_each_step_what_the_earlier_ones_found(repo):
+    """Through the real run loop: nothing here sets the runner's attributes by hand."""
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=repo)
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 5"), '{"verdict":"APPROVED"}', "ok", "ok"],
+                    tools=[{"tool": "read_file", "args": {"path": "note.txt"}}])
+    (repo / "note.txt").write_text("the magic number is 42\n", encoding="utf-8")
+    runner._chat_text, runner._chat_json = script.text, script.json
+    runner._empirical_verify_async = _no_checks
+
+    async def fake_plan(*_a, **_k):
+        return AgentPlan.model_validate({"goal": "g", "steps": [
+            {"id": 1, "description": "look", "files": ["note.txt"], "type": "analyze"},
+            {"id": 2, "description": "fix", "files": ["app.py"], "type": "edit"}]})
+
+    runner._generate_plan = fake_plan
+    asyncio.run(runner.run(instruction="go", history=[], requested_model=None, auto_commit=False, max_steps=3))
+    assert "the magic number is 42" in script.prompts["write"][0]
+
+
+def test_an_absolute_workspace_path_is_the_same_file(repo):
+    assert sf.project_path(repo, f"{repo.as_posix()}/src/a.py") == "src/a.py"
+    other = f"{repo.as_posix()}-other/a.py"
+    assert sf.project_path(repo, other) == other
+
+
 def test_a_cut_off_answer_is_never_closed_by_the_reformatting_pass(repo):
     cut = "FILE: app.py\nACTION: replace\n```python\nimport os\n"
     script = Script([cut, cut, cut])
@@ -292,8 +398,8 @@ def test_one_file_has_one_spelling(repo):
 
 
 def test_a_workspace_that_really_is_under_app_keeps_its_own_paths(repo, monkeypatch):
-    monkeypatch.setattr(sf, "_CONTAINER_ROOTS", (str(repo.parent),))
-    assert sf.project_path(repo, str(repo / "app.py")) == str(repo / "app.py")
+    monkeypatch.setattr(sf, "_CONTAINER_ROOTS", (repo.parent.as_posix(),))
+    assert sf.project_path(repo, (repo / "app.py").as_posix()) == "app.py"
 
 
 # ── 4: made-up names never reach a file ────────────────────────────────────────
@@ -347,3 +453,230 @@ def test_the_verifier_reads_a_new_file_whole():
     prompt = build_verification_prompt(goal="g", step={}, target_file="n.py", original_content="",
                                        new_content=new, syntax_issues=[])
     assert new in prompt[1]["content"]
+
+
+# ── 5: steps build on each other, and only real changes count ──────────────────
+
+def test_a_step_sees_what_earlier_steps_found(repo):
+    seen: list[str] = []
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 5")], files=["app.py"])
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=repo)
+
+    async def json_reply(model, messages, role=None):
+        if not messages[0]["content"].startswith(("Check", "Choose")):
+            seen.append(messages[-1]["content"])
+        return await script.json(model, messages, role)
+
+    runner._chat_text, runner._chat_json = script.text, json_reply
+    runner._empirical_verify_async = _no_checks
+    runner._earlier_steps = [{"step_id": 1, "description": "find it", "status": "applied",
+                              "observations": [{"tool": "search_code", "result": "the bug is in app.py:3"}]}]
+    step = {"id": 2, "description": "fix it", "files": [], "file_hints": ["file found in step 1"], "type": "edit"}
+    result = asyncio.run(runner._execute_step(goal="g", step=step, requested_model=None))
+    assert result["status"] == "applied" and step["resolved_files"] == ["app.py"]
+    for prompt in (seen[0], script.prompts["choose"][0], script.prompts["write"][0]):
+        assert "the bug is in app.py:3" in prompt
+
+
+def test_an_unrelated_tool_edit_does_not_finish_a_step_without_a_file(repo):
+    (repo / "b.txt").write_text("b\n", encoding="utf-8")
+    edit = {"tool": "edit_file", "args": {"path": "b.txt", "old_string": "b", "new_string": "c"}}
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 5")], files=["app.py"], tools=[edit])
+    result = _step(repo, script, ["<module>"])
+    assert len(script.prompts["choose"]) == 1 and sorted(result["changed_files"]) == ["app.py", "b.txt"]
+    assert _step(repo, Script([], files=[], tools=[{**edit, "args": {**edit["args"], "old_string": "c", "new_string": "b"}}]),
+                 ["<module>"])["status"] == "failed"
+
+
+@pytest.mark.parametrize("sandboxed", [False, True])
+@pytest.mark.parametrize("before,after,counts", [("same\n", "same\n", False), ("", "", False), (None, "", True)])
+def test_a_tool_write_counts_only_when_it_changes_something(tmp_path, sandboxed, before, after, counts):
+    from agent.write_gate import gated_write
+
+    if before is not None:
+        (tmp_path / "a.txt").write_text(before, encoding="utf-8")
+    script = Script([])
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=tmp_path)
+    runner._chat_json = script.json
+
+    class Sandbox:
+        async def call_tool(self, name, args):
+            if name == "read_file":
+                return (tmp_path / args["path"]).read_text(encoding="utf-8")
+            (tmp_path / args["path"]).write_text(args["content"], encoding="utf-8")
+            return "ok"
+
+    runner._mcp = Sandbox() if sandboxed else None
+    outcome = asyncio.run(gated_write(runner, "write_file", {"path": "a.txt", "content": after}, goal="g",
+                                      step={"id": 1}, verifier_model="m", user_id=None, memory_store=None))
+    assert (outcome.applied_path == "a.txt") is counts
+
+
+def test_a_sandbox_read_cut_by_its_cap_is_never_written_back(repo):
+    class Short:
+        async def call_tool(self, name, args):
+            assert name == "read_file"
+            return "x = 1\n…[truncated 9 chars]"
+
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 5")])
+    result = _step(repo, script, ["app.py"], mcp=Short())
+    assert result["status"] == "failed" and "read whole" in result["issues"][0] and not script.prompts["write"]
+
+
+def test_the_reward_model_never_passes_text_it_sees_in_part(repo, monkeypatch):
+    from types import SimpleNamespace
+
+    import agent.loop as loop_mod
+
+    scored = []
+
+    async def score(prompt, response):
+        scored.append(response)
+        return SimpleNamespace(score=1.0, model_used="reward")
+
+    monkeypatch.setattr(loop_mod, "_REWARD_ENABLED", True)
+    monkeypatch.setattr(AgentRunner, "_get_reward_scorer", lambda self: SimpleNamespace(is_available=True, score=score))
+    assert _step(repo, Script([EDIT.format(p="big.py", a="    return 0", b="    return 1")]), ["big.py"])["status"] == "applied"
+    assert scored == []
+    assert _step(repo, Script([EDIT.format(p="app.py", a="x = 1", b="x = 5")]), ["app.py"])["status"] == "applied"
+    assert len(scored) == 1
+
+
+def test_a_run_delivers_a_file_the_executor_chose(repo, monkeypatch):
+    import agent.pr_gate as pr_gate
+
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=repo)
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 5"), '{"verdict":"APPROVED"}', "ok", "ok"], files=["app.py"])
+    runner._chat_text, runner._chat_json = script.text, script.json
+    runner._empirical_verify_async = _no_checks
+    plan = AgentPlan.model_validate({"goal": "g", "steps": [
+        {"id": 1, "description": "fix", "files": ["<module>"], "type": "edit"},
+        {"id": 2, "description": "look", "files": ["big.py"], "type": "analyze"}]})
+
+    async def fake_plan(*_a, **_k):
+        return sf.reject_placeholders(plan)
+
+    runner._generate_plan = fake_plan
+    result = asyncio.run(runner.run(instruction="go", history=[], requested_model=None, auto_commit=False, max_steps=3))
+    assert result["steps"][0]["resolved_files"] == ["app.py"]
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(pr_gate, "run_pr_gate", lambda *_a, **kw: seen.update(kw) or pr_gate.GateReport())
+    assert asyncio.run(runner._pr_blockers(result["steps"], plan)) == []
+    assert seen["planned_files"] == ["big.py"] and seen["chosen_files"] == ["app.py"]
+    unrelated = [{"status": "failed", "resolved_files": ["a.py"], "changed_files": []},
+                 {"status": "applied", "resolved_files": ["b.py"], "changed_files": ["a.py"]}]
+    asyncio.run(runner._pr_blockers(unrelated, plan))
+    assert seen["chosen_files"] == []
+
+
+def test_a_chosen_file_is_in_scope_but_may_not_be_removed(tmp_path, monkeypatch):
+    from agent import pr_gate
+
+    monkeypatch.setattr(pr_gate, "_numstat", lambda ctx: {"old.py": (0, 90)})
+
+    def blockers(**files: Any) -> list[str]:
+        ctx = pr_gate._Ctx(tmp_path, ["old.py"], "remove dead code", files.get("planned", ["x.py"]), "base",
+                           pr_gate.GateReport(), files.get("chosen", []))
+        pr_gate._check_scope(ctx)
+        pr_gate._check_destructive(ctx)
+        return ctx.report.blockers
+
+    assert blockers(planned=["old.py"]) == []
+    only = blockers(chosen=["old.py"])
+    assert len(only) == 1 and "removes far more" in only[0]
+
+
+def test_github_reads_use_the_repo_name_the_tools_advertise(repo):
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=repo)
+    calls: list[dict[str, Any]] = []
+
+    class GitHub:
+        async def read_repo_file_compat(self, **kw):
+            calls.append(kw)
+
+        async def list_branches_compat(self, **kw):
+            calls.append(kw)
+
+    runner.github = GitHub()
+    asyncio.run(runner._dispatch_tool("github_read_repo_file", {"repo_name": "o/r", "path": "a"}))
+    asyncio.run(runner._dispatch_tool("github_list_branches", {"repo_name": "o/r"}))
+    assert [c["repo_name"] for c in calls] == ["o/r", "o/r"]
+
+
+@pytest.mark.parametrize("label", ["FILE: only_there.txt", "FILE: Dockerfile", "**FILE:** `Dockerfile`", "### File: Makefile"])
+def test_a_labelled_file_that_only_the_sandbox_has_still_owns_its_edit(repo, label):
+    raw = EDIT.format(p="app.py", a="x = 1", b="x = 5") + f"\n{label}\n" + BLOCK.format(a="y = 2", b="y = 7")
+    answer = sf.parse_answer(raw, "app.py", repo)
+    assert len(answer.edits) == 1 and answer.others == [label.split()[-1].strip("`")]
+
+
+def test_an_absolute_planned_path_is_in_scope(repo, monkeypatch):
+    import agent.pr_gate as pr_gate
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(pr_gate, "run_pr_gate", lambda *_a, **kw: seen.update(kw) or pr_gate.GateReport())
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=repo)
+    plan = AgentPlan.model_validate({"goal": "g", "steps": [
+        {"id": 1, "description": "d", "files": [f"{repo.as_posix()}/app.py"], "type": "edit"}]})
+    asyncio.run(runner._pr_blockers([{"status": "applied", "changed_files": ["app.py"]}], plan))
+    assert seen["planned_files"] == ["app.py"]
+
+
+def test_the_targets_own_edit_is_not_lost_behind_another_files(repo):
+    (repo / "b.txt").write_text("one\n", encoding="utf-8")
+    both = EDIT.format(p="b.txt", a="one", b="two") + "\n" + EDIT.format(p="app.py", a="x = 1", b="x = 5")
+    script = Script([both, EDIT.format(p="app.py", a="x = 1", b="x = 5"), EDIT.format(p="b.txt", a="one", b="two")])
+    result = _step(repo, script, ["app.py", "b.txt"])
+    assert result["status"] == "applied" and "return only the change to app.py" in script.prompts["write"][1], result
+    assert "x = 5" in (repo / "app.py").read_text() and (repo / "b.txt").read_text() == "two\n"
+
+
+def test_a_comma_between_the_labels_is_not_part_of_the_name(repo):
+    raw = EDIT.format(p="app.py", a="x = 1", b="x = 5").replace("FILE: app.py\nACTION", "FILE: `app.py`, ACTION")
+    assert sf.parse_answer(raw, "other.py", repo).path == "app.py"
+
+
+_LONG = "- **Agents work on the real code** (2026-12-24). The planner never saw the repository."
+
+
+def test_the_start_of_a_long_line_is_enough_when_that_line_stays():
+    """Production 2026-12-24: 5 of 6 steps done, then the changelog anchor "matched 0 places"."""
+    start = "- **Agents work on the real code** (2026-12-24)."
+    edit = (["## [Unreleased]", start], ["## [Unreleased]", "- **New** entry.", start])
+    text, problem = sf._apply_edits([edit], f"## [Unreleased]\r\n{_LONG}\r\n- old\r\n")
+    assert problem == "" and text == f"## [Unreleased]\r\n- **New** entry.\r\n{_LONG}\r\n- old\r\n"
+
+
+@pytest.mark.parametrize("search,replace,text", [
+    ([_LONG[:40]], ["- changed"], _LONG),                           # would drop or rewrite the unseen rest
+    ([_LONG[:40]], ["new", _LONG[:40]], f"{_LONG}\n{_LONG}"),       # two candidates
+    (["def f("], ["import x", "def f("], "def f(a, b):\n    pass"),  # too short to name one line
+    (["other", _LONG[:40]], ["new", _LONG[:40]], f"head\n{_LONG}"),  # the lines before it differ
+])
+def test_a_line_start_is_refused_when_it_leaves_doubt(search, replace, text):
+    assert sf._apply_edits([(search, replace)], text)[0] is None
+
+
+async def test_the_judge_hears_which_files_the_executor_was_asked_to_pick(tmp_path):
+    from agent.loop import AgentRunner
+    from agent.models import AgentPlan
+
+    plan = AgentPlan(goal="g", steps=[{"id": 1, "description": "fix it", "files": [], "type": "edit"}])
+    step = {"step_id": 1, "status": "applied", "changed_files": ["a.py", "b.py"], "resolved_files": ["a.py", "c.py"]}
+    brief = await AgentRunner(ollama_base="http://localhost:1", workspace_root=tmp_path)._judge_brief(plan, [step], [])
+    line = next(row for row in brief.splitlines() if row.startswith("Picked by the executor"))
+    assert "a.py" in line and "b.py" not in line and "c.py" not in line
+    assert sf.files_left_open([step], ["a.py"]) == [] and sf.files_left_open([{**step, "status": "failed"}], []) == []
+
+
+@pytest.mark.parametrize("search,replace,text,expected", [
+    (["head", _LONG[:40]], ["head", "new", _LONG[:40]], f"head\r\n{_LONG}", f"head\r\nnew\r\n{_LONG}"),
+    (["b"], ["b", "c"], "a\r\nb", "a\r\nb\r\nc"),
+    (["b"], ["B"], "a\r\nb", "a\r\nB"),
+    (["a", "b"], ["a", "x", "b"], "a\nb\r\nc\n", "a\nx\nb\r\nc\n"),  # mixed endings: quoted lines keep theirs
+    (["b"], [], "a\r\nb\r\nc", "a\r\nc"),
+    (["b"], [], "a\r\nb", "a"),
+    (["b", "b"], ["b"], "a\nb\nb\nc", "a\nb\nc"),
+])
+def test_an_edit_keeps_every_line_ending(search, replace, text, expected):
+    assert sf._apply_edits([(search, replace)], text) == (expected, "")

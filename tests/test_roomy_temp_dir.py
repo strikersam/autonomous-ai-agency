@@ -6,6 +6,8 @@ left on device", reported as "could not make a private copy of the workspace".
 from __future__ import annotations
 
 import os
+import subprocess  # nosec B404
+import sys
 import tempfile
 from types import SimpleNamespace
 
@@ -23,6 +25,8 @@ def disks(tmp_path, monkeypatch):
     small.mkdir()
     app.mkdir()
     (app / "app.py").write_text("x = 1\n")
+    monkeypatch.setenv("TMPDIR", str(small))
+    monkeypatch.setattr(wb, "_replaced_temp_dirs", [])
     free = {str(small): GIB // 10, str(app): 14 * GIB}
     monkeypatch.setattr(tempfile, "tempdir", str(small))
     monkeypatch.setattr(wb.shutil, "disk_usage", lambda path: SimpleNamespace(free=free[str(path)]))
@@ -34,6 +38,23 @@ def test_a_small_temp_folder_moves_to_the_apps_disk(disks):
     assert wb.use_roomy_temp_dir(disks.app) == target
     with tempfile.TemporaryDirectory(prefix="llm-task-copy-") as copy:
         assert os.path.dirname(copy) == target
+
+
+def test_child_processes_use_it_too_and_the_old_one_is_still_cleaned(disks):
+    target = wb.use_roomy_temp_dir(disks.app)
+    seen = subprocess.run([sys.executable, "-c", "import tempfile; print(tempfile.gettempdir())"],  # nosec B603
+                          capture_output=True, text=True, check=True, timeout=60).stdout.strip()
+    assert os.path.realpath(seen) == os.path.realpath(target)
+    assert wb._replaced_temp_dirs == [disks.small]
+
+
+def test_the_worker_chooses_the_folder_before_it_starts_the_services():
+    import inspect
+
+    import worker_main
+
+    source = inspect.getsource(worker_main._main)
+    assert source.index("use_roomy_temp_dir(") < source.index("await start_background_services(")
 
 
 def test_a_task_copy_is_made_there_and_leaves_the_temp_folder_out(disks):

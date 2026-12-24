@@ -755,6 +755,7 @@ to `internal_agent`. Full runbook: [`runbooks/prime-agent.md`](runbooks/prime-ag
 | `PRIME_AGENT_MAX_TURNS` | (unset) | `--autonomous-max-turns`, when the build supports it |
 | `PRIME_AGENT_TRUST_WORKSPACE` | `false` | `true` loads workspace-local extensions, skills, and `AGENTS.md`/`CLAUDE.md` |
 | `AGENCY_PROXY_URL` | `http://localhost:8000` | Base URL serving `/v1/chat/completions` (`proxy.py`) |
+| `AGENCY_CYCLE_TIMEOUT_SEC` | `900` | Seconds one CEO cycle may take before it is cancelled and its new work is lost; clamped to 60–3600, an unreadable value means 900. Raise it when the brain is a busy local model. Also a live Platform control |
 | `AGENCY_TICK_MINUTES` | `60` | How often the CEO loop assesses state and creates work — the single biggest driver of LLM call volume (each tick can materialise tasks that then plan). Default 60 (it was 15, and 5 before that): Render's free plan includes only 5 GB of outbound bandwidth a month and the workspace was suspended at 6.9 GB on 2026-11-16, and on a rate-limited free-tier brain a fast cadence self-inflicts the provider serialization behind `planning: TimeoutError`. Adjustable from **Platform Controls → Autonomy**; lower it once you have paid capacity. Takes effect on the next restart. |
 | `PROXY_API_KEY` | (unset) | **Secret.** Bearer token the extension sends to that proxy |
 

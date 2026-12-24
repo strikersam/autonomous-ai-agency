@@ -17,6 +17,7 @@ the policy mode. An approval that nobody answers expires, and that is a denial.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +28,7 @@ WRITE_TOOLS = frozenset({"edit_file", "write_file", "apply_diff"})
 PROPOSAL_TOOLS = frozenset({"edit_file", "write_file"})
 MAX_PROPOSALS = 5
 PREVIEW_MAX_CHARS = 2_000_000
+_CUT_READ = re.compile(r"\n…\[truncated \d+ chars\]\Z")
 # The approval store scrubs each string to 2,000 chars and each list to 50 items, so a
 # diff travels as chunks; a larger one is refused rather than shown in part.
 _SCRUBBED_MAX = 1990
@@ -55,6 +57,13 @@ def queue_proposal(proposals: list[dict[str, Any]], tool: str, args: dict[str, A
         "proposal": len(proposals), "status": "queued", "path": str(args.get("path", "")),
         "note": "applied after the program, only if the verifier passes it and a human approves",
     }
+
+
+class _Absent(str):
+    """The '' of a file that is not there, unlike the '' of an empty one."""
+
+
+ABSENT = _Absent("")
 
 
 @dataclass
@@ -146,7 +155,7 @@ async def _sandbox_text(runner: Any, path: str) -> str:
         text = await _governed(runner, "read_file", {"path": path},
                                lambda: runner._mcp.call_tool("read_file", {"path": path}))
     except FileNotFoundError:  # MCPFileNotFoundError: the sandbox looked and the file is absent
-        return ""
+        return ABSENT
     except Exception as exc:  # noqa: BLE001 - anything else is "could not read", never "empty"
         raise PreviewUnavailable(f"the sandbox could not read it: {str(exc)[:160]}") from exc
     return text
@@ -177,7 +186,7 @@ async def _host_text(runner: Any, path: str) -> str:
     try:
         text = await runner._dispatch_tool("read_file", {"path": path, "max_chars": PREVIEW_MAX_CHARS + 1})
     except FileNotFoundError:
-        return ""
+        return ABSENT
     except Exception as exc:  # noqa: BLE001 - any other failure is "cannot check", never "empty"
         raise PreviewUnavailable(str(exc)[:200]) from exc
     return _whole_text(text)
@@ -186,6 +195,8 @@ async def _host_text(runner: Any, path: str) -> str:
 def _whole_text(text: Any) -> str:
     if not isinstance(text, str) or text.startswith(("[governance]", "[tool error")):
         raise PreviewUnavailable(str(text)[:200])
+    if _CUT_READ.search(text):  # agent/mcp_client.py marks a result it had to shorten
+        raise PreviewUnavailable("the file is too large to be read whole")
     if len(text) > PREVIEW_MAX_CHARS:
         raise PreviewUnavailable(f"the file is larger than {PREVIEW_MAX_CHARS} characters")
     return text
@@ -298,6 +309,8 @@ async def gated_write(runner: Any, tool: str, args: dict[str, Any], *, goal: str
     new, error = proposed_content(tool, args, original)
     if new is None:
         return GateOutcome({"path": path, "diff": "", "error": error} if tool == "edit_file" else f"[{tool} not applied: {error}]")
+    if new == original and not isinstance(original, _Absent):
+        return GateOutcome(f"[{tool} not applied: it changes nothing in {path}]")
     passed, issues = await _verifier_verdict(runner, verifier_model, goal, step, path, original, new)
     if not passed:
         _report_rejection(tool, path)
