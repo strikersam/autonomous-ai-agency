@@ -34,6 +34,8 @@ log = logging.getLogger("qwen-proxy")
 # the tests could not run here (often a missing dependency in the sandbox).
 _NOT_RUN_CODES = frozenset({2, 4, 5})
 _IMPORT_ERRORS = ("ModuleNotFoundError", "ImportError while importing")
+_COLLECTION_ERRORS = ("ERROR collecting", "ERROR tests/", "ImportError while loading conftest", *_IMPORT_ERRORS)
+_MISSING_MODULE = re.compile(r"No module named '(\w+)(?:\.\w+)*'")  # closing quote: pytest's summary cuts names short
 # One-time requirements install per sandbox; large projects take minutes.
 _INSTALL_TIMEOUT_S = 300
 
@@ -94,6 +96,21 @@ async def _sh(session: Any, cmd: str, timeout: int) -> tuple[int, str]:
     data = json.loads(raw)
     out = (data.get("stdout") or "") + (data.get("stderr") or "")
     return int(data.get("exit_code") or 0), out[-4000:]
+
+
+async def _cannot_start(session: Any, code: int, output: str) -> bool:
+    """True when the tests stop at import because of the project's own code.
+
+    A test that imports a module nobody wrote, or that raises while it loads, is a
+    mistake in the change. Only a missing third-party package is the sandbox's fault.
+    """
+    if not tests_not_runnable(code, output) or not any(m in output for m in _COLLECTION_ERRORS):
+        return False
+    for name in sorted(set(_MISSING_MODULE.findall(output))):
+        _, found = await _sh(session, f"ls -d {name} {name}.py 2>/dev/null; true", 30)
+        if not found.strip():
+            return False
+    return True
 
 
 async def _sandbox_targets(session: Any, py_files: list[str]) -> list[str]:
@@ -226,7 +243,8 @@ async def verify_in_sandbox(session: Any, py_files: list[str]) -> CheckOutcome:
         if code2 == 0:
             _record_flaky(result, py_files, targets, f"pytest -x {' '.join(targets)} (E2B sandbox)", out, began)
             return result
-    _record_pytest(result, code, out, py_files, targets, f"pytest -x {' '.join(targets)} (E2B sandbox)", began, sandbox=True)
+    _record_pytest(result, code, out, py_files, targets, f"pytest -x {' '.join(targets)} (E2B sandbox)", began,
+                   sandbox=True, broken=await _cannot_start(session, code, out))
     return result
 
 
@@ -253,7 +271,7 @@ def _pytest_covered_files(files: list[str], targets: list[str]) -> list[str]:
 
 
 def _record_pytest(result: CheckOutcome, code: int, out: str, files: list[str], targets: list[str],
-                   command: str, began: float, *, sandbox: bool) -> None:
+                   command: str, began: float, *, sandbox: bool, broken: bool = False) -> None:
     where = " (in the sandbox)" if sandbox else ""
     kind = "sandbox tests" if sandbox else "tests"
     # Do not let one matched test make every changed module appear covered.
@@ -265,6 +283,14 @@ def _record_pytest(result: CheckOutcome, code: int, out: str, files: list[str], 
         result.record("unit:pytest", "unit", "passed", files=covered, command=command, exit_code=0,
                       output=out, started=began)
         log.info("empirical verify: %s passed (%s)", kind, " ".join(targets))
+    elif broken:
+        result.issues.append(
+            f"The tests for this change cannot start{where}: an import or the test file itself is wrong. "
+            f"Correct it so the tests run; import only modules and names that exist.\n{out}"
+        )
+        result.record("unit:pytest", "unit", "failed", files=covered, command=command, exit_code=code,
+                      output=out, reason="the tests stop at import in the project's own code", started=began)
+        log.info("empirical verify: %s cannot start (exit %s, %s)", kind, code, " ".join(targets))
     elif tests_not_runnable(code, out):
         result.notes.append(
             f"Tests could not run{where} (exit {code}); the environment may lack "
