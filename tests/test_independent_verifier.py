@@ -203,6 +203,8 @@ class _Sb:
         self.cmds.append(cmd)
         if "--name-only" in cmd:
             return SimpleNamespace(stdout="cart.py\nindex.html\n", stderr="", exit_code=0)
+        if "merge-base" in cmd:
+            return SimpleNamespace(stdout="abc123\n", stderr="", exit_code=0)
         if "| head -c" in cmd:
             return SimpleNamespace(stdout="diff --git a/cart.py", stderr="", exit_code=0)
         return SimpleNamespace(stdout="", stderr="", exit_code=0)
@@ -218,7 +220,8 @@ def test_checkout_pull_request_never_shows_the_token():
     s = E2BSandboxSession(E2BConfig(api_key="e2b_x"))
     s._sandbox = _Sb()
     out = asyncio.run(s.checkout_pull_request("https://github.com/acme/shop", 42, "ghp_secret"))
-    assert out == {"changed_files": ["cart.py", "index.html"], "diff": "diff --git a/cart.py", "head_sha": ""}
+    assert out == {"changed_files": ["cart.py", "index.html"], "diff": "diff --git a/cart.py", "head_sha": "",
+                   "touched": ["cart.py", "index.html"], "base": "abc123"}
     clone = s._sandbox.cmds[0]
     assert "pull/42/head" in clone and "https://github.com/acme/shop " in clone
     assert all("ghp_secret" not in c for c in s._sandbox.cmds)
