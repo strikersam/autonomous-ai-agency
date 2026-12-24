@@ -15,7 +15,8 @@ vi.mock('../api', () => ({
   approveTaskExecution: vi.fn(),
   retryBlockedTasks: vi.fn(),
   updateTask: vi.fn(),
-  fetchSprints: vi.fn(),
+  fetchSprints: vi.fn(() => Promise.resolve({ data: { data: [] } })),
+  fetchVelocity: vi.fn(() => Promise.resolve({ data: {} })),
   fmtErr: (d) => String(d),
 }));
 
@@ -143,4 +144,22 @@ test('the board never asks for the big page of mixed tasks', async () => {
   const lists = api.API.get.mock.calls.map(([url]) => url).filter((url) => url.startsWith('/api/tasks/?'));
   expect(lists.length).toBeGreaterThan(0);
   expect(lists.filter((url) => !url.includes('status='))).toEqual([]);
+});
+
+test.each(['Urgent', 'Sprint'])('%s says how many closed tasks it covers', async (view) => {
+  serve(closed, closed, { counts: { wont_do: 568, done: 25 } });
+  render(<TaskBoardScreen />);
+  await screen.findByText('Task closed');
+  expect(screen.queryByText(/closed tasks/)).toBeNull(); // the plain board says it per column
+  fireEvent.click(screen.getByText(new RegExp(`^${view}$`, 'i')));
+  expect(await screen.findByText('Covers the newest 1 of 593 closed tasks.')).toBeTruthy();
+});
+
+test('a list that keeps failing does not leave "Loading tasks…" next to the error', async () => {
+  serve(closed, closed, { fail: ['status=failed'] });
+  api.API.get.mockImplementation(((real) => (url) => (
+    url.includes('status=done') ? new Promise(() => {}) : real(url)))(api.API.get.getMockImplementation()));
+  render(<TaskBoardScreen />);
+  expect(await screen.findByText(/Could not load tasks/)).toBeTruthy();
+  expect(screen.queryByText('Loading tasks…')).toBeNull();
 });

@@ -19,6 +19,8 @@ const LIFECYCLE_STAGES = [
   { id: 'wont_do',             label: "Won't Do",           color: 'var(--text-muted)', desc: 'Human declined' },
 ];
 
+const CLOSED = ['done', 'failed', 'wont_do'];
+
 const HEALTH_COLORS = { on_track: 'var(--success)', at_risk: 'var(--warning)', off_track: 'var(--danger)', complete: 'var(--text-muted)' };
 const HEALTH_DOTS   = { on_track: '●', at_risk: '●', off_track: '●', complete: '●' };
 
@@ -503,6 +505,11 @@ function TaskBoardScreen() {
   // A list that failed must say so: its tasks would otherwise just be missing.
   const { loading, error } = listState(states, ['gated', ...Object.keys(BOARD_PAGES)]);
 
+  // Closed tasks come in short pages. The plain board says so per column; filters and sprints here.
+  const closedShown = rawTasks.filter(t => CLOSED.includes(t.status)).length;
+  const closedTotal = CLOSED.reduce((n, s) => n + (data.counts?.counts?.[s] || 0), 0);
+  const hidesClosed = (filter !== 'all' || viewMode === 'sprint') && closedTotal > closedShown;
+
   // Sprint view: group tasks by sprint_id
   const sprintMap = {};
   filtered.forEach(t => {
@@ -591,7 +598,12 @@ function TaskBoardScreen() {
             {actionError} <span style={{ fontSize:13, opacity: 0.6 }}>(click to dismiss)</span>
           </div>
         )}
-        {loading && (
+        {hidesClosed && (
+          <div style={{ marginBottom: 10, fontSize:13, color: 'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>
+            Covers the newest {closedShown} of {closedTotal} closed tasks.
+          </div>
+        )}
+        {loading && !error && (
           <div style={{ marginBottom: 10, fontSize:13, color: 'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>Loading tasks…</div>
         )}
       </div>
