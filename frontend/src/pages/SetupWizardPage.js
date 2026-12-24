@@ -60,12 +60,12 @@ const STEPS = [
   { num: 5, title: 'Policy & Privacy',   icon: '🛡️' },
 ];
 
-// Nvidia NIM free models — each role is matched to the best free NIM model for that task.
+// Nvidia NIM free models — every role uses the one that passed the live probe; the earlier planner and judge picks are retired.
 const NVIDIA_MODELS = {
   executor: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
-  planner:  'qwen/qwen3-coder-480b-a35b-instruct',
+  planner:  'nvidia/nemotron-3.5-super-vl-120b-a12b',
   verifier: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
-  judge:    'deepseek-ai/deepseek-v4-pro',
+  judge:    'nvidia/nemotron-3.5-super-vl-120b-a12b',
   default:  'nvidia/nemotron-3.5-super-vl-120b-a12b',
 };
 const LOCAL_MODELS = {
