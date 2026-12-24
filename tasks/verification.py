@@ -445,6 +445,7 @@ def hold_for_approval(task: Any, reason: str, *, actor: str) -> None:
     The autopilot skips any task tagged ``risk:*`` (``_is_outward_facing``), so
     tagging it keeps the decision with a person.
     """
+    from tasks.approval_notice import notify_held
     from tasks.models import TaskStatus
 
     if HIGH_RISK_TAG not in (task.tags or []):
@@ -454,6 +455,7 @@ def hold_for_approval(task: Any, reason: str, *, actor: str) -> None:
     task.pending_agent_run = False
     task.add_log(f"Held for approval by {actor}: {reason}", event_type="status_changed",
                  actor=actor, task_status=TaskStatus.IN_REVIEW)
+    notify_held(task, reason)
 
 
 def verification_required() -> bool:

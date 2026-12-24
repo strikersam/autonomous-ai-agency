@@ -34,6 +34,7 @@ from packages.lifecycle.catalogue import TASK_LIFECYCLE
 
 from packages.runs import task_binding as _runs
 from packages.runs.models import RunState
+from tasks.approval_notice import notify_held
 from tasks.run_lease import claim_task_run, claim_task_run_token, release_task_run  # noqa: F401 (claim_task_run: patched by tests)
 from services.agent_memory import record_task_outcome, resolve_memory_key, with_agent_memory
 from services.knowledge_base import with_knowledge_base
@@ -864,9 +865,9 @@ class TaskExecutionCoordinator:
         # cold model loading. Combined with the new transient-timeout handling
         # (re-queue instead of hard-fail), 600s gives tasks room to complete
         # while still bounding a truly dead endpoint. Tune via env.
-        self.execution_timeout_s = execution_timeout_s or float(
-            os.environ.get("TASK_EXECUTION_TIMEOUT_SEC", "600")
-        )
+        # A dashboard change applies from the next run (execute re-reads it).
+        self._follow_time_limit = not execution_timeout_s
+        self.execution_timeout_s = execution_timeout_s or settings.task_execution_timeout_sec
         # In-memory set of task_ids currently being executed by this coordinator
         # instance.  Used by TaskDispatcher._reconcile() to determine which tasks
         # are active so stranded-task recovery skips them.
@@ -883,6 +884,9 @@ class TaskExecutionCoordinator:
             if existing is None:
                 raise ValueError(f"Task not found: {task_id}")
             return existing
+
+        if self._follow_time_limit:
+            self.execution_timeout_s = settings.task_execution_timeout_sec
 
         # Track this task as active on this coordinator instance so the reconciler
         # knows to exclude it from stranded-task recovery.
@@ -1835,6 +1839,7 @@ class TaskExecutionCoordinator:
             if next_status in (None, TaskStatus.DONE.value):
                 next_status = TaskStatus.IN_REVIEW.value
                 metadata["review_reason"] = hold
+            notify_held(task, hold)
 
         if next_status == TaskStatus.BLOCKED.value:
             self.workflow.transition(
