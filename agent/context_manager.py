@@ -59,6 +59,7 @@ class ContextManager:
         self,
         *,
         mask_after: int = _DEFAULT_MASK_AFTER,
+        mask_step: int = 1,
         mask_content_limit: int = _DEFAULT_MASK_CONTENT_LIMIT,
         compact_after: int = _DEFAULT_COMPACT_AFTER,
         jit_file_limit: int = _DEFAULT_JIT_FILE_LIMIT,
@@ -67,6 +68,9 @@ class ContextManager:
         # Binds offloaded tool output to one agent run (see tool_output_store).
         self.owner = owner
         self.mask_after = mask_after
+        # Mask this many at a time. Each newly masked one changes the prompt before the
+        # end, and a local model then reads everything after it again.
+        self.mask_step = max(1, mask_step)
         self.mask_content_limit = mask_content_limit
         self.compact_after = compact_after
         self.jit_file_limit = jit_file_limit
@@ -89,11 +93,12 @@ class ContextManager:
         ``AGENT_OBSERVATION_MAX_CHARS`` characters each (the rest is offloaded);
         earlier ones have their ``result`` field replaced with a short summary.
         """
-        if len(observations) <= self.mask_after:
+        cutoff = max(0, len(observations) - self.mask_after)
+        cutoff -= cutoff % self.mask_step
+        if cutoff == 0:
             return [self._cap_recent(obs) for obs in observations]
 
         masked: list[dict[str, Any]] = []
-        cutoff = len(observations) - self.mask_after
 
         for i, obs in enumerate(observations):
             if i < cutoff:
