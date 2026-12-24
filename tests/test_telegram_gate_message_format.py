@@ -53,8 +53,8 @@ def test_message_includes_priority_type_owner_and_description(captured):
     assert "research" in text
     assert "system:trend-scoping" in text
     assert "Simulating and auditing coalition formation" in text
-    assert keyboard[0][0]["callback_data"] == f"task:approve:{task.task_id}"
-    assert keyboard[0][1]["callback_data"] == f"task:reject:{task.task_id}"
+    assert keyboard[0][0]["callback_data"] .startswith(f"task:approve:{task.task_id}:")
+    assert keyboard[0][1]["callback_data"] .startswith(f"task:reject:{task.task_id}:")
 
 
 def test_message_omits_description_line_when_absent(captured):
@@ -98,7 +98,7 @@ def test_message_includes_dashboard_link_when_public_url_set(captured, monkeypat
     )
     TaskExecutionCoordinator._notify_execution_gate(task)
     text, _ = captured[0]
-    assert "https://demo.example.com/admin/tasks?task=" + task.task_id in text
+    assert "https://demo.example.com/v5/work?task=" + task.task_id in text
     assert "Inspect on dashboard" in text
 
 

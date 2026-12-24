@@ -58,7 +58,7 @@ from services.e2b_config import (
     resolve_e2b_config,
     resolve_sandbox_configs,
 )
-from services.sandbox_git_auth import git_with_credentials, split_credentials
+from services.sandbox_git_auth import git_with_credentials, merge_base, split_credentials
 
 log = logging.getLogger("qwen-proxy")
 
@@ -496,7 +496,8 @@ class E2BSandboxSession:
     async def checkout_pull_request(self, repo_url: str, number: int, token: str | None = None) -> dict[str, Any]:
         """Clone *repo_url* and check out pull request *number* for verification.
 
-        Returns ``{changed_files, diff}`` against the default branch. The token
+        Returns ``{changed_files, touched, base, diff, head_sha}`` against the default branch;
+        ``touched`` also holds the old name of a renamed file. The token
         is used for the clone and fetch only and never appears in a command. Raises :class:`MCPUnavailableError` on failure.
         """
         if not self.is_open:
@@ -512,12 +513,15 @@ class E2BSandboxSession:
         if out["exit_code"] != 0:
             raise MCPUnavailableError(f"PR checkout failed: {_scrub_token(out['stderr'] or out['stdout'], token).strip()[:400]}")
         self._seeded = True
-        base = f"$(git -C {w} merge-base origin/HEAD HEAD 2>/dev/null || git -C {w} rev-parse HEAD~1)"
-        names = await self._shell(f"git -C {w} diff --name-only {base} HEAD", 30)
+        base = await merge_base(self._shell, self._sandbox, w, repo_url, n, token)
+        listing = f"git -C {w} -c core.quotepath=false diff --name-only"
+        names = await self._shell(f"{listing} {base} HEAD", 30)
+        touched = await self._shell(f"{listing} --no-renames {base} HEAD", 30)
         diff = await self._shell(f"git -C {w} diff {base} HEAD | head -c 12000", 30)
         head = await self._shell(f"git -C {w} rev-parse HEAD", 30)
-        files = [f.strip() for f in names["stdout"].splitlines() if f.strip()]
-        return {"changed_files": files, "diff": diff["stdout"], "head_sha": head["stdout"].strip()}
+        files, every = ([f.strip() for f in out["stdout"].splitlines() if f.strip()] for out in (names, touched))
+        return {"changed_files": files, "touched": every, "base": base,
+                "diff": diff["stdout"], "head_sha": head["stdout"].strip()}
 
     async def _shell(self, cmd: str, timeout: int) -> dict[str, Any]:
         """Run *cmd* and return its result whatever the exit code."""

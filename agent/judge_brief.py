@@ -150,7 +150,7 @@ def _answer_limit(step_results: list[dict[str, Any]]) -> int:
 
 
 def _bounded(parts: list[tuple[bool, str]]) -> str:
-    """The parts in order: every answer (flagged), and the newest of the rest that fit."""
+    """The parts in order: every answer with its step (flagged), and the newest of the rest that fit."""
     total, room, kept = sum(len(text) + 1 for _, text in parts), _FINDINGS_CHARS, []
     for is_answer, text in reversed(parts):
         if not is_answer:
@@ -172,7 +172,9 @@ def findings(step_results: list[dict[str, Any]]) -> str:
     parts: list[tuple[bool, str]] = []
     answer_limit = _answer_limit(step_results)
     for step in step_results:
-        parts.append((False, f"Step {step.get('step_id')} ({step.get('status')}): {step.get('description', '')}"))
+        answered = any(isinstance(o, dict) and o.get("tool") == "finish" for o in step.get("observations") or [])
+        parts.append((answered, f"Step {step.get('step_id')} ({step.get('status')}): "
+                                f"{clip(str(step.get('description') or ''), 300)}"))
         for obs in step.get("observations") or []:
             if not isinstance(obs, dict):
                 continue

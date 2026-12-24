@@ -79,6 +79,7 @@ from router import get_router as _get_model_router
 from runtimes.manager import get_runtime_manager
 from schedules import schedules_router
 from tasks.api import task_router
+from tasks.approval_notice import notify_if_held
 from tasks.store import TaskStore, get_task_store, set_task_store
 from setup import setup_router
 from activation_api import activation_router
@@ -8600,6 +8601,7 @@ async def _autonomy_bg_cycle():
                             task.status = "failed"
                             task.error_message = "Execution failed"
                         await store.update(task)
+                        notify_if_held(task)
                         dispatch_status["ran"] = True
                         dispatch_status["result_status"] = task.status
                         dispatch_status["result_error"] = (task.error_message or "")[:100]
@@ -9342,7 +9344,8 @@ async def autonomy_tick(request: Request) -> dict[str, object]:
                             else:
                                 task.status = "failed"
                                 task.error_message = "Execution failed"
-                            await _runs.settle(store, binding, task)
+                            if await _runs.settle(store, binding, task):
+                                notify_if_held(task)
                             result["dispatch"]["ran"] = True
                             result["dispatch"]["result_status"] = task.status
                             result["dispatch"]["result_error"] = (task.error_message or "")[:100]

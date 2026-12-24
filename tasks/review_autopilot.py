@@ -13,9 +13,11 @@ by the live ``AGENCY_REVIEW_AUTOPILOT`` control (default on):
    about again.
 2. **After a run.** A task in review whose run already holds a passing verdict
    is marked done. One that links a pull request is checked by the
-   independent verifier (tests in E2B, screenshots, reviewer model); a PASS
-   marks it done. One with neither is sent back for one fresh run, which the
-   agent loop's judge will verify; this also clears the tasks the 2026-10-11
+   independent verifier (tests or document checks in E2B, screenshots,
+   reviewer model); a PASS marks it done. When that check itself cannot run,
+   the task is checked again on later passes, up to three times. One with
+   neither is sent back for one fresh run, which the agent loop's judge will
+   verify; this also clears the tasks the 2026-10-11
    "diff unavailable" judge bug parked.
 
 Outward-facing work (deploy, release, external writes) is never touched at
@@ -39,6 +41,8 @@ log = logging.getLogger("qwen-proxy")
 ACTOR = "agent:verifier"
 DECLINED = "review_autopilot_declined"
 REQUEUED = "review_autopilot_requeued"
+UNANSWERED = "review_autopilot_unanswered"
+_MAX_UNANSWERED = 3
 _PLAN_CHECKS_PER_PASS = 20
 _RUN_CHECKS_PER_PASS = 2
 _REQUEUES_PER_PASS = 5
@@ -66,6 +70,7 @@ class AutopilotResult:
     completed: int = 0
     requeued: int = 0
     failed: int = 0
+    waiting: int = 0
     notes: list[str] = field(default_factory=list)
 
 
@@ -78,6 +83,16 @@ def enabled() -> bool:
 
 def _logged(task: Task, event_type: str) -> bool:
     return any(e.event_type == event_type for e in task.execution_log)
+
+
+def _times(task: Task, event_type: str) -> int:
+    """How often *event_type* happened since the task last ran."""
+    n = 0
+    for entry in reversed(task.execution_log):
+        if entry.event_type == "execution_context":
+            break
+        n += entry.event_type == event_type
+    return n
 
 
 def _brief(task: Task) -> str:
@@ -195,14 +210,26 @@ def _complete(workflow: TaskWorkflowService, message: str, verdict: Any = None) 
 async def _verify_run(task: Task, workflow: TaskWorkflowService) -> tuple[str, Apply]:
     """Run the independent verifier on a finished task's PR; complete it on PASS."""
     from tasks import independent_verifier as iv
-    from tasks.verification import verification_from_run
+    from tasks.verification import unbacked_note, verification_from_run
 
-    verdict = verification_from_run(await iv.verify(task, _RecordedRun(task)))
+    run = await iv.verify(task, _RecordedRun(task))
+    verdict = verification_from_run(run)
+    gap = "no reviewer answered" if run is None else str(run.get("verifier_gap") or "")
+    if gap and _times(task, UNANSWERED) + 1 < _MAX_UNANSWERED:
+        return "waiting", _ask_again(gap[:300])
     if verdict is None or not verdict.passed:
-        why = (verdict.notes if verdict else "the verifier gave no verdict")[:400]
+        why = (verdict.notes if verdict else gap or unbacked_note(run) or "the verifier gave no verdict")[:400]
         return "failed", _fail(workflow, f"The independent verifier did not pass it: {why}")
     verdict.verifier = ACTOR
     return "completed", _complete(workflow, "Verified and completed by the review autopilot", verdict)
+
+
+def _ask_again(why: str) -> Apply:
+    """The check itself could not run: the finished work waits for a later pass instead of being redone."""
+    def apply(task: Task) -> None:
+        task.add_log(f"Not checked yet, will be tried again: {why}", event_type=UNANSWERED,
+                     actor=ACTOR, task_status=task.status)
+    return apply
 
 
 def _fail(workflow: TaskWorkflowService, why: str) -> Apply:
@@ -284,9 +311,9 @@ async def run_review_autopilot(store: TaskStore | None = None) -> AutopilotResul
             await step(store, workflow, result)
         except Exception:
             log.exception("Review autopilot: %s failed", step.__name__)
-    if result.approved or result.declined or result.completed or result.requeued or result.failed:
-        log.info("Review autopilot: approved=%d declined=%d completed=%d requeued=%d failed=%d",
-                 result.approved, result.declined, result.completed, result.requeued, result.failed)
+    if result.approved or result.declined or result.completed or result.requeued or result.failed or result.waiting:
+        log.info("Review autopilot: approved=%d declined=%d completed=%d requeued=%d failed=%d waiting=%d",
+                 result.approved, result.declined, result.completed, result.requeued, result.failed, result.waiting)
     return result
 
 

@@ -90,7 +90,6 @@ env:
   AGENT_EXECUTOR_MODEL: "nvidia/llama-3.3-nemotron-super-49b-v1"
   AGENT_VERIFIER_MODEL: "nvidia/llama-3.3-nemotron-super-49b-v1"
   AGENT_WORKSPACE_ROOT: "/workspace"
-  AGENT_CONFIDENCE_THRESHOLD: "0.9"
   AGENT_REASONING_BUDGET: "high"
   # C4/C5/C6 integration toggles
   CHAT_HISTORY_ENABLED: "true"

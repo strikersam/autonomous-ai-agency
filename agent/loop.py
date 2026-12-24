@@ -296,11 +296,6 @@ _REWARD_ENABLED = os.environ.get("NEMOTRON_REWARD_ENABLED", "auto").strip().lowe
 _AGENT_CHAT_HISTORY_ENABLED = os.environ.get("AGENT_CHAT_HISTORY_ENABLED", "false").strip().lower() in ("true", "1", "yes")
 _AGENT_CONTEXT_WINDOW_ENABLED = os.environ.get("AGENT_CONTEXT_WINDOW_ENABLED", "true").strip().lower() in ("true", "1", "yes")
 
-# Adaptive Loop Halting: exit the plan→execute→verify cycle early when the
-# verifier returns confidence >= this threshold on a step.  Reduces average
-# LLM calls per simple step from ~3 to ~1.5.  Set to 1.0 to disable.
-_CONFIDENCE_THRESHOLD = float(os.environ.get("AGENT_CONFIDENCE_THRESHOLD", "0.9"))
-
 # Reasoning token budget (★3 roadmap item).  Controls thinking/reasoning depth
 # for models that support it (DeepSeek-R1, Qwen3-Coder, Nemotron NIM, vLLM).
 # low=512, medium=2048, high=8192, max=unbounded (default: high).
@@ -772,6 +767,8 @@ class AgentRunner:
         # carry over halter counts from a prior run.
         self._adaptive_halter = AdaptiveHalter()
         self._applied_content: dict[str, str] = {}
+        self._deleted: set[str] = set()
+        self._late_issues: list[str] = []
         # Budget clock starts before planning: on a slow free model planning
         # alone can take two minutes, and the coordinator's hard timeout
         # counts it. _execute_step reads these to cut its tool loop short.
@@ -1034,29 +1031,10 @@ class AgentRunner:
                         # the exact failure this logging exists to surface.
                         log.warning("Procedural memory record_success failed (non-fatal)", exc_info=True)
 
-                # Adaptive Loop Halting: early-exit when verifier confidence >= threshold
-                # on all files touched this step. Simple single-file edits often finish
-                # in one pass; no need to burn through remaining planned steps.
-                if _CONFIDENCE_THRESHOLD < 1.0 and result.get("status") == "applied":
-                    scores = step_data.get("_confidence_scores") or []
-                    if scores and all(s >= _CONFIDENCE_THRESHOLD for s in scores):
-                        remaining = plan.steps[max_steps:] if len(plan.steps) > max_steps else []
-                        skipped = [s.id for s in plan.steps if s.id > step.id]
-                        log.info(
-                            "Adaptive halting: all verifier confidence scores >= %.2f on step %d "
-                            "(%s). Skipping %d remaining step(s) %s.",
-                            _CONFIDENCE_THRESHOLD, step.id, scores, len(skipped), skipped or "(none)",
-                        )
-                        self._log_event(
-                            session_id, "step_complete",
-                            {"adaptive_halt": True, "confidence_scores": scores, "skipped_steps": skipped},
-                        )
-                        break
-
                 # ★7 Adaptive Loop Halting — velocity/failure-rate gate.
-                # Distinct from the confidence-score halt above (which exits on
-                # HIGH confidence) and from stuck detection (which exits on tool-
-                # loop repetition).  This exits when step-level progress stalls:
+                # A step that went well never ends the run early: the planned steps after
+                # it would be missing and the task could not be verified. Distinct from stuck
+                # detection (tool-loop repetition): this exits when step-level progress stalls:
                 # too many consecutive failures or overall success ratio too low.
                 halt_reason = self._adaptive_halter.record(result["status"])
                 if halt_reason:
@@ -1892,7 +1870,7 @@ class AgentRunner:
                     # Evidence binds to the bytes applied: in a sandbox the host copy lags.
                     self._applied_content = {**getattr(self, "_applied_content", {}), out_path: new_content}
                     resolved_issues.extend(pending_fixes)
-                    # Adaptive Loop Halting: track confidence for early exit
+                    # Kept for training data (services/synthetic_data.py)
                     if "_confidence_scores" not in step:
                         step["_confidence_scores"] = []
                     step["_confidence_scores"].append(verdict.confidence)
@@ -3239,6 +3217,8 @@ class AgentRunner:
 
         self._last_executed_checks = []
         self._last_check_results: list[dict[str, Any]] = []
+        gone = getattr(self, "_deleted", set()) - set(getattr(self, "_applied_content", {}))
+        changed_files = [f for f in changed_files if f not in gone]
         py_files = [f for f in changed_files if f.endswith(".py")]
         if not py_files:
             return []
@@ -3291,11 +3271,12 @@ class AgentRunner:
 
     def _step_evidence(self, changed_files: list[str]) -> dict[str, Any]:
         """This step's structured check results, bound to the content they checked."""
-        from agent.verification_evidence import fingerprint_content
+        from agent.verification_evidence import DELETED, fingerprint_content
 
         applied = getattr(self, "_applied_content", {}) or {}
+        gone = getattr(self, "_deleted", set()) - set(applied)
         prints = {
-            f: fingerprint_content(applied[f] if f in applied else self._safe_read(f))
+            f: DELETED if f in gone else fingerprint_content(applied[f] if f in applied else self._safe_read(f, None))
             for f in dict.fromkeys(changed_files)
         }
         results = []
@@ -3372,7 +3353,7 @@ class AgentRunner:
                 self._steering = False
         return self._steering if self._steering is not False else None
 
-    def _safe_read(self, path: str) -> str:
+    def _safe_read(self, path: str, max_chars: int | None = 200_000) -> str:
         """Read a file safely, returning '' on error.
 
         When an E2B sandbox is attached (``self._mcp``), reads should go to
@@ -3391,7 +3372,7 @@ class AgentRunner:
         ``new_content`` argument, not by re-reading the file).
         """
         try:
-            return self.tools.read_file(path, max_chars=200000)
+            return self.tools.read_file(path, max_chars=max_chars)
         except Exception:  # nosec B110 -- best-effort read
             return ""
 
@@ -3521,6 +3502,10 @@ class AgentRunner:
         resume: the next attempt restores the planned steps, is judged again and revises again.
         """
         judge: dict[str, Any] = {}
+        if auto_commit and (late := await self._commit_reviewed("later edits to earlier files", [], step_results)) != "":
+            if late is None:
+                return judge_repair.UNSAVED, None
+            commits.append(late)
         for revisions in range(judge_repair.MAX_REVISIONS + 1):
             judge, outage = await self._judge_run(plan, step_results, commits, requested_model, judge)
             if outage and resume is not None:
@@ -3544,17 +3529,65 @@ class AgentRunner:
                     judge, result, "it changed nothing" if result.get("status") == "applied" else "")
                 break
             if auto_commit:
-                await self._sync_sandbox_to_host()
-                # The next review reads the files on disk, so an earlier file fixed by a command goes along.
-                left = await asyncio.to_thread(pr_gate.uncommitted, self.tools.root, judge_repair.changed(step_results))
-                commit = self._commit_step(
-                    "fix what the review found", list(dict.fromkeys([*result["changed_files"], *left])))
+                commit = await self._commit_reviewed(
+                    "fix what the review found", result["changed_files"], step_results, result)
                 if not commit:  # the PR would carry the rejected version
                     judge = judge_repair.not_fixed(judge, result, "it could not be committed")
                     break
                 commits.append(commit)
             step_results.append(result)
         return judge, None
+
+    async def _commit_reviewed(self, text: str, files: list[str], steps: list[dict[str, Any]],
+                               newest: dict[str, Any] | None = None) -> str | None:
+        """Commit *files* and any earlier step's file a command changed since; "" if none, None if it failed.
+
+        The review reads the files on disk, so what it approves must be what the pull request holds.
+        """
+        await self._sync_sandbox_to_host()
+        left = await asyncio.to_thread(pr_gate.uncommitted, self.tools.root, judge_repair.changed(steps))
+        back = [f for f in sorted(getattr(self, "_deleted", ())) if (Path(self.tools.root) / f).is_file()]
+        every = list(dict.fromkeys([*files, *left, *back]))  # *back*: deleted before, then written again
+        self._late_issues = []
+        if not every:
+            return ""
+        if commit := self._commit_step(text, every):
+            ours = [*judge_repair.changed(steps), *((newest or {}).get("changed_files") or [])]
+            await self._recheck(every, list(dict.fromkeys(ours)), newest or steps[-1])
+        return commit
+
+    async def _recheck(self, files: list[str], ours: list[str], newest: dict[str, Any]) -> None:
+        """Check again those of *files* that a command changed or deleted after their last check.
+
+        The result is kept with *newest*, the latest step, so a pass on the old content no longer counts.
+        A failure is not kept as a check: the review is told, it blocks the pull request, and a revision's
+        own checks can settle it. *ours* are all files of this run, checked together: another one may need the
+        changed file, and a step that changed several needs one check that covers them all.
+        """
+        from agent.verification_evidence import fingerprint_content
+
+        root = Path(self.tools.root)
+        gone = {f for f in files if not (root / f).is_file()}
+        now = {f: self._safe_read(f, None) for f in files if f not in gone}
+        late = [f for f in now if self._applied_content.get(f) != now[f]]
+        if not late and not gone:
+            return
+        kept = {f: text for f, text in self._applied_content.items() if f not in gone}
+        self._applied_content = {**kept, **{f: now[f] for f in late}}
+        self._deleted = (getattr(self, "_deleted", set()) | gone) - set(late)
+        again = [f for f in ours if (root / f).is_file()]
+        self._late_issues = list(await self._empirical_verify_async(again))
+        evidence = self._step_evidence([*again, *gone])
+        await self._sync_sandbox_to_host()
+        if moved := await asyncio.to_thread(pr_gate.uncommitted, self.tools.root, ours):
+            self._late_issues.append(f"Running the checks rewrites {', '.join(moved[:5])}, so what was checked is not "
+                                     "what is delivered. Make the committed file match what the checks produce.")
+        prints = evidence["file_fingerprints"]
+        if self._late_issues or any(c.get("status") not in ("passed", "not_run") for c in evidence["check_results"]):
+            prints.update(dict.fromkeys(gone, fingerprint_content("")))  # nothing shows the rest works without it
+        newest["file_fingerprints"] = {**(newest.get("file_fingerprints") or {}), **prints}
+        if not self._late_issues:
+            newest["check_results"] = [*(newest.get("check_results") or []), *evidence["check_results"]]
 
     async def _run_revision(self, goal: str, step: dict[str, Any], step_results: list[dict[str, Any]],
                             requested_model: str | None, user_id: str | None,
@@ -3622,6 +3655,9 @@ class AgentRunner:
             diff = await self._judge_diff(step_results, commits)
             lines.append(f"Diff:\n```diff\n{diff}\n```" if diff else "Diff: (unavailable)")
             lines += step_repair.notes_for_judge(step_results)
+            if commits:
+                lines += judge_repair.late_note(getattr(self, "_late_issues", []))
+                lines += judge_repair.left_out_note(await asyncio.to_thread(pr_gate.left_out, self.tools.root))
         changed = [f for s in step_results if s.get("status") == "applied" for f in (s.get("changed_files") or [])]
         policy = await asyncio.to_thread(review_policy, self.tools.root, 4000, changed)
         if policy:
@@ -3643,6 +3679,8 @@ class AgentRunner:
         from agent.pr_gate import GateReport, resolve_base, run_pr_gate
 
         self._gate_report = GateReport()
+        if late := getattr(self, "_late_issues", []):
+            return ["Checks fail on the final files, which a command changed after their step: " + str(late[0])[:1500]]
         applied = [step for step in step_results if step.get("status") == "applied"]
         changed = [f for step in applied for f in (step.get("changed_files") or [])]
         # A file the executor chose for a placeholder counts only for the step that changed it.
@@ -3689,7 +3727,7 @@ class AgentRunner:
             # Bare `nosec` rather than `nosec B603,B607`: bandit 1.9.4's
             # NOSEC_COMMENT_TESTS regex only honours the last code in a
             # comma-separated list, so the B603,B607 form left B603 live.
-            subprocess.run(["git", "add", *changed_files], cwd=self.tools.root, check=True, capture_output=True, text=True)  # nosec - constant git argv, list form (no shell)
+            subprocess.run(["git", "--literal-pathspecs", "add", "--", *changed_files], cwd=self.tools.root, check=True, capture_output=True, text=True)  # nosec - constant git argv, list form (no shell)
             subprocess.run(  # nosec - constant git argv, list form (no shell)
                 ["git", *_fallback_identity(self.tools.root), "commit", "-m", f"agent: {description}"],
                 cwd=self.tools.root,

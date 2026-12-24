@@ -191,13 +191,12 @@ def test_task_timeout_uses_requeue_not_hardfail():
     )
 
 
-def test_task_execution_timeout_default_is_600():
+def test_task_execution_timeout_default_is_600(monkeypatch):
     """TASK_EXECUTION_TIMEOUT_SEC default must be 600 (was 300, too tight)."""
-    import tasks.service as svc_mod
-    src = inspect.getsource(svc_mod.TaskExecutionCoordinator.__init__)
-    assert '"600"' in src or "'600'" in src, (
-        "TASK_EXECUTION_TIMEOUT_SEC default should be 600s, not 300s"
-    )
+    from packages.config.settings import Settings
+
+    monkeypatch.delenv("TASK_EXECUTION_TIMEOUT_SEC", raising=False)
+    assert Settings().task_execution_timeout_sec == 600
 
 
 # ─────────────────────────────────────────────────────────────────────────────
