@@ -56,6 +56,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset({
 
 _PER_RESULT_CHARS = 800
 _FINDINGS_CHARS = 9000
+_CONCLUSION_CHARS = 2000
 
 
 def planned_a_change(plan: Any) -> bool:
@@ -76,6 +77,38 @@ def changed_nothing(step_results: list[dict[str, Any]], plan: Any = None) -> boo
     tools = {o.get("tool") for s in step_results for o in s.get("observations") or [] if isinstance(o, dict)}
     return (bool(step_results) and not any(s.get("changed_files") for s in step_results)
             and tools <= READ_ONLY_TOOLS)
+
+
+def recorded_no_change(step_results: list[dict[str, Any]], plan: Any = None) -> bool:
+    """True for an analysis run with no recorded change, whichever tools it called."""
+    return (bool(step_results) and not (plan is not None and planned_a_change(plan))
+            and not any(s.get("changed_files") for s in step_results))
+
+
+def findings_for_judge(step_results: list[dict[str, Any]], plan: Any = None) -> str:
+    """The findings section of an analysis run's brief; '' for a run that changed files or meant to."""
+    if changed_nothing(step_results, plan):
+        return f"Findings (no files were changed):\n{findings(step_results)}"
+    if recorded_no_change(step_results, plan):
+        return ("No file change was recorded, but this run also called tools that could have made one. If the goal "
+                "asks only for a check, an evaluation or a report, judge these findings instead of a diff, and REJECT "
+                f"if they show that a file was changed:\n{findings(step_results)}")
+    return ""
+
+
+def conclusions(step_results: list[dict[str, Any]], plan: Any = None) -> str:
+    """What an analysis run found, for the person who asked: each step's closing words, else ''."""
+    from packages.security.redact import redact_secrets
+
+    if not recorded_no_change(step_results, plan):
+        return ""
+    parts = []
+    for step in step_results:
+        said = [_text(o.get("result")).strip() for o in step.get("observations") or []
+                if isinstance(o, dict) and o.get("tool") == "finish"]
+        if said and said[-1] and said[-1] != "done inspecting":
+            parts.append(f"- **{str(step.get('description') or '')[:100]}**: {redact_secrets(said[-1])[:_CONCLUSION_CHARS]}")
+    return "\n".join(parts)
 
 
 def judge_system(step_results: list[dict[str, Any]], plan: Any = None) -> str:

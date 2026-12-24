@@ -282,6 +282,8 @@ def _tool_prompt_messages(
                 "RIGHT: {\"tool\": \"read_file\", \"args\": {\"path\": \"loops\"}}\n\n"
                 "Rules:\n"
                 "- One tool per response.\n"
+                "- In an \"analyze\" step, finish's reason IS the step's result, and the person who asked reads it:\n"
+                "  state what you found, with file paths and numbers, never just \"done inspecting\".\n"
                 "- The \"tool\" field is REQUIRED. The \"args\" field is REQUIRED (use {} if no args).\n"
                 f"- Remaining tool calls: {remaining_calls}."
             ),

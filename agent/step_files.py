@@ -528,10 +528,27 @@ def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str) -> tuple[s
                       "Copy the lines exactly as shown in the current file, with their indentation.")
             return None, (f"Edit {number}: SEARCH matches {len(places)} places in the file; it must match exactly "
                           f"one. {advice} SEARCH began: {search[0][:120]!r}")
-        start = places[0]
-        ending = "\r" if lines[start].endswith("\r") else ""
-        lines[start:start + len(search)] = [line + ending for line in replace]
+        start, end = places[0], places[0] + len(search)
+        crlf = lines[0].endswith("\r")
+        lines[start:end] = _spliced(lines[start:end], search, replace, crlf, end == len(lines))
     return "\n".join(lines), ""
+
+
+def _spliced(old: list[str], search: list[str], replace: list[str], crlf: bool, at_end: bool) -> list[str]:
+    """*replace* in the file's line endings; the lines the edit only quotes stay byte for byte.
+
+    The file's last line has no ending of its own, so what becomes last takes over what it had.
+    """
+    limit = min(len(search), len(replace))
+    head = next((i for i in range(limit) if search[i] != replace[i]), limit)
+    tail = next((i for i in range(limit - head) if search[-1 - i] != replace[-1 - i]), limit - head)
+    ending = "\r" if old[0].endswith("\r") or (at_end and crlf) else ""
+    new = [*old[:head], *(line + ending for line in replace[head:len(replace) - tail]), *old[len(old) - tail:]]
+    if at_end and new:
+        if head == len(old) < len(new):  # text added after the old last line, which now needs an ending
+            new[head - 1] = new[head - 1].removesuffix("\r") + ending
+        new[-1] = new[-1].removesuffix("\r") + ("\r" if old[-1].endswith("\r") else "")
+    return new
 
 
 def _line_starts(lines: list[str], search: list[str],

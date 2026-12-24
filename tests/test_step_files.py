@@ -667,3 +667,15 @@ async def test_the_judge_hears_which_files_the_executor_was_asked_to_pick(tmp_pa
     line = next(row for row in brief.splitlines() if row.startswith("Picked by the executor"))
     assert "a.py" in line and "b.py" not in line and "c.py" not in line
     assert sf.files_left_open([step], ["a.py"]) == [] and sf.files_left_open([{**step, "status": "failed"}], []) == []
+
+
+@pytest.mark.parametrize("search,replace,text,expected", [
+    (["head", _LONG[:40]], ["head", "new", _LONG[:40]], f"head\r\n{_LONG}", f"head\r\nnew\r\n{_LONG}"),
+    (["b"], ["b", "c"], "a\r\nb", "a\r\nb\r\nc"),
+    (["b"], ["B"], "a\r\nb", "a\r\nB"),
+    (["a", "b"], ["a", "x", "b"], "a\nb\r\nc\n", "a\nx\nb\r\nc\n"),  # mixed endings: quoted lines keep theirs
+    (["b"], [], "a\r\nb\r\nc", "a\r\nc"),
+    (["b", "b"], ["b"], "a\nb\nb\nc", "a\nb\nc"),
+])
+def test_an_edit_keeps_every_line_ending(search, replace, text, expected):
+    assert sf._apply_edits([(search, replace)], text) == (expected, "")

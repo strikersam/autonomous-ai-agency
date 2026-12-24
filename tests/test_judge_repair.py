@@ -99,3 +99,26 @@ def test_a_check_that_used_run_code_is_judged_on_its_findings():
 
     assert system("run_code", "read_file") == judge_brief.NO_CHANGE_JUDGE_SYSTEM
     assert system("run_code", "write_file") == judge_brief.CODE_JUDGE_SYSTEM, "a proposed write is listed by name"
+
+
+def _check(*observations, **step):
+    return [{"step_id": 1, "status": "applied", "description": "check it", "observations": list(observations), **step}]
+
+
+async def test_a_check_that_ran_commands_shows_the_judge_its_findings(tmp_path):
+    from agent.models import AgentPlan
+
+    plan = AgentPlan(goal="g", steps=[{"id": 1, "description": "check it", "files": [], "type": "analyze"}])
+    steps = _check({"tool": "run_command", "result": "3 passed"})
+    brief = await _Runner(tmp_path)._judge_brief(plan, steps, [])
+    assert "3 passed" in brief and "could have made one" in brief and "Diff:" not in brief
+    assert judge_brief.findings_for_judge([{**steps[0], "changed_files": ["a.py"]}], plan) == ""
+
+
+def test_the_person_who_asked_gets_the_findings(tmp_path):
+    runner = _Runner(tmp_path)
+    steps = _check({"tool": "read_file", "result": "x"}, {"tool": "finish", "result": "app.py:3 is unused"})
+    for text in (runner._build_report("g", steps, []), runner._build_summary("g", steps, [])):
+        assert "app.py:3 is unused" in text
+    assert "Findings" not in runner._build_report("g", _check({"tool": "finish", "result": "done inspecting"}), [])
+    assert "Findings" not in runner._build_report("g", _check(*steps[0]["observations"], changed_files=["a.py"]), [])

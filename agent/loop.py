@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import json_replies, judge_repair, run_resume, step_files, step_repair
+from agent import json_replies, judge_brief, judge_repair, run_resume, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -3582,9 +3582,9 @@ class AgentRunner:
             f" of {len(step_results)}",
             f"Risky review required: {plan.requires_risky_review}",
         ]
-        from agent.judge_brief import changed_nothing, findings
-        if changed_nothing(step_results, plan):
-            lines.append(f"Findings (no files were changed):\n{findings(step_results)}")
+        from agent.judge_brief import findings_for_judge
+        if found := findings_for_judge(step_results, plan):
+            lines.append(found)
         else:
             diff = await self._judge_diff(step_results, commits)
             lines.append(f"Diff:\n```diff\n{diff}\n```" if diff else "Diff: (unavailable)")
@@ -3977,7 +3977,8 @@ class AgentRunner:
             parts.append(f"Commits: {len(commits)}")
         if pr_url:
             parts.append(f"PR: {pr_url}")
-        return " | ".join(parts)
+        found = judge_brief.conclusions(step_results)
+        return " | ".join(parts) + (f"\n\nFindings:\n{found}" if found else "")
 
     def _build_report(
         self,
@@ -4008,6 +4009,8 @@ class AgentRunner:
             lines.append(f"**Commits:** {len(commits)}")
         if pr_url:
             lines.append(f"**PR:** {pr_url}")
+        if found := judge_brief.conclusions(step_results):
+            lines += ["", "### Findings", found]
 
         if failed:
             lines.append("")
