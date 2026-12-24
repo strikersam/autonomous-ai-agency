@@ -241,6 +241,8 @@ async def test_an_edit_on_the_host_is_shown_even_with_a_sandbox(tmp_path, sandbo
     (E2BSandboxSession(base=None), True, True, False),
     (E2BSandboxSession("-removed.py", base=None), False, True, False),
     (E2BSandboxSession("+new file", stderr="fatal: bad object"), False, True, False),
+    (E2BSandboxSession("+new file", stderr="error: Could not access 'moved.py'"), False, True, False),
+    (E2BSandboxSession("+x", stderr="warning: LF will be replaced, no error: here"), False, True, True),
     (E2BSandboxSession("+cut short", exit_code=124), False, True, False),
     (E2BSandboxSession("+in the sandbox"), True, True, True),
 ])
@@ -343,3 +345,26 @@ async def test_an_earlier_file_fixed_by_a_command_is_committed_with_the_revision
                            cwd=root, capture_output=True, text=True, check=True).stdout.split()
     assert judge["verdict"] == "APPROVED" and shown == ["f1.md", "f2.md"]
     assert steps[-1]["changed_files"] == ["f1.md"], "it reports only what it recorded"
+
+
+def test_two_long_answers_both_reach_the_judge_whole():
+    from agent.judge_brief import conclusions, findings
+
+    def step(n):
+        return {"step_id": n, "status": "applied", "description": "d", "observations": [
+            *[{"tool": "read_file", "result": "x" * 700}] * 10,
+            {"tool": "finish", "result": f"START{n} " + "word " * 1000 + f"END{n}"}]}
+
+    text, shown = findings([step(1), step(2)]), conclusions([step(1), step(2)])
+    for mark in ("START1", "END1", "START2", "END2"):
+        assert mark in text and mark in shown
+    assert text.startswith("[earlier findings clipped") and len(text) < 20_000
+    assert len(findings([step(n) for n in range(30)])) < 36_000
+
+
+def test_a_resumed_run_keeps_the_answer_and_marks_what_it_cut():
+    from agent.run_resume import _slim
+
+    saved = _slim({"observations": [{"tool": "finish", "result": "a" * 5000 + "END"},
+                                    {"tool": "read_file", "result": "b" * 5000}]})["observations"]
+    assert saved[0]["result"].endswith("END") and "[clipped, 5000 chars in total]" in saved[1]["result"]

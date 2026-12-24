@@ -57,6 +57,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset({
 _PER_RESULT_CHARS = 800
 _FINDINGS_CHARS = 9000
 _CONCLUSION_CHARS = 6000  # a finish answer is what the person reads, so the judge gets as much of it
+_ANSWERS_CHARS = 24_000  # shared by all finish answers of a run
 _COMMAND_CHARS = 300
 
 
@@ -118,7 +119,7 @@ def conclusions(step_results: list[dict[str, Any]], plan: Any = None) -> str:
                 if isinstance(o, dict) and o.get("tool") == "finish"]
         if said and said[-1] and said[-1] != "done inspecting":
             # Quoted, so a heading in it does not pass for a section of the report.
-            quoted = "\n".join(f"> {line}" for line in _clip(redact_secrets(said[-1]), _CONCLUSION_CHARS).splitlines())
+            quoted = "\n".join(f"> {line}" for line in clip(redact_secrets(said[-1]), _answer_limit(step_results)).splitlines())
             parts.append(f"**{str(step.get('description') or '')[:100]}**\n\n{quoted}")
     return "\n\n".join(parts)
 
@@ -137,8 +138,27 @@ def _text(value: Any) -> str:
         return str(value)
 
 
-def _clip(text: str, limit: int) -> str:
+def clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + f" … [clipped, {len(text)} chars in total]"
+
+
+def _answer_limit(step_results: list[dict[str, Any]]) -> int:
+    """How much of each finish answer is shown, the same for the judge and for the person."""
+    answers = sum(o.get("tool") == "finish" for s in step_results for o in s.get("observations") or []
+                  if isinstance(o, dict))
+    return min(_CONCLUSION_CHARS, _ANSWERS_CHARS // max(answers, 1))
+
+
+def _bounded(parts: list[tuple[bool, str]]) -> str:
+    """The parts in order: every answer (flagged), and the newest of the rest that fit."""
+    total, room, kept = sum(len(text) + 1 for _, text in parts), _FINDINGS_CHARS, []
+    for is_answer, text in reversed(parts):
+        if not is_answer:
+            room -= len(text) + 1
+        if is_answer or room >= 0:
+            kept.append(text)
+    dropped = len(kept) < len(parts)
+    return (f"[earlier findings clipped, {total} chars in total]\n" if dropped else "") + "\n".join(reversed(kept))
 
 
 def findings(step_results: list[dict[str, Any]]) -> str:
@@ -149,22 +169,20 @@ def findings(step_results: list[dict[str, Any]]) -> str:
     """
     from packages.security.redact import redact_secrets
 
-    parts: list[str] = []
+    parts: list[tuple[bool, str]] = []
+    answer_limit = _answer_limit(step_results)
     for step in step_results:
-        parts.append(f"Step {step.get('step_id')} ({step.get('status')}): {step.get('description', '')}")
+        parts.append((False, f"Step {step.get('step_id')} ({step.get('status')}): {step.get('description', '')}"))
         for obs in step.get("observations") or []:
             if not isinstance(obs, dict):
                 continue
             # Redacted before it is cut: half a key no longer looks like one.
-            limit = _CONCLUSION_CHARS if obs.get("tool") == "finish" else _PER_RESULT_CHARS
-            body = _clip(redact_secrets(_text(obs.get("result"))), limit)
+            is_answer = obs.get("tool") == "finish"
+            body = clip(redact_secrets(_text(obs.get("result"))), answer_limit if is_answer else _PER_RESULT_CHARS)
             args = obs.get("args")
             command = redact_secrets(str(args.get("cmd") or ""))[:_COMMAND_CHARS] if isinstance(args, dict) else ""
-            parts.append(f"- {obs.get('tool', '?')}{f' `{command}`' if command else ''}: {body}")
-    text = "\n".join(parts)
-    if len(text) > _FINDINGS_CHARS:
-        text = f"[earlier findings clipped, {len(text)} chars in total]\n" + text[-_FINDINGS_CHARS:]
-    return text or "(no findings recorded)"
+            parts.append((is_answer, f"- {obs.get('tool', '?')}{f' `{command}`' if command else ''}: {body}"))
+    return _bounded(parts) or "(no findings recorded)"
 
 
 def clip_content(path: str, text: str, limit: int) -> str:

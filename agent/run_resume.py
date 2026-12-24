@@ -36,6 +36,7 @@ import weakref
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
+from agent import judge_brief
 from agent.models import AgentPlan
 from packages.security.git_dirs import is_gits_own
 from packages.task_dirs import TaskDir
@@ -46,6 +47,7 @@ log = logging.getLogger("qwen-proxy")
 SCHEMA = 1
 MAX_STATE_BYTES = 2_000_000
 MAX_OBSERVATION_CHARS = 4_000
+MAX_ANSWER_CHARS = 20_000  # a finish answer is the result of an analysis: more than is ever shown of one
 # Attempts that ended without finishing one more step, and not because of an outage.
 MAX_STALLS = 3
 # Leftovers of running tools, for a repository that does not ignore them.
@@ -114,7 +116,8 @@ def _slim(result: dict[str, Any]) -> dict[str, Any]:
     observations = []
     for obs in result.get("observations") or []:
         if isinstance(obs, dict):
-            observations.append({**obs, "result": str(obs.get("result", ""))[:MAX_OBSERVATION_CHARS]})
+            limit = MAX_ANSWER_CHARS if obs.get("tool") == "finish" else MAX_OBSERVATION_CHARS
+            observations.append({**obs, "result": judge_brief.clip(str(obs.get("result", "")), limit)})
     return {**result, "observations": observations}
 
 
@@ -464,7 +467,7 @@ class RunResume:
                          result.get("step_id"), self.key, path)
                 return None
             files[path] = {"content": content, "base": base}
-        return {"result": _keep_fingerprints(result, redact_value(_slim(result))), "files": files}
+        return {"result": _keep_fingerprints(result, _slim(redact_value(result))), "files": files}
 
     async def _current(self, runner: Any, path: str) -> str | None:
         """What the step really left in *path*: a tool or command may have edited it last."""

@@ -177,7 +177,8 @@ async def sandbox_diff(session: Any, max_chars: int = 12000, unread: str | None 
         raw = await session.call_tool("run_command", {"cmd": _sandbox_diff_cmd(session), "timeout": 60})
         data = json.loads(raw)
         out = data.get("stdout") or ""
-        failed = bool(data.get("exit_code")) or "fatal:" in (data.get("stderr") or "")
+        failed = bool(data.get("exit_code")) or bool(
+            re.search(r"^(fatal|error):", data.get("stderr") or "", re.MULTILINE))
         if failed and not out.strip():
             return unread
     except Exception as exc:  # noqa: BLE001 - no diff is a gap, not a crash
