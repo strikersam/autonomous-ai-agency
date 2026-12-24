@@ -273,7 +273,7 @@ def test_scan_forgets_markers_that_are_gone(tmp_path: Path):
     reported = _known_marker("./fixed.py", title="Login is broken", issue_id="he_1")
     loop._register_issue(reported)
 
-    loop._retire_solved_markers()
+    loop._retire_solved_findings()
 
     status = loop.get_status()
     assert [i["title"] for i in status["active_issues"]] == ["Code marker in ./open.py:1", "Login is broken"]
@@ -294,5 +294,37 @@ def test_unreadable_file_keeps_its_marker(tmp_path: Path):
     (tmp_path / "folder.py").mkdir()  # reading a directory is an OSError, not "file gone"
     loop = ImprovementLoop(repo_root=tmp_path)
     loop._register_issue(_known_marker("./folder.py"))
-    loop._retire_solved_markers()
+    loop._retire_solved_findings()
     assert len(loop.get_status()["active_issues"]) == 1
+
+
+def test_marker_after_a_lone_cr_is_kept(tmp_path: Path):
+    """grep counts only LF, so the line numbers must be counted the same way."""
+    (tmp_path / "mod.py").write_bytes(b"x = 'a\rb'\ny = 1\n# TODO: later\n")
+    loop = ImprovementLoop(repo_root=tmp_path)
+    (found,) = loop._scan_todo_fixme()
+    loop._register_issue(found)
+    loop._retire_solved_findings()
+    assert len(loop.get_status()["active_issues"]) == 1
+
+
+def test_missing_test_findings_are_retired_once_tested(tmp_path: Path):
+    (tmp_path / "tests").mkdir()
+    for name in ("bare.py", "covered.py"):
+        (tmp_path / name).write_text("x = 1\n")
+    loop = ImprovementLoop(repo_root=tmp_path)
+    for issue in loop._scan_missing_tests():
+        loop._register_issue(issue)
+    (tmp_path / "tests" / "test_covered.py").write_text("")
+    loop._retire_solved_findings()
+    assert [i["title"] for i in loop.get_status()["active_issues"]] == ["No test coverage: bare.py"]
+
+
+def test_odd_record_and_other_categories_do_not_stop_the_recheck(tmp_path: Path):
+    loop = ImprovementLoop(repo_root=tmp_path)
+    (tmp_path / "here.py").write_text("x = 1\n")
+    loop._register_issue(_known_marker("./here.py", line_number="one"))
+    loop._register_issue(_known_marker("./note.py", category=IssueCategory.SECURITY))
+    loop._register_issue(_known_marker("./gone.py"))
+    loop._retire_solved_findings()
+    assert [i["file_path"] for i in loop.get_status()["active_issues"]] == ["./here.py", "./note.py"]

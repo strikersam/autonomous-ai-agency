@@ -42,6 +42,7 @@ _MARKER_PATTERN = r"#[[:space:]]*(FIXME|TODO|HACK|XXX)[[:space:]]*[:(]"
 _SCAN_EXCLUDED_DIRS = ("tests", ".venv", "venv", "site-packages", "node_modules",
                        "llm-task-*")
 _MARKER_TITLE = "Code marker in "
+_UNTESTED_TITLE = "No test coverage: "
 _CRITICAL_CRON = "* * * * *"    # fires within 60 s — for test failures
 _LOW_CRON = "0 9 * * *"         # daily at 9 am — for low-priority issues
 
@@ -302,7 +303,7 @@ class ImprovementLoop:
 
     def _scan_cycle(self) -> list[DetectedIssue]:
         log.info("ImprovementLoop: starting scan cycle")
-        self._retire_solved_markers()
+        self._retire_solved_findings()
         issues: list[DetectedIssue] = []
         issues.extend(self._scan_test_failures())
         issues.extend(self._scan_todo_fixme())
@@ -453,16 +454,32 @@ class ImprovementLoop:
             log.warning("ImprovementLoop: todo scan error: %s", exc)
         return []
 
-    def _retire_solved_markers(self) -> None:
-        """Resolve known markers that are gone or sit in a folder no longer scanned.
+    def _retire_solved_findings(self) -> None:
+        """Resolve known markers and missing tests that a scan would not report now.
 
         The CEO reads the active list every cycle, so a finding that is never
         retired keeps producing new tasks about code that needs none.
         """
+        tested = self._tested_modules()
         for issue in self.get_status()["active_issues"]:
-            if (str(issue.get("title", "")).startswith(_MARKER_TITLE) and issue.get("file_path")
-                    and not self._marker_stands(issue["file_path"], issue.get("line_number"))):
-                self.mark_resolved(issue["issue_id"])
+            try:
+                title, path = str(issue.get("title", "")), issue.get("file_path")
+                category = issue.get("category")
+                if not path:
+                    continue
+                if category == IssueCategory.TODO_FIXME and title.startswith(_MARKER_TITLE):
+                    stands = self._marker_stands(path, issue.get("line_number"))
+                elif category == IssueCategory.MISSING_TEST and title.startswith(_UNTESTED_TITLE):
+                    stands = (self._repo_root / path).exists() and Path(path).stem not in tested
+                else:
+                    continue
+                if not stands:
+                    self.mark_resolved(issue["issue_id"])
+            except Exception as exc:  # one odd record must not stop the scan
+                log.warning("ImprovementLoop: could not recheck a finding: %s", exc)
+
+    def _tested_modules(self) -> set[str]:
+        return {f.stem.replace("test_", "") for f in (self._repo_root / "tests").glob("test_*.py")}
 
     def _marker_stands(self, file_path: str, line_number: int | None) -> bool:
         """Whether the scan would still report a marker on this line."""
@@ -470,7 +487,8 @@ class ImprovementLoop:
         if any(fnmatch(part, skip) for part in folders for skip in _SCAN_EXCLUDED_DIRS):
             return False
         try:
-            text = (self._repo_root / file_path).read_text(encoding="utf-8", errors="replace")
+            # Not read_text(): it breaks lines at a lone CR, grep does not.
+            text = (self._repo_root / file_path).read_bytes().decode("utf-8", "replace")
         except FileNotFoundError:
             return False
         except OSError:
@@ -482,8 +500,7 @@ class ImprovementLoop:
 
     def _scan_missing_tests(self) -> list[DetectedIssue]:
         try:
-            test_dir = self._repo_root / "tests"
-            existing = {f.stem.replace("test_", "") for f in test_dir.glob("test_*.py")}
+            existing = self._tested_modules()
             issues = []
             for py_file in self._repo_root.glob("*.py"):
                 if py_file.stem.startswith("_") or py_file.stem in ("proxy", "conftest"):
@@ -493,7 +510,7 @@ class ImprovementLoop:
                         issue_id="mt_" + secrets.token_hex(4),
                         category=IssueCategory.MISSING_TEST,
                         severity=IssueSeverity.LOW,
-                        title=f"No test coverage: {py_file.name}",
+                        title=f"{_UNTESTED_TITLE}{py_file.name}",
                         description=f"`{py_file.name}` has no test file in `tests/`.",
                         file_path=str(py_file.relative_to(self._repo_root)),
                     ))
