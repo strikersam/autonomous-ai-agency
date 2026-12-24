@@ -89,6 +89,7 @@ class _Ctx:
     planned: list[str] | None
     base_ref: str | None
     report: GateReport
+    chosen: list[str] = field(default_factory=list)
 
 
 def _norm(path: str) -> str:
@@ -139,7 +140,7 @@ def _check_scope(ctx: _Ctx) -> None:
     if not ctx.planned:
         ctx.report.evidence.append("scope: plan named no files, not checked")
         return
-    planned = set(ctx.planned)
+    planned = {*ctx.planned, *ctx.chosen}
 
     def in_plan(path: str) -> bool:
         return any(path == p or path.startswith(p + "/") for p in planned)
@@ -310,15 +311,19 @@ def run_pr_gate(
     goal: str = "",
     planned_files: list[str] | None = None,
     base_ref: str | None = None,
+    chosen_files: list[str] | None = None,
 ) -> GateReport:
     """Run every pre-PR check over ``changed_files`` and report blockers and evidence.
 
     ``planned_files`` enables the scope check and ``base_ref`` the size check;
     callers that pass neither get the original file-level checks only.
+    ``chosen_files`` were picked by the executor where the plan had a placeholder:
+    they are in scope, but only the plan can authorise removing a file.
     """
     changed = sorted({_norm(f) for f in changed_files if f.strip()})
     planned = sorted({_norm(f) for f in planned_files if f.strip()}) if planned_files else None
-    ctx = _Ctx(Path(root), changed, goal, planned, base_ref, GateReport())
+    chosen = [_norm(f) for f in chosen_files or [] if f.strip()]
+    ctx = _Ctx(Path(root), changed, goal, planned, base_ref, GateReport(), chosen)
     if not changed:
         return ctx.report
     _check_protected(ctx)

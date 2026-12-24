@@ -144,6 +144,8 @@ def disks(tmp_path, monkeypatch):
     free = {str(app): 50 * 1024 ** 3, str(tmp): 80 * 1024 ** 2}
     monkeypatch.setattr(wb.shutil, "disk_usage", lambda path: type("Usage", (), {"free": free[str(path)]})())
     monkeypatch.setattr(tempfile, "tempdir", str(tmp))
+    monkeypatch.setenv("TMPDIR", str(tmp))
+    monkeypatch.setattr(wb, "_replaced_temp_dirs", [])
     monkeypatch.setattr(wb, "_usual_temp_dirs", lambda: [str(tmp)])
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", "/unset-after-the-test")
     monkeypatch.delenv("GIT_CEILING_DIRECTORIES")

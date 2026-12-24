@@ -38,12 +38,17 @@ _HEAD_CHARS = 12_000
 _EXCERPT_CHARS = 40_000
 _WINDOW_LINES = 40
 _MAX_TARGETS = 3
+_EARLIER_STEPS = 6
+_FINDING_CHARS = 1_200
 
 
 def project_path(root: str | os.PathLike[str], path: Any) -> str:
     """*path* relative to the workspace when it names a file under a known container root."""
     text = str(path if path is not None else "").strip()
     clean = posixpath.normpath(text) if text else ""
+    for own in {os.fspath(root).replace("\\", "/"), os.path.realpath(root).replace("\\", "/")}:
+        if own.strip("/") and clean.startswith(own.rstrip("/") + "/"):
+            return clean[len(own.rstrip("/")) + 1:]  # the same file, as tool output may spell it
     for base in _CONTAINER_ROOTS:
         if clean != base and not clean.startswith(base + "/"):
             continue
@@ -101,6 +106,17 @@ def split_targets(root: str | os.PathLike[str], step: dict[str, Any]) -> tuple[l
 
 def _not_a_file(root: str | os.PathLike[str], path: str) -> bool:
     return is_placeholder(path) or os.path.isdir(os.path.join(root, path))
+
+
+def earlier_findings(step_results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What the run's earlier steps did and saw, as one short tool observation (none: empty list)."""
+    notes = []
+    for result in step_results[-_EARLIER_STEPS:]:
+        seen = [str(o.get("result", ""))[:_FINDING_CHARS] for o in (result.get("observations") or [])[-3:]]
+        notes.append({"step": result.get("step_id"), "description": result.get("description"),
+                      "status": result.get("status"), "changed_files": result.get("changed_files") or [],
+                      "found": seen})
+    return [{"tool": "earlier_steps", "result": notes}] if notes else []
 
 
 async def choose_targets(runner: Any, model: str, goal: str, step: dict[str, Any], hints: list[str],
@@ -251,32 +267,129 @@ class Answer:
     action: str
     content: str = ""
     edits: list[tuple[list[str], list[str]]] = field(default_factory=list)
+    others: list[str] = field(default_factory=list)  # further files the same reply also changes
+    target: str = ""  # the file this request was for, when others were asked for separately
 
 
-_HEADER = re.compile(r"FILE:\s*(?P<path>[^\r\n]+)\s*ACTION:\s*(?P<action>create|replace|append|edit|none)\b")
+# Models decorate these two lines: **FILE:** `a.py`, ### File: a.py, **ACTION: edit**.
+_FILE = re.compile(r"(?<![A-Za-z])FILE[*_`]{0,3}:", re.I)
+_ACTION = re.compile(r"(?<![A-Za-z])ACTION[*_`]{0,3}:[\s*_`]{0,6}(create|replace|append|edit|none)(?![A-Za-z0-9])", re.I)
+_EDIT_MARK = re.compile(r"^[ \t]{0,3}(?:<{5,9}|>{5,9})(?![<>])", re.M)  # any spelling of a SEARCH/REPLACE marker
 _SEARCH, _SPLIT, _REPLACE = "<<<<<<< SEARCH", "=======", ">>>>>>> REPLACE"
 
 
-def parse_answer(raw: str, fallback_path: str) -> Answer | None:
+@dataclass
+class _Header:
+    path: str
+    action: str
+    rest: str  # what follows the action on its own line
+    next_line: int
+
+    def body(self, lines: list[str]) -> str:
+        return "\n".join([self.rest, *lines[self.next_line:]])
+
+
+def _label_value(line: str) -> str | None:
+    """What follows ``FILE:`` on *line*, without the bold marks and quotes around it; None without a label."""
+    label = _FILE.search(line)
+    if not label:
+        return None
+    value = line[label.end():].strip()
+    for mark in ("***", "**", "__", "*", "_"):
+        if line[:label.start()].endswith(mark):  # the bold opened before the label closes after it
+            value = value[len(mark):] if value.startswith(mark) else value.removesuffix(mark)
+            break
+    value = value.strip()
+    if len(value) > 4 and value.startswith("**") and value.endswith("**"):
+        value = value[2:-2]
+    return re.sub(r"[`'\"]?[ ]*[,;|][ ]*$", "", value).strip("`'\" ")  # FILE: `a.py`, ACTION: edit
+
+
+def _read_header(lines: list[str], start: int = 0) -> _Header | None:
+    """The FILE/ACTION pair that begins on line *start*."""
+    line = lines[start]
+    action, at = _ACTION.search(line), start
+    if action:
+        before = line[:action.start()]
+        name = before.rstrip(" \t*_`#>")  # marks touching the name may be part of it: _private_
+        line = name + (before[len(name):].split() or [""])[0] if before[len(name):len(name) + 1].strip() else name
+    path = _label_value(line)
+    if path is None:
+        return None
+    if not action:
+        at = next((i for i in range(start + 1, len(lines)) if lines[i].strip()), start)
+        action = _ACTION.match(lines[at].lstrip(" \t*_`#>")) if at > start else None
+        if not action:
+            return None
+    rest = re.sub(r"^(?:[*_]|`{1,2}(?!`))+", "", action.string[action.end():])
+    return _Header(path, action.group(1).lower(), rest, at + 1)
+
+
+def _first_header(lines: list[str]) -> _Header | None:
+    return next((h for i in range(len(lines)) if (h := _read_header(lines, i))), None)
+
+
+def parse_answer(raw: str, fallback_path: str, root: str | os.PathLike[str] | None = None) -> Answer | None:
     """Read a ``FILE:``/``ACTION:`` answer; None when it is malformed or cut off."""
-    header = _HEADER.search(raw)
+    lines = raw.replace("\r\n", "\n").split("\n")
+    header = _first_header(lines)
     if not header:
         return None
-    path = header.group("path").strip().strip("`'\"") or fallback_path
-    if header.group("action") == "none":
+    path = header.path or fallback_path
+    if header.action == "none":
         return Answer(path, "none")
-    body = raw[header.end():]
-    if header.group("action") == "edit":
-        edits = _parse_edits(body)
-        return Answer(path, "edit", edits=edits) if edits else None
-    block = _fenced_block(body)
+    if header.action == "edit":
+        edits, others = _parse_edits(header.body(lines), path, root)
+        return Answer(path, "edit", edits=edits, others=others) if edits else None
+    block = _fenced_block(header.body(lines))
     if block is None:
         return None
     content, after = block
-    if path.lower().endswith((".md", ".mdx")) and after and not after.startswith("FILE:"):
+    following = _read_header(after.split("\n")) if after else None
+    if path.lower().endswith((".md", ".mdx")) and after and not following:
         # Either that fence belonged to the document or chatter follows it: asking again is the only safe answer.
         return None
-    return Answer(path, header.group("action"), content=content)
+    others = [following.path] if following and _spelling(root, following.path) != _spelling(root, path) else []
+    return Answer(path, header.action, content=content, others=others)
+
+
+def _spelling(root: str | os.PathLike[str] | None, path: str) -> str:
+    return posixpath.normpath(project_path(root, path) if root is not None else path)
+
+
+def _names_file(lines: list[str], at: int, own: str, root: str | os.PathLike[str] | None) -> str | None:
+    """The file (in its one spelling) that line *at* introduces between two edit blocks; None for prose.
+
+    A full header always counts, and so does a lone ``FILE:`` label with a file-like name or one word
+    (``Dockerfile``): the file may exist only in the sandbox. A bare heading (``### b.txt``) counts only for the answer's own
+    file or one that exists here, so ``### 1.2`` or a quoted note changes nothing.
+    """
+    header = _read_header(lines, at)
+    if header:
+        return _spelling(root, header.path) if header.path else own
+    text = lines[at].strip()
+    if not text or len(text) > 300:
+        return None
+    label = _label_value(text)
+    named = label and re.search(r"[\w\])]\.\w{1,10}$|\w/[\w.]", label)
+    # A line that is only the label and one word names a file too (Dockerfile); a quoted note does not.
+    alone = label and _FILE.match(text.lstrip(" \t*_`#"))
+    if (named or alone) and " " not in label:
+        return _spelling(root, label)
+    bare = re.sub(r"^[#>\s]*(?:\d{1,3}[.)]\s+)?", "", text)
+    for name in dict.fromkeys((label, bare, bare.strip("*`: "), bare.strip("*_`: "))):
+        if name and ("." in name or "/" in name or name == own):
+            spelled = _spelling(root, name)
+            if spelled == own or _is_file(root, spelled):
+                return spelled
+    return None
+
+
+def _is_file(root: str | os.PathLike[str] | None, name: str) -> bool:
+    try:
+        return root is not None and os.path.isfile(os.path.join(root, name))
+    except (OSError, ValueError):
+        return False
 
 
 def _fenced_block(body: str) -> tuple[str, str] | None:
@@ -302,41 +415,46 @@ def _fenced_block(body: str) -> tuple[str, str] | None:
     return None
 
 
-def _parse_edits(body: str) -> list[tuple[list[str], list[str]]] | None:
-    """SEARCH/REPLACE blocks, or None if any is unfinished or ambiguous."""
+def _parse_edits(body: str, path: str, root: str | os.PathLike[str] | None = None,
+                 ) -> tuple[list[tuple[list[str], list[str]]] | None, list[str]]:
+    """This file's SEARCH/REPLACE blocks (None if any is unfinished or ambiguous) and the other files named."""
     edits: list[tuple[list[str], list[str]]] = []
+    others: list[str] = []
     part: str | None = None
+    own = current = _spelling(root, path)
     search: list[str] = []
     replace: list[str] = []
-    for line in body.replace("\r\n", "\n").split("\n"):
+    lines = body.replace("\r\n", "\n").split("\n")
+    for at, line in enumerate(lines):
         mark = line.rstrip()
         if mark == _SEARCH:
             if part is not None:
-                return None
+                return None, others
             part, search, replace = "search", [], []
         elif mark == _SPLIT and part is not None:
             if part == "replace":
-                return None  # a second divider: which one splits the block is a guess
+                return None, others  # a second divider: which one splits the block is a guess
             part = "replace"
         elif mark == _REPLACE:
             if part != "replace":
-                return None
-            edits.append((search, replace))
+                return None, others
+            if current == own:
+                edits.append((search, replace))
+            elif current not in others:
+                others.append(current)
             part = None
-        elif part == "search":
-            search.append(line)
-        elif part == "replace":
-            replace.append(line)
-        elif mark.startswith("FILE:"):
-            break
-    return None if part is not None else edits or None
+        elif part is not None:
+            (search if part == "search" else replace).append(line)
+        else:
+            current = _names_file(lines, at, own, root) or current
+    return (None if part is not None else edits or None), others
 
 
 def was_cut_off(raw: str) -> bool:
     """True when the answer starts a block it never finishes."""
     if raw.count(_SEARCH) > raw.count(_REPLACE):
         return True
-    return bool(_HEADER.search(raw)) and "```" in raw and not raw.rstrip().endswith("```") and _SEARCH not in raw
+    return _first_header(raw.split("\n")) is not None and "```" in raw and not raw.rstrip().endswith("```") and _SEARCH not in raw
 
 
 def format_feedback(raw: str) -> str:
@@ -354,8 +472,11 @@ def apply_answer(answer: Answer, view: FileView, clean: Any) -> tuple[str | None
     """The file as *answer* leaves it, or ``(None, what to fix)``. *clean* tidies model-written text."""
     if answer.action == "none":
         return None, "ACTION: none is not accepted here: the target file still needs this step's edit."
+    if answer.others:
+        return None, (f"Your answer also changes {', '.join(answer.others[:3])}, and nothing was written. This request "
+                      f"is for one file: return only the change to {answer.target or view.path or answer.path}.")
     if answer.action == "edit":
-        return _apply_edits(answer.edits, view.text)
+        return _changed(answer, view, *_apply_edits(answer.edits, view.text))
     if answer.action == "append":
         if not answer.content.strip():
             return None, "Your answer adds nothing. Return the text to add, or use ACTION: edit."
@@ -366,7 +487,15 @@ def apply_answer(answer: Answer, view: FileView, clean: Any) -> tuple[str | None
                       "Use ACTION: edit with SEARCH/REPLACE blocks, or ACTION: append.")
     if view.text.strip() and not answer.content.strip():
         return None, f"Your answer would leave {answer.path} empty. Return its content, or use ACTION: edit."
-    return clean(answer.content), ""
+    return _changed(answer, view, clean(answer.content), "")
+
+
+def _changed(answer: Answer, view: FileView, text: str | None, problem: str) -> tuple[str | None, str]:
+    """Refuse an answer that leaves an existing file as it is: it is not this step's change."""
+    if text is not None and view.text and text == view.text:
+        return None, (f"Your answer changes nothing in {answer.path}. Return the edit this step needs, or "
+                      "ACTION: none if an earlier edit in this run already made it.")
+    return text, problem
 
 
 def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str) -> tuple[str | None, str]:
@@ -399,15 +528,25 @@ def _places(lines: list[str], wanted: list[str]) -> list[int]:
 
 
 async def generate_answer(runner: Any, model: str, messages: list[dict[str, str]],
-                          target: str) -> tuple[Answer | None, str]:
-    """One write request, with one reformatting pass for an answer that is complete but misshapen."""
+                          target: str, own_turn: list[str] | None = None) -> tuple[Answer | None, str]:
+    """One write request, with one reformatting pass for an answer that is complete but misshapen.
+
+    A second file in the reply is left out silently only when it is in *own_turn*: the step asks for it separately.
+    """
     from agent.prompts import build_reformat_prompt
 
     response = await runner._chat_text(model, messages)
-    answer = parse_answer(response, target)
+    root = runner.tools.root
+    answer = parse_answer(response, target, root)
     # A cut-off answer must be asked for again: reformatting would close it and pass it off as whole.
     if answer is None and not was_cut_off(response):
-        answer = parse_answer(await runner._chat_text(model, build_reformat_prompt(response)), target)
+        answer = parse_answer(await runner._chat_text(model, build_reformat_prompt(response)), target, root)
+        if answer is not None and _EDIT_MARK.search(response) and answer.action != "edit":
+            answer = None  # small edits reshaped into a whole file would drop every line they left out
     if answer is not None:
-        answer.path = project_path(runner.tools.root, answer.path)
+        answer.path = project_path(root, answer.path)
+        answer.target = target
+        # The target's own turn is this one: leaving its edit out would lose it.
+        separate = {_spelling(root, f) for f in own_turn or []} - {_spelling(root, target)}
+        answer.others = [f for f in answer.others if _spelling(root, f) not in separate]
     return answer, response

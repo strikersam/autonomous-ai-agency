@@ -239,3 +239,21 @@ def test_burn_in_cli_offline_mode_exits_1_when_not_ready(burn_in, tmp_path):
     finally:
         _sys.argv = old_argv
     assert exit_code == 1  # not ready
+
+
+def test_the_status_request_names_itself(burn_in, monkeypatch):
+    """2026-12-23: Cloudflare answered 403 to Python's default client name."""
+    import io
+
+    seen = {}
+
+    class Reply(io.BytesIO):
+        status = 200
+
+    def fake_urlopen(req, timeout):
+        seen["agent"] = req.get_header("User-agent")
+        return Reply(b"{}")
+
+    monkeypatch.setattr(burn_in.urllib.request, "urlopen", fake_urlopen)
+    assert burn_in.fetch_status_json("https://example.test/status") == {}
+    assert seen["agent"] and "urllib" not in seen["agent"].lower()

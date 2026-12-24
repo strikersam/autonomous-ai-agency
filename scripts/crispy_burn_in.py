@@ -136,7 +136,9 @@ def evaluate_burn_in(history: dict[str, Any] | None) -> dict[str, Any]:
 
 def fetch_status_json(url: str) -> dict[str, Any]:
     """Fetch /api/autonomy/status and return the parsed JSON."""
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    # The host's Cloudflare refuses Python's default client name with a 403.
+    req = urllib.request.Request(url, headers={
+        "Accept": "application/json", "User-Agent": "autonomous-ai-agency-burn-in/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             if resp.status != 200:

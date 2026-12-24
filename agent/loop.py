@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import run_resume, step_files
+from agent import run_resume, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -947,12 +947,16 @@ class AgentRunner:
                         break
 
                 step_data = step.model_dump()
+                self._earlier_steps = step_results
                 self._log_event(session_id, "step_start", {"step_id": step_data["id"], "description": step_data["description"]})
                 cm_token = _cm_metrics.begin_step(_cm_metrics.assign_arm(cm_seed, step_data["id"]))
                 result = {}
                 try:
                     async with _timed_phase("execute_step", step_id=step_data["id"]):
-                        result = await self._execute_step(plan.goal, step_data, requested_model, user_id, memory_store)
+                        result = await step_repair.execute_with_repairs(
+                            step_data,
+                            lambda s: self._execute_step(plan.goal, s, requested_model, user_id, memory_store),
+                            lambda expected_s: self._exploration_time_up(0.8, expected_s))
                 except Exception as exc:
                     if resume is None or not run_resume.is_outage_error(exc):
                         raise
@@ -963,6 +967,8 @@ class AgentRunner:
                 # the orchestrator's context stays lean.  (1-2k token budget.)
                 condensed = ContextManager.condense_step_result(result)
                 self._log_event(session_id, "step_complete", condensed)
+                if step_data.get("resolved_files"):
+                    result["resolved_files"] = step_data["resolved_files"]
                 step_results.append(result)
                 if resume is not None:
                     if run_resume.is_outage_step(result):
@@ -1402,8 +1408,8 @@ class AgentRunner:
         plan.steps = plan.steps[:max_steps]
         return step_files.reject_placeholders(plan)
 
-    def _exploration_time_up(self) -> bool:
-        """True once 60% of the run's time budget is spent (never without a budget).
+    def _exploration_time_up(self, share: float = 0.6, expected_s: float = 0.0) -> bool:
+        """True once *share* (60%), counting *expected_s* of work still to start, of the run's time budget is spent (never without a budget).
 
         The remaining 40% covers the write and verify calls of the current step
         and the judge, which cannot be skipped the way exploration can.
@@ -1412,7 +1418,7 @@ class AgentRunner:
         started = getattr(self, "_run_started", None)
         if budget <= 0 or started is None:
             return False
-        return time.perf_counter() - started > budget * 0.6
+        return time.perf_counter() - started + expected_s > budget * share
 
     async def _execute_step(
         self,
@@ -1425,7 +1431,8 @@ class AgentRunner:
     ) -> dict[str, Any]:
         observations: list[dict[str, Any]] = []
         context_items: list[dict[str, Any]] = []
-        changed_files: list[str] = []
+        earlier = step_files.earlier_findings(getattr(self, "_earlier_steps", []))
+        changed_files: list[str] = list(step.get("carried_changes") or [])  # a repair keeps the first attempt's
         retries = 0
         target_files, file_hints = step_files.split_targets(self.tools.root, step)
 
@@ -1495,7 +1502,7 @@ class AgentRunner:
                 # passed verbatim; older ones are summarised.
                 masked_obs = self.ctx.mask_observations(observations)
                 tool_messages = build_tool_prompt(
-                    goal=goal, step=step, observations=masked_obs, remaining_calls=remaining,
+                    goal=goal, step=step, observations=[*earlier, *masked_obs], remaining_calls=remaining,
                     api_user=(user_id, getattr(getattr(self, "github", None), "token", None)),
                 )
                 # run_code's allow-list comes from this base prompt only: the
@@ -1657,10 +1664,12 @@ class AgentRunner:
                 "models": {"executor": executor_model, "verifier": verifier_model},
             }
 
-        if file_hints and step.get("type") in ("edit", "create") and not (changed_files and not target_files):
+        if file_hints and step.get("type") in ("edit", "create"):
             # The plan only described these files; now that the step has looked around, name them.
+            # Asked even after a tool-loop write: that may have been an unrelated file.
             chosen, reason = await step_files.choose_targets(
-                self, executor_model, goal, step, file_hints, context_items)
+                self, executor_model, goal, step, file_hints, [*earlier, *context_items[-7:]])
+            step["resolved_files"] = chosen
             target_files = list(dict.fromkeys([*target_files, *chosen]))
             if not target_files:
                 return {
@@ -1758,7 +1767,7 @@ class AgentRunner:
                             goal=goal,
                             step=step,
                             target_file=view.path,
-                            context_items=context_items,
+                            context_items=[*earlier, *context_items[-7:]],
                             feedback_issues=feedback_issues,
                             current=view.shown,
                             partial=view.partial,
@@ -1766,6 +1775,7 @@ class AgentRunner:
                                 self, target_file, changed_files),
                         ),
                         view.path,
+                        target_files,
                     )
                 if answer is not None and answer.action == "none" and step_files.no_change_needed(
                         self, answer, target_file, changed_files):
@@ -1813,13 +1823,13 @@ class AgentRunner:
                 # (>= _REWARD_PASS_THRESHOLD), skip the LLM verifier entirely.
                 # Falls back to LLM verifier when reward model is unavailable.
                 reward_score: float | None = None
-                if _REWARD_ENABLED and not syntax_issues:
+                if _REWARD_ENABLED and not syntax_issues and len(new_content) <= 8000:  # it must see all of it
                     scorer = self._get_reward_scorer()
                     if scorer and scorer.is_available:
                         try:
                             reward_result = await scorer.score(
                                 prompt=f"{goal}\nStep: {step.get('description', '')}\nFile: {out_path}",
-                                response=new_content[:8000],
+                                response=new_content,
                             )
                             reward_score = reward_result.score
                             self._log_event(
@@ -2306,7 +2316,7 @@ class AgentRunner:
         # ═══════════════════════════════════════════════════════════════════
         # GitHub Tools
         if tool == "github_read_repo_file":
-            return await self.github.read_repo_file(
+            return await self.github.read_repo_file_compat(
                 repo_name=str(args.get("repo_name", "")),
                 path=str(args.get("path", "")),
                 branch=str(args.get("branch", "main"))
@@ -2336,7 +2346,7 @@ class AgentRunner:
         if tool == "github_list_repos":
             return await self.github.list_repos()
         if tool == "github_list_branches":
-            return await self.github.list_branches(
+            return await self.github.list_branches_compat(
                 repo_name=str(args.get("repo_name", ""))
             )
 
@@ -3494,6 +3504,7 @@ class AgentRunner:
         else:
             diff = await self._judge_diff(step_results, commits)
             lines.append(f"Diff:\n```diff\n{diff}\n```" if diff else "Diff: (unavailable)")
+            lines += step_repair.notes_for_judge(step_results)
         changed = [f for s in step_results if s.get("status") == "applied" for f in (s.get("changed_files") or [])]
         policy = await asyncio.to_thread(review_policy, self.tools.root, 4000, changed)
         if policy:
@@ -3515,11 +3526,13 @@ class AgentRunner:
         from agent.pr_gate import GateReport, resolve_base, run_pr_gate
 
         self._gate_report = GateReport()
-        changed = [
-            f for step in step_results if step.get("status") == "applied"
-            for f in (step.get("changed_files") or [])
-        ]
-        planned = [f for s in plan.steps for f in s.files] if plan else None
+        applied = [step for step in step_results if step.get("status") == "applied"]
+        changed = [f for step in applied for f in (step.get("changed_files") or [])]
+        # A file the executor chose for a placeholder counts only for the step that changed it.
+        chosen = [f for step in applied for f in (step.get("resolved_files") or [])
+                  if f in (step.get("changed_files") or [])]
+        # The same spelling as the changed files, or an absolute planned path looks unplanned.
+        planned = [step_files.project_path(self.tools.root, f) for s in plan.steps for f in s.files] if plan else None
         try:
             base = None
             if commits:
@@ -3528,7 +3541,7 @@ class AgentRunner:
                     return ["Could not find the commit this work started from, so its size could not be checked."]
             self._gate_report = await asyncio.to_thread(
                 run_pr_gate, self.tools.root, changed,
-                goal=plan.goal if plan else "", planned_files=planned, base_ref=base,
+                goal=plan.goal if plan else "", planned_files=planned, base_ref=base, chosen_files=chosen,
             )
             self._gate_base = base
             return self._gate_report.blockers

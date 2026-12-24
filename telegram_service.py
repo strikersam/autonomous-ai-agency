@@ -346,10 +346,12 @@ class NotificationDispatcher:
             for chat_id in self.telegram_chat_ids:
                 try:
                     with httpx.Client(timeout=5.0) as client:
-                        client.post(
+                        reply = client.post(
                             f"https://api.telegram.org/bot{self.telegram_token}/sendMessage",
                             json={"chat_id": chat_id, "text": message, "parse_mode": "Markdown"},
                         )
+                        if reply.status_code >= 400:  # not raise_for_status: its text holds the token
+                            log.warning("Telegram refused a notice for chat %s: HTTP %d", chat_id, reply.status_code)
                 except Exception as exc:
                     log.warning("Telegram notify failed for chat %d: %s", chat_id, exc)
 
