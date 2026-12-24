@@ -1,13 +1,15 @@
 name: Verify Backend Deploy (Altare)
 
 # The backend runs on Altare (https://autonomous-ai-agency.go.altare.global) since
-# 2026-12; Render is retired. Altare builds and restarts the backend from master
-# itself, so this workflow triggers nothing: run it after a merge (Actions ->
-# Verify Backend Deploy (Altare) -> Run workflow) to confirm that commit is the one
-# serving. Manual only, so a merge never spends a check on a deploy still building.
-# History: until 2026-12 this fired the Render deploy hook (auto-deploy was off to
-# save Render's free quota, 2026-11-27).
+# 2026-12; Render is retired. Altare deploys every push to master itself, but now and
+# then it drops one without a trace: two of 40 merges by 2026-12-24 (#2227, #2234) got
+# no deploy, no failure and no notice, and the server kept the old code until the next
+# merge. So every push waits here for its commit to serve. If it does not, Altare is
+# asked once more through its deploy hook (secret ALTARE_DEPLOY_HOOK_URL, from the
+# Altare console -> Deployments -> Deploy hooks); without that secret the run only fails.
 on:
+  push:
+    branches: [master]
   workflow_dispatch:
     inputs:
       reason:
@@ -15,7 +17,7 @@ on:
         required: false
         default: 'manual trigger'
 
-# Minimal permissions: this workflow only reads the backend's public health endpoint.
+# Minimal permissions: reads two public endpoints; the hook is a secret URL.
 permissions:
   contents: read
 
@@ -31,6 +33,8 @@ jobs:
       - name: Verify the new build is actually live
         env:
           EXPECTED_SHA: ${{ github.sha }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          DEPLOY_HOOK: ${{ secrets.ALTARE_DEPLOY_HOOK_URL }}
           # Override with the BACKEND_HEALTH_URL repository variable if the host moves.
           HEALTH_URL: ${{ vars.BACKEND_HEALTH_URL || 'https://autonomous-ai-agency.go.altare.global/api/health' }}
         run: |
@@ -40,12 +44,16 @@ jobs:
           echo "Waiting for $EXPECTED_SHA to come live at $HEALTH_URL"
           MAX_ATTEMPTS=40      # 40 x 30s = 20 minutes
           SLEEP_SECONDS=30
+          REDEPLOY_AT=12       # 6 minutes: a normal deploy is live in 1 to 3
           ATTEMPT=0
           UNVERIFIABLE=0
           sleep 30             # Altare may still be pulling the merge
 
           while [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; do
             ATTEMPT=$((ATTEMPT + 1))
+            # A newer merge may have replaced this one: wait for that commit instead.
+            HEAD_SHA=$(git ls-remote "$REPO_URL" refs/heads/master 2>/dev/null | cut -f1 || true)
+            EXPECTED_SHA="${HEAD_SHA:-$EXPECTED_SHA}"
             BODY=$(curl -sf --max-time 15 "$HEALTH_URL" || true)
             if [ -n "$BODY" ]; then
               LIVE_SHA=$(printf '%s' "$BODY" | jq -r '.commit // empty')
@@ -70,6 +78,14 @@ jobs:
             else
               echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — health endpoint not responding"
             fi
+            if [ "$ATTEMPT" -eq "$REDEPLOY_AT" ]; then
+              if [ -n "$DEPLOY_HOOK" ]; then
+                CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST "$DEPLOY_HOOK" || true)
+                echo "::warning::Altare did not deploy ${EXPECTED_SHA:0:7} by itself; asked it again (HTTP $CODE)."
+              else
+                echo "::warning::Altare did not deploy ${EXPECTED_SHA:0:7}, and ALTARE_DEPLOY_HOOK_URL is not set, so this run cannot ask again."
+              fi
+            fi
             sleep "$SLEEP_SECONDS"
           done
 
@@ -78,5 +94,5 @@ jobs:
             exit 0
           fi
           echo "::error::$EXPECTED_SHA never went live after $((MAX_ATTEMPTS * SLEEP_SECONDS / 60)) minutes."
-          echo "Check the build and restart log in the Altare console (the backend server -> Console / Activity)."
+          echo "In the Altare console: Deployments -> History shows whether it was tried; Deploy latest starts it by hand."
           exit 1

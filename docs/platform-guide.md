@@ -585,8 +585,9 @@ See [`harness/connectors/clients/`](../harness/connectors/clients/) for Aider, C
 Push to `master` — CI does the rest:
 
 1. Python 3.13 tests · frontend build · lint · SAST · secret scan · CVE audit
-2. Altare builds and restarts the backend from `master` by itself; run
-   **Verify Backend Deploy** (`deploy-backend.yml`) to confirm the commit is live
+2. Altare builds and restarts the backend from `master` by itself;
+   **Verify Backend Deploy** (`deploy-backend.yml`) checks that the commit is live and
+   asks Altare once more when it dropped the push (secret `ALTARE_DEPLOY_HOOK_URL`)
 3. React build → GitHub Pages
 
 ```text
