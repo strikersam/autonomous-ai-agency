@@ -888,3 +888,14 @@ def test_altare_ops_controls_are_live_and_take_effect(clean_overrides, monkeypat
     assert settings.altare_ops_interval_seconds == 120
     control_overrides.apply_overrides({"ALTARE_OPS_ENABLED": "false"})
     assert settings.is_altare_ops_enabled is False
+
+
+def test_agency_cycle_timeout_is_a_live_control(clean_overrides, monkeypatch):
+    from agent.agency import _cycle_timeout_s
+
+    monkeypatch.setenv("AGENCY_CYCLE_TIMEOUT_SEC", "900")
+    monkeypatch.setitem(control_overrides._BASE_ENV, "AGENCY_CYCLE_TIMEOUT_SEC", "900")
+    assert get_control("AGENCY_CYCLE_TIMEOUT_SEC").live
+    for raw, seconds in (("1200", 1200), ("5", 60), ("99999", 3600), ("soon", 900)):
+        control_overrides.apply_overrides({"AGENCY_CYCLE_TIMEOUT_SEC": raw})
+        assert _cycle_timeout_s() == seconds

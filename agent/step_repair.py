@@ -57,6 +57,18 @@ def notes_for_judge(steps: list[dict[str, Any]]) -> list[str]:
     ][:5]
 
 
+def unfinished_verdict(failed: dict[str, Any]) -> dict[str, Any]:
+    """The verdict on a run that ended at *failed*: no model needs to say it is not finished.
+
+    Asking the judge anyway cost minutes, and without a brain it paused the run, which then
+    repeated the failed step.
+    """
+    issues = "; ".join(str(issue) for issue in failed.get("issues") or []) or "no reason reported"
+    return {"verdict": "REJECTED", "security": "FAIL", "correctness": "FAIL", "failure_phase": "execute",
+            "notes": f"Not reviewed: step {failed.get('step_id')} failed, so the change is not finished. "
+                     f"{issues[:_REPORTED_CHARS]}"}
+
+
 def _tests_failed(result: dict[str, Any]) -> bool:
     """False only when the check never got past byte-compiling."""
     failed = {c.get("check_id") for c in result.get("check_results") or [] if c.get("status") in ("failed", "untrusted")}
@@ -103,7 +115,10 @@ async def execute_with_repairs(
     failures: list[Any] = []
     tests_failed = False
     for attempt in range(1, MAX_REPAIRS + 1):
-        if not _failed_its_tests(result) or out_of_time(slowest):
+        if not _failed_its_tests(result):
+            break
+        if out_of_time(slowest):
+            result = {**result, "out_of_time": True}  # not repaired, which is not the same as beyond repair
             break
         log.info("step %s: its tests fail; repair %d of %d", step.get("id"), attempt, MAX_REPAIRS)
         tests_failed = tests_failed or _tests_failed(result)

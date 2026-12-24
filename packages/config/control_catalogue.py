@@ -959,6 +959,18 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         minimum=1,
         maximum=1440,
     ),
+    _number(
+        "AGENCY_CYCLE_TIMEOUT_SEC",
+        "CEO cycle time limit (seconds)",
+        "autonomy",
+        "900",
+        "How long one CEO cycle may take before it is cancelled and its new work "
+        "is lost. A cycle makes a few brain calls, which can wait minutes each "
+        "behind running tasks when the brain is a local model.",
+        live=True,
+        minimum=60,
+        maximum=3600,
+    ),
     _toggle("AGENCY_IMPROVEMENT_ENABLED", "Improvement loop", "autonomy", "true", "Continuous self-improvement engine."),
     _toggle("AGENCY_SELF_HEAL_ENABLED", "Self-healing loop", "autonomy", "true", "Diagnose and fix detected failures."),
     _toggle("AGENCY_LOG_MONITOR_ENABLED", "Log monitor loop", "autonomy", "true", "Watch logs and file work from them."),

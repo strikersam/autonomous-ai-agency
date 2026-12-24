@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import run_resume, step_files, step_repair
+from agent import json_replies, run_resume, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -42,6 +42,7 @@ from packages.ai.user_token_quota import (
     ensure_user_within_quota,
     record_user_tokens,
 )
+from agent.plan_grounding import grounding_block
 from agent.prompts import (
     build_compaction_prompt,
     build_execution_prompt,
@@ -912,6 +913,7 @@ class AgentRunner:
             _time_budget_s = self._run_budget_s
             time_budget_exceeded = False
             interrupted: str | None = None
+            failed_step: dict[str, Any] | None = None
             restored = len(step_results)
             # Code Mode A/B seed: a run with no session id still needs its own
             # seed, or step N of every such run would land in the same arm.
@@ -976,6 +978,17 @@ class AgentRunner:
                         interrupted = run_resume.OUTAGE
                         break
                     await resume.record(self, result)
+                    if result.get("out_of_time") and len(step_results) - restored > 1:
+                        # Earlier steps used the time its repair needed: it goes first in the next attempt.
+                        interrupted = run_resume.TIME_BUDGET
+                        break
+                    if result.get("status") == "failed":
+                        # A board task needs every step, so the rest cannot save it. Ending here gives
+                        # the next attempt the reason now, instead of repeating this step for hours.
+                        log.info("step %s failed; ending the run after %d of %d steps", step_data["id"],
+                                 len(step_results), len(plan.steps))
+                        failed_step = result
+                        break
 
                 # ── Durable checkpoint: snapshot after each step ──
                 if session_id and checkpoint_agent_state is not None:
@@ -1072,7 +1085,9 @@ class AgentRunner:
 
             # Judge the overall run result
             judge: dict[str, Any] = {}
-            if step_results:
+            if failed_step is not None:
+                judge = step_repair.unfinished_verdict(failed_step)
+            elif step_results:
                 # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
                 judge_model = _resolve_role_model("judge", requested_model)
                 from agent.judge_brief import judge_system
@@ -1367,6 +1382,12 @@ class AgentRunner:
             # Best-effort planner enrichment: proceed without the lessons block
             # rather than fail planning, but do not swallow silently.
             log.debug("Lessons-block injection failed (non-fatal): %s", exc)
+        try:
+            _where = await asyncio.to_thread(grounding_block, self.tools.root, instruction, self.tools.refusal)
+            if _where:
+                messages[-1]["content"] = f"{messages[-1]['content']}\n\n{_where}"
+        except Exception:  # a hint must never cost the plan
+            log.warning("Could not look up the task's words in the code (non-fatal)", exc_info=True)
         # ── Microagents: OpenHands-style keyword-triggered repo knowledge
         # (.openhands/microagents/*.md) injected when the instruction matches
         # a trigger (agent/microagents.py).
@@ -2983,7 +3004,7 @@ class AgentRunner:
                     raw = await self._chat_text(
                         model,
                         [
-                            {"role": "system", "content": "Return only a valid JSON object. No prose. No code fences."},
+                            {"role": "system", "content": json_replies.REPAIR_PROMPT},
                             {"role": "user", "content": raw},
                         ],
                         role=role,
@@ -3038,6 +3059,13 @@ class AgentRunner:
         if role == "executor":
             call = parse_native_tool_call(raw)
             if call is not None:
+                return call
+            try:
+                return self._extract_json(raw)
+            except json.JSONDecodeError:
+                call = json_replies.first_tool_call(self._REASONING_RE.sub("", raw or ""))
+                if call is None:
+                    raise
                 return call
         return self._extract_json(raw)
 
