@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from types import SimpleNamespace
 
@@ -90,6 +91,29 @@ def test_model_ids_stay_readable_and_long_text_is_cut():
 )
 def test_key_refused(message, refused):
     assert key_refused(message) is refused
+
+
+@pytest.mark.parametrize("model", ["a", "-", ".", "o3", "gpt-4o", "gpt-4o-mini", ""])
+def test_the_model_id_never_exposes_the_text_around_it(model):
+    secrets = [
+        "https://h.example/gpt-4o-mini?user=bob&token=abc123",
+        "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+        "aB3dEo3fGgpt-4o-miniKq7Zx9LmNo",
+        "gpt-4o-mini.tunnel.example.com",
+        "owner@example.com",
+    ]
+    for secret in secrets:
+        shown = provider_message(_body(f"Refused {secret} now"), model=model)
+        assert re.fullmatch(r"Refused \[\w+\] now", shown), (model, secret, shown)
+
+
+def test_a_cut_never_leaves_part_of_a_token():
+    text = "see https://h.example/" + "x" * 1950 + " id f47ac10b-58cc-4372-a567-0e02b2c3d479"
+    assert "f47ac10b" not in provider_message(_body(text))
+
+
+def test_bold_text_is_not_a_masked_key():
+    assert provider_message(_body("**Error**: try later")) == "**Error**: try later"
 
 
 def test_half_a_character_pair_cannot_break_the_response():
