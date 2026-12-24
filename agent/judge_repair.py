@@ -6,6 +6,7 @@ again. The same reviewer decides each time, so nothing passes that it would not 
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 MAX_REVISIONS = 2
@@ -79,6 +80,12 @@ def left_out_note(paths: list[str]) -> list[str]:
     more = f" and {len(paths) - 20} more" if len(paths) > 20 else ""
     return [f"New files on disk that the change does NOT include: {', '.join(paths[:20])}{more}. They do not matter "
             "when they are only output of a command; REJECT, naming them, when the change needs one of them."]
+
+
+def named_in(judge: dict[str, Any], paths: list[str]) -> list[str]:
+    """Those of *paths* that the reviewer's reasons name in full."""
+    notes = str(judge.get("notes") or "")
+    return [p for p in paths if re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-]|\.\w)", notes)]
 
 
 def not_fixed(judge: dict[str, Any], result: dict[str, Any], why: str = "") -> dict[str, Any]:

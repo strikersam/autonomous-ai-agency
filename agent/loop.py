@@ -3539,7 +3539,8 @@ class AgentRunner:
                 break
             step = judge_repair.revision_step(judge, step_results, [int(p.id) for p in plan.steps])
             log.info("The judge rejected the change; revision %d of %d", revisions + 1, judge_repair.MAX_REVISIONS)
-            result = await self._run_revision(plan.goal, step, step_results, requested_model, user_id, memory_store)
+            result = (await self._include_named_files(judge, step) if auto_commit else None) or (
+                await self._run_revision(plan.goal, step, step_results, requested_model, user_id, memory_store))
             if resume is not None and run_resume.is_outage_step(result):
                 return judge, run_resume.OUTAGE
             if result.get("status") != "applied" or not result["changed_files"]:
@@ -3556,6 +3557,22 @@ class AgentRunner:
                 commits.append(commit)
             step_results.append(result)
         return judge, None
+
+    async def _include_named_files(self, judge: dict[str, Any], step: dict[str, Any]) -> dict[str, Any] | None:
+        """The revision that adds the left-out files *judge* asks for, as they are; None when there are none.
+
+        Only a command made them, and the write tools refuse to write the same content again. They are
+        checked like any step's files, and the next review reads them; other defects are fixed after it.
+        """
+        await self._sync_sandbox_to_host()
+        named = judge_repair.named_in(judge, await asyncio.to_thread(pr_gate.left_out, self.tools.root))
+        if not named or await self._empirical_verify_async(named):
+            return None
+        text = f"include the new files the review asked for: {', '.join(named)}"
+        result = {"step_id": step["id"], "description": text, "status": "applied", "issues": [], "observations": [],
+                  "changed_files": named, "resolved_files": named, "revision": True, **self._step_evidence(named)}
+        self._log_event(self._current_session_id, "step_complete", ContextManager.condense_step_result(result))
+        return result
 
     async def _commit_reviewed(self, text: str, files: list[str], steps: list[dict[str, Any]]) -> str | None:
         """Commit *files* and any earlier step's file a command changed since; "" if none, None if it failed.

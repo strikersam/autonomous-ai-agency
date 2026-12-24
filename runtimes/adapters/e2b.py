@@ -386,6 +386,8 @@ class E2BAdapter(RuntimeAdapter):
             bool(unique_files)
             or len(output_text.strip()) > 20
         ) and judge_verdict != "BLOCKED"
+        if judge_verdict == "BLOCKED" and (why := (result.get("judge") or {}).get("notes")):
+            output_text = f"Not delivered: {why} Agent report: {output_text[:500]}"
 
         return TaskResult(
             runtime_id=self.RUNTIME_ID,

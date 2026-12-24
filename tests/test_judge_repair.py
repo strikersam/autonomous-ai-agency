@@ -406,3 +406,28 @@ async def test_the_reviewer_is_told_which_new_files_the_pull_request_lacks(tmp_p
     (root / "part.md").write_text("the content", encoding="utf-8")
     assert "does NOT include: part.md." in await runner._judge_brief(PLAN, steps, ["base"])
     assert "does NOT include" not in await runner._judge_brief(PLAN, steps, []), "nothing is committed without a PR"
+
+
+@pytest.mark.parametrize("asks,content,included", [
+    ("f1.md points at docs/part.py, which is not included", "X = 1\n", True),
+    ("the text is wrong", "X = 1\n", False),
+    ("docs/part.py.bak is odd", "X = 1\n", False),
+    ("docs/part.py is not included", "def broken(:\n", False),
+])
+async def test_a_left_out_file_the_review_asks_for_joins_the_change(tmp_path, asks, content, included):
+    """The write tools refuse to write the same content again, so the agent could never add it."""
+    root = _git_folder(tmp_path / "a")
+    (root / "f1.md").write_text("see docs/part.py", encoding="utf-8")
+    _git_folder(root, ["add", "-A"], ["commit", "-qm", "steps"])
+    (root / "docs").mkdir()
+    (root / "docs" / "part.py").write_text(content, encoding="utf-8")
+    (root / ".coverage").write_text("x", encoding="utf-8")
+    runner = _Reviewed(root, [{**NO, "notes": asks}, YES])
+    runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
+    steps, commits = [{"step_id": 1, "status": "applied", "changed_files": ["f1.md"]}], ["base"]
+    judge, _ = await runner._judge_and_revise(
+        PLAN, steps, commits, None, resume=None, restored=0, auto_commit=True, user_id=None, memory_store=None)
+    assert judge["verdict"] == "APPROVED" and len(commits) == 2
+    assert "does NOT include: docs/part.py." in runner.briefs[0]
+    assert (steps[-1]["changed_files"] == ["docs/part.py"]) == included and (runner.ran == []) == included
+    assert ("does NOT include" not in runner.briefs[1]) == included
