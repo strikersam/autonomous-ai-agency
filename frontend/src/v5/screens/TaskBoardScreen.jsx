@@ -3,6 +3,7 @@ import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import * as api from '../../api';
 import { useSafeData } from '../hooks/useSafeData';
+import { BOARD_PAGES, NEWEST_TASKS, listState, tasksFrom } from '../taskPages';
 import TaskDetailPanel from './TaskDetailPanel';
 
 // taskboard.jsx — Task / Job Lifecycle Board
@@ -116,7 +117,7 @@ function GateCard({ task, busy, onApprove, onReject, onComment, onCardClick }) {
           outline: 'none', resize: 'vertical', fontFamily: 'var(--font-main)', marginBottom: 8 }}
       />
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <button disabled={busy} onClick={() => onApprove(task.task_id)} style={{
+        <button disabled={busy} onClick={() => onApprove(task.task_id, note.trim())} style={{
           flex: 1, minWidth: 90, padding: '6px 10px', borderRadius: 999, fontSize:13, fontWeight: 700,
           cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1,
           background: 'color-mix(in oklab, var(--success) 14%, transparent)', border: '1px solid color-mix(in oklab, var(--success) 30%, transparent)', color: 'var(--success)',
@@ -128,7 +129,7 @@ function GateCard({ task, busy, onApprove, onReject, onComment, onCardClick }) {
             background: 'color-mix(in oklab, var(--accent) 12%, transparent)', border: '1px solid color-mix(in oklab, var(--accent) 30%, transparent)', color: 'var(--accent)',
           }}>{sending ? '…' : '💬 Comment'}</button>
         )}
-        <button disabled={busy} onClick={() => onReject(task.task_id)} style={{
+        <button disabled={busy} onClick={() => onReject(task.task_id, note.trim())} style={{
           padding: '6px 10px', borderRadius: 999, fontSize:13, fontWeight: 700, cursor: busy ? 'default' : 'pointer',
           background: 'color-mix(in oklab, var(--danger) 8%, transparent)', border: '1px solid color-mix(in oklab, var(--danger) 22%, transparent)', color: 'var(--danger)',
         }}>✕</button>
@@ -152,7 +153,7 @@ function GateColumn({ tasks, pendingGate, onApprove, onReject, onComment, onCard
           </div>
           <span style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color: 'var(--text-muted)', background: 'color-mix(in oklab, var(--ink) 6%, transparent)', padding: '1px 6px', borderRadius: 999 }}>{tasks.length}</span>
         </div>
-        <div style={{ fontSize:13, color: 'var(--text-muted)', marginTop: 3, fontVariantNumeric:'tabular-nums' }}>Approve or comment to run</div>
+        <div style={{ fontSize:13, color: 'var(--text-muted)', marginTop: 3, fontVariantNumeric:'tabular-nums' }}>Approve to run; your note goes with it</div>
       </div>
       {tasks.map(task => (
         <GateCard key={task.task_id} task={task} busy={pendingGate === task.task_id}
@@ -353,12 +354,13 @@ function TaskBoardScreen() {
   const [creatingSprint, setCreatingSprint] = React.useState(false);
 
   const [data, states, fetchAll] = useSafeData(null, {
-    tasks: '/api/tasks/?limit=200',
+    tasks: NEWEST_TASKS,
+    ...BOARD_PAGES,
     gated: '/api/tasks/awaiting-approval',
     counts: '/api/tasks/counts',
   }, { refreshMs: 15000 });
 
-  const rawTasks = data.tasks?.tasks || [];
+  const rawTasks = tasksFrom(data, BOARD_PAGES);
   // Tasks parked at the pre-execution approval gate. Fetched separately from
   // the board list: the paginated board misses older/system-owned tasks, and
   // these need a decision before their agent can run at all.
@@ -405,20 +407,21 @@ function TaskBoardScreen() {
         await api.updateTask(taskId, { status: 'done' });
       }
     } catch (e) {
-      if (e?.response?.status !== 404) {
-        setActionError(api.fmtErr?.(e?.response?.data?.detail) || e?.message || 'Could not approve task.');
-      }
+      setActionError(e?.response?.status === 404
+        ? 'Not approved: this task no longer exists, or it is not yours to approve.'
+        : api.fmtErr?.(e?.response?.data?.detail) || e?.message || 'Could not approve task.');
     }
     setPendingApprove(null);
     fetchAll();
   };
 
-  const handleGateDecision = async (taskId, approve) => {
+  const handleGateDecision = async (taskId, approve, note = '') => {
     setActionError(''); setPendingGate(taskId);
     try {
       await api.approveTaskExecution(taskId, {
         approve,
-        reason: approve ? 'Approved via dashboard' : 'Rejected via dashboard',
+        reason: approve ? 'Approved via dashboard' : note.slice(0, 2000) || 'Rejected via dashboard',
+        ...(approve && note ? { guidance: note } : {}),
       });
     } catch (e) {
       setActionError(api.fmtErr?.(e?.response?.data?.detail) || e?.message || 'Could not record the approval decision.');
@@ -449,11 +452,14 @@ function TaskBoardScreen() {
   };
 
   const [retryingBlocked, setRetryingBlocked] = React.useState(false);
-  const blockedCount = rawTasks.filter(t => t.status === 'blocked').length;
+  const blockedCount = data.counts?.counts?.blocked ?? rawTasks.filter(t => t.status === 'blocked').length;
   const handleRetryBlocked = async () => {
     setActionError(''); setRetryingBlocked(true);
     try {
-      await api.retryBlockedTasks();
+      const { retried, scanned, truncated } = (await api.retryBlockedTasks())?.data || {};
+      if (truncated || (typeof retried === 'number' && typeof scanned === 'number' && retried < scanned)) {
+        setActionError(`Retried ${retried ?? 0} of ${scanned ?? 0} blocked tasks${truncated ? ' (more remain, click again)' : ''}.`);
+      }
     } catch (e) {
       setActionError(api.fmtErr?.(e?.response?.data?.detail) || e?.message || 'Could not retry blocked tasks.');
     }
@@ -496,7 +502,8 @@ function TaskBoardScreen() {
     : rawTasks.filter(t => t.priority === filter || t.task_type === filter);
 
   const loading = states.tasks?.loading;
-  const error   = states.tasks?.error;
+  // A list that failed must say so: its tasks would otherwise just be missing.
+  const { error } = listState(states, ['tasks', 'gated', ...Object.keys(BOARD_PAGES)]);
 
   // Sprint view: group tasks by sprint_id
   const sprintMap = {};
@@ -693,8 +700,8 @@ function TaskBoardScreen() {
             <GateColumn
               tasks={gatedTasks}
               pendingGate={pendingGate}
-              onApprove={(id) => handleGateDecision(id, true)}
-              onReject={(id) => handleGateDecision(id, false)}
+              onApprove={(id, note) => handleGateDecision(id, true, note)}
+              onReject={(id, note) => handleGateDecision(id, false, note)}
               onComment={handleGateComment}
               onCardClick={setSelectedTaskId}
             />
