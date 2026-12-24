@@ -178,6 +178,19 @@ def _executed(steps: list[dict[str, Any]]) -> bool:
     return any(not _docs_only(s) for s in changed) and not _unchecked(steps)
 
 
+def _documents_checked(raw: dict[str, Any]) -> bool:
+    """A documents-only change the independent verifier read whole and checked in its sandbox.
+
+    Only that second reviewer's run counts (``independent``): the judge of the run that wrote
+    the documents approving them is not enough, and nor is an approval without the checks.
+    """
+    changed = [s for s in raw.get("steps") or [] if s.get("status") == "applied" and s.get("changed_files")]
+    return raw.get("independent") is True and bool(changed) and all(
+        _docs_only(s) and any(isinstance(r, dict) and r.get("check_id") == "docs:content" and r.get("status") == "passed"
+                              for r in s.get("check_results") or [])
+        for s in changed)
+
+
 def _why_unchecked(steps: list[dict[str, Any]]) -> str:
     """What the checks of the untested steps reported, for the waiting note."""
     parts: list[str] = []
@@ -213,7 +226,7 @@ def _ui_proof_gap(raw: dict[str, Any]) -> str | None:
 
 def _unbacked_reason(raw: dict[str, Any]) -> str | None:
     steps = list(raw.get("steps") or [])
-    if not _executed(steps):
+    if not _executed(steps) and not _documents_checked(raw):
         from agent import empirical_verify
 
         if not empirical_verify.enabled():

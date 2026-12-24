@@ -3,6 +3,7 @@
      move the gate to root. -->
 
 ## [Unreleased]
+- **Finished documents reach Done** (2026-12-24). An evaluation or release note was written, approved and opened as a pull request, then marked failed and done all over again, because no test can run on a document. The second reviewer now checks the documents themselves in its sandbox (links, matching changelogs, the whole text read), and only when those pass does its approval count. When that check cannot run, the finished work waits for it instead of being redone. A step the agent is very sure about also no longer skips the rest of its plan.
 - **Finished code changes can be delivered from the server again** (2026-12-24). The server had no pytest, so every approved change was refused at the last check. It is installed now, and tests written by agents are no longer given the live settings, such as the database address.
 - **Reviews show the real change in files with Windows line endings** (2026-12-24). Editing such a file made every line look changed, so the final reviewer saw a full rewrite and rejected the work. Line endings are now left out of the reviewed diff and of the size check.
 - **Checks report what they found** (2026-12-24). A task that only asks for a check or an evaluation now puts its findings in the task comment, where it used to show only step counts, and a check that ran commands is reviewed on its findings. An edit at the end of a file with Windows line endings no longer adds a stray character.

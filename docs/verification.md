@@ -197,6 +197,9 @@ and the task completes. This exact scenario is
 - **Other runtimes.** Claude Code, Hermes and the other prose runtimes are
   checked by `tasks/independent_verifier.py`, which does not yet produce an
   `EvidenceReport`; the previous rules apply to them.
+- **Documents in the loop.** A change to documents only is not verified by the
+  run that wrote it. `tasks/independent_verifier.py` checks its pull request
+  (`agent/doc_checks.py`), and only that second review can complete the task.
 - **Non-Python checks in the loop.** The loop executes checks for Python only;
   UI changes rely on the existing screenshot evidence; other files rely on the
   reviewer. The harness also parses changed JSON and YAML.
