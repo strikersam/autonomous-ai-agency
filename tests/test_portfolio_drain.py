@@ -404,10 +404,11 @@ def test_an_unusable_link_is_left_out(url):
 def test_the_instructions_survive_a_long_description_and_link():
     from tasks.portfolio_intake import _EVALUATE_FIRST, map_initiative_to_task
 
-    idea = _outside_idea("https://example.org/" + "a" * 470, "T" * 140)
+    idea = _outside_idea("https://example.org/" + "a" * 400, "T" * 140)
     idea.description = "x" * 10_000
     prompt = map_initiative_to_task(idea).prompt
     assert len(prompt) <= 4000 and prompt.endswith(_EVALUATE_FIRST)
+    assert f"**Link:** {idea.source_url}\n" in prompt
 
 
 def test_our_own_work_is_still_shipped_not_evaluated():
@@ -418,31 +419,43 @@ def test_our_own_work_is_still_shipped_not_evaluated():
     assert prompt.endswith(_DEFINITION_OF_DONE) and "NOT USEFUL" not in prompt and "**Link:**" not in prompt
 
 
+def _old_prompt(title: str = "Evaluate: Idea") -> str:
+    """The text such a task was created with before ideas were evaluated first."""
+    from tasks.portfolio_intake import _DEFINITION_OF_DONE
+
+    return (f"## Portfolio Initiative: {title}\n\n**Horizon:** unscheduled\n**Source:** research\n"
+            f"**WSJF Score:** 2.12\n\n**Description:**\n\n\n{_DEFINITION_OF_DONE}")
+
+
 async def test_waiting_outside_ideas_get_the_new_instructions_but_edited_ones_do_not(store):
     from tasks.portfolio_intake import (
-        _DEFINITION_OF_DONE, _EVALUATE_FIRST, map_initiative_to_task, portfolio_task_index, refresh_waiting_ideas,
+        _EVALUATE_FIRST, map_initiative_to_task, portfolio_task_index, refresh_waiting_ideas,
     )
 
-    ideas = {i: _outside_idea(title=t) for i, t in enumerate(("Idea one", "Idea two", "Idea three"))}
+    ideas = {i: _outside_idea(title=t) for i, t in enumerate(("Idea one", "Idea two", "Idea three", "Idea four", "Idea five"))}
     tasks = [map_initiative_to_task(i) for i in ideas.values()]
-    tasks[0].prompt = f"## old\n{_DEFINITION_OF_DONE}"
-    tasks[1].prompt = f"## old\n{_DEFINITION_OF_DONE}\nOnly look at the router."
-    tasks[2].prompt, tasks[2].status = f"## old\n{_DEFINITION_OF_DONE}", TaskStatus.IN_PROGRESS
+    old = _old_prompt()
+    for task in tasks:
+        task.prompt = old
+    tasks[1].prompt += "\nOnly look at the router."
+    tasks[2].status = TaskStatus.IN_PROGRESS
+    tasks[3].prompt = old.replace("**Description:**\n", "**Description:**\nOnly the router part.")
+    tasks[4].tags = ["portfolio", "roadmap"]  # our own item with the same title
     for task in tasks:
         await store.create(task)
     board = type("Board", (), {"_initiatives": ideas})()
     assert await refresh_waiting_ideas(board, await portfolio_task_index(store), store) == 1
     prompts = [(await store.get(t.task_id)).prompt for t in tasks]
     assert prompts[0].endswith(_EVALUATE_FIRST)
-    assert prompts[1].endswith("Only look at the router.") and prompts[2].startswith("## old")
+    assert prompts[1:] == [t.prompt for t in tasks[1:]]
 
 
 async def test_an_edit_saved_during_the_refresh_is_kept(store):
-    from tasks.portfolio_intake import _DEFINITION_OF_DONE, map_initiative_to_task, portfolio_task_index, refresh_waiting_ideas
+    from tasks.portfolio_intake import map_initiative_to_task, portfolio_task_index, refresh_waiting_ideas
 
     idea = _outside_idea()
     task = map_initiative_to_task(idea)
-    task.prompt = f"## old\n{_DEFINITION_OF_DONE}"
+    task.prompt = _old_prompt()
     await store.create(task)
     index = {k: [t.model_copy(deep=True) for t in group] for k, group in (await portfolio_task_index(store)).items()}
     edited = await store.get(task.task_id)

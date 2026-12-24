@@ -115,6 +115,10 @@ _EVALUATE_FIRST = (
 )
 _OUTSIDE = "research"
 _PROMPT_MAX = 4000
+# Exactly what such a task was created with before; anything else was edited by someone.
+_OLD_IDEA = re.compile(
+    r"## Portfolio Initiative: [^\n]*\n\n\*\*Horizon:\*\* [^\n]*\n\*\*Source:\*\* research\n"
+    r"\*\*WSJF Score:\*\* [\d.]+\n\n\*\*Description:\*\*\n\n\n" + re.escape(_DEFINITION_OF_DONE))
 _LINK = re.compile(r"https?://[^\s<>\"]{1,480}")
 
 
@@ -309,13 +313,14 @@ async def refresh_waiting_ideas(portfolio: Any, index: dict[str, list[Task]], st
         if getattr(initiative, "source", "") != _OUTSIDE:
             continue
         for task in index.get(initiative_key(initiative), []):
-            if task.status is not TaskStatus.TODO or not (task.prompt or "").endswith(_DEFINITION_OF_DONE):
+            # The title may also match an item of our own, which is to be built as asked.
+            if task.status is not TaskStatus.TODO or _OUTSIDE not in task.tags:
                 continue
             try:
                 full = await store.get(task.task_id)
                 if full is None or full.status is not TaskStatus.TODO:
                     continue
-                if not (full.prompt or "").endswith(_DEFINITION_OF_DONE):  # edited since the index was read
+                if not _OLD_IDEA.fullmatch(full.prompt or ""):
                     continue
                 full.prompt = map_initiative_to_task(initiative).prompt
                 await store.update(full)
