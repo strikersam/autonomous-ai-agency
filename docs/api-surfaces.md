@@ -112,11 +112,14 @@ The `backend/` app powers the separate React control plane and includes routes f
 
 - `POST /api/doctor/live`: sends one tiny real completion to every brain provider whose key is
   set or that is in the failover chain (`services/brain_failover`), using the BrainCard liveness
-  probe, at most 6 at a time. Admin-only because each run spends tokens. Returns `ready` (a
+  probe, at most 12 at a time. Admin-only because each run spends tokens. Returns `ready` (a
   provider in the chain answered), `ok`, `probed`, `in_chain`, `run_at`, and per provider
   `provider_id`, `name`, `tier`, `model`, `key_present`, `in_chain`, `verdict` (`ok`,
-  `rate_limited`, `key_rejected`, `model_missing`, `failed`, `not_configured`, `policy_blocked`), `status_code`,
-  `latency_ms` and `detail`. No keys, base URLs or raw upstream error text. A provider the inference
+  `rate_limited`, `out_of_credit`, `key_rejected`, `model_missing`, `timed_out`, `failed`,
+  `policy_blocked`, `not_configured`), `status_code`, `latency_ms` and `detail`. `detail` quotes the
+  provider's own error sentence with keys, long ids, addresses, URLs and e-mail addresses removed
+  (`services/provider_error.py`); no keys, base URLs or raw error bodies. A provider has 30 seconds
+  to answer. A provider the inference
   privacy mode (`packages/ai/inference_policy.py`) forbids is reported `policy_blocked` and never sent a
   request; an off-chain provider is probed at its configured base URL.
 
