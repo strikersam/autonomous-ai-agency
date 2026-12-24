@@ -611,8 +611,10 @@ class InternalAgentAdapter(RuntimeAdapter):
         # Collect every file that was actually written to disk across all steps.
         changed_files: list[str] = []
         for step in result.get("steps", []):
-            changed_files.extend(step.get("changed_files", []))
-        left = left_out(_e2b_session, changed_files)
+            changed_files.extend([*step.get("changed_files", []), *(step.get("moved_files") or [])])
+            gone = set(step.get("deleted_files") or [])
+            changed_files = [f for f in changed_files if project_name(f) not in gone]
+        left = left_out(_e2b_session, changed_files)  # moved ones too: the old place is already gone
         unique_files = sorted({f for f in changed_files if project_name(f) not in left})
 
         metadata = dict(spec.context)

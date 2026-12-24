@@ -75,7 +75,7 @@ async def test_a_fix_that_did_not_work_keeps_the_verdict_and_the_finished_steps(
 async def test_only_the_fix_itself_is_committed_and_a_lost_commit_is_no_approval(tmp_path, commits_work):
     runner, committed = _Reviewed(_repo(tmp_path / "a"), [NO, YES]), []
     runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
-    runner._commit_step = lambda text, files: committed.append(files) or ("abc" if commits_work else None)
+    runner._commit_step = lambda text, files, deleted=(): committed.append(files) or ("abc" if commits_work else None)
     steps = [{"step_id": n, "status": "applied", "description": "d", "changed_files": [f"f{n}.md"]} for n in (1, 2, 3)]
     commits = []
     judge, paused = await runner._judge_and_revise(

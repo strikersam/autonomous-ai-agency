@@ -36,7 +36,7 @@ import weakref
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
-from agent import judge_brief
+from agent import judge_brief, step_effects
 from agent.models import AgentPlan
 from packages.security.git_dirs import is_gits_own
 from packages.task_dirs import TaskDir
@@ -51,8 +51,7 @@ MAX_ANSWER_CHARS = 20_000  # a finish answer is the result of an analysis: more 
 # Attempts that ended without finishing one more step, and not because of an outage.
 MAX_STALLS = 3
 # Leftovers of running tools, for a repository that does not ignore them.
-_CACHES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules",
-                     ".coverage", ".hypothesis", ".tox", ".nyc_output", ".eslintcache", ".DS_Store"})
+_CACHES = step_effects.CACHES
 OUTAGE = "outage"
 TIME_BUDGET = "time_budget"
 
@@ -507,7 +506,7 @@ class RunResume:
             _git(self.root, "checkout", "-q", "HEAD", "--", *tracked)
         committed = {posixpath.normpath(path) for path in tracked}
         for saved in self.steps:
-            reported = [*(saved["result"].get("changed_files") or []), *(saved["result"].get("deleted_files") or [])]
+            reported = step_effects.all_files(saved["result"])
             named = {posixpath.normpath(path) for path in reported}  # "./a.md" is git's "a.md"
             for path, entry in saved["files"].items():
                 target = self.root / path

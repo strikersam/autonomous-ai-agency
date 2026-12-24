@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_files, step_repair
+from agent import json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_effects, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -955,7 +955,7 @@ class AgentRunner:
                 self._log_event(session_id, "step_start", {"step_id": step_data["id"], "description": step_data["description"]})
                 cm_token = _cm_metrics.begin_step(_cm_metrics.assign_arm(cm_seed, step_data["id"]))
                 result = {}
-                gone = await self._sandbox_deletions()
+                files_before = await step_effects.look(self._mcp)
                 try:
                     async with _timed_phase("execute_step", step_id=step_data["id"]):
                         result = await step_repair.execute_with_repairs(
@@ -972,8 +972,7 @@ class AgentRunner:
                 # the orchestrator's context stays lean.  (1-2k token budget.)
                 condensed = ContextManager.condense_step_result(result)
                 self._log_event(session_id, "step_complete", condensed)
-                if now_gone := sorted(await self._sandbox_deletions() - gone):
-                    result["deleted_files"] = now_gone
+                await step_effects.note(self._mcp, files_before, result)
                 if step_data.get("resolved_files"):
                     result["resolved_files"] = step_data["resolved_files"]
                 step_results.append(result)
@@ -1013,10 +1012,10 @@ class AgentRunner:
                     except Exception:  # nosec B110 -- KPI tracking is best-effort
                         log.debug("Checkpoint after step failed (non-fatal)", exc_info=True)
 
-                to_commit = [*(result.get("changed_files") or []), *result.get("deleted_files", [])]
-                if auto_commit and result["status"] == "applied" and to_commit:
+                if auto_commit and result["status"] == "applied" and step_effects.all_files(result):
                     await self._sync_sandbox_to_host()
-                    commit = self._commit_step(step_data["description"], to_commit)
+                    commit = self._commit_step(
+                        step_data["description"], step_effects.all_files(result), result.get("deleted_files") or ())
                     if commit:
                         commits.append(commit)
 
@@ -1243,7 +1242,8 @@ class AgentRunner:
         titles = {step.id: step.description for step in plan.steps}
         # What a command deleted in the sandbox without its step saying so stays in the commits.
         sandbox = getattr(self._mcp, "extract_changes_to_worktree", None) is not None
-        shas = [self._commit_step(titles.get(step_id, "restored step"), reported)
+        gone = {int(saved["result"]["step_id"]): saved["result"].get("deleted_files") or () for saved in resume.steps}
+        shas = [self._commit_step(titles.get(step_id, "restored step"), reported, gone.get(step_id, ()))
                 for step_id, reported in resume.replay(keep_deleted=sandbox) if reported]
         return [sha for sha in shas if sha]
 
@@ -3547,7 +3547,7 @@ class AgentRunner:
             result = await self._run_revision(plan.goal, step, step_results, requested_model, user_id, memory_store)
             if resume is not None and run_resume.is_outage_step(result):
                 return judge, run_resume.OUTAGE
-            if result.get("status") != "applied" or not (result["changed_files"] or result.get("deleted_files")):
+            if result.get("status") != "applied" or not step_effects.all_files(result):
                 # Same work, same verdict: asking again would only shop for a better one.
                 judge = judge_repair.not_fixed(
                     judge, result, "it changed nothing" if result.get("status") == "applied" else "")
@@ -3558,7 +3558,7 @@ class AgentRunner:
                 left = await asyncio.to_thread(pr_gate.uncommitted, self.tools.root, judge_repair.changed(step_results))
                 commit = self._commit_step(
                     "fix what the review found", list(dict.fromkeys(
-                        [*result["changed_files"], *result.get("deleted_files", []), *left])))
+                        [*step_effects.all_files(result), *left])), result.get("deleted_files") or ())
                 if not commit:  # the PR would carry the rejected version
                     judge = judge_repair.not_fixed(judge, result, "it could not be committed")
                     break
@@ -3573,7 +3573,7 @@ class AgentRunner:
         session_id = self._current_session_id
         before = dict(self._applied_content)
         self._earlier_steps = step_results
-        gone = await self._sandbox_deletions()
+        files_before = await step_effects.look(self._mcp)
         self._log_event(session_id, "step_start", {"step_id": step["id"], "description": step["description"]})
         try:
             result = await step_repair.execute_with_repairs(
@@ -3588,8 +3588,7 @@ class AgentRunner:
                           "issues": [f"unexpected {type(exc).__name__}"], "observations": []}
         # Its checks covered every file so far; what it reports, commits and is allowed is only its own.
         result["changed_files"] = judge_repair.own_changes(before, self._applied_content)
-        if now_gone := sorted(await self._sandbox_deletions() - gone):
-            result["deleted_files"] = now_gone
+        await step_effects.note(self._mcp, files_before, result)
         result["revision"] = True
         if step.get("resolved_files"):
             result["resolved_files"] = step["resolved_files"]
@@ -3658,7 +3657,7 @@ class AgentRunner:
 
         self._gate_report = GateReport()
         applied = [step for step in step_results if step.get("status") == "applied"]
-        changed = [f for step in applied for f in (step.get("changed_files") or [])]
+        changed = list(dict.fromkeys(f for step in applied for f in step_effects.all_files(step)))
         # A file the executor chose for a placeholder counts only for the step that changed it.
         chosen = [f for step in applied for f in (step.get("resolved_files") or [])
                   if f in (step.get("changed_files") or [])]
@@ -3681,17 +3680,6 @@ class AgentRunner:
             log.warning("PR gate failed to run; not opening a PR", exc_info=True)
             return ["The pre-PR checks could not run."]
 
-    async def _sandbox_deletions(self) -> frozenset[str]:
-        """The project's files that are gone from the sandbox now; empty without one, or when unknown."""
-        if getattr(self._mcp, "extract_changes_to_worktree", None) is None:
-            return frozenset()
-        from services.sandbox_extract import deleted
-        try:
-            return await deleted(self._mcp)
-        except Exception:
-            log.warning("Could not list the files deleted in the sandbox", exc_info=True)
-            return frozenset()
-
     async def _sync_sandbox_to_host(self) -> bool:
         """Copy E2B sandbox edits into the host workspace before a step commit; False when it failed.
 
@@ -3708,7 +3696,8 @@ class AgentRunner:
             log.warning("Sandbox → host sync before commit failed", exc_info=True)
             return False
 
-    def _commit_step(self, description: str, changed_files: list[str]) -> str | None:
+    def _commit_step(self, description: str, changed_files: list[str], deleted: Iterable[str] = ()) -> str | None:
+        """Commit *changed_files*; of those, *deleted* may be unknown to git: created and removed in one run."""
         from packages.config.autonomy_limits import kill_switch_engaged
         if kill_switch_engaged():
             log.warning("kill switch engaged — not committing step: %s", description)
@@ -3716,6 +3705,10 @@ class AgentRunner:
         from services.sandbox_extract import left_out, project_name
         left = left_out(self._mcp, changed_files)
         changed_files = [f for f in changed_files if project_name(f) not in left]  # git refuses all for one missing
+        unknown = {f for f in deleted if not os.path.lexists(os.path.join(self.tools.root, f)) and not subprocess.run(
+            ["git", "--literal-pathspecs", "ls-files", "--", f],  # nosec - constant git argv, list form (no shell)
+            cwd=self.tools.root, capture_output=True, text=True).stdout}
+        changed_files = [f for f in changed_files if f not in unknown]
         if not changed_files:
             return None
         try:

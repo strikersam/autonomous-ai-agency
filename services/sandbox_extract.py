@@ -23,7 +23,8 @@ async def _git(session: Any, workdir: str, *commands: str) -> list[str]:
     NUL-separated by git, or it quotes any name with an umlaut, and written to a file first,
     since a pipe hides git's exit code.
     """
-    parts = " && ".join(f"git -C {workdir} {command} -z >> {_LIST}" for command in commands)
+    parts = " && ".join(
+        f"git -C {workdir} {command}{'' if ' -z ' in command else ' -z'} >> {_LIST}" for command in commands)
     listed = await session._sandbox.commands.run(
         f"rm -f {_LIST} && {parts} && tr '\\0' '\\n' < {_LIST}", timeout=30)
     if getattr(listed, "exit_code", 0):
@@ -43,29 +44,61 @@ async def _changed(session: Any, workdir: str) -> list[str]:
     return sorted({line for line in _text(getattr(listed, "stdout", "")).splitlines() if line.strip()})
 
 
-async def deleted(session: Any) -> frozenset[str]:
-    """The files of the source that the agent has deleted in the sandbox; empty when unknown."""
-    if not getattr(session, "_seeded", False) or not getattr(session, "_base_sha", None):
+def _has_baseline(session: Any) -> bool:
+    return bool(getattr(session, "_seeded", False) and getattr(session, "_base_sha", None))
+
+
+async def created(session: Any) -> frozenset[str]:
+    """The files in the sandbox that the source did not have; empty when unknown."""
+    if not _has_baseline(session):
         return frozenset()
     from services.e2b_sandbox import SANDBOX_WORKDIR
 
-    return frozenset(await _git(
-        session, SANDBOX_WORKDIR, f"diff --name-only --no-renames --diff-filter=D {session._base_sha}"))
+    base = session._base_sha
+    listed = await _git(session, SANDBOX_WORKDIR, f"diff --name-only --no-renames --diff-filter=A {base}",
+                        "ls-files --others --exclude-standard")
+    return frozenset(listed) - frozenset(await _git(session, SANDBOX_WORKDIR, f"ls-tree -r --name-only -z {base}"))
 
 
-async def _too_big(session: Any, workdir: str, paths: list[str]) -> frozenset[str]:
-    """The files of *paths* that would not fit the host's disk budget; empty when unknown."""
-    if not paths:
+async def deleted(session: Any) -> frozenset[str]:
+    """The files of the source that the agent has deleted in the sandbox; empty when unknown."""
+    if not _has_baseline(session):
         return frozenset()
+    from services.e2b_sandbox import SANDBOX_WORKDIR
+
+    gone = await _git(
+        session, SANDBOX_WORKDIR, f"diff --name-only --no-renames --diff-filter=D {session._base_sha}")
+    # `git rm --cached` leaves the file, which git then calls both deleted and untracked.
+    here = await _git(session, SANDBOX_WORKDIR, "ls-files --others") if gone else []
+    return frozenset(gone) - frozenset(here)
+
+
+async def _undone(session: Any, workdir: str, changed: list[str], gone: frozenset[str]) -> tuple[list[str], set[str]]:
+    """Files copied back earlier that are no longer changed: ``(as in the source again, removed)``."""
+    stale = set(getattr(session, "copied", None) or ()) - set(changed) - gone
+    if not stale or not _has_baseline(session):
+        return [], set()
+    source = set(await _git(session, workdir, f"ls-tree -r --name-only -z {session._base_sha}"))
+    return sorted(stale & source), stale - source
+
+
+async def _too_big(session: Any, workdir: str, paths: list[str]) -> tuple[frozenset[str], set[str]]:
+    """The files of *paths* that would not fit the host's disk budget, and the executable ones."""
+    if not paths:
+        return frozenset(), set()
     source = (f"cat {_LIST}" if session._seeded  # from _changed, just now
               else "find . -type f -not -path './.git/*' -printf '%P\\0'")
     listed = await session._sandbox.commands.run(
-        f"cd {workdir} && {source} | xargs -0 -r stat -c '%s %n' 2>/dev/null || true", timeout=30)
+        f"cd {workdir} && {source} | xargs -0 -r stat -c '%s %a %n' 2>/dev/null || true", timeout=30)
     sizes: dict[str, int] = {}
+    programs: set[str] = set()
     for line in _text(getattr(listed, "stdout", "")).splitlines():
-        size, _, name = line.partition(" ")
-        if size.isdigit():
+        size, _, rest = line.partition(" ")
+        mode, _, name = rest.partition(" ")
+        if size.isdigit() and mode.isdigit():
             sizes[name] = int(size)
+            if int(mode, 8) & 0o100:
+                programs.add(name)
     big, total = set(), 0
     for path in sorted(paths, key=lambda p: sizes.get(p, 0)):
         size = sizes.get(path, 0)
@@ -73,14 +106,29 @@ async def _too_big(session: Any, workdir: str, paths: list[str]) -> frozenset[st
             big.add(path)
         else:
             total += size
-    return frozenset(big)
+    return frozenset(big), programs
 
 
 def _remove(root: str, path: str) -> None:
-    """Delete *path* from the host copy; a link itself, never what it points to."""
+    """Delete *path* from the host copy, and folders left empty; a link itself, never what it points to."""
     target = os.path.join(root, path)
     if os.path.islink(target) or os.path.isfile(target):
         os.unlink(target)
+        folder = os.path.dirname(target)
+        while folder != root and not os.listdir(folder):  # a file may take the folder's name next
+            os.rmdir(folder)
+            folder = os.path.dirname(folder)
+
+
+def _is_text(content: str, host_path: str) -> bool:
+    """False for a file that is not text: the sandbox hands those out damaged, as U+FFFD."""
+    if "\ufffd" not in content and "\0" not in content:
+        return True
+    try:
+        with open(host_path, "rb") as handle:
+            return "\ufffd" in content and "\0" not in content and "\ufffd".encode() in handle.read()
+    except OSError:
+        return False
 
 
 async def copy_back(
@@ -88,14 +136,20 @@ async def copy_back(
 ) -> list[str]:
     """Write each changed file to *worktree_path*; returns the paths written."""
     changed = await _changed(session, workdir)
-    session.left_behind = await _too_big(session, workdir, changed)
+    session.left_behind, programs = await _too_big(session, workdir, changed)
+    gone = await deleted(session)
+    restored, removed = await _undone(session, workdir, changed, gone)
     if session.left_behind:
         log.warning("Sandbox extract: too large, left in the sandbox: %s", sorted(session.left_behind)[:10])
     # The file list is sandbox output, i.e. model-influenced: every path must resolve
     # inside the worktree before the host writes it.
     root = os.path.realpath(worktree_path)
     written: list[str] = []
-    for path in changed:
+    for path in sorted(gone | removed):  # first: a new file may need the name of a deleted one
+        if host_path_of(root, path) is not None:
+            _remove(root, path)
+    session.copied = (set(getattr(session, "copied", None) or ()) | set(changed)) - gone - removed
+    for path in [*changed, *restored]:
         if path in session.left_behind:
             continue
         host_path = host_path_of(root, path)
@@ -104,17 +158,24 @@ async def copy_back(
             continue
         try:
             content = _text(await session._sandbox.files.read(os.path.join(workdir, path)))
+            if not _is_text(content, host_path):
+                log.warning("Sandbox extract: not text, left in the sandbox: %s", path)
+                session.left_behind |= {path}
+                continue
+            is_new = not os.path.exists(host_path)
             os.makedirs(os.path.dirname(host_path), exist_ok=True)
             with open(host_path, "w", encoding="utf-8") as handle:
                 handle.write(content)
+            if is_new and path in programs:
+                os.chmod(host_path, 0o755)  # nosec B103 - a script the project runs
             written.append(path)
         except Exception as exc:  # noqa: BLE001 - one unreadable file must not lose the others
             log.debug("E2B extract: skip %s (%s)", path, exc)
-            if session.required and not isinstance(exc, FileNotFoundError):
+            if isinstance(exc, FileNotFoundError):
+                continue
+            if session.required:
                 await session._stop_if_lost(exc)
-    for path in sorted(await deleted(session)):
-        if host_path_of(root, path) is not None:
-            _remove(root, path)
+            session.left_behind |= {path}
     log.info("E2B extract: %d changed files written back to %s", len(written), worktree_path)
     return written
 
@@ -127,13 +188,13 @@ def project_name(path: str) -> str:
 
 
 def left_out(session: Any, changed: list[str]) -> list[str]:
-    """The files of *changed* that stayed in the sandbox because of their size."""
+    """The files of *changed* that stayed in the sandbox because of their size or kind."""
     left = getattr(session, "left_behind", None) or ()
     return sorted({project_name(f) for f in changed} & set(left))
 
 
 def too_large(files: list[str]) -> str:
     """What to tell the agent and the operator about *files* that stayed in the sandbox."""
-    return (f"too large to deliver (over {MAX_FILE_BYTES // 2**20} MB each or {MAX_TOTAL_BYTES // 2**20} MB "
+    return (f"too large to deliver, or not text (over {MAX_FILE_BYTES // 2**20} MB each or {MAX_TOTAL_BYTES // 2**20} MB "
             f"together): {', '.join(files[:10])}. Leave them out of the change, make them smaller, "
             "or add them to .gitignore if they are build output.")

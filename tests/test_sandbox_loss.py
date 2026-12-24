@@ -17,6 +17,7 @@ import pytest
 from agent.mcp_client import MCPUnavailableError
 from runtimes.adapters import internal_agent
 from runtimes.base import TaskResult, TaskSpec
+from agent import step_effects
 from services import e2b_sandbox, hoody_sandbox, sandbox_extract, sandbox_loss
 from services.sandbox_loss import SandboxLost
 from tasks import outage
@@ -263,7 +264,8 @@ async def test_a_quarantined_e2b_account_does_not_keep_hoody_from_opening(monkey
 # ── the internal agent: wait, then go on from the failed step ────────────────
 
 def _spec(repo) -> TaskSpec:
-    return TaskSpec(task_id="t1", instruction="x", workspace_path=str(repo),
+    task_id = f"t-{Path(repo).parent.name}"  # its folder is in the shared /tmp, and suites run side by side
+    return TaskSpec(task_id=task_id, instruction="x", workspace_path=str(repo),
                     context={"resume": {"key": "t1", "fingerprint": "fp"}})
 
 
@@ -353,36 +355,144 @@ def _git(root, *args) -> str:
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout  # nosec B603 B607
 
 
-@pytest.mark.parametrize("drop_at", [None, 3])
-async def test_a_deletion_by_a_command_is_committed_with_its_step(tmp_path, agent, monkeypatch, drop_at):
-    """Also when the sandbox is lost afterwards and the next run commits the restored steps."""
-    repo, shown = _repo(tmp_path / "repo"), []
-    step = internal_agent.AgentRunner._execute_step
+_COMMIT = "git -c user.name=a -c user.email=a@b commit -qm x"
+
+
+async def _run_with_commands(tmp_path, agent, monkeypatch, commands, *, drop_at=None, verdicts=("APPROVED",)):
+    """A run that commits, whose step N also runs ``commands[N]``: (commits as name-status, gate input, result)."""
+    repo, seen = _repo(tmp_path / "repo"), SimpleNamespace(log="", gate=None, blockers=None)
+    (repo / "src.py").write_text("x = 1\n")
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    (repo / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
+    _git(repo, "add", ".")
+    _git(repo, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "more")
+    start = _git(repo, "rev-parse", "HEAD").strip()
+    step, answers = internal_agent.AgentRunner._execute_step, list(verdicts)
 
     async def _step(self, goal, data, *a, **kw):
-        result = await step(self, goal, data, *a, **kw)
-        if data["id"] == 2:
-            await self._mcp.call_tool("run_command", {"cmd": "rm README.md"})
+        self.repo_url = "https://example.invalid/r"  # or no pull request is considered; _blockers ends it
+        if data["id"] > 3:  # a revision only runs its command
+            result = {"step_id": data["id"], "description": "fix", "status": "applied", "changed_files": [],
+                      "observations": []}
+        else:
+            result = await step(self, goal, data, *a, **kw)
+        if commands.get(data["id"]):
+            await self._mcp.call_tool("run_command", {"cmd": commands[data["id"]]})
         return result
 
-    async def _report(self, *a, **kw):
-        shown.append(_git(self.tools.root, "log", "--reverse", "--name-status", "--format=%s", "-3"))
-        return {"verdict": "APPROVED"}
+    async def _judge(self, *a, **kw):
+        seen.log = _git(self.tools.root, "log", "--reverse", "--no-renames", "--name-status", "--format=", f"{start}..")
+        verdict = answers.pop(0) if len(answers) > 1 else answers[0]
+        return {"verdict": verdict, "notes": "fix it"}
 
+    async def _blockers(self, steps, plan=None, commits=None):
+        seen.gate = [f for s in steps for f in step_effects.all_files(s)]
+        seen.blockers = await gate(self, steps, plan, commits)
+        seen.log = _git(self.tools.root, "log", "--reverse", "--no-renames", "--name-status", "--format=", f"{start}..")
+        return ["stop here"]
+
+    gate = internal_agent.AgentRunner._pr_blockers
     monkeypatch.setattr(internal_agent.AgentRunner, "_execute_step", _step)
-    monkeypatch.setattr(internal_agent.AgentRunner, "_chat_json", _report)
+    monkeypatch.setattr(internal_agent.AgentRunner, "_chat_json", _judge)
+    monkeypatch.setattr(internal_agent.AgentRunner, "_pr_blockers", _blockers)
+    monkeypatch.setenv("AGENT_AUTO_PR_ENABLED", "true")
     adapter = internal_agent.InternalAgentAdapter({"workspace_root": str(repo)})
     spec = _spec(repo)
     spec.context["auto_commit"] = True
     agent.drop_at = drop_at
-    result = await adapter.execute(spec)
+    seen.result = await adapter.execute(spec)
     if drop_at:
-        assert result.metadata["sandbox_lost"]
+        assert seen.result.metadata["sandbox_lost"]
         agent.drop_at = None
-        await adapter.execute(spec)
+        seen.result = await adapter.execute(spec)
         assert agent.ran == [1, 2, 3, 3]
-    lines = [line for line in shown[-1].splitlines() if line]
-    assert [line for line in lines if "\t" in line] == ["A\tf1.md", "D\tREADME.md", "A\tf2.md", "A\tf3.md"]
+    seen.log = [line for line in seen.log.splitlines() if line]
+    return seen
+
+
+@pytest.mark.parametrize("drop_at", [None, 3])
+@pytest.mark.parametrize("command, committed", [
+    ("rm README.md", ["D\tREADME.md"]),
+    ("mkdir lib && mv src.py lib/src.py", ["A\tlib/src.py", "D\tsrc.py"]),
+    (f"git mv src.py new.py && {_COMMIT}", ["A\tnew.py", "D\tsrc.py"]),
+    ("mv src.py new.py && mkdir __pycache__ && echo x > __pycache__/a.pyc", ["A\tnew.py", "D\tsrc.py"]),
+    ("echo log > run.log", []),
+])
+async def test_what_a_command_moves_or_deletes_is_committed_whole(
+        tmp_path, agent, monkeypatch, drop_at, command, committed):
+    """Also when the sandbox is lost afterwards and the next run commits the restored steps."""
+    seen = await _run_with_commands(tmp_path, agent, monkeypatch, {2: command}, drop_at=drop_at)
+    assert sorted(seen.log) == sorted(["A\tf1.md", "A\tf2.md", "A\tf3.md", *committed])
+
+
+async def test_the_gate_sees_what_a_command_deleted(tmp_path, agent, monkeypatch):
+    seen = await _run_with_commands(
+        tmp_path, agent, monkeypatch, {2: "rm src.py .github/workflows/ci.yml"})
+    said = " ".join(seen.blockers)
+    assert "Protected paths changed: .github/workflows/ci.yml" in said
+    assert "src.py (-1/+0, deleted)" in said and "the plan did not name" in said
+
+
+async def test_a_file_made_and_removed_in_one_run_is_gone_from_the_pull_request(tmp_path, agent, monkeypatch):
+    seen = await _run_with_commands(tmp_path, agent, monkeypatch, {2: "rm f1.md"})
+    assert seen.log == ["A\tf1.md", "D\tf1.md", "A\tf2.md", "A\tf3.md"]
+    assert "f1.md" not in seen.result.artifacts
+
+
+async def test_a_file_only_commands_knew_does_not_break_the_commit(tmp_path, agent, monkeypatch):
+    seen = await _run_with_commands(tmp_path, agent, monkeypatch, {1: "echo x > tmp.txt", 2: "rm tmp.txt"})
+    assert seen.log == ["A\tf1.md", "A\tf2.md", "A\tf3.md"]
+
+
+async def test_a_moved_file_that_cannot_be_delivered_stops_the_task(tmp_path, agent, monkeypatch):
+    seen = await _run_with_commands(
+        tmp_path, agent, monkeypatch, {2: "rm src.py && head -c 6000000 /dev/zero > big.bin"})
+    assert not seen.result.success and "big.bin" in seen.result.output
+    assert any("big.bin" in blocker for blocker in seen.blockers)
+
+
+async def test_a_revision_that_only_deletes_is_a_fix_and_is_committed(tmp_path, agent, monkeypatch):
+    seen = await _run_with_commands(
+        tmp_path, agent, monkeypatch, {4: "rm f2.md"}, verdicts=("REJECTED", "APPROVED"))
+    assert seen.log[-1] == "D\tf2.md" and "f2.md" in seen.gate
+    assert seen.result.metadata["raw_result"]["judge"]["verdict"] == "APPROVED"
+
+
+@pytest.mark.parametrize("command, there, not_there", [
+    ("git rm -q --cached README.md", ["README.md"], []),
+    ("rm README.md && mkdir README.md && echo x > README.md/a.md", ["README.md/a.md"], []),
+    ("rm made.md", [], ["made.md"]),
+    ("mv made.md other.md", ["other.md"], ["made.md"]),
+    ("rm sub/deep/a.md && rm -r sub && echo x > sub", ["sub"], ["sub/deep/a.md"]),
+])
+async def test_the_copy_follows_what_happened_since_the_last_one(tmp_path, command, there, not_there):
+    session, host = await _session(tmp_path)
+    await session.call_tool("run_command", {"cmd": "echo x > made.md; mkdir -p sub/deep; echo x > sub/deep/a.md"})
+    await session.extract_changes_to_worktree(str(host))
+    await session.call_tool("run_command", {"cmd": command})
+    await session.extract_changes_to_worktree(str(host))
+    assert all((host / name).is_file() for name in there)
+    assert not any((host / name).exists() for name in not_there)
+
+
+async def test_an_edit_taken_back_is_taken_back_in_the_copy(tmp_path):
+    session, host = await _session(tmp_path)
+    before = (host / "README.md").read_text()
+    await session.call_tool("run_command", {"cmd": "echo x >> README.md"})
+    await session.extract_changes_to_worktree(str(host))
+    assert (host / "README.md").read_text() != before
+    await session.call_tool("run_command", {"cmd": "git checkout -q README.md"})
+    await session.extract_changes_to_worktree(str(host))
+    assert (host / "README.md").read_text() == before
+
+
+async def test_a_file_that_is_not_text_is_never_written_damaged_and_a_script_stays_executable(tmp_path):
+    session, host = await _session(tmp_path)
+    await session.call_tool("run_command", {
+        "cmd": "printf '\\211PNG\\000\\377' > logo.png; echo true > go.sh; chmod +x go.sh"})
+    await session.extract_changes_to_worktree(str(host))
+    assert not (host / "logo.png").exists() and "logo.png" in session.left_behind
+    assert (host / "go.sh").stat().st_mode & 0o111
 
 
 async def test_losing_the_sandbox_after_the_last_step_repeats_no_step(tmp_path, agent, monkeypatch):

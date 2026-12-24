@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent import step_effects
+
 MAX_REVISIONS = 2
 _NOTES_CHARS = 4_000
 _ASK = (
@@ -20,7 +22,7 @@ _ASK = (
 
 def changed(steps: list[dict[str, Any]]) -> list[str]:
     return list(dict.fromkeys(
-        f for s in steps if s.get("status") == "applied" for f in s.get("changed_files") or []))
+        f for s in steps if s.get("status") == "applied" for f in step_effects.all_files(s)))
 
 
 def can_be_revised(judge: dict[str, Any], steps: list[dict[str, Any]], revisions: int) -> bool:
