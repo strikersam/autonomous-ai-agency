@@ -48,6 +48,7 @@ def _run(chain, keys, probe):
         (429, True, "rate_limited"),
         (401, True, "key_rejected"),
         (403, True, "key_rejected"),
+        (402, False, "out_of_credit"),
         (404, False, "model_missing"),
         (410, False, "model_missing"),
         (500, False, "failed"),
@@ -198,3 +199,41 @@ def test_policy_tightened_while_queued_blocks_the_probe(monkeypatch):
     report = asyncio.run(dl.build_live_report([spec], [], lambda pid: True, probe))
     assert report.providers[0].verdict == "policy_blocked"
     assert probe.calls == [] and report.probed == 0
+
+
+# --- The provider's real reason (2026-12-23: every refusal read "Failed") ----
+
+GOOGLE_BAD_KEY = '[{"error": {"code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"}}]'
+
+
+def test_google_answers_a_bad_key_with_400_and_it_reads_key_rejected():
+    from services.provider_error import provider_message
+
+    message = provider_message(GOOGLE_BAD_KEY)
+    assert dl.verdict_for(400, False, message) == "key_rejected"
+    # Any other 400 stays a plain failure.
+    assert dl.verdict_for(400, False, "User location is not supported for the API use.") == "failed"
+
+
+def test_detail_quotes_the_provider_and_names_the_status():
+    async def probe(_pid, _model, **_kw):
+        return SimpleNamespace(live=False, status_code=400, elapsed_ms=9,
+                               provider_message="User location is not supported for the API use.")
+
+    row = _run([_info("nvidia", "m")], {"nvidia"}, probe).providers[0]
+    assert row.verdict == "failed"
+    assert "HTTP 400" in row.detail and "User location is not supported" in row.detail
+
+
+def test_slow_provider_reads_timed_out_even_when_it_trickles_bytes(monkeypatch):
+    monkeypatch.setattr(dl, "_PROBE_WALL_CLOCK_SEC", 0.01)
+
+    async def probe(_pid, _model, **_kw):
+        await asyncio.sleep(5)
+
+    row = _run([_info("nvidia", "m")], {"nvidia"}, probe).providers[0]
+    assert row.verdict == "timed_out" and "No answer in time" in row.detail
+
+
+def test_default_probe_gives_slow_models_more_than_ten_seconds():
+    assert dl._default_sources()[3].keywords["timeout"] == dl._PROBE_TIMEOUT_SEC > 10

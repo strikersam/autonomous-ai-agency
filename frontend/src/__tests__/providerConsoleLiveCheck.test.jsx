@@ -102,3 +102,30 @@ test('routing state renders while the key request is still pending', async () =>
   render(<ProviderConsole storedProviders={stored} onSetDefault={() => {}} onEditProvider={() => {}} onDeleteProvider={() => {}} onTestProvider={vi.fn()} />);
   expect((await screen.findAllByText('Serving')).length).toBeGreaterThanOrEqual(1);
 });
+
+// 2026-12-23: a bad Gemini key, a slow model and an empty account all read
+// "Failed", and the reason was only in a tooltip.
+test('an open row says why the live check failed', async () => {
+  api.runLiveDoctor.mockResolvedValue({ data: { ready: false, ok: 0, probed: 2, providers: [
+    { provider_id: 'nvidia', tier: 'free', model: 'm', key_present: true, in_chain: true,
+      verdict: 'timed_out', latency_ms: 30000, detail: 'No answer in time.' },
+    { provider_id: 'together', tier: 'free', model: 'q', key_present: true, in_chain: true,
+      verdict: 'out_of_credit', status_code: 402, latency_ms: 30,
+      detail: 'The provider said: "Top up your account"' },
+  ] } });
+  render(<ProviderConsole storedProviders={stored} onSetDefault={() => {}} onEditProvider={() => {}} onDeleteProvider={() => {}} onTestProvider={vi.fn()} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Live check' }));
+  expect(await screen.findByText('Too slow')).toBeTruthy();
+  expect(screen.getByText('Out of credit')).toBeTruthy();
+  await userEvent.click(screen.getByText('Together AI'));
+  expect(screen.getByTestId('live-detail').textContent).toContain('Top up your account');
+});
+
+test('a failed Test is not shown as "reachable"', async () => {
+  const onTest = vi.fn().mockResolvedValue({ data: { ok: false, error: 'Provider test failed.' } });
+  render(<ProviderConsole storedProviders={stored} onSetDefault={() => {}} onEditProvider={() => {}} onDeleteProvider={() => {}} onTestProvider={onTest} />);
+  await userEvent.click(await screen.findByText('Together AI'));
+  await userEvent.click(screen.getByRole('button', { name: 'Test' }));
+  expect(await screen.findByText('Provider test failed.')).toBeTruthy();
+  expect(screen.queryByText(/reachable/)).toBeNull();
+});
