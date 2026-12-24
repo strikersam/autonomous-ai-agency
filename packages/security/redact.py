@@ -24,6 +24,12 @@ _USERINFO_RE = re.compile(r"://[^/@]+@")
 _SECRET_QUERY_PARAM_RE = re.compile(r"(?i)([?&][\w.]*(?:password|pwd|secret)[\w.]*=)[^&]*")
 
 
+# The same two inside free text, where a URL ends at the first blank: without that stop,
+# "http://localhost:8001 answers … @app.get" lost everything in between.
+_USERINFO_IN_TEXT_RE = re.compile(r"://[^/@\s]+@")
+_SECRET_QUERY_PARAM_IN_TEXT_RE = re.compile(r"(?i)([?&][\w.]*(?:password|pwd|secret)[\w.]*=)[^&\s]*")
+
+
 def redact_connection_url(url: str) -> str:
     """Strip embedded credentials from a connection URI before logging it.
 
@@ -121,7 +127,8 @@ def redact_secrets(text: str) -> str:
     """
     if not text:
         return text
-    redacted = redact_connection_url(text)
+    redacted = _USERINFO_IN_TEXT_RE.sub("://***:***@", text)
+    redacted = _SECRET_QUERY_PARAM_IN_TEXT_RE.sub(r"\1***", redacted)
     for pattern in _VALUE_PATTERNS:
         redacted = pattern.sub(
             lambda m: m.group(0).replace(m.group(1), "***") if m.groups() else "***",
