@@ -287,7 +287,8 @@ def test_unhealthy_provider_skipped(monkeypatch):
 #   per-provider values. Aliases are consulted *before* the model list, so this
 #   case is about the mapping and is deliberately indifferent to liveness.
 # nemotron-3-super-120b-a12b retired 2026-10-30 (HTTP 404, issue #1813); updated to ultra.
-RESOLVER_FIXTURE = "nvidia/nemotron-3-ultra-550b-a55b"
+# ultra answers HTTP 404 since 2026-12-24; updated to the new default.
+RESOLVER_FIXTURE = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 ALIAS_FIXTURE = "meta/llama-4-maverick-17b-128e-instruct"
 
 
@@ -334,9 +335,8 @@ def test_resolve_model_fuzzy_match(monkeypatch):
     mgr = _make_manager()
     p = mgr.get_provider("nvidia")
     # A bare family name should fuzzy-match the provider's fully-qualified id.
-    # Using the ultra variant (super retired 2026-10-30, HTTP 404, issue #1813).
-    model = mgr.resolve_model(p, "nemotron-3-ultra-550b-a55b")
-    assert "nemotron-3-ultra" in model.lower()
+    model = mgr.resolve_model(p, "nemotron-3.5-super-vl-120b-a12b")
+    assert model == RESOLVER_FIXTURE
 
 
 # ── Status snapshot ──────────────────────────────────────────────────────

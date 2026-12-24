@@ -31,7 +31,7 @@ log = logging.getLogger("brain_policy")
 # The old default (meta/llama-3.3-70b-instruct) is kept as the fallback in
 # the model registry.
 # nemotron-3-super-120b-a12b retired 2026-10-30 (HTTP 404, issue #1813).
-DEFAULT_FREE_NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+DEFAULT_FREE_NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 _TRUTHY = {"1", "true", "yes", "on"}
 
