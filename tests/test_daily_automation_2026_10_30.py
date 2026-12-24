@@ -406,7 +406,7 @@ class TestMercury3Yaml:
 # ---------------------------------------------------------------------------
 
 class TestCatalogueSize:
-    def test_catalogue_has_106_models(self, llm_models):
+    def test_catalogue_has_107_models(self, llm_models):
         """config/llm/models.yaml declares 96 model entries: the 91 counted on 2026-11-14,
         plus claude-fable-5-2 and claude-mythos-5-2 (added 2026-11-16), giving 93 on master,
         plus the four OpenRouter-prefixed GPT-6.2 / Gemini 4 explicit-only keys added
@@ -417,10 +417,11 @@ class TestCatalogueSize:
         (qwen3.8-27b, gemma-4-26b, glm-4.7-flash, gpt-oss-20b, deepseek-v4.1-flash)
         were added 2026-12-11, giving 101. subq-savant-1.4 was added 2026-12-18, giving 102.
         2026-12-22: mistral-large-4-1t-a52b removed (NVIDIA 410), inkling-2-small and
-        laguna-xs-2.1 added, giving 103. 2026-12-23: three Cloudflare Workers AI ids, giving 106."""
+        laguna-xs-2.1 added, giving 103. 2026-12-23: three Cloudflare Workers AI ids, giving 106.
+        2026-12-24: the new NVIDIA default, giving 107."""
         models = llm_models.get("models", {})
-        assert len(models) == 106, (
-            f"Expected 106 model IDs in models.yaml, got {len(models)}. "
+        assert len(models) == 107, (
+            f"Expected 107 model IDs in models.yaml, got {len(models)}. "
             "If you added or removed other models, update this count."
         )
 

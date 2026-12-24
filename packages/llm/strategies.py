@@ -87,6 +87,28 @@ def _counter(name: str) -> itertools.count:
         return counter
 
 
+# Catalogue convention: a model at this priority is only for callers who name it.
+EXPLICIT_ONLY_PRIORITY = 99
+
+
+def explicit_only_last(candidates: list[Candidate], pinned_id: str | None) -> list[Candidate]:
+    """Put each provider's explicit-only models behind its other models.
+
+    Most strategies score the provider and break ties by id, so a dead model kept
+    declared at priority 99 could still be tried first. The order of providers is
+    unchanged, and so is the place of *pinned_id*, the model the caller named.
+    """
+    by_provider: dict[str, list[Candidate]] = {}
+    for candidate in candidates:
+        by_provider.setdefault(candidate.provider.id, []).append(candidate)
+    queues = {
+        pid: iter(sorted(group, key=lambda c: (
+            c.model.id != pinned_id and c.model.priority >= EXPLICIT_ONLY_PRIORITY)))
+        for pid, group in by_provider.items()
+    }
+    return [next(queues[c.provider.id]) for c in candidates]
+
+
 # ── Individual strategies ────────────────────────────────────────────────────
 
 def priority(candidates: list[Candidate], ctx: RoutingContext) -> list[Candidate]:

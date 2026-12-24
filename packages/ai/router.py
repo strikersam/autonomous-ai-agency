@@ -947,7 +947,7 @@ class ProviderRouter:
                     api_key=nvidia_key,
                     default_model=(
                         os.environ.get("NVIDIA_DEFAULT_MODEL")
-                        or "nvidia/nemotron-3-ultra-550b-a55b"
+                        or "nvidia/nemotron-3.5-super-vl-120b-a12b"
                     ),
                     priority=-10,  # before everything else
                 )
@@ -1089,7 +1089,7 @@ class ProviderRouter:
                     base_url=openrouter_base,
                     api_key=openrouter_key,
                     default_model=os.environ.get("OPENROUTER_MODEL")
-                    or "nvidia/nemotron-3-ultra-550b-a55b:free",
+                    or "nvidia/nemotron-3.5-super-vl:free",
                     priority=40,
                 )
             )

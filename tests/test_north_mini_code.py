@@ -82,7 +82,7 @@ def test_openrouter_executor_preset_is_not_the_retired_north_id():
 
     assert PROVIDER_PRESETS["openrouter"]["executor"] != OPENROUTER_ID
     # The free model that answered live on 2026-12-23; the old default was paid.
-    assert PROVIDER_PRESETS["openrouter"]["executor"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
+    assert PROVIDER_PRESETS["openrouter"]["executor"] == "nvidia/nemotron-3.5-super-vl:free"
 
 
 # ── 3. Provider mapping + resolver ──────────────────────────────────────────
