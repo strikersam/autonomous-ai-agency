@@ -86,20 +86,23 @@ def recorded_no_change(step_results: list[dict[str, Any]], plan: Any = None) -> 
             and not any(s.get("changed_files") for s in step_results))
 
 
-def findings_for_judge(step_results: list[dict[str, Any]], plan: Any = None, diff: str = "") -> str:
+def findings_for_judge(step_results: list[dict[str, Any]], plan: Any = None, diff: str | None = "") -> str:
     """The findings section of an analysis run's brief; '' for a run that changed files or meant to.
 
-    *diff* is what changed on disk without being recorded: a shell command can edit files, and a check
-    that did so was once approved unseen.
+    *diff* is what changed on disk without being recorded, None when that is unknown: a shell command can
+    edit files, and a check that did so was once approved unseen.
     """
     if changed_nothing(step_results, plan):
         return f"Findings (no files were changed):\n{findings(step_results)}"
     if not recorded_no_change(step_results, plan):
         return ""
+    if diff is None:
+        return ("It could not be checked whether this run changed files. REJECT unless the commands and findings below "
+                f"show that it only looked.\nFindings:\n{findings(step_results)}")
     if diff:
         return ("This run was only meant to look, but files changed without being reported. REJECT unless the goal "
                 f"asks for exactly these changes.\nDiff:\n```diff\n{diff}\n```\nFindings:\n{findings(step_results)}")
-    return ("The diff is empty: no file was changed. If the goal asks only for a check, an evaluation or a report, "
+    return ("No changed file was found. If the goal asks only for a check, an evaluation or a report, "
             f"judge these findings instead of a diff:\n{findings(step_results)}")
 
 

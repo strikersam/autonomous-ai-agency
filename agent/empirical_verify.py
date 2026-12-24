@@ -161,7 +161,7 @@ def _sandbox_diff_cmd(session: Any) -> str:
     return f"git diff --ignore-cr-at-eol --stat --patch {base}; {_UNTRACKED_DIFF}"
 
 
-async def sandbox_diff(session: Any, max_chars: int = 12000, unread: str = "") -> str:
+async def sandbox_diff(session: Any, max_chars: int = 12000, unread: str | None = "") -> str | None:
     """The diff of the agent's edits inside the E2B sandbox, for the judge.
 
     The edits live in the sandbox, not on the host, so a host ``git diff``
@@ -172,7 +172,7 @@ async def sandbox_diff(session: Any, max_chars: int = 12000, unread: str = "") -
         raw = await session.call_tool("run_command", {"cmd": _sandbox_diff_cmd(session), "timeout": 60})
         data = json.loads(raw)
         out = data.get("stdout") or ""
-        if not out and "fatal:" in (data.get("stderr") or ""):
+        if not out and (data.get("exit_code") or "fatal:" in (data.get("stderr") or "")):
             return unread
     except Exception as exc:  # noqa: BLE001 - no diff is a gap, not a crash
         log.warning("empirical verify: could not read the sandbox diff: %s", exc)

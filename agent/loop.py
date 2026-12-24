@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import json_replies, judge_brief, judge_repair, run_resume, step_files, step_repair
+from agent import json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -776,6 +776,7 @@ class AgentRunner:
         # alone can take two minutes, and the coordinator's hard timeout
         # counts it. _execute_step reads these to cut its tool loop short.
         self._run_started = time.perf_counter()
+        self._start_commit = await asyncio.to_thread(pr_gate.head_commit, self.tools.root)
         self._run_budget_s = time_budget_s or float(os.environ.get("AGENT_TIME_BUDGET_S", "0") or "0")
         # Initialised before the try block so the finally handler can safely
         # reference them even when an exception occurs before assignment.
@@ -3579,14 +3580,19 @@ class AgentRunner:
         self._log_event(session_id, "step_complete", ContextManager.condense_step_result(result))
         return result
 
-    async def _unreported_changes(self) -> str:
-        """What a run that recorded no change left on disk anyway, e.g. through a shell command."""
+    async def _unreported_changes(self) -> str | None:
+        """What a run that recorded no change did to the files anyway, committed or not; None when unknown."""
         from agent import empirical_verify as ev
-        from agent.pr_gate import worktree_diff
+        from agent.pr_gate import changes_since
 
+        # The host too when a sandbox is attached: a sub-agent has no sandbox and edits the host.
+        found = [await asyncio.to_thread(changes_since, self.tools.root, getattr(self, "_start_commit", ""))]
         if ev.is_sandbox(self._mcp):
-            return await ev.sandbox_diff(self._mcp, unread="(the changes in the sandbox could not be read)")
-        return await asyncio.to_thread(worktree_diff, self.tools.root, ["."])
+            # Without the commit it was seeded with, a commit made inside the sandbox cannot be seen.
+            known = getattr(self._mcp, "_base_sha", None)
+            found.append(await ev.sandbox_diff(self._mcp, unread=None) if known else None)
+        shown = "\n".join(part.strip() for part in found if part and part.strip())
+        return shown or (None if None in found else "")
 
     async def _judge_brief(
         self, plan: AgentPlan, step_results: list[dict[str, Any]], commits: list[str]

@@ -150,7 +150,7 @@ async def test_a_check_that_ran_commands_shows_the_judge_its_findings(tmp_path):
     plan = AgentPlan(goal="g", steps=[{"id": 1, "description": "check it", "files": [], "type": "analyze"}])
     steps = _check({"tool": "run_command", "result": "3 passed"})
     brief = await _Runner(tmp_path)._judge_brief(plan, steps, [])
-    assert "3 passed" in brief and "The diff is empty" in brief and "Diff:" not in brief
+    assert "3 passed" in brief and "could not be checked" in brief and "Diff:" not in brief, "not a git folder"
     assert judge_brief.findings_for_judge([{**steps[0], "changed_files": ["a.py"]}], plan) == ""
 
 
@@ -163,31 +163,81 @@ def test_the_person_who_asked_gets_the_findings(tmp_path):
     assert "Findings" not in runner._build_report("g", _check(*steps[0]["observations"], changed_files=["a.py"]), [])
 
 
-@pytest.mark.parametrize("stdout,stderr", [("diff --git a/calc.py b/calc.py", ""), ("", "fatal: bad object")])
-async def test_a_check_whose_command_edited_a_file_shows_the_judge_that_edit(tmp_path, stdout, stderr):
+def _git_folder(root, *more):
+    """A repository with one commit; *more* git commands run after it."""
+    import subprocess  # nosec B404 - fixed git argv in a tmp repo
+
+    root.mkdir(exist_ok=True)
+    for args in more or (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "base"]):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],  # nosec B603 B607
+                       cwd=root, check=True, capture_output=True)
+    return root
+
+
+class E2BSandboxSession:
+    """Answers the diff command; named like the real session."""
+
+    def __init__(self, stdout="", stderr="", exit_code=0, base="a" * 40):
+        self.answer = {"stdout": stdout, "stderr": stderr, "exit_code": exit_code}
+        self._base_sha = base
+
+    async def call_tool(self, name, args):
+        import json
+
+        return json.dumps(self.answer)
+
+
+async def _brief_of_a_check(runner, *observations):
+    from agent.models import AgentPlan
+
+    plan = AgentPlan(goal="g", steps=[{"id": 1, "description": "check it", "files": [], "type": "analyze"}])
+    return await runner._judge_brief(plan, _check(*observations), [])
+
+
+@pytest.mark.parametrize("sandbox,told", [
+    (E2BSandboxSession("diff --git a/calc.py b/calc.py"), "diff --git a/calc.py"),
+    (E2BSandboxSession(stderr="fatal: bad object"), "could not be checked"),
+    (E2BSandboxSession(exit_code=124), "could not be checked"),
+    (E2BSandboxSession(base=None), "could not be checked"),
+    (E2BSandboxSession("\n"), "No changed file was found"),
+])
+async def test_a_check_whose_command_edited_a_file_shows_the_judge_that_edit(tmp_path, sandbox, told):
     """A shell edit is never recorded; the judge approved it unseen because it was shown the findings only."""
-    import json
+    from agent.pr_gate import head_commit
 
-    from agent.models import AgentPlan
-
-    class E2BSandboxSession:
-        async def call_tool(self, name, args):
-            return json.dumps({"stdout": stdout, "stderr": stderr, "exit_code": 0})
-
-    plan = AgentPlan(goal="g", steps=[{"id": 1, "description": "check it", "files": [], "type": "analyze"}])
-    runner = _Runner(tmp_path)
-    runner._mcp = E2BSandboxSession()
-    steps = _check({"tool": "run_command", "args": {"cmd": "sed -i s/a/b/ calc.py"}, "result": "done"})
-    brief = await runner._judge_brief(plan, steps, [])
-    assert "REJECT unless" in brief and "sed -i s/a/b/ calc.py" in brief and "The diff is empty" not in brief
-    assert (stdout or "could not be read") in brief
+    runner = _Runner(_git_folder(tmp_path / "a"))
+    runner._mcp, runner._start_commit = sandbox, head_commit(tmp_path / "a")
+    brief = await _brief_of_a_check(
+        runner, {"tool": "run_command", "args": {"cmd": "sed -i s/a/b/ calc.py"}, "result": "done"})
+    assert told in brief and "sed -i s/a/b/ calc.py" in brief
+    assert ("REJECT unless" in brief) == (told != "No changed file was found")
 
 
-async def test_an_unreported_edit_on_the_host_is_shown_too(tmp_path):
-    from agent.models import AgentPlan
+@pytest.mark.parametrize("sandbox", [None, E2BSandboxSession()])
+@pytest.mark.parametrize("how,told", [
+    ("nothing", "No changed file was found"), ("left", "left_behind.py"), ("committed", "left_behind.py"),
+    ("broken", "could not be checked"),
+])
+async def test_an_edit_on_the_host_is_shown_even_with_a_sandbox(tmp_path, sandbox, how, told):
+    """A sub-agent gets no sandbox, so its edits land on the host."""
+    from agent.pr_gate import head_commit
 
-    runner = _Runner(_repo(tmp_path / "a"))
-    (tmp_path / "a" / "left_behind.py").write_text("x = 1", encoding="utf-8")
-    plan = AgentPlan(goal="g", steps=[{"id": 1, "description": "check it", "files": [], "type": "analyze"}])
-    brief = await runner._judge_brief(plan, _check({"tool": "spawn_subagent", "result": "done"}), [])
-    assert "left_behind.py" in brief and "REJECT unless" in brief
+    root = _git_folder(tmp_path / "a")
+    runner = _Runner(root)
+    runner._mcp, runner._start_commit = sandbox, head_commit(root) if how != "broken" else "0" * 40
+    (root / ".agency").mkdir()
+    (root / ".agency" / "spec.md").write_text("the runner's own file", encoding="utf-8")
+    if how in ("left", "committed"):
+        (root / "left_behind.py").write_text("x = 1", encoding="utf-8")
+    if how == "committed":
+        _git_folder(root, ["add", "-A"], ["commit", "-qm", "quietly"])
+    brief = await _brief_of_a_check(runner, {"tool": "spawn_subagent", "result": "done"})
+    assert told in brief and ("REJECT unless" in brief) == (how != "nothing") and "spec.md" not in brief
+
+
+async def test_a_run_remembers_the_commit_it_started_from(tmp_path):
+    from agent.pr_gate import head_commit
+
+    runner = _Reviewed(_git_folder(tmp_path / "a"), [YES])
+    await runner.go()
+    assert runner._start_commit == head_commit(tmp_path / "a") != ""

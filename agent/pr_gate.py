@@ -415,6 +415,40 @@ def worktree_diff(root: str | Path, paths: list[str], max_chars: int = 12000) ->
     return out if len(out) <= max_chars else out[:max_chars] + f"\n… diff truncated ({len(out)} chars total)"
 
 
+# Written by the runner itself before a step starts: the harness spec and the plan artifact.
+_OWN_FILES = (":(exclude,top).agency", ":(exclude,top)docs/plans/agent")
+
+
+def head_commit(root: str | Path) -> str:
+    """The commit checked out in *root*; "" outside git."""
+    return _git_out(["git", "rev-parse", "--verify", "-q", "HEAD"], Path(root)).strip()
+
+
+def changes_since(root: str | Path, base: str, max_chars: int = 12000) -> str | None:
+    """Everything that differs from commit *base*, committed or not; None when that could not be checked."""
+    root = Path(root)
+    if not base:
+        return None
+    try:
+        proc = subprocess.run(  # nosec B603 B607 - fixed git argv, list form
+            ["git", "diff", "--ignore-cr-at-eol", "--relative", "--stat", "--patch", base,
+             "--", ".", *_OWN_FILES],
+            cwd=root, capture_output=True, text=True, timeout=60, check=True,
+        )
+        new = subprocess.run(  # nosec B603 B607 - fixed git argv, list form
+            ["git", "ls-files", "-z", "--others", "--exclude-standard", "--", ".", *_OWN_FILES], cwd=root,
+            capture_output=True, text=True, timeout=60, check=True,
+        )
+    except (subprocess.SubprocessError, OSError, UnicodeDecodeError):
+        return None
+    out = proc.stdout
+    for path in filter(None, new.stdout.split("\0")):
+        out += _git_out(["git", "diff", "--no-index", "--", os.devnull, path], root) or f"new file: {path}\n"
+        if len(out) > max_chars:
+            break
+    return out.strip() if len(out) <= max_chars else out[:max_chars] + "\n… diff truncated"
+
+
 def _git_out(argv: list[str], root: Path) -> str:
     """Full stdout of a git command (``_run`` keeps only the tail); "" on error."""
     try:
