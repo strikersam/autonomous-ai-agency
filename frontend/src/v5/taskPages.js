@@ -3,12 +3,13 @@
  *
  * GET /api/tasks/ returns one page, newest first by creation date. With hundreds of
  * closed tasks, an old task that still waits for a person falls off that page: its
- * column counted it but showed nothing to approve. Statuses that need someone, or that
- * the board counts, are therefore also read on their own.
+ * column counted it but showed nothing to approve. The board therefore reads each
+ * column on its own, closed ones in short pages: 200 mixed tasks are 700 KB and took 7 s.
  */
 const page = (status, limit = 200) => `/api/tasks/?status=${status}&limit=${limit}`;
 
-export const NEWEST_TASKS = '/api/tasks/?limit=200';
+/** Home's newest tasks of any status. */
+export const NEWEST_TASKS = '/api/tasks/?limit=50';
 
 /** Statuses that wait for a person. */
 export const WAITING_PAGES = {
@@ -17,11 +18,18 @@ export const WAITING_PAGES = {
   blocked: page('blocked'),
 };
 
-export const BOARD_PAGES = {
+/** Everything that is not closed. */
+export const OPEN_PAGES = {
   ...WAITING_PAGES,
   todo: page('todo'),
   inProgress: page('in_progress'),
+};
+
+export const BOARD_PAGES = {
+  ...OPEN_PAGES,
   done: page('done', 50),
+  failed: page('failed', 50),
+  wontDo: page('wont_do', 25),
 };
 
 const idOf = (t) => t.task_id || t.id;
@@ -45,7 +53,7 @@ export function listState(states, keys) {
   };
 }
 
-/** The tasks of `data` (a useSafeData result) read through `pages`, plus the newest page. */
+/** The tasks of `data` (a useSafeData result) read through `pages`, plus the newest page if it was read. */
 export function tasksFrom(data, pages) {
   return mergeTaskPages(data.tasks, ...Object.keys(pages).map((key) => data[key]));
 }
