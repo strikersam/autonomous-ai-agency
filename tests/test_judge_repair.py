@@ -239,6 +239,7 @@ async def test_an_edit_on_the_host_is_shown_even_with_a_sandbox(tmp_path, sandbo
     (E2BSandboxSession("+in the sandbox"), False, False, False),
     (E2BSandboxSession(stderr="fatal: bad object"), True, True, False),
     (E2BSandboxSession(base=None), True, True, False),
+    (E2BSandboxSession("-removed.py", base=None), False, True, False),
     (E2BSandboxSession("+new file", stderr="fatal: bad object"), False, True, False),
     (E2BSandboxSession("+cut short", exit_code=124), False, True, False),
     (E2BSandboxSession("+in the sandbox"), True, True, True),
@@ -300,3 +301,18 @@ def test_a_long_answer_reaches_the_judge_and_says_where_it_was_cut():
     assert "RECOMMENDATION" in findings(steps) and "RECOMMENDATION" in conclusions(steps)
     too_long = _check({"tool": "finish", "result": "word " * 2000})
     assert "[clipped, 9999 chars in total]" in conclusions(too_long)
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+async def test_a_file_that_is_not_utf8_does_not_stop_the_review(tmp_path, tracked):
+    from agent.pr_gate import head_commit
+
+    root = _git_folder(tmp_path / "a")
+    if tracked:
+        (root / "latin.txt").write_bytes(b"caf\xe9\n")
+        _git_folder(root, ["add", "-A"], ["commit", "-qm", "latin"])
+    runner = _Runner(root)
+    runner._start_commit = head_commit(root)
+    (root / "latin.txt").write_bytes(b"caf\xe9 cr\xe8me \x8d\n")
+    brief = await _brief_of_a_check(runner, {"tool": "run_command", "args": {"cmd": "x"}, "result": "done"})
+    assert "latin.txt" in brief and "Diff:" in brief

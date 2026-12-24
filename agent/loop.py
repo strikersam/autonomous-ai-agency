@@ -3589,8 +3589,9 @@ class AgentRunner:
         found = [await asyncio.to_thread(changes_since, self.tools.root, getattr(self, "_start_commit", ""))]
         if ev.is_sandbox(self._mcp):
             # Without the commit it was seeded with, a commit made inside the sandbox cannot be seen.
-            known = getattr(self._mcp, "_base_sha", None)
-            found.append(await ev.sandbox_diff(self._mcp, unread=None) if known else None)
+            found.append(await ev.sandbox_diff(self._mcp, unread=None))
+            if not getattr(self._mcp, "_base_sha", None):
+                found.append(None)
         shown = "\n".join(part.strip() for part in found if part and part.strip())
         if None in found:
             return f"{ev.INCOMPLETE_DIFF}\n{shown}" if shown else None

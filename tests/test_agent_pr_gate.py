@@ -435,12 +435,15 @@ def test_agent_written_tests_never_see_the_live_settings(tmp_path, monkeypatch):
     assert not any("Tests fail" in b for b in pr_blockers(tmp_path, ["tests/test_env.py"]))
 
 
-def test_a_missing_pytest_is_not_blamed_on_the_change(tmp_path, monkeypatch):
+@pytest.mark.parametrize("out,setup_fault", [
+    ("python: No module named pytest\n", True), ("ModuleNotFoundError: No module named pytest_mock_x\n1 failed", False),
+])
+def test_only_a_missing_pytest_is_not_blamed_on_the_change(tmp_path, monkeypatch, out, setup_fault):
     from agent import pr_gate
 
-    monkeypatch.setattr(pr_gate, "_run", lambda *a, **k: (1, "python: No module named pytest"))
+    monkeypatch.setattr(pr_gate, "_run", lambda *a, **k: (1, out))
     ctx = pr_gate._Ctx.__new__(pr_gate._Ctx)
     ctx.root, ctx.changed, ctx.report = tmp_path, ["tests/test_a.py"], pr_gate.GateReport()
     monkeypatch.setattr(pr_gate, "_guard_tests", lambda ctx: ["tests/test_a.py"])
     pr_gate._check_python(ctx)
-    assert ["setup fault" in b for b in ctx.report.blockers] == [True]
+    assert ["setup fault" in b for b in ctx.report.blockers] == [setup_fault]

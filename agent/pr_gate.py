@@ -110,7 +110,7 @@ def _is_test(path: str) -> bool:
 def _run(argv: list[str], root: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
     try:
         proc = subprocess.run(  # nosec B603 - fixed interpreter argv, list form
-            argv, cwd=root, capture_output=True, text=True, timeout=_TEST_TIMEOUT_S, env=env,
+            argv, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_TEST_TIMEOUT_S, env=env,
         )
     except subprocess.TimeoutExpired:
         return 1, f"timed out after {_TEST_TIMEOUT_S}s"
@@ -274,7 +274,7 @@ def _check_python(ctx: _Ctx) -> bool:
     to_run = tests + [t for t in _guard_tests(ctx) if t not in tests]
     if to_run:
         rc, out = _run([sys.executable, "-m", "pytest", "-x", "-q", *to_run], ctx.root, check_env())
-        if "No module named pytest" in out:
+        if rc != 0 and re.search(r"No module named pytest\s*$", out):
             ctx.report.blockers.append("The tests could not run: pytest is not installed where the agency runs. "
                                        "That is a setup fault, not a fault in this change.")
         elif rc != 0:
@@ -390,7 +390,7 @@ def review_diff(root: str | Path, base_ref: str | None, max_chars: int = 12000) 
     try:
         proc = subprocess.run(  # nosec B603 B607 - fixed git argv, list form
             ["git", "diff", "--ignore-cr-at-eol", "--stat", "--patch", base_ref], cwd=root,
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
     except (subprocess.TimeoutExpired, OSError):
         return ""
@@ -433,11 +433,11 @@ def changes_since(root: str | Path, base: str, max_chars: int = 12000) -> str | 
         proc = subprocess.run(  # nosec B603 B607 - fixed git argv, list form
             ["git", "diff", "--ignore-cr-at-eol", "--relative", "--stat", "--patch", base,
              "--", ".", *_OWN_FILES],
-            cwd=root, capture_output=True, text=True, timeout=60, check=True,
+            cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=True,
         )
         new = subprocess.run(  # nosec B603 B607 - fixed git argv, list form
             ["git", "ls-files", "-z", "--others", "--exclude-standard", "--", ".", *_OWN_FILES], cwd=root,
-            capture_output=True, text=True, timeout=60, check=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=True,
         )
     except (subprocess.SubprocessError, OSError, UnicodeDecodeError):
         return None
@@ -453,7 +453,7 @@ def _git_out(argv: list[str], root: Path) -> str:
     """Full stdout of a git command (``_run`` keeps only the tail); "" on error."""
     try:
         return subprocess.run(  # nosec B603 B607 - fixed git argv, list form
-            argv, cwd=root, capture_output=True, text=True, timeout=60, check=False,
+            argv, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False,
         ).stdout
     except (subprocess.TimeoutExpired, OSError):
         return ""
