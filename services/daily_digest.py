@@ -224,7 +224,8 @@ def format_digest_markdown(summary: DigestSummary, *, generated_utc: Optional[st
 
     lines += [
         "",
-        "_Reply `/approve dec\\_xxxx` to clear, or `/redirect dec\\_xxxx <text>` to amend._",
+        # Not in italics: Telegram refuses the whole message when entities are nested.
+        "Reply `/approve dec_xxxx` to clear, or `/redirect dec_xxxx <text>` to amend.",
     ]
     return "\n".join(lines)
 
@@ -281,5 +282,5 @@ def _short_digest(summary: DigestSummary, gen_now: datetime, truncated_path: Opt
         f"Pending={counts.get('pending_decisions', 0)} | "
         f"Wins(24h)={counts.get('recent_wins_24h', 0)}."
         + (f"\nFull digest: `{truncated_path}`" if truncated_path else "")
-        + "\n_Reply `/approve dec\\_xxxx` or `/redirect dec\\_xxxx <text>`._"
+        + "\nReply `/approve dec_xxxx` or `/redirect dec_xxxx <text>`."
     )

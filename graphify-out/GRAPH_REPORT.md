@@ -1,7 +1,7 @@
 # Graph Report - qwen-server  (2026-12-24)
 
 ## Corpus Check
-- 1405 files · ~1,586,827 words
+- 1405 files · ~1,586,840 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `bf423579`
+- Built from commit: `0f639773`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
