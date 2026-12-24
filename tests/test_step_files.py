@@ -603,10 +603,11 @@ def test_github_reads_use_the_repo_name_the_tools_advertise(repo):
     assert [c["repo_name"] for c in calls] == ["o/r", "o/r"]
 
 
-def test_a_labelled_file_that_only_the_sandbox_has_still_owns_its_edit(repo):
-    raw = EDIT.format(p="app.py", a="x = 1", b="x = 5") + "\nFILE: only_there.txt\n" + BLOCK.format(a="y = 2", b="y = 7")
+@pytest.mark.parametrize("label", ["FILE: only_there.txt", "FILE: Dockerfile", "**FILE:** `Dockerfile`", "### File: Makefile"])
+def test_a_labelled_file_that_only_the_sandbox_has_still_owns_its_edit(repo, label):
+    raw = EDIT.format(p="app.py", a="x = 1", b="x = 5") + f"\n{label}\n" + BLOCK.format(a="y = 2", b="y = 7")
     answer = sf.parse_answer(raw, "app.py", repo)
-    assert len(answer.edits) == 1 and answer.others == ["only_there.txt"]
+    assert len(answer.edits) == 1 and answer.others == [label.split()[-1].strip("`")]
 
 
 def test_an_absolute_planned_path_is_in_scope(repo, monkeypatch):

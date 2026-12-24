@@ -360,8 +360,8 @@ def _spelling(root: str | os.PathLike[str] | None, path: str) -> str:
 def _names_file(lines: list[str], at: int, own: str, root: str | os.PathLike[str] | None) -> str | None:
     """The file (in its one spelling) that line *at* introduces between two edit blocks; None for prose.
 
-    A full header always counts, and so does a lone ``FILE:`` label with a file-like name: the file
-    may exist only in the sandbox. A bare heading (``### b.txt``) counts only for the answer's own
+    A full header always counts, and so does a lone ``FILE:`` label with a file-like name or one word
+    (``Dockerfile``): the file may exist only in the sandbox. A bare heading (``### b.txt``) counts only for the answer's own
     file or one that exists here, so ``### 1.2`` or a quoted note changes nothing.
     """
     header = _read_header(lines, at)
@@ -371,7 +371,10 @@ def _names_file(lines: list[str], at: int, own: str, root: str | os.PathLike[str
     if not text or len(text) > 300:
         return None
     label = _label_value(text)
-    if label and re.search(r"[\w\])]\.\w{1,10}$|\w/[\w.]", label) and " " not in label:
+    named = label and re.search(r"[\w\])]\.\w{1,10}$|\w/[\w.]", label)
+    # A line that is only the label and one word names a file too (Dockerfile); a quoted note does not.
+    alone = label and _FILE.match(text.lstrip(" \t*_`#"))
+    if (named or alone) and " " not in label:
         return _spelling(root, label)
     bare = re.sub(r"^[#>\s]*(?:\d{1,3}[.)]\s+)?", "", text)
     for name in dict.fromkeys((label, bare, bare.strip("*`: "), bare.strip("*_`: "))):
