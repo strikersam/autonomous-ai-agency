@@ -266,6 +266,7 @@ class TestRunCoroSync:
                 self.title = title
                 self.relevance_score = score
                 self.source = "trend"
+                self.url = "https://example.org/reranker"
 
         class FakeTrendWatcher:
             async def fetch(self):
@@ -275,4 +276,5 @@ class TestRunCoroSync:
         monkeypatch.setattr(tw, "TrendWatcher", FakeTrendWatcher)
 
         alerts = pi.fetch_research_alerts()
-        assert alerts == [{"title": "New reranker model", "source": "trend", "relevance_score": 0.9}]
+        assert alerts == [{"title": "New reranker model", "source": "trend", "relevance_score": 0.9,
+                           "url": "https://example.org/reranker"}]
