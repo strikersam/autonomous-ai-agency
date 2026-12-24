@@ -634,3 +634,36 @@ def test_the_targets_own_edit_is_not_lost_behind_another_files(repo):
 def test_a_comma_between_the_labels_is_not_part_of_the_name(repo):
     raw = EDIT.format(p="app.py", a="x = 1", b="x = 5").replace("FILE: app.py\nACTION", "FILE: `app.py`, ACTION")
     assert sf.parse_answer(raw, "other.py", repo).path == "app.py"
+
+
+_LONG = "- **Agents work on the real code** (2026-12-24). The planner never saw the repository."
+
+
+def test_the_start_of_a_long_line_is_enough_when_that_line_stays():
+    """Production 2026-12-24: 5 of 6 steps done, then the changelog anchor "matched 0 places"."""
+    start = "- **Agents work on the real code** (2026-12-24)."
+    edit = (["## [Unreleased]", start], ["## [Unreleased]", "- **New** entry.", start])
+    text, problem = sf._apply_edits([edit], f"## [Unreleased]\r\n{_LONG}\r\n- old\r\n")
+    assert problem == "" and text == f"## [Unreleased]\r\n- **New** entry.\r\n{_LONG}\r\n- old\r\n"
+
+
+@pytest.mark.parametrize("search,replace,text", [
+    ([_LONG[:40]], ["- changed"], _LONG),                           # would drop or rewrite the unseen rest
+    ([_LONG[:40]], ["new", _LONG[:40]], f"{_LONG}\n{_LONG}"),       # two candidates
+    (["def f("], ["import x", "def f("], "def f(a, b):\n    pass"),  # too short to name one line
+    (["other", _LONG[:40]], ["new", _LONG[:40]], f"head\n{_LONG}"),  # the lines before it differ
+])
+def test_a_line_start_is_refused_when_it_leaves_doubt(search, replace, text):
+    assert sf._apply_edits([(search, replace)], text)[0] is None
+
+
+async def test_the_judge_hears_which_files_the_executor_was_asked_to_pick(tmp_path):
+    from agent.loop import AgentRunner
+    from agent.models import AgentPlan
+
+    plan = AgentPlan(goal="g", steps=[{"id": 1, "description": "fix it", "files": [], "type": "edit"}])
+    step = {"step_id": 1, "status": "applied", "changed_files": ["a.py", "b.py"], "resolved_files": ["a.py", "c.py"]}
+    brief = await AgentRunner(ollama_base="http://localhost:1", workspace_root=tmp_path)._judge_brief(plan, [step], [])
+    line = next(row for row in brief.splitlines() if row.startswith("Picked for steps"))
+    assert "a.py" in line and "b.py" not in line and "c.py" not in line
+    assert sf.files_left_open([step], ["a.py"]) == [] and sf.files_left_open([{**step, "status": "failed"}], []) == []

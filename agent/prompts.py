@@ -70,6 +70,8 @@ def build_planning_prompt(
                 "- Change the code that has the problem. Never plan a new module or package for something the\n"
                 "  project already has. If you do not know where that code is, leave \"files\" empty and name\n"
                 "  the exact text to search for.\n"
+                "- A task that only asks to check, evaluate, research or report gets \"analyze\" steps and no file\n"
+                "  changes, unless it names a file to write. Its findings are the result.\n"
                 "- Each step touches limited files.\n"
                 "- \"files\" holds real paths relative to the project root. Never write a placeholder such as\n"
                 "  tests/test_<module>.py or 'file found in step 2'; if you cannot know the file yet, say what\n"

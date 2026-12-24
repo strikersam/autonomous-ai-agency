@@ -3522,6 +3522,7 @@ class AgentRunner:
         lines = [
             f"Goal: {plan.goal}",
             f"Planned files: {', '.join(planned) or '(none named)'}",
+            *step_files.files_left_open(step_results, planned),
             f"Steps applied: {sum(1 for s in step_results if s.get('status') == 'applied')}"
             f" of {len(step_results)}",
             f"Risky review required: {plan.requires_risky_review}",
