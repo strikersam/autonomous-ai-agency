@@ -463,3 +463,19 @@ async def test_an_edit_saved_during_the_refresh_is_kept(store):
     await store.update(edited)
     assert await refresh_waiting_ideas(type("Board", (), {"_initiatives": {1: idea}})(), index, store) == 0
     assert (await store.get(task.task_id)).prompt.endswith("Only look at the router.")
+
+
+async def test_a_waiting_idea_that_left_the_news_gets_the_new_instructions(store):
+    """Production 2026-12-24: two hours after the change, waiting ideas still said to build something."""
+    from tasks.portfolio_intake import map_initiative_to_task, portfolio_task_index, refresh_waiting_ideas
+
+    idea = _outside_idea(url="")
+    task = map_initiative_to_task(idea)
+    expected, task.prompt = task.prompt, _old_prompt()
+    await store.create(task)
+    empty_board = type("Board", (), {"_initiatives": {}})()
+    assert await refresh_waiting_ideas(empty_board, await portfolio_task_index(store), store) == 1
+    refreshed = (await store.get(task.task_id)).prompt
+    assert refreshed.split("**Link:**")[1].split("\n", 1)[0] == " not recorded"
+    assert refreshed.split("**Description:**")[1] == expected.split("**Description:**")[1]
+    assert await refresh_waiting_ideas(empty_board, await portfolio_task_index(store), store) == 0

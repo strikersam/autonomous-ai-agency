@@ -523,6 +523,8 @@ def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str) -> tuple[s
         places = _places(lines, search)
         if not places:
             places, search, replace = _line_starts(lines, search, replace)
+        if not places:
+            places, search, replace = _under_heading(lines, search, replace)
         if len(places) != 1:
             advice = ("Add surrounding lines to it." if places else
                       "Copy the lines exactly as shown in the current file, with their indentation.")
@@ -570,6 +572,31 @@ def _line_starts(lines: list[str], search: list[str],
         return places, search, replace
     whole = lines[places[0] + last].removesuffix("\r")
     return places, [*search[:-1], whole], [*replace[:-1], whole]
+
+
+_HEADING = re.compile(r"#{2,6} \S")  # two or more: a single # is also a comment in code
+
+
+def _under_heading(lines: list[str], search: list[str],
+                   replace: list[str]) -> tuple[list[int], list[str], list[str]]:
+    """The edit reduced to lines added right below a heading, when what it quotes after that is inexact.
+
+    It counts only when the replacement keeps every quoted line, so the added lines are the whole change,
+    and when the heading occurs once. The misquoted lines stay in the file as they are.
+    """
+    blanks = next((i for i, line in enumerate(search[1:]) if line.strip()), len(search) - 1)
+    kept = search[1 + blanks:]
+    if not _HEADING.match(search[0]) or not kept or replace[:1 + blanks] != search[:1 + blanks]:
+        return [], search, replace
+    added = replace[1 + blanks:len(replace) - len(kept)]
+    places = _places(lines, search[:1])
+    if replace[1 + blanks + len(added):] != kept or not any(line.strip() for line in added) or len(places) != 1:
+        return [], search, replace
+    top = places[0] + 1
+    while top < len(lines) and top <= places[0] + blanks and not lines[top].strip():
+        top += 1
+    quoted = [line.removesuffix("\r") for line in lines[places[0]:top]]
+    return places, quoted, [*quoted, *added]
 
 
 def _places(lines: list[str], wanted: list[str]) -> list[int]:

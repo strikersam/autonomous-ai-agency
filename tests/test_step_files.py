@@ -680,3 +680,29 @@ async def test_the_judge_hears_which_files_the_executor_was_asked_to_pick(tmp_pa
 ])
 def test_an_edit_keeps_every_line_ending(search, replace, text, expected):
     assert sf._apply_edits([(search, replace)], text) == (expected, "")
+
+
+@pytest.mark.parametrize("search,replace,text,expected", [
+    (["- **Agents work…"], ["- new", "- **Agents work…"], f"{_LONG}\n", f"- new\n{_LONG}\n"),
+    (["", "- wrong"], ["", "- new", "- wrong"], f"{_LONG}\n", f"- new\n{_LONG}\n"),
+    (["", "- wrong"], ["", "- new", "", "- wrong"], f"\r\n{_LONG}\r\n", f"\r\n- new\r\n\r\n{_LONG}\r\n"),
+    (["- wrong", "- too"], ["- a", "- b", "- wrong", "- too"], "", "- a\n- b\n"),
+])
+def test_lines_added_under_a_heading_need_only_the_heading(search, replace, text, expected):
+    """Production 2026-12-24: 2 of 3 steps done, then the changelog edit "matched 0 places"."""
+    ending = "\r\n" if "\r" in text else "\n"
+    head, other = f"intro{ending}## [Unreleased]{ending}", f"## [1.0]{ending}- x"
+    edit = (["## [Unreleased]", *search], ["## [Unreleased]", *replace])
+    assert sf._apply_edits([edit], head + text + other) == (head + expected + other, "")
+
+
+@pytest.mark.parametrize("search,replace,text", [
+    (["## A", "- wrong"], ["## A", "- new"], "## A\n- old"),                       # would replace an unseen line
+    (["## A", "- wrong"], ["## A", "- wrong", "- new"], "## A\n- old"),            # added after a line not found
+    (["## A", "- wrong"], ["## A", "- new", "- wrong"], "## A\n- old\n## A\n- b"),  # two such headings
+    (["## A", "- wrong"], ["## B", "- new", "- wrong"], "## A\n- old"),            # changes the heading too
+    (["# a", "x = 0"], ["# a", "y = 1", "x = 0"], "# a\nx = 2"),                    # a comment in code
+    (["## A", "- wrong"], ["## A", "- wrong"], "## A\n- old"),                     # adds nothing
+])
+def test_an_inexact_edit_under_a_heading_is_refused_when_it_leaves_doubt(search, replace, text):
+    assert sf._apply_edits([(search, replace)], text)[0] is None
