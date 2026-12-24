@@ -117,7 +117,7 @@ free memory (`free -m`): the defaults suit a 3 GB server. When every slot is bus
 waits up to 2 minutes, then tries the next provider, and with no other provider tries again a
 minute later.
 
-Tasks never move to the backend's own server (`TASKS_ONLY_IN_SANDBOX`, on by default). When a
+Agents never move to the backend's own server (`TASKS_ONLY_IN_SANDBOX`, on by default). When a
 sandbox cannot open, stops answering or fills the disk, it is removed, the task waits, and the
 next sandbox goes on from the last finished step. The Doctor row "Task sandbox" shows whether
 this is in force.

@@ -59,7 +59,7 @@ from services.e2b_config import (
     resolve_e2b_config,
     resolve_sandbox_configs,
 )
-from services import sandbox_loss
+from services import sandbox_extract, sandbox_loss
 from services.sandbox_git_auth import git_with_credentials, split_credentials
 
 log = logging.getLogger("qwen-proxy")
@@ -72,9 +72,6 @@ log = logging.getLogger("qwen-proxy")
 SANDBOX_WORKDIR = "/home/user/repo"
 # How often call_tool refreshes the sandbox lifetime (E2BSandboxSession._keepalive).
 _KEEPALIVE_EVERY_S = 60.0
-# A changed file larger than this is build output, not work: it stays in the sandbox.
-_MAX_EXTRACT_BYTES = 5 * 1024 * 1024
-_MAX_EXTRACT_TOTAL = 64 * 1024 * 1024
 
 
 def _scrub_token(text: str, token: str | None) -> str:
@@ -134,6 +131,7 @@ class E2BSandboxSession:
     # True: the run stops when this sandbox is lost, instead of going on on the host.
     required = False
     lost: str | None = None
+    left_behind: frozenset[str] = frozenset()  # changed files too large to copy to the host
 
     def __init__(self, config: E2BConfig | None = None) -> None:
         # An explicit config pins one provider; otherwise the configured chain.
@@ -231,8 +229,8 @@ class E2BSandboxSession:
             if isinstance(exc, MCPUnavailableError):
                 raise
             raise MCPUnavailableError(f"E2B call_tool({name}) failed: {exc}") from exc
-        if self.required and name == "run_command" and sandbox_loss.says_no_space(answer):
-            await self._stop_if_lost(OSError(sandbox_loss.NO_SPACE))
+        if self.required and name == "run_command" and sandbox_loss.doubtful(answer):
+            await self._stop_if_lost(OSError(answer))
         return answer
 
     async def _stop_if_lost(self, error: BaseException) -> None:
@@ -708,98 +706,21 @@ class E2BSandboxSession:
             return False
 
     async def extract_changes_to_worktree(self, worktree_path: str) -> list[str]:
-        """Extract changed files from the sandbox back to the host worktree.
+        """Copy the files changed in the sandbox to the host worktree; returns their paths.
 
-        After the agent run, this reads the list of files changed in the
-        sandbox (via ``git diff --name-only HEAD``) and writes each one back
-        to the host worktree. This makes the "writes go to sandbox, diffs
-        escape to host" model real — the existing changed_files collection
-        and auto-commit in internal_agent.py work unchanged.
-
-        Returns the list of changed file paths (relative to the worktree).
+        This makes the "writes go to sandbox, diffs escape to host" model real: the
+        changed_files collection and auto-commit work unchanged. Files too large to be a
+        change stay in the sandbox and are named in ``left_behind``.
         """
         if not self.is_open:
             return []
         try:
-            # Get the list of changed files.
-            if self._seeded:
-                # Sandbox was seeded → git diff works.
-                # Modified and new (untracked, not ignored) files: `git diff HEAD`
-                # alone misses every file the agent created.
-                result = await self._sandbox.commands.run(
-                    f"git -C {SANDBOX_WORKDIR} ls-files --modified --others --exclude-standard",
-                    timeout=30,
-                )
-                stdout = getattr(result, "stdout", "") or ""
-                if isinstance(stdout, bytes):
-                    stdout = stdout.decode(errors="replace")
-                changed = sorted({l.strip() for l in stdout.strip().splitlines() if l.strip()})
-            else:
-                # No git baseline → find all files (everything is "changed").
-                result = await self._sandbox.commands.run(
-                    f"cd {SANDBOX_WORKDIR} && find . -type f -not -path './.git/*' "
-                    f"-printf '%p\\n'",
-                    timeout=30,
-                )
-                stdout = getattr(result, "stdout", "") or ""
-                if isinstance(stdout, bytes):
-                    stdout = stdout.decode(errors="replace")
-                changed = [l.strip().lstrip("./") for l in stdout.strip().splitlines() if l.strip()]
-
-            # Read each changed file from the sandbox and write it to the host.
-            # The file list is sandbox output, i.e. model-influenced: every path
-            # must resolve inside the worktree before the host writes it.
-            root = os.path.realpath(worktree_path)
-            written: list[str] = []
-            too_big = await self._too_big(changed)
-            for f in changed:
-                if f in too_big:
-                    log.warning("E2B extract: left %r in the sandbox: too large for a change", f)
-                    continue
-                host_path = _contained_host_path(root, f)
-                if host_path is None:
-                    log.warning("E2B extract: refused path outside worktree or protected: %r", f)
-                    continue
-                try:
-                    full_sandbox_path = os.path.join(SANDBOX_WORKDIR, f)
-                    content = await self._sandbox.files.read(full_sandbox_path)
-                    if isinstance(content, bytes):
-                        content = content.decode("utf-8", errors="replace")
-                    os.makedirs(os.path.dirname(host_path), exist_ok=True)
-                    with open(host_path, "w", encoding="utf-8") as fh:
-                        fh.write(content)
-                    written.append(f)
-                except Exception as exc:
-                    log.debug("E2B extract: skip %s (%s)", f, exc)
-                    if self.required and not isinstance(exc, FileNotFoundError):
-                        await self._stop_if_lost(exc)
-
-            log.info("E2B extract: %d changed files written back to %s",
-                     len(written), worktree_path)
-            return written
+            return await sandbox_extract.copy_back(self, worktree_path, SANDBOX_WORKDIR, _contained_host_path)
         except Exception as exc:
             log.warning("E2B extract_changes_to_worktree failed: %s", exc)
             if self.required:
                 await self._stop_if_lost(exc)
             return []
-
-    async def _too_big(self, paths: list[str]) -> set[str]:
-        """The files of *paths* that would not fit the host's disk budget; empty when unknown."""
-        sizes: dict[str, int] = {}
-        if paths:
-            listed = await self._sandbox.commands.run(
-                f"cd {SANDBOX_WORKDIR} && git ls-files --modified --others --exclude-standard -z "
-                "| xargs -0 -r stat -c '%s %n' 2>/dev/null || true", timeout=30)
-            for line in str(getattr(listed, "stdout", "") or "").splitlines():
-                size, _, name = line.partition(" ")
-                if size.isdigit():
-                    sizes[name] = int(size)
-        big, total = set(), 0
-        for path in sorted(paths, key=lambda p: sizes.get(p, 0)):
-            total += sizes.get(path, 0)
-            if sizes.get(path, 0) > _MAX_EXTRACT_BYTES or total > _MAX_EXTRACT_TOTAL:
-                big.add(path)
-        return big
 
 
 async def maybe_attach_e2b(

@@ -29,6 +29,8 @@ _BASE_S = 120.0
 _MAX_S = 1800.0
 _SANDBOX_BASE_S = 30.0
 _BUSY_S = 60.0
+# A task ends only after this many losses as well: two drops far apart are no lasting outage.
+_MIN_LOSSES = 5
 # Events after which an earlier outage or continuation no longer counts.
 _RESETS = frozenset({"runtime_retry_reset", "execution_finished"})
 
@@ -121,7 +123,7 @@ def _defer_for_sandbox(task: Task, exc: SandboxOutage) -> bool:
             earlier, best = ([entry], done) if done > best else ([*earlier, entry], best)
         if exc.steps_done > best:
             earlier = []
-        if earlier:
+        if len(earlier) >= _MIN_LOSSES:
             waited = time.time() - (_ts_to_float(earlier[0].timestamp) or time.time())
             if waited > settings.task_outage_wait_hours * 3600:
                 return False

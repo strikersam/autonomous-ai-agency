@@ -52,6 +52,19 @@ from services.sandbox_loss import SandboxLost, sandbox_required
 log = logging.getLogger("runtime.e2b")
 
 
+async def _brain() -> tuple[str, dict[str, str] | None]:
+    """The provider the built-in agent uses, as ``(base URL, headers)``."""
+    try:
+        from services.workflow_orchestrator import resolve_provider_for
+
+        base, headers, _ = await resolve_provider_for("internal_agent")
+        if base:
+            return base, {k: v for k, v in (headers or {}).items() if k != "Content-Type"} or None
+    except Exception:  # noqa: BLE001 - the runner's own provider chain still applies
+        log.warning("Could not resolve a provider for the sandbox runtime", exc_info=True)
+    return "http://localhost:11434", None
+
+
 class E2BAdapter(RuntimeAdapter):
     """Runtime adapter that executes tasks inside an E2B sandbox.
 
@@ -249,7 +262,10 @@ class E2BAdapter(RuntimeAdapter):
                 spec.task_id,
             ) from exc
 
+        ollama_base, provider_headers = await _brain()
         runner = AgentRunner(
+            ollama_base=ollama_base,
+            provider_headers=provider_headers,
             # Host-side staging dir; never written when E2B is attached
             # (runner._mcp is the sandbox). Use tempfile.gettempdir() rather
             # than a hardcoded /tmp so the path resolves correctly on Windows

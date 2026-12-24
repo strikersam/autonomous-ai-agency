@@ -488,6 +488,8 @@ class InternalAgentAdapter(RuntimeAdapter):
             from services.e2b_sandbox import maybe_attach_e2b
             _e2b_session = await maybe_attach_e2b(runner, spec, required=sandbox_required())
         except Exception as _e2b_exc:  # pragma: no cover - defensive
+            if sandbox_required():
+                raise SandboxLost(f"no sandbox could be attached: {_e2b_exc}") from _e2b_exc
             self._log.debug("E2B attach failed; using local tools: %s", _e2b_exc)
             _e2b_session = None
 
@@ -587,8 +589,9 @@ class InternalAgentAdapter(RuntimeAdapter):
             try:
                 await self._extract_and_close(_e2b_session, worktree_path)
             except SandboxLost as lost:
-                if result.get("commits") or result.get("pr_url") or result.get("interrupted"):
-                    # The work is out or saved already: only a last copy of it is missing.
+                if (result.get("commits") or result.get("pr_url") or result.get("interrupted")
+                        or getattr(runner, "copied_back", False)):
+                    # The work is out, saved or copied already: only a last copy of it is missing.
                     self._log.warning("Sandbox lost after the work was finished: %s", lost)
                     await _e2b_session.close()
                 else:
@@ -608,9 +611,13 @@ class InternalAgentAdapter(RuntimeAdapter):
         changed_files: list[str] = []
         for step in result.get("steps", []):
             changed_files.extend(step.get("changed_files", []))
-        unique_files = sorted(set(changed_files))
+        left = sorted(set(changed_files) & set(getattr(_e2b_session, "left_behind", None) or ()))
+        unique_files = sorted(set(changed_files) - set(left))
 
         metadata = dict(spec.context)
+        if left:
+            metadata["task_status"] = "in_review"
+            metadata["review_reason"] = f"Too large to deliver, left out: {', '.join(left[:10])}"
         metadata["raw_result"] = result
         metadata["changed_files"] = unique_files
         if spec.context.get("task", {}).get("requires_approval"):

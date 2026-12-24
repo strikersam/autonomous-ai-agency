@@ -429,6 +429,7 @@ class AgentRunner:
         # NOTE: "ollama_base" is kept for backwards compatibility; this runner only needs an
         # OpenAI-compatible base URL with /v1/chat/completions.
         self.ollama_base = ollama_base.rstrip("/")
+        self.copied_back = False  # the sandbox's edits reached the host copy before the run ended
         self.provider_headers = dict(provider_headers or {})
         self.provider_temperature = provider_temperature
         self.num_ctx = num_ctx
@@ -1141,6 +1142,10 @@ class AgentRunner:
                         commits, self._current_session_id, plan.goal, plan=plan, judge=judge
                     )
 
+            # Before the saved steps go: a sandbox lost during this copy is then resumed. Work
+            # that is out already was copied for its commits.
+            if getattr(self._mcp, "required", False) and not commits and not pr_url:
+                self.copied_back = await self._sync_sandbox_to_host()
             if resume is not None:
                 await resume.clear()
             summary = self._build_summary(plan.goal, step_results, commits, pr_url)
@@ -3588,7 +3593,7 @@ class AgentRunner:
         from agent import empirical_verify as ev
         from agent.pr_gate import changes_since
 
-        # The host too when a sandbox is attached: a sub-agent has no sandbox and edits the host.
+        # The host too when a sandbox is attached: an optional sandbox that failed left edits there.
         found = [await asyncio.to_thread(changes_since, self.tools.root, getattr(self, "_start_commit", ""))]
         if ev.is_sandbox(self._mcp):
             # Without the commit it was seeded with, a commit made inside the sandbox cannot be seen.
@@ -3641,6 +3646,7 @@ class AgentRunner:
         kept on ``self._gate_report`` for the PR body.
         """
         from agent.pr_gate import GateReport, resolve_base, run_pr_gate
+        from services.sandbox_extract import left_behind_blockers
 
         self._gate_report = GateReport()
         applied = [step for step in step_results if step.get("status") == "applied"]
@@ -3661,29 +3667,35 @@ class AgentRunner:
                 goal=plan.goal if plan else "", planned_files=planned, base_ref=base, chosen_files=chosen,
             )
             self._gate_base = base
-            return self._gate_report.blockers
+            return self._gate_report.blockers + left_behind_blockers(self._mcp, changed)
         except Exception:
             log.warning("PR gate failed to run; not opening a PR", exc_info=True)
             return ["The pre-PR checks could not run."]
 
-    async def _sync_sandbox_to_host(self) -> None:
-        """Copy E2B sandbox edits into the host workspace before a step commit.
+    async def _sync_sandbox_to_host(self) -> bool:
+        """Copy E2B sandbox edits into the host workspace before a step commit; False when it failed.
 
         With a sandbox attached, edits live in the sandbox until the run ends,
         so committing on the host mid-run found nothing and no PR ever opened.
         """
         extract = getattr(self._mcp, "extract_changes_to_worktree", None)
         if extract is None:
-            return
+            return False
         try:
             await extract(str(self.tools.root))
+            return True
         except Exception:
             log.warning("Sandbox → host sync before commit failed", exc_info=True)
+            return False
 
     def _commit_step(self, description: str, changed_files: list[str]) -> str | None:
         from packages.config.autonomy_limits import kill_switch_engaged
         if kill_switch_engaged():
             log.warning("kill switch engaged — not committing step: %s", description)
+            return None
+        left = getattr(self._mcp, "left_behind", None) or ()
+        changed_files = [f for f in changed_files if f not in left]  # git refuses all for one missing
+        if not changed_files:
             return None
         try:
             # Bare `nosec` rather than `nosec B603,B607`: bandit 1.9.4's

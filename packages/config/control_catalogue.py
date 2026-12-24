@@ -1668,13 +1668,12 @@ _GOVERNANCE: tuple[ControlSpec, ...] = (
     ),
     _toggle(
         "E2B_ENABLED",
-        "E2B sandboxing",
+        "Sandboxes for tasks",
         "governance",
         "false",
-        "Explicit opt-in for E2B micro-VM sandboxes — an API key alone no longer "
-        "activates them, because the host↔sandbox↔repo data flow is still "
-        "experimental. Also requires E2B_API_KEY.",
-        requires=("E2B_API_KEY",),
+        "Lets agents work in a sandbox instead of on the app's server. Also needs a "
+        "provider that is set up: Hoody, Freestyle, Daytona, Instabox or E2B. As an "
+        "environment variable, 'auto' means on as well.",
     ),
     ControlSpec(
         key="SANDBOX_PROVIDER",

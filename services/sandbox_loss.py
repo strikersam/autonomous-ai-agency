@@ -33,6 +33,16 @@ def sandbox_required() -> bool:
     return tasks_only_in_sandbox() and e2b_enabled()
 
 
+# With a sandbox required, only these may run a task: the others start a program on the app's
+# own server, and ``e2b`` saves no steps to go on from.
+OFF_THIS_SERVER = frozenset({"internal_agent", "hermes", "openhands"})
+
+
+def may_run_tasks(runtime_id: str) -> bool:
+    """Whether *runtime_id* may take a task now, given where its commands would run."""
+    return runtime_id in OFF_THIS_SERVER or not sandbox_required()
+
+
 async def _answers(sandbox: Any) -> bool:
     """Whether the sandbox still runs commands; a short network drop gets three tries."""
     for wait in _PROBE_WAITS_S:
@@ -64,14 +74,13 @@ async def reason_lost(sandbox: Any, workdir: str, error: BaseException) -> str |
     return None
 
 
-def says_no_space(raw: str) -> bool:
-    """Whether a ``run_command`` answer is a failure that names a full disk."""
-    if NO_SPACE not in raw:
-        return False
+def doubtful(raw: str) -> bool:
+    """Whether a ``run_command`` answer may come from a lost sandbox: disk full, or killed with it."""
     try:
-        return bool(json.loads(raw).get("exit_code"))
+        code = json.loads(raw).get("exit_code")
     except (ValueError, AttributeError):
         return False
+    return code == 137 or bool(code and NO_SPACE in raw)
 
 
 def not_finished(error: BaseException) -> str:
@@ -87,8 +96,9 @@ def health() -> tuple[str, str]:
     from services.e2b_config import e2b_enabled, sandbox_providers
 
     if not e2b_enabled():
-        return "warn", "No sandbox server is set up: task commands run on this server and use its disk."
+        return "warn", "No sandbox server is set up: agents run commands on this server and use its disk."
     names = ", ".join(sandbox_providers())
     if not tasks_only_in_sandbox():
         return "warn", f"Tasks use {names}, but run on this server when that fails (TASKS_ONLY_IN_SANDBOX is off)."
-    return "pass", f"Task commands run only on: {names}."
+    return "pass", (f"Agents work only on: {names}. The last checks before a pull request "
+                    "(compile and the change's tests) still run on this server.")

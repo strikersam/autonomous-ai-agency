@@ -34,6 +34,7 @@ from runtimes.base import (
     TaskResult,
     TaskSpec,
 )
+from services.sandbox_loss import may_run_tasks
 
 if TYPE_CHECKING:
     from runtimes.registry import RuntimeCapabilityRegistry
@@ -344,6 +345,8 @@ class RuntimeRoutingPolicyEngine:
             or spec.provider_preference
             or self._policy.preferred_runtime_id
         )
+        if preferred_id and not may_run_tasks(preferred_id):
+            preferred_id = "internal_agent"  # works in the same sandboxes, and can resume
         runtime, candidates_info = self._pick_runtime(task_type, preferred_id)
 
         if runtime is None:
@@ -413,7 +416,7 @@ class RuntimeRoutingPolicyEngine:
         available = []
         for a in candidates:
             health = self._health.get_health(a.RUNTIME_ID)
-            is_avail = self._health.is_available(a.RUNTIME_ID)
+            is_avail = self._health.is_available(a.RUNTIME_ID) and may_run_tasks(a.RUNTIME_ID)
             candidates_info.append({
                 "runtime_id": a.RUNTIME_ID,
                 "tier": a.TIER.value,
@@ -483,7 +486,7 @@ class RuntimeRoutingPolicyEngine:
                               key=lambda fid: fid == primary_runtime.RUNTIME_ID)
         for fid in fallback_ids:
             fb_runtime = self._registry.get(fid)
-            if fb_runtime and self._health.is_available(fid):
+            if fb_runtime and may_run_tasks(fid) and self._health.is_available(fid):
                 # Govern every fallback, not just the primary. A fallback runs a
                 # *different* adapter than the one checked in route_and_execute,
                 # so checking only the primary would let a restricted agent
