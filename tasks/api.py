@@ -386,6 +386,9 @@ async def update_task(task_id: str, body: TaskUpdateRequest, request: Request, u
     task, store, actor = await _load_task(request, task_id, user)
     workflow = _get_workflow(request)
     updates = body.model_dump(exclude_none=True)
+    # For these, an explicit null means "none"; for the others it means "leave as is".
+    updates.update({k: None for k in ("story_points", "sprint_id")
+                    if k in body.model_fields_set and getattr(body, k) is None})
 
     if "title" in updates:
         task.title = updates["title"]
@@ -655,6 +658,8 @@ async def approve_execution(
     task, store, actor = await _load_task(request, task_id, user)
     workflow = _get_workflow(request)
     try:
+        if body.approve and (body.guidance or "").strip():
+            workflow.add_comment(task, author=actor, body=body.guidance.strip())
         workflow.approve_execution(task, actor=actor, approved=body.approve, reason=body.reason)
     except TaskRuleError as exc:
         raise HTTPException(status_code=400, detail=exc.user_message) from exc
@@ -771,7 +776,10 @@ async def follow_up_task(
 async def escalate_task(task_id: str, request: Request, user: Any = Depends(_current_user)) -> dict[str, Any]:
     task, store, actor = await _load_task(request, task_id, user)
     workflow = _get_workflow(request)
-    workflow.escalate(task, actor=actor)
+    try:
+        workflow.escalate(task, actor=actor)
+    except TaskRuleError as exc:
+        raise HTTPException(status_code=400, detail=exc.user_message) from exc
     await store.update(task)
     _invalidate_task_caches(user_id=_user_id(user))
     return {"task": task.as_dict()}

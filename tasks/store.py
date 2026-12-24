@@ -13,6 +13,8 @@ import os
 import time
 from typing import Any
 
+from pydantic import ValidationError
+
 from tasks.models import Task, TaskStatus, TaskPriority, _coerce_ts
 
 log = logging.getLogger("qwen-proxy")
@@ -100,7 +102,15 @@ _VALIDATE_OFFLOAD_MIN = 200
 
 
 def _validate_all(docs: list[dict[str, Any]]) -> list[Task]:
-    return [Task.model_validate(d) for d in docs]
+    """The valid tasks in *docs*: one unreadable record must not empty every list and stop dispatch."""
+    tasks: list[Task] = []
+    for doc in docs:
+        try:
+            tasks.append(Task.model_validate(doc))
+        except ValidationError as exc:
+            log.error("Task %s left out of a list, its record is invalid: %s",
+                      doc.get("task_id"), [(e["loc"], e["type"]) for e in exc.errors()])
+    return tasks
 
 
 async def _validate_tasks(docs: list[dict[str, Any]]) -> list[Task]:
