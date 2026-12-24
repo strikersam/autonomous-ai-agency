@@ -296,11 +296,6 @@ _REWARD_ENABLED = os.environ.get("NEMOTRON_REWARD_ENABLED", "auto").strip().lowe
 _AGENT_CHAT_HISTORY_ENABLED = os.environ.get("AGENT_CHAT_HISTORY_ENABLED", "false").strip().lower() in ("true", "1", "yes")
 _AGENT_CONTEXT_WINDOW_ENABLED = os.environ.get("AGENT_CONTEXT_WINDOW_ENABLED", "true").strip().lower() in ("true", "1", "yes")
 
-# Adaptive Loop Halting: exit the plan→execute→verify cycle early when the
-# verifier returns confidence >= this threshold on a step.  Reduces average
-# LLM calls per simple step from ~3 to ~1.5.  Set to 1.0 to disable.
-_CONFIDENCE_THRESHOLD = float(os.environ.get("AGENT_CONFIDENCE_THRESHOLD", "0.9"))
-
 # Reasoning token budget (★3 roadmap item).  Controls thinking/reasoning depth
 # for models that support it (DeepSeek-R1, Qwen3-Coder, Nemotron NIM, vLLM).
 # low=512, medium=2048, high=8192, max=unbounded (default: high).
@@ -1036,29 +1031,10 @@ class AgentRunner:
                         # the exact failure this logging exists to surface.
                         log.warning("Procedural memory record_success failed (non-fatal)", exc_info=True)
 
-                # Adaptive Loop Halting: early-exit when verifier confidence >= threshold
-                # on all files touched this step. Simple single-file edits often finish
-                # in one pass; no need to burn through remaining planned steps.
-                if _CONFIDENCE_THRESHOLD < 1.0 and result.get("status") == "applied":
-                    scores = step_data.get("_confidence_scores") or []
-                    if scores and all(s >= _CONFIDENCE_THRESHOLD for s in scores):
-                        remaining = plan.steps[max_steps:] if len(plan.steps) > max_steps else []
-                        skipped = [s.id for s in plan.steps if s.id > step.id]
-                        log.info(
-                            "Adaptive halting: all verifier confidence scores >= %.2f on step %d "
-                            "(%s). Skipping %d remaining step(s) %s.",
-                            _CONFIDENCE_THRESHOLD, step.id, scores, len(skipped), skipped or "(none)",
-                        )
-                        self._log_event(
-                            session_id, "step_complete",
-                            {"adaptive_halt": True, "confidence_scores": scores, "skipped_steps": skipped},
-                        )
-                        break
-
                 # ★7 Adaptive Loop Halting — velocity/failure-rate gate.
-                # Distinct from the confidence-score halt above (which exits on
-                # HIGH confidence) and from stuck detection (which exits on tool-
-                # loop repetition).  This exits when step-level progress stalls:
+                # A step that went well never ends the run early: the planned steps after
+                # it would be missing and the task could not be verified. Distinct from stuck
+                # detection (tool-loop repetition): this exits when step-level progress stalls:
                 # too many consecutive failures or overall success ratio too low.
                 halt_reason = self._adaptive_halter.record(result["status"])
                 if halt_reason:
@@ -1894,7 +1870,7 @@ class AgentRunner:
                     # Evidence binds to the bytes applied: in a sandbox the host copy lags.
                     self._applied_content = {**getattr(self, "_applied_content", {}), out_path: new_content}
                     resolved_issues.extend(pending_fixes)
-                    # Adaptive Loop Halting: track confidence for early exit
+                    # Kept for training data (services/synthetic_data.py)
                     if "_confidence_scores" not in step:
                         step["_confidence_scores"] = []
                     step["_confidence_scores"].append(verdict.confidence)

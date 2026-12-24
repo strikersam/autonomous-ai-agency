@@ -129,7 +129,7 @@ The verify loop runs a fixed number of iterations. OpenMythos's Adaptive Computa
 
 **What to build:**
 - Verifier response includes `confidence: 0.0–1.0` (add to `agent/models.py` VerificationResult)
-- Early-exit when `confidence ≥ AGENT_CONFIDENCE_THRESHOLD` (default 0.9)
+- ~~Early-exit when `confidence ≥ AGENT_CONFIDENCE_THRESHOLD`~~ (removed 2026-12-24: it skipped planned steps, so the task could never be verified)
 - Track confidence scores in session state for skill-improvement feedback
 - Dashboard sparkline showing confidence trend per session
 
