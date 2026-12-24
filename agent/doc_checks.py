@@ -4,18 +4,20 @@ No test runs on prose, so rule 49 could never be met for an evaluation, a resear
 note or release notes: finished work was failed and done again. The independent
 verifier runs these checks on the pull request it checked out in its sandbox:
 
-* every document is there and has text;
-* every relative link in the added text leads to a file;
+* every document is plain UTF-8 text and not empty;
+* every relative link to a file in the added text leads to one;
 * both changelogs match, in a repository that has a script for that;
-* the whole added text reaches the reviewer (a cut one does not count as read).
+* the whole change reaches the reviewer (a cut one does not count as read).
 
-File names the text mentions but the repository lacks are passed to the reviewer:
-a document may rightly name a file that is yet to be written, or one elsewhere.
+What may be right all the same is passed to the reviewer as a note: site routes,
+templates, and names of files the repository lacks. Documents that instruct agents
+(CLAUDE.md, skills, prompts) do not count as documents here.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from typing import Any
 
@@ -29,68 +31,100 @@ CHECK_ID = "docs:content"
 # Runs inside the sandbox, in the pull request's checkout; standard library only.
 _SCRIPT = r'''
 import json, os, re, subprocess, sys
+from urllib.parse import unquote
 def git(*a):
-    r = subprocess.run(["git", *a], capture_output=True)
+    r = subprocess.run(["git", "-c", "core.quotepath=false", *a], capture_output=True)
     return r.returncode, r.stdout.decode("utf-8", "replace")
-limit, files = int(sys.argv[1]), sys.argv[2:]
-code, base = git("merge-base", "origin/HEAD", "HEAD")
-base = base.strip() if code == 0 and base.strip() else "HEAD~1"
-problems, unknown, texts = [], [], []
+def prose_of(text):
+    # The lines outside code fences, indented code and hidden comments, without inline code.
+    kept, fence = [], ""
+    for l in text.splitlines():
+        m = re.match(r"\s*(`{3,}|~{3,})(.*)", l)
+        if fence:
+            if m and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not m[2].strip():
+                fence = ""
+        elif m:
+            fence = m[1]
+        elif not re.match(r" {4}|\t", l):
+            kept.append(l)
+    return set(re.sub(r"<!--.*?-->", "", "\n".join(kept), flags=re.S).splitlines())
+limit, base, files = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
+problems, notes, texts = [], [], []
 for f in files:
-    if not os.path.isfile(f):
-        code, _ = git("cat-file", "-e", base + ":" + f)
-        texts.append("--- " + f + " (deleted)")
-        if code != 0:
-            problems.append(f + " is missing")
-        continue
-    if not open(f, encoding="utf-8", errors="replace").read().strip():
-        problems.append(f + " is empty")
-    code, diff = git("diff", "--no-color", base, "HEAD", "--", f)
-    if code != 0:
+    # --text: a file git calls binary would reach the reviewer as "Binary files differ".
+    code, diff = git("diff", "--no-color", "--text", "--no-renames", "--no-ext-diff", "--no-textconv", base, "HEAD", "--", f)
+    if code != 0 or not diff.strip():
         problems.append("no diff for " + f)
     texts.append(diff)
+    if not os.path.lexists(f):
+        code, users = git("grep", "-l", "-F", "-e", os.path.basename(f), "HEAD")
+        users = [u.split(":", 1)[-1] for u in users.splitlines()][:5]
+        notes.append(f + " is deleted" + (", but still mentioned in " + ", ".join(users) if users else ""))
+        continue
+    if os.path.islink(f) or not os.path.isfile(f):
+        problems.append(f + " is not a regular file")
+        continue
+    try:
+        text = open(f, "rb").read().decode("utf-8")
+    except UnicodeDecodeError:
+        text = "\0"
+    if "\0" in text:
+        problems.append(f + " is not plain UTF-8 text, so it cannot be reviewed. Save it as UTF-8")
+        continue
+    if not text.strip():
+        problems.append(f + " is empty")
+    prose = prose_of(text)
     added = [l[1:] for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++ ")]
-    fenced, prose = False, []
-    for l in added:
-        if l.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-        elif not fenced:
-            prose.append(l)
-    prose = "\n".join(prose)
+    lines = "\n".join(re.sub(r"`[^`\n]*`", "", l) for l in added if l in prose)
     here = os.path.dirname(f)
-    for link in re.findall(r"\]\(<?([^)\s>#?]+)", re.sub(r"`[^`\n]*`", "", prose)):
-        if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//", link):
+    for m in re.finditer(r"\]\(\s*(?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))", lines):
+        link = m[1] or m[2]
+        if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)|//|#", link):
             continue
-        path = link.lstrip("/") if link.startswith("/") else os.path.join(here, link)
-        if not os.path.exists(path):
-            problems.append(f + " links to " + link + ", which does not exist")
-    for name in re.findall(r"`([\w.-]+(?:/[\w.-]+)+\.\w{1,5})(?::\d+)?`", prose):
-        if not os.path.exists(name) and not os.path.exists(os.path.join(here, name)):
-            unknown.append(name)
+        path = re.sub(r":\d+(-\d+)?$", "", re.split(r"[?#]", link)[0])
+        tries = [os.path.join(here, p.lstrip("/")) for p in (path, unquote(path))]
+        tries += [p.lstrip("/") or "." for p in (path, unquote(path)) if link.startswith("/")]
+        if any(os.path.exists(p) for p in tries):
+            continue
+        # Only a plain relative path to a named file is surely wrong; a site route or a template is not.
+        sure = not link.startswith("/") and not re.search(r"[{}$*]", link) and re.search(r"[^/.][^/]*\.\w{1,5}$", path)
+        (problems if sure else notes).append(f + " links to " + link + ", which " + ("does not exist" if sure else "was not found"))
+    for l in added:
+        for name in re.findall(r"`([\w.-]+(?:/[\w.-]+)+\.\w{1,5})(?::\d+)?`", l if l in prose else ""):
+            if not os.path.exists(name) and not os.path.exists(os.path.join(here, name)):
+                notes.append("the text names " + name + ", which this repository does not have")
 parity = "scripts/check_changelog_parity.py"
 if os.path.isfile(parity) and any(os.path.basename(f).lower() == "changelog.md" for f in files):
     r = subprocess.run([sys.executable, parity], capture_output=True)
     if r.returncode != 0:
         problems.append("the changelogs do not match: " + (r.stdout + r.stderr).decode("utf-8", "replace")[-400:])
 text = "\n".join(texts)
-print(json.dumps({"problems": problems[:20], "unknown": sorted(set(unknown))[:20],
+print(json.dumps({"problems": problems[:20], "notes": list(dict.fromkeys(notes))[:20],
                   "text": text[:limit], "cut": len(text) > limit}))
 '''
 
 
+# Documents that tell an agent what to do: a change to one changes behaviour, so a reading is not enough.
+_INSTRUCTIONS = re.compile(
+    r"(^|/)(\.claude|\.codex|\.cursor|\.github|harness|prompts|skills)/|"
+    r"(^|/)(claude|agents|gemini|skill|review)\.md$", re.IGNORECASE)
+
+
 def docs_only(files: list[str]) -> bool:
-    """True when *files* are all documents, and there is at least one."""
-    return bool(files) and all(str(f).lower().endswith(DOC_SUFFIXES) for f in files)
+    """True when *files* are all documents that instruct no agent, and there is at least one."""
+    return bool(files) and all(
+        str(f).lower().endswith(DOC_SUFFIXES) and not _INSTRUCTIONS.search(str(f)) for f in files)
 
 
-async def check_documents(session: Any, files: list[str]) -> tuple[CheckOutcome, str]:
-    """Check the documents of the checked-out pull request; return the outcome and their full diff.
+async def check_documents(session: Any, files: list[str], base: str) -> tuple[CheckOutcome, str]:
+    """Check the documents changed since commit *base*; return the outcome and their full diff.
 
     Raises when the sandbox gives no readable answer: that is a gap, not a verdict.
     """
-    args = " ".join(shlex.quote(f) for f in files)
+    args = " ".join(shlex.quote(a) for a in [base, *files])
+    # -I: a re.py or json.py in the checkout must not replace the standard library.
     raw = await session.call_tool("run_command", {
-        "cmd": f"python3 -c {shlex.quote(_SCRIPT)} {MAX_TEXT} {args}", "timeout": timeout_s()})
+        "cmd": f"python3 -I -c {shlex.quote(_SCRIPT)} {MAX_TEXT} {args}", "timeout": timeout_s()})
     data = json.loads(raw)
     code = int(data.get("exit_code") or 0)
     if code != 0:
@@ -102,12 +136,13 @@ async def check_documents(session: Any, files: list[str]) -> tuple[CheckOutcome,
         outcome.issues += found["problems"]
         outcome.record(CHECK_ID, "docs", "failed", files=files, command=command, output="\n".join(found["problems"]))
     elif found["cut"]:
-        outcome.notes.append("The documents are too long to be reviewed whole")
-        outcome.record(CHECK_ID, "docs", "not_run", files=files, reason="too long to be reviewed whole")
+        why = f"too long to be reviewed whole (over {MAX_TEXT} characters of changes); split it into smaller changes"
+        outcome.notes.append(f"The documents are {why}")
+        outcome.record(CHECK_ID, "docs", "not_run", files=files, reason=why)
     else:
         outcome.checks.append(f"{command}: passed")
         outcome.record(CHECK_ID, "docs", "passed", files=files, command=command, exit_code=0)
-    if found["unknown"]:
-        outcome.notes.append("The text names files this repository does not have: " + ", ".join(found["unknown"])
-                             + ". REJECT when it presents one of them as existing here.")
+    if found["notes"]:
+        outcome.notes.append("For the reviewer: " + "; ".join(found["notes"])[:700]
+                             + ". REJECT when the text presents something as existing here that does not.")
     return outcome, found["text"]

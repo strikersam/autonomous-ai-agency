@@ -15,8 +15,9 @@ by the live ``AGENCY_REVIEW_AUTOPILOT`` control (default on):
    is marked done. One that links a pull request is checked by the
    independent verifier (tests or document checks in E2B, screenshots,
    reviewer model); a PASS marks it done. When that check itself cannot run,
-   the task is checked again on later passes, up to three times. One with neither is sent back for one fresh run, which the
-   agent loop's judge will verify; this also clears the tasks the 2026-10-11
+   the task is checked again on later passes, up to three times. One with
+   neither is sent back for one fresh run, which the agent loop's judge will
+   verify; this also clears the tasks the 2026-10-11
    "diff unavailable" judge bug parked.
 
 Outward-facing work (deploy, release, external writes) is never touched at
@@ -214,7 +215,7 @@ async def _verify_run(task: Task, workflow: TaskWorkflowService) -> tuple[str, A
     run = await iv.verify(task, _RecordedRun(task))
     verdict = verification_from_run(run)
     gap = "no reviewer answered" if run is None else str(run.get("verifier_gap") or "")
-    if verdict is None and gap and _times(task, UNANSWERED) + 1 < _MAX_UNANSWERED:
+    if gap and _times(task, UNANSWERED) + 1 < _MAX_UNANSWERED:
         return "waiting", _ask_again(gap[:300])
     if verdict is None or not verdict.passed:
         why = (verdict.notes if verdict else gap or unbacked_note(run) or "the verifier gave no verdict")[:400]
@@ -310,9 +311,9 @@ async def run_review_autopilot(store: TaskStore | None = None) -> AutopilotResul
             await step(store, workflow, result)
         except Exception:
             log.exception("Review autopilot: %s failed", step.__name__)
-    if result.approved or result.declined or result.completed or result.requeued or result.failed:
-        log.info("Review autopilot: approved=%d declined=%d completed=%d requeued=%d failed=%d",
-                 result.approved, result.declined, result.completed, result.requeued, result.failed)
+    if result.approved or result.declined or result.completed or result.requeued or result.failed or result.waiting:
+        log.info("Review autopilot: approved=%d declined=%d completed=%d requeued=%d failed=%d waiting=%d",
+                 result.approved, result.declined, result.completed, result.requeued, result.failed, result.waiting)
     return result
 
 

@@ -242,6 +242,10 @@ def _unbacked_reason(raw: dict[str, Any]) -> str | None:
             )
         changed = [s for s in steps if s.get("status") == "applied" and s.get("changed_files")]
         if changed and all(_docs_only(s) for s in changed):
+            why = next((r.get("reason") for s in changed for r in s.get("check_results") or []
+                        if isinstance(r, dict) and r.get("check_id") == "docs:content" and r.get("reason")), None)
+            if why:
+                return f"its documents are {why}, so it is not verified yet (rule 49)."
             return ("it changed only documentation, which no test can check, so it is not "
                     "verified yet (rule 49). Check the result yourself.")
         return ("no tests or checks were run against it, so it is not verified yet (rule 49). "

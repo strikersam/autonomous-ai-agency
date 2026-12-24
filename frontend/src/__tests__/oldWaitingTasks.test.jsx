@@ -57,7 +57,7 @@ test('the board shows an old task in review and approves it', async () => {
   await waitFor(() => expect(api.updateTask).toHaveBeenCalledWith('old', { status: 'done' }));
 });
 
-test.each(['needs_clarification', 'blocked', 'todo', 'in_progress', 'done'])('the board shows an old %s task', async (status) => {
+test.each(['needs_clarification', 'blocked', 'todo', 'in_progress', 'done', 'failed'])('the board shows an old %s task', async (status) => {
   serve([...closed, task('old', status, 1)], closed);
   render(<TaskBoardScreen />);
   expect(await screen.findByText('Task old')).toBeTruthy();
@@ -134,4 +134,13 @@ test('an approval the server refuses as unknown is not silent', async () => {
   render(<TaskBoardScreen />);
   fireEvent.click(await screen.findByText(/Approve & release/));
   expect(await screen.findByText(/Not approved/)).toBeTruthy();
+});
+
+test('the board never asks for the big page of mixed tasks', async () => {
+  serve(closed, closed);
+  render(<TaskBoardScreen />);
+  await screen.findByText('Task closed');
+  const lists = api.API.get.mock.calls.map(([url]) => url).filter((url) => url.startsWith('/api/tasks/?'));
+  expect(lists.length).toBeGreaterThan(0);
+  expect(lists.filter((url) => !url.includes('status='))).toEqual([]);
 });
