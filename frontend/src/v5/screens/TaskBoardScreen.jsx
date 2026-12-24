@@ -3,7 +3,7 @@ import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import * as api from '../../api';
 import { useSafeData } from '../hooks/useSafeData';
-import { BOARD_PAGES, NEWEST_TASKS, listState, tasksFrom } from '../taskPages';
+import { BOARD_PAGES, listState, tasksFrom } from '../taskPages';
 import TaskDetailPanel from './TaskDetailPanel';
 
 // taskboard.jsx — Task / Job Lifecycle Board
@@ -221,11 +221,11 @@ function TaskCard({ task, stageColor, onApprove, onRetry, onCardClick }) {
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
-        <span style={{ fontSize:13, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+        <span title={task.agent_id || undefined} style={{ fontSize:13, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {task.agent_id ? `@${task.agent_id}` : 'Unassigned'}
         </span>
-        <span style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color: 'var(--text-muted)' }}>{relTime(task.updated_at)}</span>
+        <span style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color: 'var(--text-muted)', flexShrink: 0, whiteSpace: 'nowrap' }}>{relTime(task.updated_at)}</span>
       </div>
 
       {task.status === 'in_review' && (
@@ -354,7 +354,6 @@ function TaskBoardScreen() {
   const [creatingSprint, setCreatingSprint] = React.useState(false);
 
   const [data, states, fetchAll] = useSafeData(null, {
-    tasks: NEWEST_TASKS,
     ...BOARD_PAGES,
     gated: '/api/tasks/awaiting-approval',
     counts: '/api/tasks/counts',
@@ -501,9 +500,8 @@ function TaskBoardScreen() {
   const filtered = filter === 'all' ? rawTasks
     : rawTasks.filter(t => t.priority === filter || t.task_type === filter);
 
-  const loading = states.tasks?.loading;
   // A list that failed must say so: its tasks would otherwise just be missing.
-  const { error } = listState(states, ['tasks', 'gated', ...Object.keys(BOARD_PAGES)]);
+  const { loading, error } = listState(states, ['gated', ...Object.keys(BOARD_PAGES)]);
 
   // Sprint view: group tasks by sprint_id
   const sprintMap = {};
