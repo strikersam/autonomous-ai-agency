@@ -37,6 +37,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
 from agent.models import AgentPlan
+from packages.security.git_dirs import is_gits_own
 from packages.task_dirs import TaskDir
 from runtimes.adapters.workspace_baseline import is_protected
 
@@ -362,6 +363,8 @@ class RunResume:
         target = (self.root / path).resolve()
         if not target.is_relative_to(self.root.resolve()):
             raise ValueError("saved path leaves the workspace")
+        if is_gits_own(str(self.root), path):
+            raise ValueError("saved path is one of git's own files")
         if content is None:
             await _remove(runner, path)
             self._delete(path)
