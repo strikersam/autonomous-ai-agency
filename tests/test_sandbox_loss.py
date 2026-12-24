@@ -728,15 +728,17 @@ async def test_a_sandbox_that_will_not_open_never_runs_the_agent_here(tmp_path, 
 
 
 async def test_a_sub_agent_works_in_the_same_sandbox(tmp_path, monkeypatch):
+    from agent import loop  # not the adapter's class: another test reloads this module
+
     session, host = await _session(tmp_path)
-    parent = internal_agent.AgentRunner(ollama_base="http://localhost:1", workspace_root=host)
+    parent = loop.AgentRunner(ollama_base="http://localhost:1", workspace_root=host)
     parent._mcp, seen = session, []
 
     async def _run(self, *a, **kw):
         seen.append(self._mcp)
         return {"summary": "ok", "steps": []}
 
-    monkeypatch.setattr(internal_agent.AgentRunner, "run", _run)
+    monkeypatch.setattr(loop.AgentRunner, "run", _run)
     await parent._spawn_subagent(instruction="look")
     assert seen == [session]
 
@@ -905,7 +907,7 @@ async def test_the_e2b_runtime_builds_a_real_agent(tmp_path, monkeypatch, sandbo
 
     monkeypatch.setattr(e2b_sandbox.E2BSandboxSession, "open", _open)
     monkeypatch.setattr(e2b_sandbox.E2BSandboxSession, "close", lambda self: asyncio.sleep(0))
-    monkeypatch.setattr(internal_agent.AgentRunner, "run", _run)
+    monkeypatch.setattr("agent.loop.AgentRunner.run", _run)
     result = await e2b.E2BAdapter().execute(TaskSpec(task_id="t", instruction="x", context={}))
     assert built and result.metadata["sandbox_lost"] == "gone"
 
