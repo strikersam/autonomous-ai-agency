@@ -104,6 +104,18 @@ def split_targets(root: str | os.PathLike[str], step: dict[str, Any]) -> tuple[l
     return list(dict.fromkeys(real)), list(dict.fromkeys(hints))
 
 
+def files_left_open(step_results: list[dict[str, Any]], planned: list[str]) -> list[str]:
+    """For the judge: changed files the executor was asked to pick, which are no plan violation.
+
+    The planner may leave a step's files empty; the judge then rejected the fixed file itself as
+    "not named in the planned files" (production 2026-12-24). Same rule as the PR gate.
+    """
+    picked = sorted({f for s in step_results if s.get("status") == "applied" for f in (s.get("resolved_files") or [])
+                     if f in (s.get("changed_files") or []) and f not in planned})
+    return [f"Picked by the executor when it was asked which files to change: {', '.join(picked)}. These count as planned; "
+            "judge whether changing them serves the goal."] if picked else []
+
+
 def _not_a_file(root: str | os.PathLike[str], path: str) -> bool:
     return is_placeholder(path) or os.path.isdir(os.path.join(root, path))
 
@@ -498,6 +510,9 @@ def _changed(answer: Answer, view: FileView, text: str | None, problem: str) -> 
     return text, problem
 
 
+_MIN_LINE_START = 20  # characters; a shorter start of a line says too little about which line is meant
+
+
 def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str) -> tuple[str | None, str]:
     if not text:
         return None, "That file does not exist yet, so there is nothing to edit. Use ACTION: create."
@@ -506,15 +521,55 @@ def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str) -> tuple[s
         if not any(line.strip() for line in search):
             return None, f"Edit {number}: SEARCH is empty. Copy the lines to change, or use ACTION: append."
         places = _places(lines, search)
+        if not places:
+            places, search, replace = _line_starts(lines, search, replace)
         if len(places) != 1:
             advice = ("Add surrounding lines to it." if places else
                       "Copy the lines exactly as shown in the current file, with their indentation.")
             return None, (f"Edit {number}: SEARCH matches {len(places)} places in the file; it must match exactly "
                           f"one. {advice} SEARCH began: {search[0][:120]!r}")
-        start = places[0]
-        ending = "\r" if lines[start].endswith("\r") else ""
-        lines[start:start + len(search)] = [line + ending for line in replace]
+        start, end = places[0], places[0] + len(search)
+        crlf = lines[0].endswith("\r")
+        lines[start:end] = _spliced(lines[start:end], search, replace, crlf, end == len(lines))
+        if len(lines) == start and lines:  # the file's end was deleted: the line before it is the last one now
+            lines[-1] = lines[-1].removesuffix("\r")
     return "\n".join(lines), ""
+
+
+def _spliced(old: list[str], search: list[str], replace: list[str], crlf: bool, at_end: bool) -> list[str]:
+    """*replace* in the file's line endings; the lines the edit only quotes stay byte for byte.
+
+    The file's last line has no ending of its own, so what becomes last takes over what it had.
+    """
+    limit = min(len(search), len(replace))
+    head = next((i for i in range(limit) if search[i] != replace[i]), limit)
+    tail = next((i for i in range(limit - head) if search[-1 - i] != replace[-1 - i]), limit - head)
+    ending = "\r" if old[0].endswith("\r") or (at_end and crlf) else ""
+    new = [*old[:head], *(line + ending for line in replace[head:len(replace) - tail]), *old[len(old) - tail:]]
+    if at_end and new:
+        if head == len(old) < len(new):  # text added after the old last line, which now needs an ending
+            new[head - 1] = new[head - 1].removesuffix("\r") + ending
+        new[-1] = new[-1].removesuffix("\r") + ("\r" if old[-1].endswith("\r") else "")
+    return new
+
+
+def _line_starts(lines: list[str], search: list[str],
+                 replace: list[str]) -> tuple[list[int], list[str], list[str]]:
+    """The edit with its last line completed, when the answer quotes only how that line begins.
+
+    Changelog entries are one very long line, so models quote its start as the anchor. It counts only
+    when the replacement ends with the same words: the line itself then stays as it is.
+    """
+    begins = search[-1].rstrip()
+    if len(begins.strip()) < _MIN_LINE_START or not replace or replace[-1].rstrip() != begins:
+        return [], search, replace
+    last = len(search) - 1
+    places = [i for i in range(len(lines) - last) if lines[i + last].startswith(begins)
+              and [line.rstrip() for line in lines[i:i + last]] == [line.rstrip() for line in search[:-1]]]
+    if len(places) != 1:
+        return places, search, replace
+    whole = lines[places[0] + last].removesuffix("\r")
+    return places, [*search[:-1], whole], [*replace[:-1], whole]
 
 
 def _places(lines: list[str], wanted: list[str]) -> list[int]:

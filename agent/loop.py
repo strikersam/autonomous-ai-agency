@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import json_replies, run_resume, step_files, step_repair
+from agent import json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -776,6 +776,7 @@ class AgentRunner:
         # alone can take two minutes, and the coordinator's hard timeout
         # counts it. _execute_step reads these to cut its tool loop short.
         self._run_started = time.perf_counter()
+        self._start_commit = await asyncio.to_thread(pr_gate.head_commit, self.tools.root)
         self._run_budget_s = time_budget_s or float(os.environ.get("AGENT_TIME_BUDGET_S", "0") or "0")
         # Initialised before the try block so the finally handler can safely
         # reference them even when an exception occurs before assignment.
@@ -1088,44 +1089,11 @@ class AgentRunner:
             if failed_step is not None:
                 judge = step_repair.unfinished_verdict(failed_step)
             elif step_results:
-                # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
-                judge_model = _resolve_role_model("judge", requested_model)
-                from agent.judge_brief import judge_system
-                judge_messages = [
-                    # A run that changed no files is judged on its findings (agent/judge_brief.py).
-                    {"role": "system", "content": judge_system(step_results, plan)},
-                    {
-                        "role": "user",
-                        "content": await self._judge_brief(plan, step_results, commits),
-                    },
-                ]
-                judge_outage = False
-                for _ in range(3):
-                    try:
-                        raw = await self._chat_json(judge_model, judge_messages, role="judge")
-                        if "verdict" not in raw:
-                            continue
-                        judge = raw
-                        break
-                    except Exception as exc:  # noqa: BLE001 - retried, then BLOCKED below
-                        judge_outage = run_resume.is_outage_error(exc)
-                        continue
-                if not judge and judge_outage and resume is not None:
-                    # The work is done and saved; only its review is missing.
-                    return await self._interrupted(
-                        resume, plan, step_results, commits, run_resume.OUTAGE)
-                # If all judge attempts failed, mark the run as BLOCKED so callers
-                # can surface a clear failure rather than returning an empty verdict.
-                if not judge:
-                    judge = {
-                        "verdict": "BLOCKED",
-                        "security": "FAIL",
-                        "correctness": "FAIL",
-                        "notes": "Judge produced no valid output after 3 attempts.",
-                        "failure_phase": "judge",
-                    }
-                judge = self._reject_placeholders(judge, step_results)
-                log.info("Agent judge: %s (%s)", judge.get("verdict"), str(judge.get("notes") or "")[:300])
+                judge, interrupted = await self._judge_and_revise(
+                    plan, step_results, commits, requested_model, resume=resume, restored=restored,
+                    auto_commit=auto_commit, user_id=user_id, memory_store=memory_store)
+                if interrupted:
+                    return await self._interrupted(resume, plan, step_results, commits, interrupted)
 
             # Rule 49 evidence for UI changes: screenshot the changed pages,
             # served from the sandbox, once the judge has approved the run.
@@ -3316,7 +3284,7 @@ class AgentRunner:
         py_files = [f for f in changed_files if f.endswith(".py")]
         if not py_files:
             return []
-        outcome = ev.verify_on_host(Path(self.tools.root), py_files, _check_env())
+        outcome = ev.verify_on_host(Path(self.tools.root), py_files, ev.check_env())
         self._last_executed_checks = outcome.checks
         self._last_check_results = outcome.results
         return outcome.issues
@@ -3512,6 +3480,126 @@ class AgentRunner:
                 parts.append(clip_content(path, text, limit))
         return "\n".join(parts), len(parts)
 
+    async def _judge_run(self, plan: AgentPlan, step_results: list[dict[str, Any]], commits: list[str],
+                         requested_model: str | None, previous: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        """One verdict on the whole run, and whether it is missing because no brain answered."""
+        from agent.judge_brief import judge_system
+
+        # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
+        judge_model = _resolve_role_model("judge", requested_model)
+        brief = await self._judge_brief(plan, step_results, commits)
+        if previous:
+            brief = f"{brief}\n{judge_repair.note_for_judge(previous)}"
+        messages = [
+            # A run that changed no files is judged on its findings (agent/judge_brief.py).
+            {"role": "system", "content": judge_system(step_results, plan)},
+            {"role": "user", "content": brief},
+        ]
+        outage = False
+        for _ in range(3):
+            try:
+                raw = await self._chat_json(judge_model, messages, role="judge")
+            except Exception as exc:  # noqa: BLE001 - retried, then BLOCKED below
+                outage = run_resume.is_outage_error(exc)
+                continue
+            if "verdict" in raw:
+                judge = self._reject_placeholders(raw, step_results)
+                log.info("Agent judge: %s (%s)", judge.get("verdict"), str(judge.get("notes") or "")[:300])
+                return judge, False
+        # BLOCKED lets callers surface a clear failure rather than an empty verdict.
+        return {"verdict": "BLOCKED", "security": "FAIL", "correctness": "FAIL", "failure_phase": "judge",
+                "notes": "Judge produced no valid output after 3 attempts."}, outage
+
+    async def _judge_and_revise(
+        self, plan: AgentPlan, step_results: list[dict[str, Any]], commits: list[str],
+        requested_model: str | None, *, resume: Any, restored: int, auto_commit: bool,
+        user_id: str | None, memory_store: UserMemoryStore | None,
+    ) -> tuple[dict[str, Any], str | None]:
+        """The final verdict, after fixing what a rejection named; or why the run must pause first.
+
+        Revision steps are added to *step_results*, their commits to *commits*. They are not saved for a
+        resume: the next attempt restores the planned steps, is judged again and revises again.
+        """
+        judge: dict[str, Any] = {}
+        for revisions in range(judge_repair.MAX_REVISIONS + 1):
+            judge, outage = await self._judge_run(plan, step_results, commits, requested_model, judge)
+            if outage and resume is not None:
+                return judge, run_resume.OUTAGE  # the work is done and saved; only its review is missing
+            if not judge_repair.can_be_revised(judge, step_results, revisions):
+                break
+            ran = len(step_results) - restored
+            elapsed = time.perf_counter() - self._run_started
+            if self._exploration_time_up(0.8, elapsed / ran if ran else 0.0):
+                if resume is not None and ran and not revisions:
+                    return judge, run_resume.TIME_BUDGET
+                break
+            step = judge_repair.revision_step(judge, step_results, [int(p.id) for p in plan.steps])
+            log.info("The judge rejected the change; revision %d of %d", revisions + 1, judge_repair.MAX_REVISIONS)
+            result = await self._run_revision(plan.goal, step, step_results, requested_model, user_id, memory_store)
+            if resume is not None and run_resume.is_outage_step(result):
+                return judge, run_resume.OUTAGE
+            if result.get("status") != "applied" or not result["changed_files"]:
+                # Same work, same verdict: asking again would only shop for a better one.
+                judge = judge_repair.not_fixed(
+                    judge, result, "it changed nothing" if result.get("status") == "applied" else "")
+                break
+            if auto_commit:
+                await self._sync_sandbox_to_host()
+                # The next review reads the files on disk, so an earlier file fixed by a command goes along.
+                left = await asyncio.to_thread(pr_gate.uncommitted, self.tools.root, judge_repair.changed(step_results))
+                commit = self._commit_step(
+                    "fix what the review found", list(dict.fromkeys([*result["changed_files"], *left])))
+                if not commit:  # the PR would carry the rejected version
+                    judge = judge_repair.not_fixed(judge, result, "it could not be committed")
+                    break
+                commits.append(commit)
+            step_results.append(result)
+        return judge, None
+
+    async def _run_revision(self, goal: str, step: dict[str, Any], step_results: list[dict[str, Any]],
+                            requested_model: str | None, user_id: str | None,
+                            memory_store: UserMemoryStore | None) -> dict[str, Any]:
+        """Run one revision step like a planned one, repairs of its own tests included."""
+        session_id = self._current_session_id
+        before = dict(self._applied_content)
+        self._earlier_steps = step_results
+        self._log_event(session_id, "step_start", {"step_id": step["id"], "description": step["description"]})
+        try:
+            result = await step_repair.execute_with_repairs(
+                step, lambda s: self._execute_step(goal, s, requested_model, user_id, memory_store),
+                lambda expected_s: self._exploration_time_up(0.8, expected_s))
+        except Exception as exc:
+            if run_resume.is_outage_error(exc):
+                result = run_resume.outage_step(step, exc)
+            else:  # the finished work and its verdict must survive a fix that went wrong
+                log.exception("A revision step failed unexpectedly")
+                result = {"step_id": step["id"], "description": step["description"], "status": "failed",
+                          "issues": [f"unexpected {type(exc).__name__}"], "observations": []}
+        # Its checks covered every file so far; what it reports, commits and is allowed is only its own.
+        result["changed_files"] = judge_repair.own_changes(before, self._applied_content)
+        result["revision"] = True
+        if step.get("resolved_files"):
+            result["resolved_files"] = step["resolved_files"]
+        self._log_event(session_id, "step_complete", ContextManager.condense_step_result(result))
+        return result
+
+    async def _unreported_changes(self) -> str | None:
+        """What a run that recorded no change did to the files anyway, committed or not; None when unknown."""
+        from agent import empirical_verify as ev
+        from agent.pr_gate import changes_since
+
+        # The host too when a sandbox is attached: a sub-agent has no sandbox and edits the host.
+        found = [await asyncio.to_thread(changes_since, self.tools.root, getattr(self, "_start_commit", ""))]
+        if ev.is_sandbox(self._mcp):
+            # Without the commit it was seeded with, a commit made inside the sandbox cannot be seen.
+            found.append(await ev.sandbox_diff(self._mcp, unread=None))
+            if not getattr(self._mcp, "_base_sha", None):
+                found.append(None)
+        shown = "\n".join(part.strip() for part in found if part and part.strip())
+        if None in found:
+            return f"{ev.INCOMPLETE_DIFF}\n{shown}" if shown else None
+        return shown
+
     async def _judge_brief(
         self, plan: AgentPlan, step_results: list[dict[str, Any]], commits: list[str]
     ) -> str:
@@ -3522,13 +3610,14 @@ class AgentRunner:
         lines = [
             f"Goal: {plan.goal}",
             f"Planned files: {', '.join(planned) or '(none named)'}",
+            *step_files.files_left_open(step_results, planned),
             f"Steps applied: {sum(1 for s in step_results if s.get('status') == 'applied')}"
             f" of {len(step_results)}",
             f"Risky review required: {plan.requires_risky_review}",
         ]
-        from agent.judge_brief import changed_nothing, findings
-        if changed_nothing(step_results, plan):
-            lines.append(f"Findings (no files were changed):\n{findings(step_results)}")
+        if judge_brief.recorded_no_change(step_results, plan):
+            unreported = "" if judge_brief.changed_nothing(step_results, plan) else await self._unreported_changes()
+            lines.append(judge_brief.findings_for_judge(step_results, plan, unreported))
         else:
             diff = await self._judge_diff(step_results, commits)
             lines.append(f"Diff:\n```diff\n{diff}\n```" if diff else "Diff: (unavailable)")
@@ -3921,7 +4010,42 @@ class AgentRunner:
             parts.append(f"Commits: {len(commits)}")
         if pr_url:
             parts.append(f"PR: {pr_url}")
-        return " | ".join(parts)
+        found = judge_brief.conclusions(step_results)
+        return " | ".join(parts) + (f"\n\nFindings:\n{found}" if found else "")
+
+    @staticmethod
+    def _failure_lines(failed: list[dict[str, Any]], max_failures: int) -> list[str]:
+        """Why the first *max_failures* failed steps failed, without repeating the same text."""
+        lines: list[str] = []
+        lines.append("")
+        lines.append("### Failed step details (first {})".format(min(max_failures, len(failed))))
+        seen_issues: set[str] = set()
+        shown = 0
+        for step in failed:
+            if shown >= max_failures:
+                break
+            phase = step.get("failure_phase") or "unknown"
+            issues = step.get("issues") or []
+            # Dedup identical issue text so 21 identical failures don't
+            # flood the comment — the operator needs the pattern, not 21
+            # copies of the same line.
+            unique_issues: list[str] = []
+            for issue in issues:
+                issue_str = str(issue).strip()
+                if issue_str and issue_str not in seen_issues:
+                    seen_issues.add(issue_str)
+                    unique_issues.append(issue_str)
+            if not unique_issues:
+                unique_issues = ["(no issue text recorded)"]
+            desc = (step.get("description") or "")[:100]
+            lines.append(f"- **Step {step.get('step_id', '?')}** ({phase}): {desc}")
+            for issue in unique_issues[:3]:  # cap at 3 issues per step
+                lines.append(f"  - {issue[:300]}")
+            shown += 1
+        remaining = len(failed) - shown
+        if remaining > 0:
+            lines.append(f"- ... and {remaining} more failed step(s) (see logs for details)")
+        return lines
 
     def _build_report(
         self,
@@ -3952,37 +4076,11 @@ class AgentRunner:
             lines.append(f"**Commits:** {len(commits)}")
         if pr_url:
             lines.append(f"**PR:** {pr_url}")
+        if found := judge_brief.conclusions(step_results):
+            lines += ["", "### Findings", found]
 
         if failed:
-            lines.append("")
-            lines.append("### Failed step details (first {})".format(min(max_failures, len(failed))))
-            seen_issues: set[str] = set()
-            shown = 0
-            for step in failed:
-                if shown >= max_failures:
-                    break
-                phase = step.get("failure_phase") or "unknown"
-                issues = step.get("issues") or []
-                # Dedup identical issue text so 21 identical failures don't
-                # flood the comment — the operator needs the pattern, not 21
-                # copies of the same line.
-                unique_issues: list[str] = []
-                for issue in issues:
-                    issue_str = str(issue).strip()
-                    if issue_str and issue_str not in seen_issues:
-                        seen_issues.add(issue_str)
-                        unique_issues.append(issue_str)
-                if not unique_issues:
-                    unique_issues = ["(no issue text recorded)"]
-                desc = (step.get("description") or "")[:100]
-                lines.append(f"- **Step {step.get('step_id', '?')}** ({phase}): {desc}")
-                for issue in unique_issues[:3]:  # cap at 3 issues per step
-                    lines.append(f"  - {issue[:300]}")
-                shown += 1
-            remaining = len(failed) - shown
-            if remaining > 0:
-                lines.append(f"- ... and {remaining} more failed step(s) (see logs for details)")
-
+            lines += self._failure_lines(failed, max_failures)
         return "\n".join(lines)
 
 
@@ -4122,14 +4220,3 @@ class FreeBuffAgent(AgentRunner):
             max_steps=max_steps,
             **kwargs,
         )
-
-
-# Agent-written code runs during the host-side checks, so it gets no secrets:
-# only what an interpreter needs to start, plus TESTING=true.
-_CHECK_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "PYTHONPATH", "VIRTUAL_ENV", "TMPDIR", "SYSTEMROOT")
-
-
-def _check_env() -> dict[str, str]:
-    env = {k: os.environ[k] for k in _CHECK_ENV_KEYS if k in os.environ}
-    env["TESTING"] = "true"
-    return env

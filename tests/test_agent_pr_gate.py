@@ -395,3 +395,55 @@ async def test_judge_brief_includes_the_folder_review_policy_of_changed_files(tm
     plan = AgentPlan(goal="tweak", steps=[AgentStep(id=1, description="d", files=["pkg/a.txt"], type="edit")])
     brief = await runner._judge_brief(plan, [{"status": "applied", "changed_files": ["pkg/a.txt"]}], ["c"])
     assert "### pkg/REVIEW.md\npkg rule" in brief
+
+
+def test_a_line_ending_rewrite_does_not_hide_the_change(tmp_path):
+    """Production 2026-12-24: a CRLF file came back as 451 changed lines and the real edit was cut off."""
+    from agent.empirical_verify import _sandbox_diff_cmd
+    from agent.pr_gate import _Ctx, _numstat, worktree_diff
+
+    def git(*args):
+        subprocess.run(  # nosec B603 B607 - fixed git argv in a tmp repo
+            ["git", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "core.autocrlf", "false")
+    (tmp_path / "a.py").write_bytes(b"".join(b"x%d = 1\r\n" % n for n in range(400)))
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    (tmp_path / "a.py").write_bytes(b"".join(b"x%d = 1\n" % n for n in range(400)) + b"new = 2\n")
+    for diff in (review_diff(tmp_path, "HEAD"), worktree_diff(tmp_path, ["a.py"])):
+        assert "+new = 2" in diff and "-x0 = 1" not in diff
+    assert "--ignore-cr-at-eol" in _sandbox_diff_cmd(object())
+    ctx = _Ctx.__new__(_Ctx)
+    ctx.root, ctx.base_ref, ctx.changed = tmp_path, "HEAD", ["a.py"]
+    assert _numstat(ctx) == {"a.py": (1, 0)}
+
+
+def test_the_server_can_run_the_tests_the_gate_asks_for():
+    """Production 2026-12-24: an approved change was refused with "No module named pytest"."""
+    listed = (Path(__file__).resolve().parents[1] / "backend" / "requirements.txt").read_text(encoding="utf-8")
+    assert all(f"\n{name}>=" in listed for name in ("pytest", "pytest-asyncio", "pytest-timeout"))
+
+
+def test_agent_written_tests_never_see_the_live_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://live.example")
+    test = tmp_path / "tests" / "test_env.py"
+    test.parent.mkdir()
+    test.write_text("import os\n\ndef test_env():\n    assert 'MONGO_URL' not in os.environ\n", encoding="utf-8")
+    assert not any("Tests fail" in b for b in pr_blockers(tmp_path, ["tests/test_env.py"]))
+
+
+@pytest.mark.parametrize("out,setup_fault", [
+    ("python: No module named pytest\n", True), ("ModuleNotFoundError: No module named pytest_mock_x\n1 failed", False),
+])
+def test_only_a_missing_pytest_is_not_blamed_on_the_change(tmp_path, monkeypatch, out, setup_fault):
+    from agent import pr_gate
+
+    monkeypatch.setattr(pr_gate, "_run", lambda *a, **k: (1, out))
+    ctx = pr_gate._Ctx.__new__(pr_gate._Ctx)
+    ctx.root, ctx.changed, ctx.report = tmp_path, ["tests/test_a.py"], pr_gate.GateReport()
+    monkeypatch.setattr(pr_gate, "_guard_tests", lambda ctx: ["tests/test_a.py"])
+    pr_gate._check_python(ctx)
+    assert ["setup fault" in b for b in ctx.report.blockers] == [setup_fault]

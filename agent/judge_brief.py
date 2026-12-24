@@ -50,11 +50,15 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset({
     "github_read_repo_file", "github_list_repos", "github_list_branches", "github_get_issue",
     "fetch_url", "web_search", "fetch_rss", "browse_page", "youtube_transcript", "read_tool_output",
     "code_trace", "code_search", "code_impact", "recommend_skills", "get_current_time", "check_delegation",
+    "run_code",  # reads only; a write it proposes is recorded under that write's own tool name
     "time_budget", "stuck_detector",  # loop signals the runner records, not tool calls
 })
 
 _PER_RESULT_CHARS = 800
 _FINDINGS_CHARS = 9000
+_CONCLUSION_CHARS = 6000  # a finish answer is what the person reads, so the judge gets as much of it
+_ANSWERS_CHARS = 24_000  # shared by all finish answers of a run
+_COMMAND_CHARS = 300
 
 
 def planned_a_change(plan: Any) -> bool:
@@ -77,6 +81,49 @@ def changed_nothing(step_results: list[dict[str, Any]], plan: Any = None) -> boo
             and tools <= READ_ONLY_TOOLS)
 
 
+def recorded_no_change(step_results: list[dict[str, Any]], plan: Any = None) -> bool:
+    """True for an analysis run with no recorded change, whichever tools it called."""
+    return (bool(step_results) and not (plan is not None and planned_a_change(plan))
+            and not any(s.get("changed_files") for s in step_results))
+
+
+def findings_for_judge(step_results: list[dict[str, Any]], plan: Any = None, diff: str | None = "") -> str:
+    """The findings section of an analysis run's brief; '' for a run that changed files or meant to.
+
+    *diff* is what changed on disk without being recorded, None when that is unknown: a shell command can
+    edit files, and a check that did so was once approved unseen.
+    """
+    if changed_nothing(step_results, plan):
+        return f"Findings (no files were changed):\n{findings(step_results)}"
+    if not recorded_no_change(step_results, plan):
+        return ""
+    if diff is None:
+        return ("It could not be checked whether this run changed files. REJECT unless the commands and findings below "
+                f"show that it only looked.\nFindings:\n{findings(step_results)}")
+    if diff:
+        return ("This run was only meant to look, but files changed without being reported. REJECT unless the goal "
+                f"asks for exactly these changes.\nDiff:\n```diff\n{diff}\n```\nFindings:\n{findings(step_results)}")
+    return ("No changed file was found. If the goal asks only for a check, an evaluation or a report, "
+            f"judge these findings instead of a diff:\n{findings(step_results)}")
+
+
+def conclusions(step_results: list[dict[str, Any]], plan: Any = None) -> str:
+    """What an analysis run found, for the person who asked: each step's closing words, else ''."""
+    from packages.security.redact import redact_secrets
+
+    if not recorded_no_change(step_results, plan):
+        return ""
+    parts = []
+    for step in step_results:
+        said = [_text(o.get("result")).strip() for o in step.get("observations") or []
+                if isinstance(o, dict) and o.get("tool") == "finish"]
+        if said and said[-1] and said[-1] != "done inspecting":
+            # Quoted, so a heading in it does not pass for a section of the report.
+            quoted = "\n".join(f"> {line}" for line in clip(redact_secrets(said[-1]), _answer_limit(step_results)).splitlines())
+            parts.append(f"**{str(step.get('description') or '')[:100]}**\n\n{quoted}")
+    return "\n\n".join(parts)
+
+
 def judge_system(step_results: list[dict[str, Any]], plan: Any = None) -> str:
     """The judge's system prompt for this run."""
     return NO_CHANGE_JUDGE_SYSTEM if changed_nothing(step_results, plan) else CODE_JUDGE_SYSTEM
@@ -91,26 +138,51 @@ def _text(value: Any) -> str:
         return str(value)
 
 
+def clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + f" … [clipped, {len(text)} chars in total]"
+
+
+def _answer_limit(step_results: list[dict[str, Any]]) -> int:
+    """How much of each finish answer is shown, the same for the judge and for the person."""
+    answers = sum(o.get("tool") == "finish" for s in step_results for o in s.get("observations") or []
+                  if isinstance(o, dict))
+    return min(_CONCLUSION_CHARS, _ANSWERS_CHARS // max(answers, 1))
+
+
+def _bounded(parts: list[tuple[bool, str]]) -> str:
+    """The parts in order: every answer (flagged), and the newest of the rest that fit."""
+    total, room, kept = sum(len(text) + 1 for _, text in parts), _FINDINGS_CHARS, []
+    for is_answer, text in reversed(parts):
+        if not is_answer:
+            room -= len(text) + 1
+        if is_answer or room >= 0:
+            kept.append(text)
+    dropped = len(kept) < len(parts)
+    return (f"[earlier findings clipped, {total} chars in total]\n" if dropped else "") + "\n".join(reversed(kept))
+
+
 def findings(step_results: list[dict[str, Any]]) -> str:
     """The run's observations, newest last, bounded so the judge prompt stays small.
 
     Each result is clipped with an explicit marker, so the judge never mistakes
     a clipped observation for an incomplete answer.
     """
-    parts: list[str] = []
+    from packages.security.redact import redact_secrets
+
+    parts: list[tuple[bool, str]] = []
+    answer_limit = _answer_limit(step_results)
     for step in step_results:
-        parts.append(f"Step {step.get('step_id')} ({step.get('status')}): {step.get('description', '')}")
+        parts.append((False, f"Step {step.get('step_id')} ({step.get('status')}): {step.get('description', '')}"))
         for obs in step.get("observations") or []:
             if not isinstance(obs, dict):
                 continue
-            body = _text(obs.get("result"))
-            if len(body) > _PER_RESULT_CHARS:
-                body = body[:_PER_RESULT_CHARS] + f" … [clipped, {len(body)} chars in total]"
-            parts.append(f"- {obs.get('tool', '?')}: {body}")
-    text = "\n".join(parts)
-    if len(text) > _FINDINGS_CHARS:
-        text = f"[earlier findings clipped, {len(text)} chars in total]\n" + text[-_FINDINGS_CHARS:]
-    return text or "(no findings recorded)"
+            # Redacted before it is cut: half a key no longer looks like one.
+            is_answer = obs.get("tool") == "finish"
+            body = clip(redact_secrets(_text(obs.get("result"))), answer_limit if is_answer else _PER_RESULT_CHARS)
+            args = obs.get("args")
+            command = redact_secrets(str(args.get("cmd") or ""))[:_COMMAND_CHARS] if isinstance(args, dict) else ""
+            parts.append((is_answer, f"- {obs.get('tool', '?')}{f' `{command}`' if command else ''}: {body}"))
+    return _bounded(parts) or "(no findings recorded)"
 
 
 def clip_content(path: str, text: str, limit: int) -> str:

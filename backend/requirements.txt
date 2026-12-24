@@ -79,3 +79,10 @@ psutil>=7.2.2
 # Fires scheduled and agency jobs (packages/scheduler/scheduler.py). This is
 # the file the production image installs (Dockerfile.backend).
 apscheduler>=3.11.3,<4
+
+# The agency runs a change's own tests before it opens a pull request (agent/pr_gate.py,
+# agent/empirical_verify.py). Without these every finished code change was refused with
+# "No module named pytest" (production 2026-12-24).
+pytest>=9.2.0
+pytest-asyncio>=1.5.0
+pytest-timeout>=2.4.0
