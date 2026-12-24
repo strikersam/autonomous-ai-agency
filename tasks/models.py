@@ -307,7 +307,7 @@ class TaskCreateRequest(BaseModel):
 
 
 class TaskUpdateRequest(BaseModel):
-    title: str | None = Field(default=None, max_length=512)
+    title: str | None = Field(default=None, min_length=1, max_length=512)
     description: str | None = Field(default=None, max_length=32_000)
     prompt: str | None = Field(default=None, max_length=32_000)
     agent_id: str | None = Field(default=None, max_length=64)
@@ -353,6 +353,8 @@ class ExecutionApprovalRequest(BaseModel):
     """Decision on the pre-execution approval gate of a ``requires_approval`` task."""
     approve: bool = True
     reason: str | None = Field(default=None, max_length=2000)
+    # Added to the task as a comment before an approved run starts, so the agent reads it.
+    guidance: str | None = Field(default=None, max_length=10_000)
 
 
 class FollowUpRequest(BaseModel):
