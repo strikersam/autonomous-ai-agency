@@ -3,6 +3,7 @@
      move the gate to root. -->
 
 ## [Unreleased]
+- **Research note: the SysConAgent paper's claim that LLM agents can reproduce system-level concurrency bugs was reviewed** (2026-12-24). `docs/research/sysconagent-evaluation-2026-12.md` records what would change in our agent/executor architecture, how far it applies to our concurrency and determinism testing, an effort/risk verdict against the WSJF score of 1.88, and the follow-ups deliberately left out. No production code changed.
 - **Finished code changes can be delivered from the server again** (2026-12-24). The server had no pytest, so every approved change was refused at the last check. It is installed now, and tests written by agents are no longer given the live settings, such as the database address.
 - **Reviews show the real change in files with Windows line endings** (2026-12-24). Editing such a file made every line look changed, so the final reviewer saw a full rewrite and rejected the work. Line endings are now left out of the reviewed diff and of the size check.
 - **Checks report what they found** (2026-12-24). A task that only asks for a check or an evaluation now puts its findings in the task comment, where it used to show only step counts, and a check that ran commands is reviewed on its findings. An edit at the end of a file with Windows line endings no longer adds a stray character.
