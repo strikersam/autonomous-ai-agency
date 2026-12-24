@@ -346,7 +346,9 @@ function TaskBoardScreen() {
   const [actionError, setActionError] = React.useState('');
 
   // Detail panel
-  const [selectedTaskId, setSelectedTaskId] = React.useState(null);
+  // ?task=<id> opens that task: the links in Telegram messages.
+  const [selectedTaskId, setSelectedTaskId] = React.useState(
+    () => new URLSearchParams(window.location.search).get('task'));
 
   // Sprint management
   const [sprints, setSprints] = React.useState([]);

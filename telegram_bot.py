@@ -1271,7 +1271,8 @@ async def _process_task_callback(
 ) -> None:
     """Handle Approve/Reject inline-button presses for task execution gates.
 
-    Callback data format: ``task:approve:<task_id>`` / ``task:reject:<task_id>``.
+    Callback data format: ``task:approve:<task_id>:<token>`` / ``task:reject:<task_id>:<token>``.
+    The token names the instructions the message showed; a stale one changes nothing.
     Mirrors the ``wfo:`` approval flow but targets the task execution gate in
     ``tasks/service.py`` (TaskWorkflowService.approve_execution / reject).
 
@@ -1285,11 +1286,13 @@ async def _process_task_callback(
     (never raise); see tests/test_telegram_task_callback.py for the
     production timing invariants.
     """
+    task_id, _, token = (task_id or "").partition(":")
     if not task_id:
         await _answer_callback(bot_token, callback_id, "Missing task ID.")
         return
 
     try:
+        from tasks.approval_notice import stale_reason
         from tasks.service import TaskWorkflowService
         from telegram_service import _escape_md_v1
 
@@ -1343,6 +1346,15 @@ async def _process_task_callback(
                 f"(`STORAGE_BACKEND` / `SQLITE_DB_PATH` / `MONGO_URL` must match "
                 f"between worker and bot). Inspect on the dashboard: "
                 f"`PUBLIC_URL`/tasks/{task_id}.",
+            )
+            return
+
+        if stale := stale_reason(task, token):
+            await _answer_callback(bot_token, callback_id, stale)
+            await _edit_message(
+                bot_token, chat_id, message_id,
+                f"\u26a0\ufe0f *Nothing was decided* \u2014 `{task_id}`\n{stale} "
+                "Open it on the dashboard to see where it stands.",
             )
             return
 

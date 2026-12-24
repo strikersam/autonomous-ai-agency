@@ -13,6 +13,7 @@ import telegram_bot
 from tasks.models import Task, TaskStatus
 from tasks.service import TaskWorkflowService
 from tasks.store import TaskStore
+from tasks.approval_notice import request_token
 
 
 class _Recorder:
@@ -43,7 +44,7 @@ def recorder(monkeypatch, store) -> _Recorder:
 
     monkeypatch.setattr(
         tasks_service, "TaskWorkflowService",
-        lambda: TaskWorkflowService(store=store),
+        lambda **_kw: TaskWorkflowService(store=store),
     )
     return rec
 
@@ -64,7 +65,7 @@ async def test_approve_button_approves_and_requeues(store, recorder):
     task = await _parked_task(store)
 
     await telegram_bot._process_task_callback(
-        "tok", "cb1", 1, 2, "task_approve", task.task_id,
+        "tok", "cb1", 1, 2, "task_approve", f"{task.task_id}:{request_token(task)}",
     )
 
     updated = await store.get(task.task_id)
@@ -80,7 +81,7 @@ async def test_reject_button_moves_task_to_wont_do(store, recorder):
     task = await _parked_task(store)
 
     await telegram_bot._process_task_callback(
-        "tok", "cb1", 1, 2, "task_reject", task.task_id,
+        "tok", "cb1", 1, 2, "task_reject", f"{task.task_id}:{request_token(task)}",
     )
 
     updated = await store.get(task.task_id)
@@ -142,3 +143,43 @@ async def test_non_admin_tap_gets_visible_alert_not_silent_toast(monkeypatch):
 
     assert captured.get("show_alert") is True
     assert "TELEGRAM_ADMIN_USER_IDS" in captured.get("text", "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["task_approve", "task_reject"])
+@pytest.mark.parametrize("change", [
+    {"description": "Something else entirely"}, {"prompt": "rm"}, {"agent_id": "agent_other"},
+    {"execution_approved": True}, {"status": TaskStatus.DONE}, {"requires_approval": False}, None])
+async def test_a_button_on_an_outdated_message_decides_nothing(store, recorder, action, change):
+    task = await _parked_task(store)
+    token = request_token(task) if change else ""  # None: a button from before tokens
+    for name, value in (change or {}).items():
+        setattr(task, name, value)
+    await store.update(task)
+    before = (await store.get(task.task_id)).as_dict()
+
+    await telegram_bot._process_task_callback("tok", "cb1", 1, 2, action, f"{task.task_id}:{token}")
+
+    assert (await store.get(task.task_id)).as_dict() == before
+    assert "Nothing was decided" in recorder.edits[0]
+
+
+@pytest.mark.asyncio
+async def test_the_button_that_is_sent_is_the_one_that_works(store, recorder, monkeypatch):
+    from tasks.service import TaskExecutionCoordinator
+    from telegram_service import NotificationDispatcher
+
+    rows: list = []
+    monkeypatch.setattr(NotificationDispatcher, "__init__",
+                        lambda self: self.__dict__.update(telegram_token=str(1), telegram_chat_ids=[1]))
+    monkeypatch.setattr(NotificationDispatcher, "_send_telegram_keyboard", lambda self, _t, keys: rows.extend(keys))
+    task = await _parked_task(store)
+    task.pending_agent_run = True
+    await store.update(task)
+    await TaskExecutionCoordinator(store=store, runtime_manager=object()).execute(task.task_id)
+    data = rows[0][0]["callback_data"]
+    assert len(data.encode()) <= 64  # Telegram's limit
+
+    await telegram_bot._process_task_callback("tok", "cb1", 1, 2, *telegram_bot._parse_callback(data))
+
+    assert (await store.get(task.task_id)).execution_approved is True

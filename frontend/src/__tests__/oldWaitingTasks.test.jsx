@@ -15,6 +15,7 @@ vi.mock('../api', () => ({
   approveTaskExecution: vi.fn(),
   retryBlockedTasks: vi.fn(),
   updateTask: vi.fn(),
+  getTask: vi.fn(() => new Promise(() => {})),
   fetchSprints: vi.fn(() => Promise.resolve({ data: { data: [] } })),
   fetchVelocity: vi.fn(() => Promise.resolve({ data: {} })),
   fmtErr: (d) => String(d),
@@ -162,4 +163,15 @@ test('a list that keeps failing does not leave "Loading tasks…" next to the er
   render(<TaskBoardScreen />);
   expect(await screen.findByText(/Could not load tasks/)).toBeTruthy();
   expect(screen.queryByText('Loading tasks…')).toBeNull();
+});
+
+test('a link with a task id opens that task', async () => {
+  serve(closed, closed);
+  window.history.pushState({}, '', '/v5/work?task=task_linked');
+  try {
+    render(<TaskBoardScreen />);
+    await waitFor(() => expect(api.getTask).toHaveBeenCalledWith('task_linked'));
+  } finally {
+    window.history.pushState({}, '', '/');
+  }
 });

@@ -63,7 +63,8 @@ def _held(monkeypatch, module) -> None:
 
 def _held_task(title: str = "t", **fields) -> Task:
     return Task(owner_id="o", title=title, status=TaskStatus.IN_REVIEW, tags=[tv.HIGH_RISK_TAG],
-                review_reason="High-risk change verified", **fields)
+                review_reason="High-risk change verified",
+                verification=PASSED.model_copy(), **fields)
 
 
 def _telegram_error(text: str) -> str | None:
@@ -100,7 +101,7 @@ def test_telegram_accepts_the_notice(monkeypatch, notices, title, url):
     [text] = notices
     assert _telegram_error(text) is None, text
     assert task.task_id in text and "High-risk change verified" in text
-    assert (f"[Open the task](https://demo.example.com/admin/tasks?task={task.task_id})" in text) is bool(url)
+    assert (f"[Open the task](https://demo.example.com/v5/work?task={task.task_id})" in text) is bool(url)
 
 
 GATED = [*({"title": t} for t in TITLES), {"owner_id": "o`p_"}, {"agent_id": "agent_x1`"}, {"task_type": "quick_note"},
@@ -133,7 +134,7 @@ async def test_the_request_before_a_run_leaves_and_is_accepted(monkeypatch, fiel
     text = message["text"]
     assert _telegram_error(text) is None, text
     assert "Awaiting human approval" in text and "Tap" in text
-    assert (f"(https://demo.example.com/admin/tasks?task={task.task_id})" in text) is bool(url)
+    assert (f"(https://demo.example.com/v5/work?task={task.task_id})" in text) is bool(url)
     assert len(text.replace("\\", "")) < 4096
 
 
@@ -144,7 +145,8 @@ def test_the_notice_hides_secrets_and_stays_short(notices):
     assert "supersecretvalue123" not in notices[0] and len(notices[0]) < 1000
 
 
-@pytest.mark.parametrize("fields", [{"status": TaskStatus.BLOCKED}, {"status": TaskStatus.DONE}, {"tags": ["x"]}])
+@pytest.mark.parametrize("fields", [{"status": TaskStatus.BLOCKED}, {"status": TaskStatus.DONE}, {"tags": ["x"]},
+                                    {"verification": None}])
 def test_no_notice_for_work_that_is_not_held(notices, fields):
     notify_if_held(_held_task().model_copy(update=fields))
     assert notices == []

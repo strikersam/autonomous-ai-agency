@@ -34,7 +34,7 @@ from packages.lifecycle.catalogue import TASK_LIFECYCLE
 
 from packages.runs import task_binding as _runs
 from packages.runs.models import RunState
-from tasks.approval_notice import notify_if_held
+from tasks.approval_notice import notify_if_held, request_token
 from tasks.run_lease import claim_task_run, claim_task_run_token, release_task_run  # noqa: F401 (claim_task_run: patched by tests)
 from services.agent_memory import record_task_outcome, resolve_memory_key, with_agent_memory
 from services.knowledge_base import with_knowledge_base
@@ -1365,7 +1365,7 @@ class TaskExecutionCoordinator:
         base = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
         if not base:
             return ""
-        return f"{base}/admin/tasks?task={task_id}"
+        return f"{base}/v5/work?task={task_id}"
 
     @staticmethod
     def _notify_execution_gate(task: Task) -> None:
@@ -1379,7 +1379,7 @@ class TaskExecutionCoordinator:
           1. WHAT is this task?     -> title + full description (not truncated)
           2. WHY does it need me?   -> risk-class hint derived from tags
           3. WHO will run it?       -> assigned agent or "auto-selected"
-          4. WHERE do I see more?   -> PUBLIC_URL/admin/tasks?task=<id> link
+          4. WHERE do I see more?   -> PUBLIC_URL/v5/work?task=<id> link
 
         Silent on error \u2014 the notification is best-effort and must never
         crash the dispatcher's pre-execution gate.
@@ -1457,9 +1457,10 @@ class TaskExecutionCoordinator:
             # (counted without the escapes). A cut here could split an entity or drop the link.
             msg = "\n".join(lines)
 
+            token = request_token(task)
             keyboard = [[
-                {"text": "\u2705 Approve", "callback_data": f"task:approve:{task.task_id}"},
-                {"text": "\u274c Reject", "callback_data": f"task:reject:{task.task_id}"},
+                {"text": "\u2705 Approve", "callback_data": f"task:approve:{task.task_id}:{token}"},
+                {"text": "\u274c Reject", "callback_data": f"task:reject:{task.task_id}:{token}"},
             ]]
             nd._send_telegram_keyboard(msg, keyboard)
         except Exception:
