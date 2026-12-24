@@ -3592,7 +3592,9 @@ class AgentRunner:
             known = getattr(self._mcp, "_base_sha", None)
             found.append(await ev.sandbox_diff(self._mcp, unread=None) if known else None)
         shown = "\n".join(part.strip() for part in found if part and part.strip())
-        return shown or (None if None in found else "")
+        if None in found:
+            return f"{ev.INCOMPLETE_DIFF}\n{shown}" if shown else None
+        return shown
 
     async def _judge_brief(
         self, plan: AgentPlan, step_results: list[dict[str, Any]], commits: list[str]

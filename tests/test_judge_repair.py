@@ -235,6 +235,45 @@ async def test_an_edit_on_the_host_is_shown_even_with_a_sandbox(tmp_path, sandbo
     assert told in brief and ("REJECT unless" in brief) == (how != "nothing") and "spec.md" not in brief
 
 
+@pytest.mark.parametrize("sandbox,host_edit,host_readable,complete", [
+    (E2BSandboxSession("+in the sandbox"), False, False, False),
+    (E2BSandboxSession(stderr="fatal: bad object"), True, True, False),
+    (E2BSandboxSession(base=None), True, True, False),
+    (E2BSandboxSession("+new file", stderr="fatal: bad object"), False, True, False),
+    (E2BSandboxSession("+cut short", exit_code=124), False, True, False),
+    (E2BSandboxSession("+in the sandbox"), True, True, True),
+])
+async def test_a_diff_does_not_hide_a_check_that_failed(tmp_path, sandbox, host_edit, host_readable, complete):
+    from agent.pr_gate import head_commit
+
+    root = _git_folder(tmp_path / "a")
+    runner = _Runner(root)
+    runner._mcp, runner._start_commit = sandbox, head_commit(root) if host_readable else "0" * 40
+    if host_edit:
+        (root / "left_behind.py").write_text("x = 1", encoding="utf-8")
+    brief = await _brief_of_a_check(runner, {"tool": "run_command", "args": {"cmd": "x"}, "result": "done"})
+    assert ("INCOMPLETE" in brief) == (not complete) and "REJECT unless" in brief
+    assert (sandbox.answer["stdout"] or "left_behind.py") in brief and (not host_edit or "left_behind.py" in brief)
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="the sandbox shell is Linux")
+def test_the_sandbox_command_reports_a_bad_base_next_to_a_new_file(tmp_path):
+    import subprocess  # nosec B404 - fixed argv in a tmp repo
+
+    from agent.empirical_verify import _sandbox_diff_cmd
+
+    root = _git_folder(tmp_path / "a")
+    (root / "new.py").write_text("x = 1", encoding="utf-8")
+
+    def run(base):
+        return subprocess.run(["sh", "-c", _sandbox_diff_cmd(E2BSandboxSession(base=base))],  # nosec B603 B607
+                              cwd=root, capture_output=True, text=True)
+
+    bad, good = run("0" * 40), run(None)
+    assert "new.py" in bad.stdout and "fatal:" in bad.stderr
+    assert "new.py" in good.stdout and "fatal:" not in good.stderr
+
+
 async def test_a_run_remembers_the_commit_it_started_from(tmp_path):
     from agent.pr_gate import head_commit
 

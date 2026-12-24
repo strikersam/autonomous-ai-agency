@@ -150,15 +150,19 @@ async def ensure_dependencies(session: Any) -> str | None:
 # recorded at seed time; never the root commit, which on a shallow clone is an
 # arbitrary old commit and showed the judge weeks of unrelated history.
 _UNTRACKED_DIFF = (
-    "git ls-files -z --others --exclude-standard | "
+    "{ git ls-files -z --others --exclude-standard || echo 'fatal: new files not listed' >&2; } | "
     "xargs -0 -r -n 1 git diff --no-index -- /dev/null; true"
 )
+
+
+INCOMPLETE_DIFF = "(INCOMPLETE: some changes could not be read, so files not shown here may have changed too)"
 
 
 def _sandbox_diff_cmd(session: Any) -> str:
     base = getattr(session, "_base_sha", None)
     base = base if isinstance(base, str) and re.fullmatch(r"[0-9a-f]{40}", base) else "HEAD"
-    return f"git diff --ignore-cr-at-eol --stat --patch {base}; {_UNTRACKED_DIFF}"
+    # The last command always succeeds, so each part says on stderr that it failed.
+    return f"git diff --ignore-cr-at-eol --stat --patch {base} || echo 'fatal: no diff' >&2; {_UNTRACKED_DIFF}"
 
 
 async def sandbox_diff(session: Any, max_chars: int = 12000, unread: str | None = "") -> str | None:
@@ -166,18 +170,21 @@ async def sandbox_diff(session: Any, max_chars: int = 12000, unread: str | None 
 
     The edits live in the sandbox, not on the host, so a host ``git diff``
     sees nothing; without this the judge saw "Diff: (unavailable)" and
-    rejected every sandbox run. Returns *unread* when the diff cannot be read.
+    rejected every sandbox run. Returns *unread* when the diff cannot be read;
+    a diff that was read only in part starts with ``INCOMPLETE_DIFF``.
     """
     try:
         raw = await session.call_tool("run_command", {"cmd": _sandbox_diff_cmd(session), "timeout": 60})
         data = json.loads(raw)
         out = data.get("stdout") or ""
-        if not out and (data.get("exit_code") or "fatal:" in (data.get("stderr") or "")):
+        failed = bool(data.get("exit_code")) or "fatal:" in (data.get("stderr") or "")
+        if failed and not out.strip():
             return unread
     except Exception as exc:  # noqa: BLE001 - no diff is a gap, not a crash
         log.warning("empirical verify: could not read the sandbox diff: %s", exc)
         return unread
-    return out if len(out) <= max_chars else out[:max_chars] + f"\n… diff truncated ({len(out)} chars total)"
+    shown = out if len(out) <= max_chars else out[:max_chars] + f"\n… diff truncated ({len(out)} chars total)"
+    return f"{INCOMPLETE_DIFF}\n{shown}" if failed else shown
 
 
 async def verify_in_sandbox(session: Any, py_files: list[str]) -> CheckOutcome:
