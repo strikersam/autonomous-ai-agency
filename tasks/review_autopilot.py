@@ -192,7 +192,7 @@ class _RecordedRun:
     """A finished task's stored output, in the shape the independent verifier reads."""
 
     def __init__(self, task: Task) -> None:
-        texts = [task.result or ""] + [c.body for c in discussion(task)]
+        texts = [task.result or ""] + [c.body for c in reversed(discussion(task))]  # the verifier takes the first link
         self.output = "\n".join(t for t in texts if t)
         self.metadata: dict[str, Any] = {}
         self.artifacts: list[Any] = []
@@ -261,21 +261,29 @@ def _requeue(workflow: TaskWorkflowService) -> Apply:
     return apply
 
 
-_ANSWER = re.compile(r"^>[ \t]*(?:(?:[-*+#]+|\d+[.)])[ \t]+)*[*_]*(NOT USEFUL|USEFUL)[*_]*:[*_]*[ \t]*(.+)$", re.MULTILINE)
+_NOT_USEFUL = re.compile(r"(?:(?:[-*+#]+|\d+[.)])[ \t]+)*[*_]*NOT USEFUL[*_]*:[*_]*[ \t]*(.+)")
 
 
-def _not_useful(task: Task) -> str:
-    """Why an evaluated outside idea does not fit us, or '' when that was not the judged answer.
+def _evaluation(task: Task) -> str:
+    """The findings of an outside idea's latest run when that run changed no files, else ''.
 
     Only the newest comment counts, so a person who answers the report keeps the task open. The
     findings are quoted by agent/judge_brief.py, and only a run that changed no files has them.
     """
-    if task.source != "portfolio" or "research" not in task.tags or not _times(task, "verification_unbacked"):
+    if task.source != "portfolio" or "research" not in task.tags:
         return ""
     said = discussion(task)[-1:]
-    report = said[0].body.partition("### Findings")[2] if said else ""
-    answers = _ANSWER.findall(report)
-    return answers[-1][1].strip(" \t\r*_")[:300] if answers and answers[-1][0] == "NOT USEFUL" else ""
+    return said[0].body.partition("### Findings")[2] if said else ""
+
+
+def _not_useful(task: Task) -> str:
+    """Why an evaluated idea does not fit us, or '' unless the judged report ends with that answer."""
+    if not _times(task, "verification_unbacked"):
+        return ""
+    quoted = [line[1:].strip() for line in _evaluation(task).splitlines() if line.startswith(">")]
+    last = next((line for line in reversed(quoted) if line), "")
+    answer = _NOT_USEFUL.fullmatch(last)
+    return answer[1].rstrip(" *_")[:300] if answer else ""
 
 
 def _close_not_useful(workflow: TaskWorkflowService, why: str) -> Apply:
@@ -298,10 +306,10 @@ async def _review_one(task: Task, workflow: TaskWorkflowService,
         return "failed", _fail(workflow, _failed_verdict_reason(task))
     if _logged(task, DECLINED):  # left in review by an earlier version of this pass
         return "failed", _fail(workflow, "The verifier could not pass it")
-    # Before the pull request check: such a report may link another project's pull request.
+    # An evaluation changed nothing, so a pull request it links is another project's.
     if why := _not_useful(task):
         return "not_useful", _close_not_useful(workflow, why)
-    if _pull_request_linked(task):
+    if _pull_request_linked(task) and not _evaluation(task):
         if budget["runs"] <= 0:
             return None
         budget["runs"] -= 1
