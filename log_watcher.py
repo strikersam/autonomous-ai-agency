@@ -480,16 +480,11 @@ class LogWatcher:
     def _create_fix_branch(
         self, issue_number: int, entry: LogEntry, fingerprint: str
     ) -> None:
-        """Attempt to create a fix PR for the detected issue via Codebuff/Claude pipeline."""
+        """Log the branch name to use for a fix of the filed issue; changes nothing."""
         branch_name = f"auto-fix/issue-{issue_number}-{fingerprint[:8]}"
 
         log.info("Auto-fix enabled — would create branch %s", branch_name)
-        # TODO: Integrate with Codebuff/Claude Code pipeline for automatic fixes.
-        # For now, creates a descriptive branch name for manual follow-up.
-        # Production integration would:
-        # 1. git checkout -b {branch_name}
-        # 2. Run codebuff/claude-code with: "Fix the error described in #N"
-        # 3. git push and create PR with "Closes #N"
+        # Nothing is changed here: the name is for whoever fixes the filed issue.
 
     # ── Internal: cleanup ─────────────────────────────────────────────────
 
