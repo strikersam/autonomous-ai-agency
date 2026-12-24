@@ -355,9 +355,16 @@ function RuntimesBar() {
 // Creates a tracked task in the Tasks board, then dispatches it through the
 // task pipeline (POST /api/tasks → POST /api/tasks/{id}/run). The task appears
 // in both the Agents screen (live execution) and the Tasks board (persistent).
+// Statuses in which the run has ended and the next move is a person's.
+const WAITING_FOR_YOU = {
+  in_review: 'The agent has finished. The task waits for your review.',
+  needs_clarification: 'The agent has a question for you.',
+  blocked: 'The task is stuck.',
+};
+
 function RunTaskModal({ agent, onClose, onViewInTasks }) {
   const [task, setTask]     = React.useState('');
-  const [status, setStatus] = React.useState('idle'); // idle | starting | running | done | error
+  const [status, setStatus] = React.useState('idle'); // idle | starting | running | waiting | done | error
   const [phase, setPhase]   = React.useState(null);
   const [result, setResult] = React.useState(null);
   const [error, setError]   = React.useState(null);
@@ -379,6 +386,17 @@ function RunTaskModal({ agent, onClose, onViewInTasks }) {
       if (st === 'done') {
         setStatus('done');
         setResult(snap?.result || snap?.error_message || 'Task completed.');
+        return;
+      }
+      if (WAITING_FOR_YOU[st] || (st === 'wont_do')) {
+        setStatus('waiting');
+        setResult([WAITING_FOR_YOU[st] || 'The task was declined.', snap?.review_reason || snap?.blocked_reason]
+          .filter(Boolean).join(' '));
+        return;
+      }
+      if (st === 'todo' && snap?.requires_approval && !snap?.execution_approved) {
+        setStatus('waiting');
+        setResult('This task needs your approval before it runs.');
         return;
       }
       if (st === 'failed') {
@@ -469,6 +487,14 @@ function RunTaskModal({ agent, onClose, onViewInTasks }) {
               </div>
             </div>
             {result}
+          </div>
+        )}
+        {status === 'waiting' && (
+          <div role="status" style={{ marginBottom:12, padding:'10px 12px', borderRadius:10, background:'color-mix(in oklab, var(--warning) 10%, transparent)', border:'1px solid color-mix(in oklab, var(--warning) 25%, transparent)', display:'flex', alignItems:'center', justifyContent:'space-between', gap:8 }}>
+            <span style={{ fontSize:13, color:'var(--text-primary)' }}>{result}</span>
+            {onViewInTasks && (
+              <button onClick={onViewInTasks} style={{ fontSize:13, fontWeight:700, padding:'4px 10px', borderRadius:7, cursor:'pointer', background:'color-mix(in oklab, var(--warning) 10%, transparent)', border:'1px solid color-mix(in oklab, var(--warning) 25%, transparent)', color:'var(--warning)' }}>View in Tasks →</button>
+            )}
           </div>
         )}
         {(error || (status === 'error')) && (
@@ -667,5 +693,5 @@ function AgentsScreen({ onNavigateToChat, onNavigateToTasks }) {
   );
 }
 
-export { AgentsScreen };
+export { AgentsScreen, RunTaskModal };
 export default AgentsScreen;
