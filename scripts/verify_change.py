@@ -88,7 +88,6 @@ def _missing_checks(missing: list[str]) -> list[dict[str, Any]]:
 def run_plan(root: Path, files: list[str], goal: str) -> dict[str, Any]:
     """Run the change's verification plan; return the report plus the harness summary."""
     from agent import empirical_verify as ev
-    from agent.loop import _check_env
     from agent.models import AgentPlan, AgentStep
     from agent.verification_contract import build_contract
     from agent.verification_evidence import build_report, fingerprint_content
@@ -113,7 +112,7 @@ def run_plan(root: Path, files: list[str], goal: str) -> dict[str, Any]:
     # Bind checks to the content they ran on: hash before, compare after.
     prints = snapshot()
     py = [f for f in existing if f.lower().endswith(".py")]
-    results = ev.verify_on_host(root, py, _check_env()).results if py else []
+    results = ev.verify_on_host(root, py, ev.check_env()).results if py else []
     results += _parse_checks(root, existing)
     after = snapshot()
     changed = sorted(f for f in existing if after[f] != prints[f])

@@ -420,3 +420,28 @@ def test_a_line_ending_rewrite_does_not_hide_the_change(tmp_path):
     ctx = _Ctx.__new__(_Ctx)
     ctx.root, ctx.base_ref, ctx.changed = tmp_path, "HEAD", ["a.py"]
     assert _numstat(ctx) == {"a.py": (1, 0)}
+
+
+def test_the_server_can_run_the_tests_the_gate_asks_for():
+    """Production 2026-12-24: an approved change was refused with "No module named pytest"."""
+    listed = (Path(__file__).resolve().parents[1] / "backend" / "requirements.txt").read_text(encoding="utf-8")
+    assert all(f"\n{name}>=" in listed for name in ("pytest", "pytest-asyncio", "pytest-timeout"))
+
+
+def test_agent_written_tests_never_see_the_live_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://live.example")
+    test = tmp_path / "tests" / "test_env.py"
+    test.parent.mkdir()
+    test.write_text("import os\n\ndef test_env():\n    assert 'MONGO_URL' not in os.environ\n", encoding="utf-8")
+    assert not any("Tests fail" in b for b in pr_blockers(tmp_path, ["tests/test_env.py"]))
+
+
+def test_a_missing_pytest_is_not_blamed_on_the_change(tmp_path, monkeypatch):
+    from agent import pr_gate
+
+    monkeypatch.setattr(pr_gate, "_run", lambda *a, **k: (1, "python: No module named pytest"))
+    ctx = pr_gate._Ctx.__new__(pr_gate._Ctx)
+    ctx.root, ctx.changed, ctx.report = tmp_path, ["tests/test_a.py"], pr_gate.GateReport()
+    monkeypatch.setattr(pr_gate, "_guard_tests", lambda ctx: ["tests/test_a.py"])
+    pr_gate._check_python(ctx)
+    assert ["setup fault" in b for b in ctx.report.blockers] == [True]

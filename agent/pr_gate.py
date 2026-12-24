@@ -27,6 +27,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from agent.empirical_verify import check_env
+
 log = logging.getLogger("qwen-proxy")
 
 _TEST_TIMEOUT_S = 300
@@ -238,7 +240,7 @@ def _check_changelog(ctx: _Ctx) -> None:
         )
         return
     if (ctx.root / _PARITY_SCRIPT).exists():
-        rc, out = _run([sys.executable, _PARITY_SCRIPT], ctx.root)
+        rc, out = _run([sys.executable, _PARITY_SCRIPT], ctx.root, check_env())
         if rc != 0:
             ctx.report.blockers.append(f"Changelog files differ (they must be byte-identical):\n{out}")
             return
@@ -259,7 +261,7 @@ def _check_python(ctx: _Ctx) -> bool:
     source = [f for f in py if not _is_test(f)]
     tests = [f for f in py if _is_test(f)]
     if py:
-        rc, out = _run([sys.executable, "-m", "py_compile", *py], ctx.root)
+        rc, out = _run([sys.executable, "-m", "py_compile", *py], ctx.root, check_env())
         if rc != 0:
             ctx.report.blockers.append(f"Changed files do not compile:\n{out}")
             return False
@@ -271,8 +273,11 @@ def _check_python(ctx: _Ctx) -> bool:
         )
     to_run = tests + [t for t in _guard_tests(ctx) if t not in tests]
     if to_run:
-        rc, out = _run([sys.executable, "-m", "pytest", "-x", "-q", *to_run], ctx.root)
-        if rc != 0:
+        rc, out = _run([sys.executable, "-m", "pytest", "-x", "-q", *to_run], ctx.root, check_env())
+        if "No module named pytest" in out:
+            ctx.report.blockers.append("The tests could not run: pytest is not installed where the agency runs. "
+                                       "That is a setup fault, not a fault in this change.")
+        elif rc != 0:
             ctx.report.blockers.append(f"Tests fail:\n{out}")
         else:
             ctx.report.evidence.append(f"pytest {' '.join(to_run)}: {_last_line(out)}")
@@ -290,7 +295,7 @@ def _check_frontend(ctx: _Ctx) -> None:
             f"frontend: tests and build NOT run for {len(src)} file(s) (no frontend/node_modules in this clone)"
         )
         return
-    env = {**os.environ, "CI": "true"}
+    env = {**check_env(), "CI": "true"}
     rel = [f.removeprefix("frontend/") for f in src]
     rc, out = _run(["npx", "vitest", "related", "--run", "--passWithNoTests", *rel], frontend, env)
     if rc != 0:

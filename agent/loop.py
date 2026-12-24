@@ -3283,7 +3283,7 @@ class AgentRunner:
         py_files = [f for f in changed_files if f.endswith(".py")]
         if not py_files:
             return []
-        outcome = ev.verify_on_host(Path(self.tools.root), py_files, _check_env())
+        outcome = ev.verify_on_host(Path(self.tools.root), py_files, ev.check_env())
         self._last_executed_checks = outcome.checks
         self._last_check_results = outcome.results
         return outcome.issues
@@ -4208,14 +4208,3 @@ class FreeBuffAgent(AgentRunner):
             max_steps=max_steps,
             **kwargs,
         )
-
-
-# Agent-written code runs during the host-side checks, so it gets no secrets:
-# only what an interpreter needs to start, plus TESTING=true.
-_CHECK_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "PYTHONPATH", "VIRTUAL_ENV", "TMPDIR", "SYSTEMROOT")
-
-
-def _check_env() -> dict[str, str]:
-    env = {k: os.environ[k] for k in _CHECK_ENV_KEYS if k in os.environ}
-    env["TESTING"] = "true"
-    return env

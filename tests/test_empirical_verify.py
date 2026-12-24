@@ -155,10 +155,10 @@ def test_sandbox_filenames_are_shell_quoted(tmp_path, monkeypatch):
 
 
 def test_host_checks_get_no_secrets(tmp_path, monkeypatch):
-    from agent.loop import _check_env
+    from agent.empirical_verify import check_env
 
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-secret")
-    env = _check_env()
+    env = check_env()
     assert "NVIDIA_API_KEY" not in env and env["TESTING"] == "true"
 
 

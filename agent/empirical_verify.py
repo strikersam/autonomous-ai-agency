@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shlex
 import subprocess  # nosec B404 - list-form argv only, no shell
@@ -281,6 +282,18 @@ def _host_targets(root: Path, py_files: list[str]) -> list[str]:
         else:
             targets.extend(str(p.relative_to(root)) for p in root.glob(f"tests/test_{Path(f).stem}*.py"))
     return list(dict.fromkeys(targets))
+
+
+# Agent-written code runs during the host-side checks, so it gets no secrets:
+# only what an interpreter needs to start, plus TESTING=true.
+_CHECK_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "PYTHONPATH", "VIRTUAL_ENV", "TMPDIR", "SYSTEMROOT")
+
+
+def check_env() -> dict[str, str]:
+    """The environment for running agent-written code: no secrets and no live database address."""
+    env = {k: os.environ[k] for k in _CHECK_ENV_KEYS if k in os.environ}
+    env["TESTING"] = "true"
+    return env
 
 
 def verify_on_host(root: Path, py_files: list[str], env: dict[str, str]) -> CheckOutcome:
