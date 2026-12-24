@@ -78,3 +78,35 @@ def test_an_approval_without_guidance_adds_no_comment(client, store):
 def test_escalating_a_closed_task_is_refused_not_a_crash(client, store):
     task = _add(store, status=TaskStatus.WONT_DO)
     assert client.post(f"/api/tasks/{task.task_id}/escalate").status_code == 400
+
+
+def test_a_blank_title_or_too_many_tags_is_refused(client, store):
+    url = f"/api/tasks/{_add(store).task_id}"
+    many = [f"t{i}" for i in range(21)]
+    for body in ({"title": "  "}, {"tags": many}):
+        assert client.patch(url, json=body).status_code == 422
+        assert client.post("/api/tasks/", json={"title": "New", **body}).status_code == 422
+    assert client.patch(url, json={"tags": many[:20], "title": " Renamed "}).status_code == 200
+    assert client.get(url).json()["task"]["title"] == "Renamed"
+
+
+def _break(store: TaskStore, task: Task) -> None:
+    store._mem[task.task_id]["title"] = ""
+
+
+def test_unreadable_records_at_the_front_do_not_hold_up_dispatch(store):
+    for _ in range(3):
+        _break(store, _add(store, priority="urgent", pending_agent_run=True))
+    good = _add(store, pending_agent_run=True)
+    for limit in (1, 2):
+        assert [t.task_id for t in asyncio.run(store.list_pending(limit=limit))] == [good.task_id]
+
+
+def test_an_unreadable_record_does_not_stop_the_recovery_of_stranded_tasks(store):
+    bad = _add(store, status=TaskStatus.IN_PROGRESS, pending_agent_run=False)
+    good = _add(store, status=TaskStatus.IN_PROGRESS, pending_agent_run=False)
+    _break(store, bad)
+    for task in (bad, good):
+        store._mem[task.task_id]["updated_at"] = 1.0
+    assert asyncio.run(store.reconcile_stranded_tasks()) == 1
+    assert asyncio.run(store.get(good.task_id)).pending_agent_run is True
