@@ -15,12 +15,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import secrets
 import subprocess
 import threading
 import time
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,6 +41,7 @@ _MARKER_PATTERN = r"#[[:space:]]*(FIXME|TODO|HACK|XXX)[[:space:]]*[:(]"
 # packages and the checkouts agents work in, which can sit inside the repo root.
 _SCAN_EXCLUDED_DIRS = ("tests", ".venv", "venv", "site-packages", "node_modules",
                        "llm-task-*")
+_MARKER_TITLE = "Code marker in "
 _CRITICAL_CRON = "* * * * *"    # fires within 60 s — for test failures
 _LOW_CRON = "0 9 * * *"         # daily at 9 am — for low-priority issues
 
@@ -299,6 +302,7 @@ class ImprovementLoop:
 
     def _scan_cycle(self) -> list[DetectedIssue]:
         log.info("ImprovementLoop: starting scan cycle")
+        self._retire_solved_markers()
         issues: list[DetectedIssue] = []
         issues.extend(self._scan_test_failures())
         issues.extend(self._scan_todo_fixme())
@@ -439,7 +443,7 @@ class ImprovementLoop:
                     issue_id="td_" + secrets.token_hex(4),
                     category=IssueCategory.TODO_FIXME,
                     severity=IssueSeverity.MEDIUM,
-                    title=f"Code marker in {file_path}:{line_num}",
+                    title=f"{_MARKER_TITLE}{file_path}:{line_num}",
                     description=f"Unresolved marker: `{content[:200]}`",
                     file_path=file_path,
                     line_number=int(line_num) if line_num.isdigit() else None,
@@ -448,6 +452,33 @@ class ImprovementLoop:
         except Exception as exc:
             log.warning("ImprovementLoop: todo scan error: %s", exc)
         return []
+
+    def _retire_solved_markers(self) -> None:
+        """Resolve known markers that are gone or sit in a folder no longer scanned.
+
+        The CEO reads the active list every cycle, so a finding that is never
+        retired keeps producing new tasks about code that needs none.
+        """
+        for issue in self.get_status()["active_issues"]:
+            if (str(issue.get("title", "")).startswith(_MARKER_TITLE) and issue.get("file_path")
+                    and not self._marker_stands(issue["file_path"], issue.get("line_number"))):
+                self.mark_resolved(issue["issue_id"])
+
+    def _marker_stands(self, file_path: str, line_number: int | None) -> bool:
+        """Whether the scan would still report a marker on this line."""
+        folders = Path(file_path).parts[:-1]
+        if any(fnmatch(part, skip) for part in folders for skip in _SCAN_EXCLUDED_DIRS):
+            return False
+        try:
+            text = (self._repo_root / file_path).read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        lines = text.split("\n")
+        if line_number is None or line_number > len(lines):
+            return False
+        return bool(re.search(_MARKER_PATTERN.replace("[[:space:]]", r"\s"), lines[line_number - 1]))
 
     def _scan_missing_tests(self) -> list[DetectedIssue]:
         try:

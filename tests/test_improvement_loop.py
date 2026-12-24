@@ -249,3 +249,50 @@ def test_scan_todo_fixme_skips_task_checkouts_and_installed_packages(tmp_path: P
     issues = ImprovementLoop(repo_root=tmp_path)._scan_todo_fixme()
 
     assert [i.file_path for i in issues] == ["./agent/mod.py"]
+
+
+def _known_marker(path: str, line: int = 1, **extra) -> DetectedIssue:
+    return DetectedIssue(**{
+        "issue_id": f"td_{path}", "category": IssueCategory.TODO_FIXME,
+        "severity": IssueSeverity.MEDIUM, "title": f"Code marker in {path}:{line}",
+        "description": "Unresolved marker", "file_path": path, "line_number": line, **extra})
+
+
+def test_scan_forgets_markers_that_are_gone(tmp_path: Path):
+    """2026-12-24: old findings from .venv stayed listed for good, and the CEO
+    wrote new tasks about them every day."""
+    for path, text in (("open.py", "# TODO: later\n"), ("fixed.py", "x = 1\n"),
+                       (".venv/lib/pkg.py", "# TODO: theirs\n"),
+                       ("llm-task-clone-task_1/mod.py", "# TODO: copy\n")):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    loop = ImprovementLoop(repo_root=tmp_path)
+    for path in ("./open.py", "./fixed.py", "./deleted.py", "./.venv/lib/pkg.py",
+                 "./llm-task-clone-task_1/mod.py"):
+        loop._register_issue(_known_marker(path))
+    reported = _known_marker("./fixed.py", title="Login is broken", issue_id="he_1")
+    loop._register_issue(reported)
+
+    loop._retire_solved_markers()
+
+    status = loop.get_status()
+    assert [i["title"] for i in status["active_issues"]] == ["Code marker in ./open.py:1", "Login is broken"]
+    # Listed as resolved, or the durable copy would bring them back on the next start.
+    assert len(status["resolved_issues"]) == status["issues_resolved"] == 4
+
+
+def test_scan_cycle_retires_solved_markers(tmp_path: Path, monkeypatch):
+    loop = ImprovementLoop(repo_root=tmp_path)
+    loop._register_issue(_known_marker("./deleted.py"))
+    for scan in ("_scan_test_failures", "_scan_todo_fixme", "_scan_missing_tests", "_scan_security"):
+        monkeypatch.setattr(loop, scan, list)
+    loop._scan_cycle()
+    assert loop.get_status()["active_issues"] == []
+
+
+def test_unreadable_file_keeps_its_marker(tmp_path: Path):
+    (tmp_path / "folder.py").mkdir()  # reading a directory is an OSError, not "file gone"
+    loop = ImprovementLoop(repo_root=tmp_path)
+    loop._register_issue(_known_marker("./folder.py"))
+    loop._retire_solved_markers()
+    assert len(loop.get_status()["active_issues"]) == 1
