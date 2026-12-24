@@ -1119,3 +1119,18 @@ async def test_a_harness_leftover_holding_stderr_cannot_hang_the_stream(tmp_path
     with pytest.raises(RuntimeExecutionError):
         await asyncio.wait_for(_run(), timeout=10)
     stopped.assert_awaited()
+
+
+async def test_a_step_that_failed_for_good_ends_the_run_and_starts_fresh(tmp_path):
+    class Fails(_Runner):
+        async def _execute_step(self, goal, step, *a, **kw):
+            result = await super()._execute_step(goal, step, *a, **kw)
+            return {**result, "status": "failed", "issues": ["tests fail"]} if step["id"] == 2 else result
+
+    first = Fails(_repo(tmp_path / "a"))
+    result = await first.go()
+    assert first.ran == [1, 2] and "interrupted" not in result
+    assert result["steps"][-1]["issues"] == ["tests fail"]
+    second = _Runner(_repo(tmp_path / "b"))
+    await second.go()
+    assert second.planned == 1, "the next attempt plans with the reason instead of repeating the step"

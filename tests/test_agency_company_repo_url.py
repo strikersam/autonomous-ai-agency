@@ -89,7 +89,7 @@ def test_a_cycle_past_the_cap_is_cancelled_and_logged_with_a_message(monkeypatch
             state["cancelled"].set()
             raise
 
-    monkeypatch.setattr(agency_mod, "_CYCLE_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(agency_mod, "_cycle_timeout_s", lambda: 0.3)
     agency = Agency.__new__(Agency)
     agency._main_loop = loop
     agency._run_cycle_as_ceo = slow_cycle

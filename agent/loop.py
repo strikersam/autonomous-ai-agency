@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import run_resume, step_files, step_repair
+from agent import json_replies, run_resume, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -42,6 +42,7 @@ from packages.ai.user_token_quota import (
     ensure_user_within_quota,
     record_user_tokens,
 )
+from agent.plan_grounding import grounding_block
 from agent.prompts import (
     build_compaction_prompt,
     build_execution_prompt,
@@ -976,6 +977,12 @@ class AgentRunner:
                         interrupted = run_resume.OUTAGE
                         break
                     await resume.record(self, result)
+                    if result.get("status") == "failed":
+                        # A board task needs every step, so the rest cannot save it. Ending here gives
+                        # the next attempt the reason now, instead of repeating this step for hours.
+                        log.info("step %s failed; ending the run after %d of %d steps", step_data["id"],
+                                 len(step_results), len(plan.steps))
+                        break
 
                 # ── Durable checkpoint: snapshot after each step ──
                 if session_id and checkpoint_agent_state is not None:
@@ -1367,6 +1374,12 @@ class AgentRunner:
             # Best-effort planner enrichment: proceed without the lessons block
             # rather than fail planning, but do not swallow silently.
             log.debug("Lessons-block injection failed (non-fatal): %s", exc)
+        try:
+            _where = await asyncio.to_thread(grounding_block, self.tools.root, instruction)
+            if _where:
+                messages[-1]["content"] = f"{messages[-1]['content']}\n\n{_where}"
+        except Exception:  # a hint must never cost the plan
+            log.warning("Could not look up the task's words in the code (non-fatal)", exc_info=True)
         # ── Microagents: OpenHands-style keyword-triggered repo knowledge
         # (.openhands/microagents/*.md) injected when the instruction matches
         # a trigger (agent/microagents.py).
@@ -2983,7 +2996,7 @@ class AgentRunner:
                     raw = await self._chat_text(
                         model,
                         [
-                            {"role": "system", "content": "Return only a valid JSON object. No prose. No code fences."},
+                            {"role": "system", "content": json_replies.REPAIR_PROMPT},
                             {"role": "user", "content": raw},
                         ],
                         role=role,
@@ -3038,6 +3051,13 @@ class AgentRunner:
         if role == "executor":
             call = parse_native_tool_call(raw)
             if call is not None:
+                return call
+            try:
+                return self._extract_json(raw)
+            except json.JSONDecodeError:
+                call = json_replies.first_tool_call(self._REASONING_RE.sub("", raw or ""))
+                if call is None:
+                    raise
                 return call
         return self._extract_json(raw)
 
