@@ -157,7 +157,7 @@ _UNTRACKED_DIFF = (
 def _sandbox_diff_cmd(session: Any) -> str:
     base = getattr(session, "_base_sha", None)
     base = base if isinstance(base, str) and re.fullmatch(r"[0-9a-f]{40}", base) else "HEAD"
-    return f"git diff --stat --patch {base}; {_UNTRACKED_DIFF}"
+    return f"git diff --ignore-cr-at-eol --stat --patch {base}; {_UNTRACKED_DIFF}"
 
 
 async def sandbox_diff(session: Any, max_chars: int = 12000) -> str:

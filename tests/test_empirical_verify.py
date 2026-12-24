@@ -379,10 +379,10 @@ def test_sandbox_diff_uses_the_commit_recorded_at_seed_time():
     session = E2BSandboxSession([("git diff", 0, "diff --git a/x.py b/x.py\n+y\n")])
     session._base_sha = "a" * 40
     asyncio.run(ev.sandbox_diff(session))
-    assert session.cmds[0].startswith("git diff --stat --patch " + "a" * 40)
+    assert session.cmds[0].startswith("git diff --ignore-cr-at-eol --stat --patch " + "a" * 40)
     unknown = E2BSandboxSession([])
     asyncio.run(ev.sandbox_diff(unknown))
-    assert unknown.cmds[0].startswith("git diff --stat --patch HEAD") and "max-parents" not in unknown.cmds[0]
+    assert unknown.cmds[0].startswith("git diff --ignore-cr-at-eol --stat --patch HEAD") and "max-parents" not in unknown.cmds[0]
 
 
 def test_judge_sees_changed_files_content_when_git_has_no_diff(tmp_path, monkeypatch):

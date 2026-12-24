@@ -3,6 +3,7 @@
      move the gate to root. -->
 
 ## [Unreleased]
+- **Reviews show the real change in files with Windows line endings** (2026-12-24). Editing such a file made every line look changed, so the final reviewer saw a full rewrite and rejected the work. Line endings are now left out of the reviewed diff and of the size check.
 - **Checks report what they found** (2026-12-24). A task that only asks for a check or an evaluation now puts its findings in the task comment, where it used to show only step counts, and a check that ran commands is reviewed on its findings. An edit at the end of a file with Windows line endings no longer adds a stray character.
 - **Rejected work goes back to be fixed** (2026-12-24). When the final reviewer rejects a finished change, the agent gets its reasons, fixes them and is reviewed again, up to twice while the run has time left. Before, one untrue sentence in a changelog entry threw away every finished step.
 - **Finished work gets through the last checks** (2026-12-24). An edit that quotes only the start of a very long line, as in the changelogs, is accepted when that line stays as it is; it used to fail the whole task at its last step. The final reviewer is told which files the executor was asked to pick, instead of rejecting them as unplanned. The planner no longer turns a task that only asks for a check or an evaluation into a code change.

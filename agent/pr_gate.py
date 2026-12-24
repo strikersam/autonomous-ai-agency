@@ -157,7 +157,7 @@ def _check_scope(ctx: _Ctx) -> None:
 
 
 def _numstat(ctx: _Ctx) -> dict[str, tuple[int, int]] | None:
-    rc, out = _run(["git", "diff", "--numstat", ctx.base_ref or "", "--", *ctx.changed], ctx.root)
+    rc, out = _run(["git", "diff", "--ignore-cr-at-eol", "--numstat", ctx.base_ref or "", "--", *ctx.changed], ctx.root)
     if rc != 0:
         return None
     stats: dict[str, tuple[int, int]] = {}
@@ -372,7 +372,11 @@ def resolve_base(root: str | Path, base_branch: str, n_commits: int) -> str | No
 
 
 def review_diff(root: str | Path, base_ref: str | None, max_chars: int = 12000) -> str:
-    """The unified diff the judge reviews, truncated to ``max_chars``."""
+    """The unified diff the judge reviews, truncated to ``max_chars``.
+
+    Line endings are ignored: an edit to a file stored with Windows ones rewrites every line, and the
+    judge then saw only that rewrite, not the change (production 2026-12-24).
+    """
     if not base_ref:
         return ""
     rc, _ = _run(["git", "rev-parse", "--verify", base_ref], Path(root))
@@ -380,7 +384,7 @@ def review_diff(root: str | Path, base_ref: str | None, max_chars: int = 12000) 
         return ""
     try:
         proc = subprocess.run(  # nosec B603 B607 - fixed git argv, list form
-            ["git", "diff", "--stat", "--patch", base_ref], cwd=root,
+            ["git", "diff", "--ignore-cr-at-eol", "--stat", "--patch", base_ref], cwd=root,
             capture_output=True, text=True, timeout=60,
         )
     except (subprocess.TimeoutExpired, OSError):
@@ -399,7 +403,7 @@ def worktree_diff(root: str | Path, paths: list[str], max_chars: int = 12000) ->
     safe = [p for p in paths if p and not p.startswith(("/", "~")) and ".." not in p.split("/")]
     if not safe or _run(["git", "rev-parse", "--verify", "HEAD"], root)[0] != 0:
         return ""
-    out = _git_out(["git", "diff", "--relative", "--stat", "--patch", "HEAD", "--", *safe], root)
+    out = _git_out(["git", "diff", "--ignore-cr-at-eol", "--relative", "--stat", "--patch", "HEAD", "--", *safe], root)
     untracked = _git_out(["git", "ls-files", "--others", "--exclude-standard", "--", *safe], root)
     for path in untracked.splitlines():
         out += _git_out(["git", "diff", "--no-index", "--", os.devnull, path], root)
