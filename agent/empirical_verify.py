@@ -160,19 +160,22 @@ def _sandbox_diff_cmd(session: Any) -> str:
     return f"git diff --ignore-cr-at-eol --stat --patch {base}; {_UNTRACKED_DIFF}"
 
 
-async def sandbox_diff(session: Any, max_chars: int = 12000) -> str:
+async def sandbox_diff(session: Any, max_chars: int = 12000, unread: str = "") -> str:
     """The diff of the agent's edits inside the E2B sandbox, for the judge.
 
     The edits live in the sandbox, not on the host, so a host ``git diff``
     sees nothing; without this the judge saw "Diff: (unavailable)" and
-    rejected every sandbox run. Returns "" when the diff cannot be read.
+    rejected every sandbox run. Returns *unread* when the diff cannot be read.
     """
     try:
         raw = await session.call_tool("run_command", {"cmd": _sandbox_diff_cmd(session), "timeout": 60})
-        out = json.loads(raw).get("stdout") or ""
+        data = json.loads(raw)
+        out = data.get("stdout") or ""
+        if not out and "fatal:" in (data.get("stderr") or ""):
+            return unread
     except Exception as exc:  # noqa: BLE001 - no diff is a gap, not a crash
         log.warning("empirical verify: could not read the sandbox diff: %s", exc)
-        return ""
+        return unread
     return out if len(out) <= max_chars else out[:max_chars] + f"\n… diff truncated ({len(out)} chars total)"
 
 

@@ -531,6 +531,8 @@ def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str) -> tuple[s
         start, end = places[0], places[0] + len(search)
         crlf = lines[0].endswith("\r")
         lines[start:end] = _spliced(lines[start:end], search, replace, crlf, end == len(lines))
+        if len(lines) == start and lines:  # the file's end was deleted: the line before it is the last one now
+            lines[-1] = lines[-1].removesuffix("\r")
     return "\n".join(lines), ""
 
 

@@ -675,6 +675,7 @@ async def test_the_judge_hears_which_files_the_executor_was_asked_to_pick(tmp_pa
     (["b"], ["B"], "a\r\nb", "a\r\nB"),
     (["a", "b"], ["a", "x", "b"], "a\nb\r\nc\n", "a\nx\nb\r\nc\n"),  # mixed endings: quoted lines keep theirs
     (["b"], [], "a\r\nb\r\nc", "a\r\nc"),
+    (["b"], [], "a\r\nb", "a"),
     (["b", "b"], ["b"], "a\nb\nb\nc", "a\nb\nc"),
 ])
 def test_an_edit_keeps_every_line_ending(search, replace, text, expected):

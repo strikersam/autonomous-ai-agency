@@ -57,6 +57,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset({
 _PER_RESULT_CHARS = 800
 _FINDINGS_CHARS = 9000
 _CONCLUSION_CHARS = 2000
+_COMMAND_CHARS = 300
 
 
 def planned_a_change(plan: Any) -> bool:
@@ -85,15 +86,21 @@ def recorded_no_change(step_results: list[dict[str, Any]], plan: Any = None) -> 
             and not any(s.get("changed_files") for s in step_results))
 
 
-def findings_for_judge(step_results: list[dict[str, Any]], plan: Any = None) -> str:
-    """The findings section of an analysis run's brief; '' for a run that changed files or meant to."""
+def findings_for_judge(step_results: list[dict[str, Any]], plan: Any = None, diff: str = "") -> str:
+    """The findings section of an analysis run's brief; '' for a run that changed files or meant to.
+
+    *diff* is what changed on disk without being recorded: a shell command can edit files, and a check
+    that did so was once approved unseen.
+    """
     if changed_nothing(step_results, plan):
         return f"Findings (no files were changed):\n{findings(step_results)}"
-    if recorded_no_change(step_results, plan):
-        return ("No file change was recorded, but this run also called tools that could have made one. If the goal "
-                "asks only for a check, an evaluation or a report, judge these findings instead of a diff, and REJECT "
-                f"if they show that a file was changed:\n{findings(step_results)}")
-    return ""
+    if not recorded_no_change(step_results, plan):
+        return ""
+    if diff:
+        return ("This run was only meant to look, but files changed without being reported. REJECT unless the goal "
+                f"asks for exactly these changes.\nDiff:\n```diff\n{diff}\n```\nFindings:\n{findings(step_results)}")
+    return ("The diff is empty: no file was changed. If the goal asks only for a check, an evaluation or a report, "
+            f"judge these findings instead of a diff:\n{findings(step_results)}")
 
 
 def conclusions(step_results: list[dict[str, Any]], plan: Any = None) -> str:
@@ -107,8 +114,10 @@ def conclusions(step_results: list[dict[str, Any]], plan: Any = None) -> str:
         said = [_text(o.get("result")).strip() for o in step.get("observations") or []
                 if isinstance(o, dict) and o.get("tool") == "finish"]
         if said and said[-1] and said[-1] != "done inspecting":
-            parts.append(f"- **{str(step.get('description') or '')[:100]}**: {redact_secrets(said[-1])[:_CONCLUSION_CHARS]}")
-    return "\n".join(parts)
+            # Quoted, so a heading in it does not pass for a section of the report.
+            quoted = "\n".join(f"> {line}" for line in redact_secrets(said[-1])[:_CONCLUSION_CHARS].splitlines())
+            parts.append(f"**{str(step.get('description') or '')[:100]}**\n\n{quoted}")
+    return "\n\n".join(parts)
 
 
 def judge_system(step_results: list[dict[str, Any]], plan: Any = None) -> str:
@@ -140,7 +149,9 @@ def findings(step_results: list[dict[str, Any]]) -> str:
             body = _text(obs.get("result"))
             if len(body) > _PER_RESULT_CHARS:
                 body = body[:_PER_RESULT_CHARS] + f" … [clipped, {len(body)} chars in total]"
-            parts.append(f"- {obs.get('tool', '?')}: {body}")
+            args = obs.get("args")
+            command = str(args.get("cmd") or "")[:_COMMAND_CHARS] if isinstance(args, dict) else ""
+            parts.append(f"- {obs.get('tool', '?')}{f' `{command}`' if command else ''}: {body}")
     text = "\n".join(parts)
     if len(text) > _FINDINGS_CHARS:
         text = f"[earlier findings clipped, {len(text)} chars in total]\n" + text[-_FINDINGS_CHARS:]

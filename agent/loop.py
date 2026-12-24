@@ -3579,6 +3579,15 @@ class AgentRunner:
         self._log_event(session_id, "step_complete", ContextManager.condense_step_result(result))
         return result
 
+    async def _unreported_changes(self) -> str:
+        """What a run that recorded no change left on disk anyway, e.g. through a shell command."""
+        from agent import empirical_verify as ev
+        from agent.pr_gate import worktree_diff
+
+        if ev.is_sandbox(self._mcp):
+            return await ev.sandbox_diff(self._mcp, unread="(the changes in the sandbox could not be read)")
+        return await asyncio.to_thread(worktree_diff, self.tools.root, ["."])
+
     async def _judge_brief(
         self, plan: AgentPlan, step_results: list[dict[str, Any]], commits: list[str]
     ) -> str:
@@ -3594,9 +3603,9 @@ class AgentRunner:
             f" of {len(step_results)}",
             f"Risky review required: {plan.requires_risky_review}",
         ]
-        from agent.judge_brief import findings_for_judge
-        if found := findings_for_judge(step_results, plan):
-            lines.append(found)
+        if judge_brief.recorded_no_change(step_results, plan):
+            unreported = "" if judge_brief.changed_nothing(step_results, plan) else await self._unreported_changes()
+            lines.append(judge_brief.findings_for_judge(step_results, plan, unreported))
         else:
             diff = await self._judge_diff(step_results, commits)
             lines.append(f"Diff:\n```diff\n{diff}\n```" if diff else "Diff: (unavailable)")
@@ -3992,6 +4001,40 @@ class AgentRunner:
         found = judge_brief.conclusions(step_results)
         return " | ".join(parts) + (f"\n\nFindings:\n{found}" if found else "")
 
+    @staticmethod
+    def _failure_lines(failed: list[dict[str, Any]], max_failures: int) -> list[str]:
+        """Why the first *max_failures* failed steps failed, without repeating the same text."""
+        lines: list[str] = []
+        lines.append("")
+        lines.append("### Failed step details (first {})".format(min(max_failures, len(failed))))
+        seen_issues: set[str] = set()
+        shown = 0
+        for step in failed:
+            if shown >= max_failures:
+                break
+            phase = step.get("failure_phase") or "unknown"
+            issues = step.get("issues") or []
+            # Dedup identical issue text so 21 identical failures don't
+            # flood the comment — the operator needs the pattern, not 21
+            # copies of the same line.
+            unique_issues: list[str] = []
+            for issue in issues:
+                issue_str = str(issue).strip()
+                if issue_str and issue_str not in seen_issues:
+                    seen_issues.add(issue_str)
+                    unique_issues.append(issue_str)
+            if not unique_issues:
+                unique_issues = ["(no issue text recorded)"]
+            desc = (step.get("description") or "")[:100]
+            lines.append(f"- **Step {step.get('step_id', '?')}** ({phase}): {desc}")
+            for issue in unique_issues[:3]:  # cap at 3 issues per step
+                lines.append(f"  - {issue[:300]}")
+            shown += 1
+        remaining = len(failed) - shown
+        if remaining > 0:
+            lines.append(f"- ... and {remaining} more failed step(s) (see logs for details)")
+        return lines
+
     def _build_report(
         self,
         goal: str,
@@ -4025,35 +4068,7 @@ class AgentRunner:
             lines += ["", "### Findings", found]
 
         if failed:
-            lines.append("")
-            lines.append("### Failed step details (first {})".format(min(max_failures, len(failed))))
-            seen_issues: set[str] = set()
-            shown = 0
-            for step in failed:
-                if shown >= max_failures:
-                    break
-                phase = step.get("failure_phase") or "unknown"
-                issues = step.get("issues") or []
-                # Dedup identical issue text so 21 identical failures don't
-                # flood the comment — the operator needs the pattern, not 21
-                # copies of the same line.
-                unique_issues: list[str] = []
-                for issue in issues:
-                    issue_str = str(issue).strip()
-                    if issue_str and issue_str not in seen_issues:
-                        seen_issues.add(issue_str)
-                        unique_issues.append(issue_str)
-                if not unique_issues:
-                    unique_issues = ["(no issue text recorded)"]
-                desc = (step.get("description") or "")[:100]
-                lines.append(f"- **Step {step.get('step_id', '?')}** ({phase}): {desc}")
-                for issue in unique_issues[:3]:  # cap at 3 issues per step
-                    lines.append(f"  - {issue[:300]}")
-                shown += 1
-            remaining = len(failed) - shown
-            if remaining > 0:
-                lines.append(f"- ... and {remaining} more failed step(s) (see logs for details)")
-
+            lines += self._failure_lines(failed, max_failures)
         return "\n".join(lines)
 
 
