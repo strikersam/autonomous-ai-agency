@@ -356,6 +356,7 @@ def test_two_long_answers_both_reach_the_judge_whole():
             {"tool": "finish", "result": f"START{n} " + "word " * 1000 + f"END{n}"}]}
 
     text, shown = findings([step(1), step(2)]), conclusions([step(1), step(2)])
+    assert "Step 1 (applied): d" in text and "Step 2 (applied): d" in text
     for mark in ("START1", "END1", "START2", "END2"):
         assert mark in text and mark in shown
     assert text.startswith("[earlier findings clipped") and len(text) < 20_000
@@ -368,3 +369,27 @@ def test_a_resumed_run_keeps_the_answer_and_marks_what_it_cut():
     saved = _slim({"observations": [{"tool": "finish", "result": "a" * 5000 + "END"},
                                     {"tool": "read_file", "result": "b" * 5000}]})["observations"]
     assert saved[0]["result"].endswith("END") and "[clipped, 5000 chars in total]" in saved[1]["result"]
+
+
+@pytest.mark.parametrize("commits_work", [True, False])
+async def test_an_earlier_file_changed_by_a_later_step_is_committed_before_the_review(tmp_path, commits_work):
+    """Approved and reported as verified, while the pull request held the older file."""
+    import subprocess  # nosec B404 - fixed git argv in a tmp repo
+
+    root = _git_folder(tmp_path / "a")
+    for name in ("[id].md", "i.md"):
+        (root / name).write_text("old", encoding="utf-8")
+    _git_folder(root, ["add", "-A"], ["commit", "-qm", "steps"])
+    (root / "[id].md").write_text("formatted by a command", encoding="utf-8")
+    (root / "i.md").write_text("not this run's file", encoding="utf-8")
+    runner = _Reviewed(root, [YES])
+    runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
+    if not commits_work:
+        runner._commit_step = lambda text, files: None
+    steps, commits = [{"step_id": 1, "status": "applied", "changed_files": ["[id].md"]}], ["base"]
+    judge, _ = await runner._judge_and_revise(
+        PLAN, steps, commits, None, resume=None, restored=0, auto_commit=True, user_id=None, memory_store=None)
+    left = subprocess.run(["git", "diff", "--name-only", "HEAD"],  # nosec B603 B607
+                          cwd=root, capture_output=True, text=True, check=True).stdout.split()
+    assert (judge["verdict"], len(commits), left) == (
+        ("APPROVED", 2, ["i.md"]) if commits_work else ("BLOCKED", 1, ["[id].md", "i.md"]))

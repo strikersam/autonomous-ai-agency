@@ -3521,6 +3521,10 @@ class AgentRunner:
         resume: the next attempt restores the planned steps, is judged again and revises again.
         """
         judge: dict[str, Any] = {}
+        if auto_commit and (late := await self._commit_reviewed("later edits to earlier files", [], step_results)) != "":
+            if late is None:
+                return judge_repair.UNSAVED, None
+            commits.append(late)
         for revisions in range(judge_repair.MAX_REVISIONS + 1):
             judge, outage = await self._judge_run(plan, step_results, commits, requested_model, judge)
             if outage and resume is not None:
@@ -3544,17 +3548,24 @@ class AgentRunner:
                     judge, result, "it changed nothing" if result.get("status") == "applied" else "")
                 break
             if auto_commit:
-                await self._sync_sandbox_to_host()
-                # The next review reads the files on disk, so an earlier file fixed by a command goes along.
-                left = await asyncio.to_thread(pr_gate.uncommitted, self.tools.root, judge_repair.changed(step_results))
-                commit = self._commit_step(
-                    "fix what the review found", list(dict.fromkeys([*result["changed_files"], *left])))
+                commit = await self._commit_reviewed(
+                    "fix what the review found", result["changed_files"], step_results)
                 if not commit:  # the PR would carry the rejected version
                     judge = judge_repair.not_fixed(judge, result, "it could not be committed")
                     break
                 commits.append(commit)
             step_results.append(result)
         return judge, None
+
+    async def _commit_reviewed(self, text: str, files: list[str], steps: list[dict[str, Any]]) -> str | None:
+        """Commit *files* and any earlier step's file a command changed since; "" if none, None if it failed.
+
+        The review reads the files on disk, so what it approves must be what the pull request holds.
+        """
+        await self._sync_sandbox_to_host()
+        left = await asyncio.to_thread(pr_gate.uncommitted, self.tools.root, judge_repair.changed(steps))
+        every = list(dict.fromkeys([*files, *left]))
+        return self._commit_step(text, every) if every else ""
 
     async def _run_revision(self, goal: str, step: dict[str, Any], step_results: list[dict[str, Any]],
                             requested_model: str | None, user_id: str | None,
@@ -3689,7 +3700,7 @@ class AgentRunner:
             # Bare `nosec` rather than `nosec B603,B607`: bandit 1.9.4's
             # NOSEC_COMMENT_TESTS regex only honours the last code in a
             # comma-separated list, so the B603,B607 form left B603 live.
-            subprocess.run(["git", "add", *changed_files], cwd=self.tools.root, check=True, capture_output=True, text=True)  # nosec - constant git argv, list form (no shell)
+            subprocess.run(["git", "--literal-pathspecs", "add", "--", *changed_files], cwd=self.tools.root, check=True, capture_output=True, text=True)  # nosec - constant git argv, list form (no shell)
             subprocess.run(  # nosec - constant git argv, list form (no shell)
                 ["git", *_fallback_identity(self.tools.root), "commit", "-m", f"agent: {description}"],
                 cwd=self.tools.root,

@@ -3,6 +3,7 @@
      move the gate to root. -->
 
 ## [Unreleased]
+- **What the final review approves is what the pull request holds** (2026-12-24). When a later step changed an earlier step's file with a command, the review saw the new version and the pull request got the old one. Reviewers also no longer lose text that follows a web address in a finding.
 - **Finished code changes can be delivered from the server again** (2026-12-24). The server had no pytest, so every approved change was refused at the last check. It is installed now, and tests written by agents are no longer given the live settings, such as the database address.
 - **Reviews show the real change in files with Windows line endings** (2026-12-24). Editing such a file made every line look changed, so the final reviewer saw a full rewrite and rejected the work. Line endings are now left out of the reviewed diff and of the size check.
 - **Checks report what they found** (2026-12-24). A task that only asks for a check or an evaluation now puts its findings in the task comment, where it used to show only step counts, and a check that ran commands is reviewed on its findings. An edit at the end of a file with Windows line endings no longer adds a stray character.

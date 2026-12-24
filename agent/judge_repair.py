@@ -18,6 +18,12 @@ _ASK = (
 )
 
 
+UNSAVED: dict[str, Any] = {
+    "verdict": "BLOCKED", "security": "WARN", "correctness": "FAIL", "failure_phase": "commit",
+    "notes": "A later step changed files of an earlier one, and that change could not be committed.",
+}
+
+
 def changed(steps: list[dict[str, Any]]) -> list[str]:
     return list(dict.fromkeys(
         f for s in steps if s.get("status") == "applied" for f in s.get("changed_files") or []))
