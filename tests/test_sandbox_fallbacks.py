@@ -370,6 +370,6 @@ async def test_e2b_adapter_session_fails_over_too(first_refuses, monkeypatch):
 
     monkeypatch.setattr(adapter_mod, "E2BSandboxSession", _Spy)
     spec = types.SimpleNamespace(task_id="t1", context={}, instruction="x")
-    with pytest.raises(Exception):
-        await adapter_mod.E2BAdapter().execute(spec)
+    result = await adapter_mod.E2BAdapter().execute(spec)
     assert opened == [PROVIDER_DAYTONA]
+    assert result.metadata["sandbox_lost"] and not result.success  # waits: no other runtime takes it

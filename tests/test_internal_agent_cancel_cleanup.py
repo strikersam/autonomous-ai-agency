@@ -28,7 +28,7 @@ class _FakeSession:
 
 
 def _attach(session: _FakeSession):
-    async def _maybe_attach(runner, spec):  # noqa: ANN001
+    async def _maybe_attach(runner, spec, required=False):  # noqa: ANN001
         return session
 
     return _maybe_attach

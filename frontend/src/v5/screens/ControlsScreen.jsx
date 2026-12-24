@@ -58,7 +58,8 @@ const BANNER = (tone) => ({
 });
 
 function isOn(value) {
-  return String(value).trim().toLowerCase() === 'true';
+  // "auto" counts as on: it switches on by itself once what it needs is set up.
+  return ['true', 'auto'].includes(String(value).trim().toLowerCase());
 }
 
 /** Toggle switch. Controlled — the parent owns the pending value. */

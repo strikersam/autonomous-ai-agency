@@ -378,8 +378,9 @@ async def test_execute_no_key_raises(monkeypatch, patched_async_sandbox):
 
 @pytest.mark.asyncio
 async def test_execute_sandbox_open_failure_raises(monkeypatch, patched_async_sandbox, patched_agent_runner):
-    """When sandbox open fails, execute() raises RuntimeExecutionError (so the
+    """With TASKS_ONLY_IN_SANDBOX off a failed open raises RuntimeExecutionError (so the
     coordinator can fall back to internal_agent)."""
+    monkeypatch.setenv("TASKS_ONLY_IN_SANDBOX", "false")
     monkeypatch.setenv("E2B_API_KEY", "e2b_test_key_abc123")
     monkeypatch.setenv("E2B_ENABLED", "true")
     _FakeAsyncSandboxClass.raise_on_create = RuntimeError("quota exceeded")

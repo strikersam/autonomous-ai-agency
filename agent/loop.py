@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_files, step_repair
+from agent import json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_effects, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -424,6 +424,7 @@ class AgentRunner:
         # NOTE: "ollama_base" is kept for backwards compatibility; this runner only needs an
         # OpenAI-compatible base URL with /v1/chat/completions.
         self.ollama_base = ollama_base.rstrip("/")
+        self.copied_back = False  # the sandbox's edits reached the host copy before the run ended
         self.provider_headers = dict(provider_headers or {})
         self.provider_temperature = provider_temperature
         self.num_ctx = num_ctx
@@ -769,6 +770,7 @@ class AgentRunner:
         self._applied_content: dict[str, str] = {}
         self._deleted: set[str] = set()
         self._late_issues: list[str] = []
+        self._side_checked: set[tuple[Any, str]] = set()
         # Budget clock starts before planning: on a slow free model planning
         # alone can take two minutes, and the coordinator's hard timeout
         # counts it. _execute_step reads these to cut its tool loop short.
@@ -967,6 +969,7 @@ class AgentRunner:
                 # the orchestrator's context stays lean.  (1-2k token budget.)
                 condensed = ContextManager.condense_step_result(result)
                 self._log_event(session_id, "step_complete", condensed)
+                await step_effects.note(self._mcp, step_results, result)
                 if step_data.get("resolved_files"):
                     result["resolved_files"] = step_data["resolved_files"]
                 step_results.append(result)
@@ -1006,9 +1009,10 @@ class AgentRunner:
                     except Exception:  # nosec B110 -- KPI tracking is best-effort
                         log.debug("Checkpoint after step failed (non-fatal)", exc_info=True)
 
-                if auto_commit and result["status"] == "applied" and result["changed_files"]:
+                if auto_commit and result["status"] == "applied" and step_effects.all_files(result):
                     await self._sync_sandbox_to_host()
-                    commit = self._commit_step(step_data["description"], result["changed_files"])
+                    commit = self._commit_step(
+                        step_data["description"], step_effects.all_files(result), result.get("deleted_files") or ())
                     if commit:
                         commits.append(commit)
 
@@ -1119,6 +1123,10 @@ class AgentRunner:
                         commits, self._current_session_id, plan.goal, plan=plan, judge=judge
                     )
 
+            # Before the saved steps go: a sandbox lost during this copy is then resumed. Work
+            # that is out already was copied for its commits.
+            if getattr(self._mcp, "required", False) and not commits and not pr_url:
+                self.copied_back = await self._sync_sandbox_to_host()
             if resume is not None:
                 await resume.clear()
             summary = self._build_summary(plan.goal, step_results, commits, pr_url)
@@ -1210,9 +1218,10 @@ class AgentRunner:
         if plan is None:
             return []
         titles = {step.id: step.description for step in plan.steps}
-        # A sandbox run never deletes from the host copy what a command deleted in the sandbox.
+        # What a command deleted in the sandbox without its step saying so stays in the commits.
         sandbox = getattr(self._mcp, "extract_changes_to_worktree", None) is not None
-        shas = [self._commit_step(titles.get(step_id, "restored step"), reported)
+        gone = {int(saved["result"]["step_id"]): saved["result"].get("deleted_files") or () for saved in resume.steps}
+        shas = [self._commit_step(titles.get(step_id, "restored step"), reported, gone.get(step_id, ()))
                 for step_id, reported in resume.replay(keep_deleted=sandbox) if reported]
         return [sha for sha in shas if sha]
 
@@ -3529,14 +3538,14 @@ class AgentRunner:
             result = await self._run_revision(plan.goal, step, step_results, requested_model, user_id, memory_store)
             if resume is not None and run_resume.is_outage_step(result):
                 return judge, run_resume.OUTAGE
-            if result.get("status") != "applied" or not result["changed_files"]:
+            if result.get("status") != "applied" or not step_effects.all_files(result):
                 # Same work, same verdict: asking again would only shop for a better one.
                 judge = judge_repair.not_fixed(
                     judge, result, "it changed nothing" if result.get("status") == "applied" else "")
                 break
             if auto_commit:
                 commit = await self._commit_reviewed(
-                    "fix what the review found", result["changed_files"], step_results, result)
+                    "fix what the review found", step_effects.all_files(result), step_results, result)
                 if not commit:  # the PR would carry the rejected version
                     judge = judge_repair.not_fixed(judge, result, "it could not be committed")
                     break
@@ -3554,12 +3563,19 @@ class AgentRunner:
         left = await asyncio.to_thread(pr_gate.uncommitted, self.tools.root, judge_repair.changed(steps))
         back = [f for f in sorted(getattr(self, "_deleted", ())) if (Path(self.tools.root) / f).is_file()]
         every = list(dict.fromkeys([*files, *left, *back]))  # *back*: deleted before, then written again
+        run = [*steps, newest] if newest else steps
+        # What commands moved or deleted: committed with its step, but no check has seen the result yet.
+        seen = getattr(self, "_side_checked", set())
+        side = {(s.get("step_id"), f) for s in run if s.get("status") == "applied"
+                for f in step_effects.side_files(s)} - seen
         self._late_issues = []
-        if not every:
+        if not every and not side:
             return ""
-        if commit := self._commit_step(text, every):
-            ours = [*judge_repair.changed(steps), *((newest or {}).get("changed_files") or [])]
-            await self._recheck(every, list(dict.fromkeys(ours)), newest or steps[-1])
+        commit = self._commit_step(
+            text, every, [f for s in run for f in s.get("deleted_files") or []]) if every else ""
+        if commit is not None:
+            self._side_checked = seen | side
+            await self._recheck(list(dict.fromkeys([*every, *sorted(f for _, f in side)])), judge_repair.changed(run), run[-1])
         return commit
 
     async def _recheck(self, files: list[str], ours: list[str], newest: dict[str, Any]) -> None:
@@ -3616,6 +3632,7 @@ class AgentRunner:
                           "issues": [f"unexpected {type(exc).__name__}"], "observations": []}
         # Its checks covered every file so far; what it reports, commits and is allowed is only its own.
         result["changed_files"] = judge_repair.own_changes(before, self._applied_content)
+        await step_effects.note(self._mcp, step_results, result)
         result["revision"] = True
         if step.get("resolved_files"):
             result["resolved_files"] = step["resolved_files"]
@@ -3627,7 +3644,7 @@ class AgentRunner:
         from agent import empirical_verify as ev
         from agent.pr_gate import changes_since
 
-        # The host too when a sandbox is attached: a sub-agent has no sandbox and edits the host.
+        # The host too when a sandbox is attached: an optional sandbox that failed left edits there.
         found = [await asyncio.to_thread(changes_since, self.tools.root, getattr(self, "_start_commit", ""))]
         if ev.is_sandbox(self._mcp):
             # Without the commit it was seeded with, a commit made inside the sandbox cannot be seen.
@@ -3683,12 +3700,13 @@ class AgentRunner:
         kept on ``self._gate_report`` for the PR body.
         """
         from agent.pr_gate import GateReport, resolve_base, run_pr_gate
+        from services.sandbox_extract import left_out, too_large
 
         self._gate_report = GateReport()
         if late := getattr(self, "_late_issues", []):
             return ["Checks fail on the final files, which a command changed after their step: " + str(late[0])[:1500]]
         applied = [step for step in step_results if step.get("status") == "applied"]
-        changed = [f for step in applied for f in (step.get("changed_files") or [])]
+        changed = list(dict.fromkeys(f for step in applied for f in step_effects.all_files(step)))
         # A file the executor chose for a placeholder counts only for the step that changed it.
         chosen = [f for step in applied for f in (step.get("resolved_files") or [])
                   if f in (step.get("changed_files") or [])]
@@ -3705,29 +3723,44 @@ class AgentRunner:
                 goal=plan.goal if plan else "", planned_files=planned, base_ref=base, chosen_files=chosen,
             )
             self._gate_base = base
-            return self._gate_report.blockers
+            left = left_out(self._mcp, changed)
+            return self._gate_report.blockers + step_effects.blockers(step_results) + (
+                [too_large(left)] if left else [])
         except Exception:
             log.warning("PR gate failed to run; not opening a PR", exc_info=True)
             return ["The pre-PR checks could not run."]
 
-    async def _sync_sandbox_to_host(self) -> None:
-        """Copy E2B sandbox edits into the host workspace before a step commit.
+    async def _sync_sandbox_to_host(self) -> bool:
+        """Copy E2B sandbox edits into the host workspace before a step commit; False when it failed.
 
         With a sandbox attached, edits live in the sandbox until the run ends,
         so committing on the host mid-run found nothing and no PR ever opened.
         """
         extract = getattr(self._mcp, "extract_changes_to_worktree", None)
         if extract is None:
-            return
+            return False
         try:
             await extract(str(self.tools.root))
+            return True
         except Exception:
             log.warning("Sandbox → host sync before commit failed", exc_info=True)
+            return False
 
-    def _commit_step(self, description: str, changed_files: list[str]) -> str | None:
+    def _commit_step(self, description: str, changed_files: list[str], deleted: Iterable[str] = ()) -> str | None:
+        """Commit *changed_files*; of those, *deleted* may be unknown to git: created and removed in one run."""
         from packages.config.autonomy_limits import kill_switch_engaged
         if kill_switch_engaged():
             log.warning("kill switch engaged — not committing step: %s", description)
+            return None
+        from services.sandbox_extract import left_out, project_name
+        left = left_out(self._mcp, changed_files)
+        changed_files = [f for f in changed_files if project_name(f) not in left]  # git refuses all for one missing
+        gone = set(deleted)
+        unknown = {f for f in changed_files if project_name(f) in gone and not os.path.lexists(os.path.join(self.tools.root, f)) and not subprocess.run(
+            ["git", "--literal-pathspecs", "ls-files", "--", project_name(f)],  # nosec - constant git argv, list form (no shell)
+            cwd=self.tools.root, capture_output=True, text=True).stdout}
+        changed_files = [f for f in changed_files if f not in unknown]
+        if not changed_files:
             return None
         try:
             # Bare `nosec` rather than `nosec B603,B607`: bandit 1.9.4's
@@ -3916,6 +3949,8 @@ class AgentRunner:
             owner=self.owner,
         )
         sub._depth = child_depth
+        if getattr(self._mcp, "extract_changes_to_worktree", None) is not None:
+            sub._mcp = self._mcp  # same files as this run, and its commands stay off the host
         # Apply per-role sub-agent config if available
         cfg = self.sub_agents.get(role) if role else None
         if cfg:
