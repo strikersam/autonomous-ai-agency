@@ -1221,6 +1221,8 @@ class TaskExecutionCoordinator:
                 except Exception:
                     pass
         finally:
+            if task.status is not TaskStatus.WONT_DO and await _runs.stop_requested(binding):
+                self._keep_closed(task)
             # Fenced: a worker whose lease was taken over drops its result here.
             saved = await _runs.settle(self.store, binding, task)
             await _runs.unbind(binding, task)
@@ -1229,6 +1231,20 @@ class TaskExecutionCoordinator:
             if saved:
                 notify_if_held(task)
         return task
+
+    @staticmethod
+    def _keep_closed(task: Task) -> None:
+        """The run ended before it saw that it was cancelled: its outcome must not reopen the task.
+
+        Set directly: the outcome being replaced was never saved, so this is no transition.
+        """
+        outcome = task.status.value
+        task.status = TaskStatus.WONT_DO
+        task.pending_agent_run = False
+        task.review_reason = task.blocked_reason = task.retry_not_before = None
+        task.completed_at = task.completed_at or time.time()
+        task.add_log(f"Closed while it was running; the run's own outcome ({outcome}) was not used",
+                     event_type="status_changed", actor="system:run-cancel", task_status=task.status)
 
     def _requeue_or_block_unavailable(self, task: Task, exc: BaseException, *, what: str) -> None:
         """Re-queue a task that couldn't run because no runtime/brain was available.
