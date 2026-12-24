@@ -90,8 +90,8 @@ providers:
       #   meta/llama-4-scout-17b-16e-instruct (404),
       #   nvidia/nemotron-3.5-lightning-30b-a3b (404),
       #   nvidia/nemotron-3-super-120b-a12b (404, retired 2026-10-30, issue #1813)
-      # Probed 2026-12-24 (runs 51627413361, 51627868278): 12 of 12 calls served
-      # and 12 of 12 tool calls. nvidia/nemotron-3-ultra-550b-a55b left the list:
+      # Probed 2026-12-24 (run 51628596659, sent as the app sends it): 8 of 8 calls served
+      # and 8 of 8 tool calls. nvidia/nemotron-3-ultra-550b-a55b left the list:
       # HTTP 404 on every call that day. NVIDIA still lists it and it came back
       # once before, so re-add it after a probe returns HTTP 200.
       - nvidia/nemotron-3.5-super-vl-120b-a12b

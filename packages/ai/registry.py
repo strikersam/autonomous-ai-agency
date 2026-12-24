@@ -126,7 +126,7 @@ def _register_defaults() -> None:
         model_id="nvidia/nemotron-3.5-super-vl-120b-a12b",
         provider_id="nvidia",
         display_name="Nemotron 3.5 Super VL 120B-a12b",
-        supports_tools=True,   # confirmed by probe run 51627868278 (2026-12-24)
+        supports_tools=True,   # confirmed by probe run 51628596659 (2026-12-24)
         supports_streaming=True,
         context_window=32768,
         max_output_tokens=4096,

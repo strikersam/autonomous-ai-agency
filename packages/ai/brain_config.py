@@ -400,8 +400,8 @@ PROVIDER_DEFAULT_BASE_URL: dict[str, str] = {
 # the YAML catalog; never reorder existing keys (sort-stable external contract).
 PROVIDER_CANDIDATES: dict[str, list[str]] = {
     "nvidia": [
-        # Probed 2026-12-24 (runs 51627413361, 51627868278): 12 of 12 calls served
-        # and 12 of 12 tool calls. nemotron-3-ultra left the list: HTTP 404.
+        # Probed 2026-12-24 (run 51628596659, sent as the app sends it): 8 of 8 calls served
+        # and 8 of 8 tool calls. nemotron-3-ultra left the list: HTTP 404.
         "nvidia/nemotron-3.5-super-vl-120b-a12b",
         # openai/gpt-oss-20b and mistralai/mistral-large-4-1t-a52b removed 2026-12-22:
         # NVIDIA answers HTTP 410 for both. Replaced by two ids that returned

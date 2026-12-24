@@ -120,8 +120,8 @@ models:
     priority: 99
     speed_tier: slow
 
-  # Default since 2026-12-24: 12 of 12 calls served and 12 of 12 tool calls
-  # returned (probe runs 51627413361, 51627868278).
+  # Default since 2026-12-24: 8 of 8 calls served and 8 of 8 tool calls
+  # returned (probe run 51628596659).
   nvidia/nemotron-3.5-super-vl-120b-a12b:
     provider: nvidia
     display_name: Nemotron 3.5 Super VL 120B (NVIDIA NIM, free)

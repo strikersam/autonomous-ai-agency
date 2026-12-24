@@ -52,8 +52,8 @@ RETIRED = [
     "deepseek-ai/deepseek-v4-pro",
 ]
 
-# The NVIDIA id confirmed to answer live completions AND tool_calls, 12 of 12
-# each (probe runs 51627413361 and 51627868278, 2026-12-24).
+# The NVIDIA id confirmed to answer live completions AND tool_calls, 8 of 8
+# each (probe run 51628596659, 2026-12-24).
 EXPECTED = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 # HTTP 404 on both providers on 2026-12-24. Still listed, so not RETIRED.
