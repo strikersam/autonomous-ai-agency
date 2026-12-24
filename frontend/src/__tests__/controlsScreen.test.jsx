@@ -137,6 +137,15 @@ test('renders each control with where its value came from', async () => {
   expect(screen.getByText('Code default')).toBeInTheDocument();
 });
 
+test('a toggle set to auto shows as on', async () => {
+  const auto = { ...secondGroup.controls[0], value: 'auto', source: 'environment' };
+  getPlatformControls.mockResolvedValue({
+    data: { ...snapshot(), groups: [{ ...secondGroup, controls: [auto] }] },
+  });
+  render(<ControlsScreen />);
+  expect(await screen.findByRole('switch')).toHaveAttribute('aria-checked', 'true');
+});
+
 test('flags controls whose dependency secret is missing', async () => {
   render(<ControlsScreen />);
 

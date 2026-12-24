@@ -36,7 +36,7 @@ import weakref
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
-from agent import judge_brief
+from agent import judge_brief, step_effects
 from agent.models import AgentPlan
 from packages.security.git_dirs import is_gits_own
 from packages.task_dirs import TaskDir
@@ -51,8 +51,7 @@ MAX_ANSWER_CHARS = 20_000  # a finish answer is the result of an analysis: more 
 # Attempts that ended without finishing one more step, and not because of an outage.
 MAX_STALLS = 3
 # Leftovers of running tools, for a repository that does not ignore them.
-_CACHES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules",
-                     ".coverage", ".hypothesis", ".tox", ".nyc_output", ".eslintcache", ".DS_Store"})
+_CACHES = step_effects.CACHES
 OUTAGE = "outage"
 TIME_BUDGET = "time_budget"
 
@@ -145,6 +144,7 @@ class RunResume:
         self.restored = 0
         self.stalls = 0
         self._contiguous = True
+        self._loaded: dict[str, Any] | None = None  # the stored progress, while it is being put back
         self._bound = False  # the run edits the checkout that the fingerprint names
         self._before: dict[str, str | None] = {}  # files a restore wrote, as they were
         self._tree: str | None = None  # git tree of the working files after the last step
@@ -180,6 +180,7 @@ class RunResume:
             state = await self._load() if self._bound else None
             if state is None:
                 return []
+            self._loaded = state
             # Counted before anything is written, so progress that cannot be restored is
             # dropped after MAX_STALLS attempts even when each of them ends right here.
             if not await checkpoints.save({**state, "stalls": int(state.get("stalls") or 0) + 1}):
@@ -193,6 +194,7 @@ class RunResume:
             self.restored = len(self.steps)
             await self._save()
             self._tree = await self._working_tree(runner)
+            self._loaded = None
             log.info("Resuming %s: %d of %d step(s) already done", self.key, self.restored,
                      len(self.plan.steps))
             return [saved["result"] for saved in self.steps]
@@ -397,6 +399,7 @@ class RunResume:
             raise RuntimeError(f"could not undo a partial resume of {self.key}") from exc
 
     def _forget(self) -> None:
+        self._loaded = None
         self.plan, self.steps, self.done, self.restored, self.stalls = None, [], set(), 0, 0
 
     # ── save ─────────────────────────────────────────────────────────────────
@@ -450,7 +453,10 @@ class RunResume:
             log.info("Step %s of %s is not resumable: its changes are unknown", result.get("step_id"), self.key)
             return None
         files: dict[str, dict[str, Any]] = {}
+        gone = set(result.get("deleted_files") or [])
         for path in dict.fromkeys([*(result.get("changed_files") or []), *changes]):
+            if path not in changes and posixpath.normpath(path) in gone:
+                continue  # written and moved away within this step: nothing to put back
             content = None if changes.get(path) == "D" else await self._current(runner, path)
             # Empty and not seen by git: absent, or ignored. The sandbox cannot say which.
             # A sandbox decodes bytes that are not text into U+FFFD: that is not the file.
@@ -503,7 +509,7 @@ class RunResume:
             _git(self.root, "checkout", "-q", "HEAD", "--", *tracked)
         committed = {posixpath.normpath(path) for path in tracked}
         for saved in self.steps:
-            reported = list(saved["result"].get("changed_files") or [])
+            reported = step_effects.all_files(saved["result"])
             named = {posixpath.normpath(path) for path in reported}  # "./a.md" is git's "a.md"
             for path, entry in saved["files"].items():
                 target = self.root / path
@@ -516,6 +522,19 @@ class RunResume:
                 target.write_bytes(entry["content"].encode("utf-8"))
             committed |= named
             yield int(saved["result"]["step_id"]), reported
+
+    async def sandbox_lost(self) -> None:
+        """The sandbox went away, which is no stall either.
+
+        Lost while the saved steps were being put back, this object holds only some of them:
+        the progress is then stored again as it was loaded.
+        """
+        from packages.runs import checkpoints
+
+        if self._loaded is not None:
+            await checkpoints.save(self._loaded)
+        else:
+            await self.interrupted(OUTAGE)
 
     async def interrupted(self, reason: str) -> None:
         """The run stopped early; an outage is not the plan's fault, so it is no stall."""
