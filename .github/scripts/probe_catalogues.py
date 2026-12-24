@@ -139,6 +139,15 @@ def list_models(provider, key: str) -> list[dict]:
     return [record for record in records if isinstance(record, dict)]
 
 
+def _why_empty(choice: dict, text: str) -> str:
+    """Why a 200 carried no text: a cut-off and hidden thinking look the same."""
+    if text:
+        return ""
+    message = choice.get("message") or {}
+    thinking = message.get("reasoning_content") or message.get("reasoning") or ""
+    return f" (no text; finish={choice.get('finish_reason')}, thinking={len(str(thinking))} chars)"
+
+
 def probe_chat(provider, key: str, model_id: str) -> tuple[bool, str]:
     """Send the smallest possible completion.
 
@@ -157,7 +166,8 @@ def probe_chat(provider, key: str, model_id: str) -> tuple[bool, str]:
     payload = {
         "model": model_id,
         "messages": [{"role": "user", "content": "Reply with the word: ok"}],
-        spec["wraps_max_tokens"]: 8,
+        # 8 tokens cut reasoning models off mid-thought: HTTP 200, empty text.
+        spec["wraps_max_tokens"]: 256,
     }
     try:
         body = _request(provider, spec["path"], key, payload)
@@ -171,7 +181,7 @@ def probe_chat(provider, key: str, model_id: str) -> tuple[bool, str]:
     choices = body.get("choices") or body.get("content") or [{}]
     first = choices[0] if isinstance(choices, list) and choices else {}
     text = (first.get("message") or {}).get("content") or first.get("text") or ""
-    print(f"    {model_id}: HTTP 200 — {str(text)[:80]!r}")
+    print(f"    {model_id}: HTTP 200 — {str(text)[:80]!r}{_why_empty(first, text)}")
     return True, "HTTP 200"
 
 
