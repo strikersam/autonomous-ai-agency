@@ -2,8 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from types import SimpleNamespace
 
+import httpx
 import pytest
+
+import telegram_service
 
 import tasks.service as service
 import tasks.verification as tv
@@ -98,16 +103,45 @@ def test_telegram_accepts_the_notice(monkeypatch, notices, title, url):
     assert (f"[Open the task](https://demo.example.com/admin/tasks?task={task.task_id})" in text) is bool(url)
 
 
-@pytest.mark.parametrize("title", TITLES)
-def test_telegram_accepts_the_request_before_a_run(monkeypatch, title):
-    sent: list[str] = []
-    monkeypatch.setenv("PUBLIC_URL", "https://demo.example.com")
-    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+GATED = [*({"title": t} for t in TITLES), {"owner_id": "o`p_"}, {"agent_id": "agent_x1`"}, {"task_type": "quick_note"},
+         {"description": "_*a`[" * 900, "owner_id": "o`p_"}, {"tags": ["risk:a_b", "x" * 40]}]
+
+
+@pytest.mark.parametrize("fields", GATED)
+@pytest.mark.parametrize("url", ["https://demo.example.com", ""])
+async def test_the_request_before_a_run_leaves_and_is_accepted(monkeypatch, fields, url):
+    """Through execute() and the real sender, up to the network."""
+    sent: list[dict] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True})
+
+    client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: client(transport=httpx.MockTransport(reply), **kw))
+    monkeypatch.setattr(telegram_service, "threading", SimpleNamespace(
+        Thread=lambda target, daemon: SimpleNamespace(start=target)))
     monkeypatch.setattr(NotificationDispatcher, "__init__",
-                        lambda self: self.__dict__.update(telegram_token="t", telegram_chat_ids=[1]))
-    monkeypatch.setattr(NotificationDispatcher, "_send_telegram_keyboard", lambda self, text, _keys: sent.append(text))
-    TaskExecutionCoordinator._notify_execution_gate(Task(owner_id="o_x", title=title, description="a_b *c"))
-    assert _telegram_error(sent[0]) is None, sent[0]
+                        lambda self: self.__dict__.update(telegram_token=str(1), telegram_chat_ids=[1]))
+    monkeypatch.setenv("PUBLIC_URL", url)
+    store = TaskStore()
+    task = Task(**{"owner_id": "o@x.com", "title": "Deploy", "requires_approval": True, "pending_agent_run": True,
+                   **fields})
+    await store.create(task)
+    await TaskExecutionCoordinator(store=store, runtime_manager=_Runtime()).execute(task.task_id)
+    [message] = sent
+    text = message["text"]
+    assert _telegram_error(text) is None, text
+    assert "Awaiting human approval" in text and "Tap" in text
+    assert (f"(https://demo.example.com/admin/tasks?task={task.task_id})" in text) is bool(url)
+    assert len(text.replace("\\", "")) < 4096
+
+
+def test_the_notice_hides_secrets_and_stays_short(notices):
+    task = _held_task()
+    task.review_reason = "token=supersecretvalue123 " + "x" * 5000
+    notify_if_held(task)
+    assert "supersecretvalue123" not in notices[0] and len(notices[0]) < 1000
 
 
 @pytest.mark.parametrize("fields", [{"status": TaskStatus.BLOCKED}, {"status": TaskStatus.DONE}, {"tags": ["x"]}])

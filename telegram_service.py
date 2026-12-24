@@ -57,6 +57,11 @@ def _redact_for_notification(text: str) -> str:
     return redacted
 
 
+def _code_md_v1(text: str) -> str:
+    """*text* as a Markdown-v1 code span. Nothing can be escaped inside one, so backticks go."""
+    return "`" + text.replace("`", "'") + "`"
+
+
 def _escape_md_v1(text: str) -> str:
     """Escape Telegram Markdown-v1 reserved chars in free-text fields.
 

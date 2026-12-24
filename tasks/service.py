@@ -1387,6 +1387,7 @@ class TaskExecutionCoordinator:
         try:
             from telegram_service import (
                 NotificationDispatcher,
+                _code_md_v1,
                 _escape_md_v1,
                 _redact_for_notification,
             )
@@ -1397,7 +1398,7 @@ class TaskExecutionCoordinator:
 
             priority = (task.priority.value if task.priority else "medium")
             emoji = TaskExecutionCoordinator._PRIORITY_EMOJI.get(priority, "\U0001f7e1")
-            title_safe = _escape_md_v1((task.title or "")[:160])
+            title_safe = _escape_md_v1(_redact_for_notification(task.title or "")[:160])
 
             lines = [
                 "\u23f8 *Task awaiting your approval*",
@@ -1405,8 +1406,8 @@ class TaskExecutionCoordinator:
                 title_safe,  # not bold: inside *...* Telegram ends at any "*", escaped or not
                 f"`{task.task_id}`",
                 f"{emoji} *{priority.capitalize()}* \u00b7 "
-                f"{_escape_md_v1(task.task_type or 'general')} \u00b7 "
-                f"from `{_escape_md_v1(task.owner_id or 'unknown')}`",
+                f"{_escape_md_v1((task.task_type or 'general')[:100])} \u00b7 "
+                f"from {_code_md_v1((task.owner_id or 'unknown')[:200])}",
             ]
 
             # 1. WHAT is this task? \u2014 full description (no 280-char
@@ -1420,12 +1421,12 @@ class TaskExecutionCoordinator:
                     desc_safe = _escape_md_v1(desc)
                 lines.extend([
                     "",
-                    "\ud83d\udcdd *What this task is:*",
+                    "\U0001f4dd *What this task is:*",
                     desc_safe,
                 ])
 
             # 2. WHY does it need human approval? \u2014 derived from tags.
-            risk = TaskExecutionCoordinator._risk_class_hint(task)
+            risk = _escape_md_v1(_redact_for_notification(TaskExecutionCoordinator._risk_class_hint(task))[:500])
             if risk:
                 lines.extend([
                     "",
@@ -1437,7 +1438,7 @@ class TaskExecutionCoordinator:
             if agent_label:
                 lines.extend([
                     "",
-                    f"\ud83e\udd16 *Agent that will run:* `{agent_label}`",
+                    f"\U0001f916 *Agent that will run:* {_code_md_v1(agent_label[:200])}",
                 ])
 
             # 4. WHERE do I see more?
@@ -1445,24 +1446,24 @@ class TaskExecutionCoordinator:
             if dash_url:
                 lines.extend([
                     "",
-                    f"\ud83d\udd17 [Inspect on dashboard]({dash_url})",
+                    f"\U0001f517 [Inspect on dashboard]({dash_url})",
                 ])
 
             lines.append(
                 "Tap \u2705 Approve to let the agent proceed, or \u274c Reject "
                 "to BLOCK this task."
             )
+            # Every free text above is cut, so this stays under Telegram's 4096 characters
+            # (counted without the escapes). A cut here could split an entity or drop the link.
             msg = "\n".join(lines)
-            if len(msg) > 4000:
-                msg = msg[:3950] + "\u2026 (truncated)"
 
             keyboard = [[
                 {"text": "\u2705 Approve", "callback_data": f"task:approve:{task.task_id}"},
                 {"text": "\u274c Reject", "callback_data": f"task:reject:{task.task_id}"},
             ]]
             nd._send_telegram_keyboard(msg, keyboard)
-        except Exception:  # nosec B110 - notification is best-effort
-            pass
+        except Exception:
+            log.warning("Could not send the approval request for %s", task.task_id, exc_info=True)
 
     async def _resolve_agent(self, task: Task) -> AgentDefinition | None:
         if task.agent_id:

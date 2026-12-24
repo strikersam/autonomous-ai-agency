@@ -444,6 +444,8 @@ def tag_high_risk(task: Any) -> None:
     """Tag *task* high-risk. A full task gives up its last tag: one with 21 cannot be read back."""
     tags = list(task.tags or [])
     if HIGH_RISK_TAG not in tags:
+        if len(tags) >= MAX_TAGS:
+            log.info("Task %s: dropped tag %s to make room for %s", task.task_id, tags[MAX_TAGS - 1], HIGH_RISK_TAG)
         task.tags = [*tags[:MAX_TAGS - 1], HIGH_RISK_TAG]
 
 

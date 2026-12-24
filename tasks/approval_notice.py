@@ -28,13 +28,13 @@ def notify_if_held(task: Any) -> None:
         from tasks.service import TaskExecutionCoordinator
         from telegram_service import NotificationDispatcher, _escape_md_v1, _redact_for_notification
 
-        title = _escape_md_v1(_redact_for_notification((task.title or "")[:160]))
+        title = _escape_md_v1(_redact_for_notification(task.title or "")[:160])
         lines = [
             "\u23f8 *Finished work is waiting for your approval*",
             "",
             title,
             f"`{task.task_id}`",
-            _escape_md_v1(task.review_reason or ""),
+            _escape_md_v1(_redact_for_notification(task.review_reason or "")[:500]),
             "Open the task in the Review column to approve it.",
         ]
         url = TaskExecutionCoordinator._dashboard_task_url(task.task_id)
