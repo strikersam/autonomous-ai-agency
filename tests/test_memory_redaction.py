@@ -103,3 +103,15 @@ def test_redact_aws_secret_access_key_in_every_form():
 def test_aws_patterns_leave_lookalikes_alone():
     text = "AKIA is a prefix; AKIASHORT; aws_secret_access_key=short"
     assert redact_secrets(text).startswith("AKIA is a prefix; AKIASHORT")
+
+
+def test_a_url_in_free_text_does_not_swallow_the_words_after_it():
+    from packages.security.redact import redact_connection_url, redact_secrets
+
+    said = "http://localhost:8001 answers.\nIt has 3 routes, decorated with @app.get"
+    assert redact_secrets(said) == said
+    kept = redact_secrets("/login?reset_password=hunter2 is logged.\nRecommendation: drop it")
+    assert "hunter2" not in kept and "Recommendation: drop it" in kept
+    uri = "see mongodb+srv://ana:s3cr3t@db.example/x?tlsCertificateKeyFilePassword=abc&w=1 now"
+    assert "s3cr3t" not in redact_secrets(uri) and "abc" not in redact_secrets(uri) and "w=1 now" in redact_secrets(uri)
+    assert "my pass" not in redact_connection_url("mongodb://ana:my pass@db.example/x"), "a bare address stays strict"

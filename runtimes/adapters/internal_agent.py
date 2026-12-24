@@ -650,6 +650,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             commits=list(result.get("commits") or []),
             pr_url=result.get("pr_url"),
             judge_verdict=judge_verdict,
+            judge_notes=str((result.get("judge") or {}).get("notes") or ""),
             pr_blockers=list(result.get("pr_blockers") or []),
         )
         did_work, output_text = delivery.success, delivery.output

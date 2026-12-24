@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import subprocess  # nosec B404 - fixed argv, list form, no shell
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -98,7 +99,8 @@ def test_time_runs_out_before_the_task_does(repo, monkeypatch):
     start = start_point(str(repo))
     (repo / "a.md").write_text("a\n", encoding="utf-8")
     ticks = iter([0.0, 1e9])
-    monkeypatch.setattr(kept_edits.time, "monotonic", lambda: next(ticks))
+    # Its own clock: a background thread reading the shared one used up a tick and failed CI now and then.
+    monkeypatch.setattr(kept_edits, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
     [only] = edit_comments(str(repo), start, [])
     assert "Edits not kept" in only and "a.md" in only
 

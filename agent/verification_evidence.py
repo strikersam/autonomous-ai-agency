@@ -73,6 +73,9 @@ def _is_py(path: Any) -> bool:
     return str(path).lower().endswith(".py")
 
 
+DELETED = "deleted"  # the final fingerprint of a file the run removed on purpose
+
+
 def fingerprint_content(content: str) -> str:
     """Short content hash; evidence is bound to the bytes it checked."""
     return hashlib.sha256((content or "").encode("utf-8", "replace")).hexdigest()[:16]
@@ -237,7 +240,8 @@ def _mark_stale(checks: list[CheckResult], final: dict[str, str]) -> None:
         if not moved:
             continue
         # Superseded when a later check of the same kind passed on the final content.
-        label = "superseded" if all(fresh(check.strategy, f) for f in moved) else "stale"
+        label = "superseded" if all(
+            final[f] == DELETED or fresh(check.strategy, f) for f in moved) else "stale"
         check.status = "untrusted"
         check.reason = f"{label}: {', '.join(moved[:5])} changed after this check ran"
 
@@ -345,7 +349,7 @@ def _coverage(contract: VerificationContract, steps: list[dict[str, Any]],
     for step in steps:
         if step.get("status") != "applied":
             continue
-        py = [str(f) for f in step.get("changed_files") or [] if _is_py(f)]
+        py = [str(f) for f in step.get("changed_files") or [] if _is_py(f) and final.get(str(f)) != DELETED]
         if not py:
             continue
         sid = step.get("step_id")
