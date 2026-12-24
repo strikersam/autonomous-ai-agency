@@ -121,12 +121,62 @@ def test_an_edit_is_never_reshaped_into_a_whole_file(repo):
     assert (repo / "app.py").read_text() == "import os\n\nx = 1\ny = 2\n"
 
 
-@pytest.mark.parametrize("second", ["FILE: b.txt\nACTION: edit", "**FILE:** b.txt\n**ACTION:** edit", "### b.txt"])
-def test_an_edit_for_a_second_file_never_lands_in_the_first(repo, second):
+BLOCK = EDIT.split("edit\n")[1]
+
+
+@pytest.mark.parametrize("second", ["FILE: b.txt\nACTION: edit", "**FILE:** b.txt\n**ACTION:** edit", "### b.txt",
+                                    "**b.txt**", "`b.txt`:", "b.txt", "### File: b.txt", "**File: b.txt**", "### 2. b.txt"])
+def test_an_edit_for_a_second_file_is_never_misplaced_or_dropped_unsaid(repo, second):
     (repo / "b.txt").write_text("y = 2\n", encoding="utf-8")
-    raw = EDIT.format(p="app.py", a="x = 1", b="x = 5") + f"\n\n{second}\n" + EDIT.split("edit\n")[1].format(a="y = 2", b="y = 7")
+    both = EDIT.format(p="app.py", a="x = 1", b="x = 5") + f"\n\n{second}\n" + BLOCK.format(a="y = 2", b="y = 7")
+    script = Script([both, EDIT.format(p="app.py", a="x = 1", b="x = 5")])
+    assert _step(repo, script, ["app.py"])["status"] == "applied"
+    assert "also changes b.txt" in script.prompts["write"][1]
+    assert (repo / "app.py").read_text() == "import os\n\nx = 5\ny = 2\n" and (repo / "b.txt").read_text() == "y = 2\n"
+
+
+def test_a_second_file_with_its_own_turn_costs_no_retry(repo):
+    (repo / "b.txt").write_text("y = 2\n", encoding="utf-8")
+    second = EDIT.format(p="b.txt", a="y = 2", b="y = 7")
+    script = Script([EDIT.format(p="app.py", a="x = 1", b="x = 5") + "\n" + second, second])
+    result = _step(repo, script, ["app.py", "b.txt"])
+    assert result["changed_files"] == ["app.py", "b.txt"] and len(script.prompts["write"]) == 2, result
+    assert (repo / "b.txt").read_text() == "y = 7\n"
+
+
+@pytest.mark.parametrize("between", ["FILE: app.py\nACTION: edit", "**FILE:** app.py\n**ACTION:** edit", "### app.py",
+                                     "### `app.py`:", "### 1.2", "### os.path", "> FILE: note", "Then the other:"])
+def test_every_edit_of_the_same_file_is_applied(repo, between):
+    raw = (f"FILE: app.py\nACTION: edit\n{between}\n" + BLOCK.format(a="x = 1", b="x = 5") + f"\n{between}\n"
+           + BLOCK.format(a="y = 2", b="y = 7"))
     assert _step(repo, Script([raw]), ["app.py"])["status"] == "applied"
-    assert (repo / "app.py").read_text() == "import os\n\nx = 5\ny = 2\n"
+    assert (repo / "app.py").read_text() == "import os\n\nx = 5\ny = 7\n"
+
+
+@pytest.mark.parametrize("line,path", [
+    ("FILE:__init__.py", "__init__.py"), ("**FILE:** pkg/__init__.py", "pkg/__init__.py"), ("__FILE:__ new.py", "new.py"),
+    ("**FILE**: a.py", "a.py"), ("**FILE: `a.py`**", "a.py"), ("FILE: **a.py**", "a.py"), ("FILE: _private_", "_private_"),
+    ("FILE: app/[id]/my page.tsx", "app/[id]/my page.tsx"), ("FILE: *.py", "*.py"), ("### File: .github/x.yml", ".github/x.yml")])
+def test_file_names_are_read_exactly(line, path):
+    assert sf.parse_answer(f"{line}\n**ACTION:** `none`", "x").path == path
+    assert sf.parse_answer(f"{line} ACTION: none", "x").path == path
+
+
+def test_a_reply_of_spaces_or_labels_is_read_quickly():
+    import time
+
+    start = time.perf_counter()
+    for raw in ("FILE:" + " " * 50_000, "FILE:" + "\n" * 20_000, "FILE: a\n" * 5_000, "**" * 30_000, "FILE: a" + "_" * 50_000):
+        assert sf.parse_answer(raw, "x") is None
+    assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize("mark", ["<<<<<<<SEARCH", "<<<<<<< ORIGINAL", "<<<<<<< search", "<<<<<< SEARCH"])
+def test_other_marker_spellings_are_not_reshaped_into_a_whole_file(repo, mark):
+    raw = EDIT.format(p="app.py", a="x = 1", b="x = 5").replace("<<<<<<< SEARCH", mark)
+    whole = "FILE: app.py\nACTION: replace\n```\nx = 5\n```"
+    assert _step(repo, Script([raw, whole] * 3), ["app.py"])["status"] == "failed"
+    assert (repo / "app.py").read_text() == "import os\n\nx = 1\ny = 2\n"
 
 
 def test_an_answer_that_changes_nothing_is_not_a_change(repo):
@@ -159,7 +209,6 @@ def test_an_absolute_workspace_path_is_the_same_file(repo):
     assert sf.project_path(repo, f"{repo.as_posix()}/src/a.py") == "src/a.py"
     other = f"{repo.as_posix()}-other/a.py"
     assert sf.project_path(repo, other) == other
-    assert sf.parse_answer("FILE:__init__.py\nACTION: none", "x").path == "__init__.py"
 
 
 def test_a_cut_off_answer_is_never_closed_by_the_reformatting_pass(repo):

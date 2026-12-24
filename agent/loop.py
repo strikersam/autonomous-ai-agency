@@ -1772,6 +1772,7 @@ class AgentRunner:
                                 self, target_file, changed_files),
                         ),
                         view.path,
+                        target_files,
                     )
                 if answer is not None and answer.action == "none" and step_files.no_change_needed(
                         self, answer, target_file, changed_files):
