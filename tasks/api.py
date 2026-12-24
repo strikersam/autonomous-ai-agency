@@ -14,6 +14,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 
+from packages.runs.tree import stop_task
 from tasks.models import (
     ApprovalRequest,
     ClarifyRequest,
@@ -430,6 +431,9 @@ async def update_task(task_id: str, body: TaskUpdateRequest, request: Request, u
             raise HTTPException(status_code=400, detail="Invalid task request") from exc
 
     await store.update(task)
+    if body.status is TaskStatus.WONT_DO:
+        # A run in progress holds its own copy of the task and would save it over this decision.
+        await stop_task(store, task, actor=actor)
     _invalidate_task_caches(user_id=_user_id(user))
     return {"task": task.as_dict()}
 

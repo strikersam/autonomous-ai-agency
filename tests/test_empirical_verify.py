@@ -451,3 +451,45 @@ def test_host_run_outside_git_still_shows_content(tmp_path):
     (Path(runner.tools.root) / "mymod.py").write_text("x = 1\n", encoding="utf-8")
     diff = asyncio.run(runner._judge_diff([{"status": "applied", "changed_files": ["mymod.py"]}], []))
     assert "--- mymod.py (current content" in diff
+
+
+# ── A test that cannot start because of the project's own code ───────────────
+
+_ON_DISK = ("ls -d agent ", 0, "agent\n")
+_NOT_ON_DISK = ("ls -d ", 0, "")
+
+
+@pytest.mark.parametrize("code, output", [
+    (2, "ERROR collecting tests/test_mymod.py\nImportError while importing test module\n"
+        "ModuleNotFoundError: No module named 'agent.planning'"),
+    (2, "ERROR collecting tests/test_mymod.py\nImportError: cannot import name 'Brain' from 'agent.loop'"),
+    (2, "ERROR collecting tests/test_mymod.py\nNameError: name 'server' is not defined"),
+    (1, "E   ModuleNotFoundError: No module named 'agent.planning'\n"
+        "FAILED tests/test_mymod.py::test_a - ModuleNotFoundError: No module named 'age...\n1 failed"),
+    (4, "ImportError while loading conftest\nModuleNotFoundError: No module named 'agent.planning'"),
+])
+def test_the_agent_is_told_when_its_test_cannot_start(tmp_path, monkeypatch, code, output):
+    # Production 2026-12-24: filed as "could not run", so the agent never corrected the import.
+    runner = _sandbox_runner(tmp_path, monkeypatch, [
+        ("ls -1", 0, "tests/test_mymod.py\n"), ("pytest -x", code, output), _ON_DISK, _NOT_ON_DISK,
+    ])
+    issues = asyncio.run(runner._empirical_verify_async(["mymod.py"]))
+    assert len(issues) == 1 and "cannot start" in issues[0] and output in issues[0]
+    unit = [r for r in runner._last_check_results if r["strategy"] == "unit"]
+    assert [r["status"] for r in unit] == ["failed"]
+
+
+@pytest.mark.parametrize("code, output", [
+    (2, "ERROR collecting tests/test_mymod.py\nModuleNotFoundError: No module named 'fastapi'"),
+    (2, "ModuleNotFoundError: No module named 'agent.x'\nModuleNotFoundError: No module named 'fastapi'"),
+    (2, "!!! KeyboardInterrupt !!!"),
+    (4, "ERROR: file or directory not found: tests/test_mymod.py"),
+    (5, "no tests ran"),
+])
+def test_a_gap_in_the_sandbox_is_still_not_the_agents_mistake(tmp_path, monkeypatch, code, output):
+    runner = _sandbox_runner(tmp_path, monkeypatch, [
+        ("ls -1", 0, "tests/test_mymod.py\n"), ("pytest -x", code, output), _ON_DISK, _NOT_ON_DISK,
+    ])
+    assert asyncio.run(runner._empirical_verify_async(["mymod.py"])) == []
+    unit = [r for r in runner._last_check_results if r["strategy"] == "unit"]
+    assert [r["status"] for r in unit] == ["unavailable"]
