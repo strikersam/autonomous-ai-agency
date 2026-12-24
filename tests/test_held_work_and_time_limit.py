@@ -1,6 +1,8 @@
 """Held work tells the operator, and a new time limit applies from the next run."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 import tasks.service as service
@@ -8,7 +10,7 @@ import tasks.verification as tv
 from packages.config import control_overrides
 from runtimes.base import TaskResult
 from runtimes.routing import RoutingDecision
-from tasks.approval_notice import notify_held
+from tasks.approval_notice import notify_if_held
 from tasks.models import Task, TaskStatus
 from tasks.service import TaskExecutionCoordinator
 from tasks.store import TaskStore
@@ -54,12 +56,100 @@ def _held(monkeypatch, module) -> None:
     monkeypatch.setattr(module, "approval_reason", lambda raw: "High-risk change verified")
 
 
-def test_direct_settling_of_high_risk_work_tells_the_operator(monkeypatch, notices):
-    _held(monkeypatch, tv)
-    task = Task(owner_id="o", title="t", status=TaskStatus.IN_PROGRESS)
-    tv.settle_success(task, RAW, actor="runtime:internal_agent")
-    assert task.status is TaskStatus.IN_REVIEW
-    assert len(notices) == 1 and task.task_id in notices[0] and "High-risk change verified" in notices[0]
+def _held_task(title: str = "t", **fields) -> Task:
+    return Task(owner_id="o", title=title, status=TaskStatus.IN_REVIEW, tags=[tv.HIGH_RISK_TAG],
+                review_reason="High-risk change verified", **fields)
+
+
+def _telegram_error(text: str) -> str | None:
+    """Why Telegram's legacy Markdown parser would refuse *text*; None when it accepts it.
+
+    Outside an entity a backslash escapes ``_ * ` [``. Inside one nothing is escaped,
+    and an entity that is never closed refuses the whole message (tdlib parse_markdown).
+    """
+    i = 0
+    while i < len(text):
+        if text[i] == "\\" and text[i + 1:i + 2] in ("_", "*", "`", "["):
+            i += 2
+        elif text[i] in "_*`[":
+            end = text.find("]" if text[i] == "[" else text[i], i + 1)
+            if end < 0:
+                return f"no end for the entity at {i}: {text[i:i + 30]!r}"
+            if text[i] == "[" and text[end + 1:end + 2] == "(":
+                end = text.find(")", end)
+            i = end + 1
+        else:
+            i += 1
+    return None
+
+
+TITLES = ["Rotate keys", "Rotate the *key* store", "fix *.py glob", "edit key_store.py", "a `tick and [bracket"]
+
+
+@pytest.mark.parametrize("title", TITLES)
+@pytest.mark.parametrize("url", ["https://demo.example.com", ""])
+def test_telegram_accepts_the_notice(monkeypatch, notices, title, url):
+    monkeypatch.setenv("PUBLIC_URL", url)
+    task = _held_task(title)
+    notify_if_held(task)
+    [text] = notices
+    assert _telegram_error(text) is None, text
+    assert task.task_id in text and "High-risk change verified" in text
+    assert (f"[Open the task](https://demo.example.com/admin/tasks?task={task.task_id})" in text) is bool(url)
+
+
+@pytest.mark.parametrize("title", TITLES)
+def test_telegram_accepts_the_request_before_a_run(monkeypatch, title):
+    sent: list[str] = []
+    monkeypatch.setenv("PUBLIC_URL", "https://demo.example.com")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setattr(NotificationDispatcher, "__init__",
+                        lambda self: self.__dict__.update(telegram_token="t", telegram_chat_ids=[1]))
+    monkeypatch.setattr(NotificationDispatcher, "_send_telegram_keyboard", lambda self, text, _keys: sent.append(text))
+    TaskExecutionCoordinator._notify_execution_gate(Task(owner_id="o_x", title=title, description="a_b *c"))
+    assert _telegram_error(sent[0]) is None, sent[0]
+
+
+@pytest.mark.parametrize("fields", [{"status": TaskStatus.BLOCKED}, {"status": TaskStatus.DONE}, {"tags": ["x"]}])
+def test_no_notice_for_work_that_is_not_held(notices, fields):
+    notify_if_held(_held_task().model_copy(update=fields))
+    assert notices == []
+
+
+async def test_a_result_that_is_dropped_is_not_announced(monkeypatch, notices):
+    _held(monkeypatch, service)
+
+    async def fenced_out(*_args) -> bool:
+        return False
+
+    monkeypatch.setattr(service._runs, "settle", fenced_out)
+    store = TaskStore()
+    await _run(TaskExecutionCoordinator(store=store, runtime_manager=_Runtime()), store)
+    assert not [n for n in notices if "waiting for your approval" in n]
+
+
+async def test_a_task_with_all_its_tags_stays_readable_when_held(monkeypatch, notices):
+    _held(monkeypatch, service)
+    store = TaskStore()
+    task = await _run(TaskExecutionCoordinator(store=store, runtime_manager=_Runtime()), store,
+                      tags=[f"t{i}" for i in range(20)])
+    saved = await store.get(task.task_id)
+    assert len(saved.tags) == 20 and tv.HIGH_RISK_TAG in saved.tags
+
+
+async def test_a_change_during_a_run_leaves_that_run_its_own_limit(monkeypatch):
+    class _Changes(_Runtime):
+        async def execute(self, spec):
+            control_overrides.apply_overrides({"TASK_EXECUTION_TIMEOUT_SEC": "3600"})
+            other = await store.create(Task(owner_id="o@x.com", title="Other", pending_agent_run=False))
+            await coordinator.execute(other.task_id)
+            await asyncio.sleep(10)
+
+    monkeypatch.setattr(service.settings, "task_execution_timeout_sec_raw", "0.2")
+    store = TaskStore()
+    coordinator = TaskExecutionCoordinator(store=store, runtime_manager=_Changes())
+    task = await _run(coordinator, store)
+    assert "timed out after 0s" in task.error_message
 
 
 async def test_a_dispatched_high_risk_run_tells_the_operator(monkeypatch, notices):
@@ -68,7 +158,7 @@ async def test_a_dispatched_high_risk_run_tells_the_operator(monkeypatch, notice
     task = await _run(TaskExecutionCoordinator(store=store, runtime_manager=_Runtime()), store)
     assert task.status is TaskStatus.IN_REVIEW and tv.HIGH_RISK_TAG in task.tags
     held = [n for n in notices if "waiting for your approval" in n]
-    assert len(held) == 1 and task.task_id in held[0] and r"\*key\*" in held[0]
+    assert len(held) == 1 and task.task_id in held[0]
 
 
 def test_a_failing_notice_never_breaks_the_task(monkeypatch):
@@ -76,7 +166,7 @@ def test_a_failing_notice_never_breaks_the_task(monkeypatch):
         raise RuntimeError("telegram down")
 
     monkeypatch.setattr(NotificationDispatcher, "_notify_telegram", boom)
-    notify_held(Task(owner_id="o", title="t"), "why")
+    notify_if_held(_held_task())
 
 
 async def test_a_new_time_limit_applies_from_the_next_run():

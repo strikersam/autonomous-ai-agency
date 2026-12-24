@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
-from tasks.verification import TaskVerification
+from tasks.verification import MAX_TAGS, TaskVerification
 
 
 class TaskStatus(str, Enum):
@@ -237,8 +237,8 @@ class Task(BaseModel):
     @field_validator("tags")
     @classmethod
     def validate_tags(cls, v: list[str]) -> list[str]:
-        if len(v) > 20:
-            raise ValueError("Maximum 20 tags per task")
+        if len(v) > MAX_TAGS:
+            raise ValueError(f"Maximum {MAX_TAGS} tags per task")
         return [t.strip()[:64] for t in v if t.strip()]
 
     def touch(self) -> None:
@@ -288,7 +288,7 @@ def goal_ancestry_block(task: Task) -> str:
 
 # Same limits as Task itself: what a request stores must stay readable.
 TaskTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
-TaskTags = Annotated[list[str], Field(max_length=20)]
+TaskTags = Annotated[list[str], Field(max_length=MAX_TAGS)]
 
 class TaskCreateRequest(BaseModel):
     title: TaskTitle

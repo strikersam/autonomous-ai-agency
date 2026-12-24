@@ -432,7 +432,7 @@ class NotificationDispatcher:
             for chat_id in self.telegram_chat_ids:
                 try:
                     with httpx.Client(timeout=5.0) as client:
-                        client.post(
+                        reply = client.post(
                             f"https://api.telegram.org/bot{self.telegram_token}/sendMessage",
                             json={
                                 "chat_id": chat_id,
@@ -441,6 +441,9 @@ class NotificationDispatcher:
                                 "reply_markup": {"inline_keyboard": keyboard},
                             },
                         )
+                        if reply.status_code >= 400:  # not raise_for_status: its text holds the token
+                            log.warning("Telegram refused an approval request for chat %s: HTTP %d",
+                                        chat_id, reply.status_code)
                 except Exception as exc:
                     log.warning("Telegram approval-gate notify failed for chat %d: %s", chat_id, exc)
 

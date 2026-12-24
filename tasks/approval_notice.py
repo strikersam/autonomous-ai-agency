@@ -13,8 +13,17 @@ from typing import Any
 log = logging.getLogger("qwen-proxy")
 
 
-def notify_held(task: Any, reason: str) -> None:
-    """Send one Telegram notice for a held task. Best effort: never raises."""
+def notify_if_held(task: Any) -> None:
+    """Send one Telegram notice if *task* is held for approval. Best effort: never raises.
+
+    Call it after the task is saved: a worker that lost its lease drops its result,
+    and must not announce it.
+    """
+    from tasks.models import TaskStatus
+    from tasks.verification import HIGH_RISK_TAG
+
+    if task.status != TaskStatus.IN_REVIEW or HIGH_RISK_TAG not in (task.tags or []):
+        return
     try:
         from tasks.service import TaskExecutionCoordinator
         from telegram_service import NotificationDispatcher, _escape_md_v1, _redact_for_notification
@@ -23,14 +32,14 @@ def notify_held(task: Any, reason: str) -> None:
         lines = [
             "\u23f8 *Finished work is waiting for your approval*",
             "",
-            f"*{title}*",
+            title,
             f"`{task.task_id}`",
-            _escape_md_v1(reason),
+            _escape_md_v1(task.review_reason or ""),
             "Open the task in the Review column to approve it.",
         ]
         url = TaskExecutionCoordinator._dashboard_task_url(task.task_id)
         if url:
-            lines.append(url)
+            lines.append(f"[Open the task]({url})")
         NotificationDispatcher()._notify_telegram("\n".join(lines))
     except Exception:
         log.warning("Could not send the approval notice for %s", getattr(task, "task_id", "?"), exc_info=True)

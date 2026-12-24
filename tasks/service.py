@@ -15,7 +15,7 @@ from packages.config import settings
 from runtimes.base import RuntimeUnavailableError, TaskResult, TaskSpec
 from runtimes.manager import RuntimeManager, get_runtime_manager
 from tasks.verification import (
-    HIGH_RISK_TAG,
+    tag_high_risk,
     WAITING_REASON,
     approval_reason,
     has_passing_verdict,
@@ -34,7 +34,7 @@ from packages.lifecycle.catalogue import TASK_LIFECYCLE
 
 from packages.runs import task_binding as _runs
 from packages.runs.models import RunState
-from tasks.approval_notice import notify_held
+from tasks.approval_notice import notify_if_held
 from tasks.run_lease import claim_task_run, claim_task_run_token, release_task_run  # noqa: F401 (claim_task_run: patched by tests)
 from services.agent_memory import record_task_outcome, resolve_memory_key, with_agent_memory
 from services.knowledge_base import with_knowledge_base
@@ -885,8 +885,8 @@ class TaskExecutionCoordinator:
                 raise ValueError(f"Task not found: {task_id}")
             return existing
 
-        if self._follow_time_limit:
-            self.execution_timeout_s = settings.task_execution_timeout_sec
+        # Fixed for this run; a change meanwhile applies to the next one.
+        limit_s = settings.task_execution_timeout_sec if self._follow_time_limit else self.execution_timeout_s
 
         # Track this task as active on this coordinator instance so the reconciler
         # knows to exclude it from stranded-task recovery.
@@ -1044,7 +1044,7 @@ class TaskExecutionCoordinator:
             await self.store.update(task)
             await _runs.mark(binding, RunState.RUNNING)
 
-            spec = self._build_spec(task, agent, may_ship=await _owner_may_ship_code(task.owner_id))
+            spec = self._build_spec(task, agent, may_ship=await _owner_may_ship_code(task.owner_id), limit_s=limit_s)
             # Per-agent memory (services/agent_memory): the agent's index notes and
             # the notes relevant to this task ride along with the instruction.
             memory_key = await resolve_memory_key(agent.agent_id if agent else None, task_owner=task.owner_id,
@@ -1090,7 +1090,7 @@ class TaskExecutionCoordinator:
             try:
                 result, decision = await asyncio.wait_for(
                     _runs.guard(binding, self.runtime_manager.execute(spec)),
-                    timeout=self.execution_timeout_s,
+                    timeout=limit_s,
                 )
             finally:
                 _wo._BYPASS.reset(_bypass_token)
@@ -1147,7 +1147,7 @@ class TaskExecutionCoordinator:
                 pass
         except asyncio.TimeoutError:
             message = (
-                f"Execution timed out after {self.execution_timeout_s:.0f}s"
+                f"Execution timed out after {limit_s:.0f}s"
             )
             log.error("Task %s %s", task.task_id, message)
             task.error_message = message
@@ -1220,10 +1220,12 @@ class TaskExecutionCoordinator:
                     pass
         finally:
             # Fenced: a worker whose lease was taken over drops its result here.
-            await _runs.settle(self.store, binding, task)
+            saved = await _runs.settle(self.store, binding, task)
             await _runs.unbind(binding, task)
             await self._release_task(task_id)
             self._active_task_ids.discard(task_id)
+            if saved:
+                notify_if_held(task)
         return task
 
     def _requeue_or_block_unavailable(self, task: Task, exc: BaseException, *, what: str) -> None:
@@ -1400,7 +1402,7 @@ class TaskExecutionCoordinator:
             lines = [
                 "\u23f8 *Task awaiting your approval*",
                 "",
-                f"*{title_safe}*",
+                title_safe,  # not bold: inside *...* Telegram ends at any "*", escaped or not
                 f"`{task.task_id}`",
                 f"{emoji} *{priority.capitalize()}* \u00b7 "
                 f"{_escape_md_v1(task.task_type or 'general')} \u00b7 "
@@ -1443,7 +1445,7 @@ class TaskExecutionCoordinator:
             if dash_url:
                 lines.extend([
                     "",
-                    f"\ud83d\udd17 *Inspect on dashboard:* {dash_url}",
+                    f"\ud83d\udd17 [Inspect on dashboard]({dash_url})",
                 ])
 
             lines.append(
@@ -1493,7 +1495,8 @@ class TaskExecutionCoordinator:
             return auto_assigned
         return None
 
-    def _build_spec(self, task: Task, agent: AgentDefinition | None, *, may_ship: bool = True) -> TaskSpec:
+    def _build_spec(self, task: Task, agent: AgentDefinition | None, *, may_ship: bool = True,
+                    limit_s: float | None = None) -> TaskSpec:
         task_type = task.task_type or (agent.task_types[0] if agent and agent.task_types else "general")
         runtime_preference = task.runtime_id or (agent.runtime_id if agent else None) or "internal_agent"
         model_preference = task.model_preference or (agent.model if agent else None)
@@ -1545,7 +1548,7 @@ class TaskExecutionCoordinator:
             # a failed run on a fallback runtime (Hermes forwards this context
             # over HTTP), and a duration restarted on every retry while the
             # hard timeout kept counting.
-            "time_budget_deadline": time.time() + self.execution_timeout_s * 0.9,
+            "time_budget_deadline": time.time() + (limit_s or self.execution_timeout_s) * 0.9,
         }
         if settings.task_resume_enabled:
             # Same task text and discussion: the next attempt goes on from the steps
@@ -1590,7 +1593,7 @@ class TaskExecutionCoordinator:
             allow_paid_escalation=allow_paid_escalation,
             # Without it every runtime used its 300 s default: Hermes was abandoned
             # after five minutes and a second agent started on the same task.
-            timeout_sec=int(self.execution_timeout_s),
+            timeout_sec=int(limit_s or self.execution_timeout_s),
             context=context,
         )
 
@@ -1834,12 +1837,10 @@ class TaskExecutionCoordinator:
             # for a person, tagged so the review autopilot leaves it alone. The tag
             # goes on whatever review path the task takes (requires_approval, an
             # explicit in_review), or the autopilot would complete it.
-            if HIGH_RISK_TAG not in (task.tags or []):
-                task.tags = [*(task.tags or []), HIGH_RISK_TAG]
+            tag_high_risk(task)
             if next_status in (None, TaskStatus.DONE.value):
                 next_status = TaskStatus.IN_REVIEW.value
                 metadata["review_reason"] = hold
-            notify_held(task, hold)
 
         if next_status == TaskStatus.BLOCKED.value:
             self.workflow.transition(
