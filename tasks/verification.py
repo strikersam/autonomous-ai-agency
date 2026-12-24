@@ -314,6 +314,7 @@ def _judge_report(raw: dict[str, Any] | None) -> TaskVerification | None:
 
 EVIDENCE_VERIFIER = "verifier:evidence"
 HIGH_RISK_TAG = "risk:high-change"
+MAX_TAGS = 20  # per task; tasks.models enforces it
 
 
 def evidence_policy_enforced() -> bool:
@@ -439,6 +440,15 @@ def approval_reason(raw: dict[str, Any] | None) -> str | None:
     return "High-risk change verified; a person must approve it before it is done"
 
 
+def tag_high_risk(task: Any) -> None:
+    """Tag *task* high-risk. A full task gives up its last tag: one with 21 cannot be read back."""
+    tags = list(task.tags or [])
+    if HIGH_RISK_TAG not in tags:
+        if len(tags) >= MAX_TAGS:
+            log.info("Task %s: dropped tag %s to make room for %s", task.task_id, tags[MAX_TAGS - 1], HIGH_RISK_TAG)
+        task.tags = [*tags[:MAX_TAGS - 1], HIGH_RISK_TAG]
+
+
 def hold_for_approval(task: Any, reason: str, *, actor: str) -> None:
     """Park a verified high-risk task in review, out of the review autopilot's reach.
 
@@ -447,8 +457,7 @@ def hold_for_approval(task: Any, reason: str, *, actor: str) -> None:
     """
     from tasks.models import TaskStatus
 
-    if HIGH_RISK_TAG not in (task.tags or []):
-        task.tags = [*(task.tags or []), HIGH_RISK_TAG]
+    tag_high_risk(task)
     task.status = TaskStatus.IN_REVIEW
     task.review_reason = reason
     task.pending_agent_run = False

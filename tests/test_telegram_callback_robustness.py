@@ -10,6 +10,9 @@ import pytest
 import telegram_bot
 import tasks.service as _tasks_service_mod
 
+from tasks.approval_notice import request_token
+from tasks.models import Task
+
 
 class _Captured:
     def __init__(self) -> None:
@@ -32,10 +35,7 @@ def captured(monkeypatch):
 
 
 def _make_fake_task(task_id):
-    task = MagicMock()
-    task.task_id = task_id
-    task.title = "Deploy hotfix"
-    task.execution_approved = False
+    task = Task(task_id=task_id, owner_id="o@x.com", title="Deploy hotfix", requires_approval=True)
     return task
 
 
@@ -61,7 +61,7 @@ async def test_approve_success_clears_spinner_and_edits_message(captured, monkey
     _patch_workflow(monkeypatch, store=fake_store, approve_side_effect=_approve)
     await telegram_bot._process_task_callback(
         "test_token", "cb_approve", chat_id=1, message_id=2,
-        action="task_approve", task_id=fake_task.task_id,
+        action="task_approve", task_id=f"{fake_task.task_id}:{request_token(fake_task)}",
     )
     assert captured.answers
     assert captured.edits
@@ -82,7 +82,7 @@ async def test_reject_success_clears_spinner_and_edits_message(captured, monkeyp
     _patch_workflow(monkeypatch, store=fake_store, approve_side_effect=_approve)
     await telegram_bot._process_task_callback(
         "test_token", "cb_reject", chat_id=10, message_id=20,
-        action="task_reject", task_id=fake_task.task_id,
+        action="task_reject", task_id=f"{fake_task.task_id}:{request_token(fake_task)}",
     )
     assert captured.answers
     assert captured.edits
@@ -144,7 +144,7 @@ async def test_store_update_exception_approve_clears_spinner(captured, monkeypat
     _patch_workflow(monkeypatch, store=fake_store, approve_side_effect=_approve)
     await telegram_bot._process_task_callback(
         "test_token", "cb_upd_err", chat_id=1, message_id=2,
-        action="task_approve", task_id=fake_task.task_id,
+        action="task_approve", task_id=f"{fake_task.task_id}:{request_token(fake_task)}",
     )
     assert captured.answers
     assert captured.edits
@@ -163,7 +163,7 @@ async def test_store_update_exception_reject_clears_spinner(captured, monkeypatc
     _patch_workflow(monkeypatch, store=fake_store, approve_side_effect=_approve)
     await telegram_bot._process_task_callback(
         "test_token", "cb_rej_err", chat_id=1, message_id=2,
-        action="task_reject", task_id=fake_task.task_id,
+        action="task_reject", task_id=f"{fake_task.task_id}:{request_token(fake_task)}",
     )
     assert captured.answers
     assert captured.edits
