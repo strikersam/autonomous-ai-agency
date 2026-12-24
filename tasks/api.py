@@ -7,6 +7,7 @@ import logging
 import math
 import os
 import time
+import weakref
 from typing import Any
 from collections.abc import Mapping
 from pathlib import Path
@@ -77,13 +78,16 @@ def _safe_ttl(name: str, default: float) -> float:
 # dashboard refresh bursts (N concurrent admin tabs hit one MongoDB query).
 _LIST_ALL_CACHE: dict = {}
 _LIST_ALL_CACHE_TTL: float = _safe_ttl("TASKS_LIST_ALL_CACHE_TTL_SEC", 8.0)
-_LIST_ALL_CACHE_LOCK: asyncio.Lock | None = None
 
 # User-scoped task list cache (board column views). Same 8s default;
 # override via TASKS_LIST_USER_CACHE_TTL_SEC.
 _LIST_USER_CACHE: dict = {}
 _LIST_USER_CACHE_TTL: float = _safe_ttl("TASKS_LIST_USER_CACHE_TTL_SEC", 8.0)
-_LIST_USER_CACHE_LOCK: asyncio.Lock | None = None
+
+# One lock per distinct list query, alive while a request holds it. Equal requests
+# share one database read; different ones do not wait for each other: a board reads
+# a page per column, and one lock for all made the last ones time out (2026-12-24).
+_LIST_LOCKS: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
 # Task counts cache — cheap aggregation but called on every board render.
 _COUNTS_CACHE: dict = {}
@@ -91,18 +95,11 @@ _COUNTS_CACHE_TTL: float = _safe_ttl("TASKS_COUNTS_CACHE_TTL_SEC", 8.0)
 _COUNTS_CACHE_LOCK: asyncio.Lock | None = None
 
 
-def _get_list_all_lock() -> asyncio.Lock:
-    global _LIST_ALL_CACHE_LOCK
-    if _LIST_ALL_CACHE_LOCK is None:
-        _LIST_ALL_CACHE_LOCK = asyncio.Lock()
-    return _LIST_ALL_CACHE_LOCK
-
-
-def _get_list_user_lock() -> asyncio.Lock:
-    global _LIST_USER_CACHE_LOCK
-    if _LIST_USER_CACHE_LOCK is None:
-        _LIST_USER_CACHE_LOCK = asyncio.Lock()
-    return _LIST_USER_CACHE_LOCK
+def _list_lock(cache_key: str) -> asyncio.Lock:
+    lock = _LIST_LOCKS.get(cache_key)
+    if lock is None:
+        lock = _LIST_LOCKS[cache_key] = asyncio.Lock()
+    return lock
 
 
 def _get_counts_lock() -> asyncio.Lock:
@@ -272,7 +269,7 @@ async def list_tasks(
         if cached and time.monotonic() - cached["ts"] < _LIST_ALL_CACHE_TTL:
             tasks = cached["tasks"]
         else:
-            async with _get_list_all_lock():
+            async with _list_lock(cache_key):
                 cached = _LIST_ALL_CACHE.get(cache_key)
                 if cached and time.monotonic() - cached["ts"] < _LIST_ALL_CACHE_TTL:
                     tasks = cached["tasks"]
@@ -286,7 +283,7 @@ async def list_tasks(
         if cached and time.monotonic() - cached["ts"] < _LIST_USER_CACHE_TTL:
             tasks = cached["tasks"]
         else:
-            async with _get_list_user_lock():
+            async with _list_lock(cache_key):
                 cached = _LIST_USER_CACHE.get(cache_key)
                 if cached and time.monotonic() - cached["ts"] < _LIST_USER_CACHE_TTL:
                     tasks = cached["tasks"]

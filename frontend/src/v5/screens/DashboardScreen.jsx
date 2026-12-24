@@ -2,7 +2,7 @@
 import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import { useSafeData } from '../hooks/useSafeData';
-import { NEWEST_TASKS, WAITING_PAGES, listState, tasksFrom } from '../taskPages';
+import { NEWEST_TASKS, OPEN_PAGES, listState, tasksFrom } from '../taskPages';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Sparkline, Donut, BarChart } from '../components/Charts';
 import { Icon } from '../AppShell';
@@ -434,7 +434,7 @@ function DashboardScreen({ onNavigate } = {}) {
     usageTrend: '/api/observability/savings?period=week&bucket=day',
     providers: '/api/providers',
     tasks:     NEWEST_TASKS,
-    ...WAITING_PAGES,
+    ...OPEN_PAGES,
     // Totals per status: the list above is one page, the counts are not.
     taskCounts: '/api/tasks/counts',
     // Same source the Tasks board uses for its "To be approved" lane.
@@ -454,9 +454,9 @@ function DashboardScreen({ onNavigate } = {}) {
     [data.gated],
   );
   const boardTasks = React.useMemo(
-    () => tasksFrom(data, WAITING_PAGES).filter(t => !gatedIds.has(t.task_id || t.id)),
+    () => tasksFrom(data, OPEN_PAGES).filter(t => !gatedIds.has(t.task_id || t.id)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data.tasks, ...Object.keys(WAITING_PAGES).map(key => data[key]), gatedIds],
+    [data.tasks, ...Object.keys(OPEN_PAGES).map(key => data[key]), gatedIds],
   );
 
   // Map /api/tasks/ to the Open Tasks widget (exclude finished/failed)
@@ -596,7 +596,7 @@ function DashboardScreen({ onNavigate } = {}) {
       .map(t => ({ id: t.task_id || t.id, title: t.title, status: t.status })),
   ], [gatedTasks, boardTasks]);
 
-  const lists = listState(states, ['tasks', 'gated', ...Object.keys(WAITING_PAGES)]);
+  const lists = listState(states, ['tasks', 'gated', ...Object.keys(OPEN_PAGES)]);
   // The lists are capped; the totals per status are not.
   const waitingTotal = React.useMemo(() => {
     const { counts, awaiting_approval: gatedBy } = data.taskCounts || {};
