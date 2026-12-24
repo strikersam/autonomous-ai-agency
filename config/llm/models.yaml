@@ -114,8 +114,37 @@ models:
     supports_tools: true            # confirmed by probe run 33220369591 (2026-08-28)
     supports_function_calling: true
     supports_streaming: true
-    priority: 10                    # promoted to default priority (was 34)
+    # Explicit-only since 2026-12-24: NVIDIA answers HTTP 404 for it (probe run
+    # 51574612699) while still listing it. Kept declared because it came back
+    # once before and saved settings may name it. Re-promote only after a probe.
+    priority: 99
     speed_tier: slow
+
+  # Default since 2026-12-24. Answered 8 of 8 probe calls in about 3 s each (runs
+  # 51574612699, 51575295020, 51581954664) and returned tool_calls.
+  nvidia/nemotron-3.5-super-vl-120b-a12b:
+    provider: nvidia
+    display_name: Nemotron 3.5 Super VL 120B (NVIDIA NIM, free)
+    context_window: 262144          # conservative: OpenRouter lists 1M for it
+    max_output_tokens: 32768
+    supports_tools: true            # probed: returned tool_calls[get_weather]
+    supports_function_calling: true
+    supports_streaming: true
+    priority: 10
+    speed_tier: medium
+
+  # Answered every completion on 2026-12-24 with tool_calls; one of its eight
+  # tool requests hung (run 51581951368), so it is the first fallback.
+  qwen/qwen4-35b-a3b:
+    provider: nvidia
+    display_name: Qwen4 35B-A3B (NVIDIA NIM, free)
+    context_window: 131072          # conservative: not published by the endpoint
+    max_output_tokens: 16384
+    supports_tools: true            # probed: returned tool_calls[get_weather]
+    supports_function_calling: true
+    supports_streaming: true
+    priority: 26
+    speed_tier: fast
 
   # deepseek-ai/deepseek-v4.1-flash was declared here on 2026-09-22 without a
   # live probe. In production on 2026-09-27 every attempt to it timed out at
@@ -697,7 +726,7 @@ models:
     supports_streaming: true
     input_cost_per_1m: 0.0
     output_cost_per_1m: 0.0
-    priority: 65
+    priority: 99                    # explicit-only: HTTP 404 since 2026-12-24
     speed_tier: medium
 
   # cohere/north-mini-code:free removed 2026-12-05 (404): OpenRouter answered
@@ -742,7 +771,7 @@ models:
     supports_streaming: true
     input_cost_per_1m: 0.0
     output_cost_per_1m: 0.0
-    priority: 68
+    priority: 65
     speed_tier: medium
 
   openrouter/free:

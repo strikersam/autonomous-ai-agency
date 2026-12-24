@@ -92,6 +92,14 @@ def _auth_headers(provider, key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
+def _as_production(payload: dict | None) -> dict | None:
+    """*payload* as the app sends it: thinking is off for Nemotron 3 models."""
+    if payload is None:
+        return None
+    from packages.ai.router import with_nemotron_thinking_off
+    return with_nemotron_thinking_off(payload)
+
+
 def _request(provider, path: str, key: str, payload: dict | None = None) -> dict:
     """One request to a provider. Raises on transport or HTTP error."""
     base = (provider.base_url or "").rstrip("/")
@@ -201,7 +209,8 @@ def probe_tools(provider, key: str, model_id: str) -> bool:
         "messages": [{"role": "user", "content": "What is the weather in Paris?"}],
         "tools": [_PROBE_TOOL],
         "tool_choice": "auto",
-        spec["wraps_max_tokens"]: 128,
+        # A reasoning model can spend 128 tokens thinking before it calls the tool.
+        spec["wraps_max_tokens"]: 512,
     }
     try:
         body = _request(provider, spec["path"], key, payload)

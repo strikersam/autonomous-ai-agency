@@ -121,16 +121,16 @@ def _register_defaults() -> None:
     # Probed live 2026-08-28 (catalogue-probe run 33201732226): serves, and
     # emits tool_calls.
     # nvidia/nemotron-3-super-120b-a12b retired 2026-10-30 (HTTP 404, issue #1813).
-    # Replaced by nemotron-3-ultra-550b-a55b as the default NVIDIA NIM model.
+    # nemotron-3-ultra-550b-a55b followed on 2026-12-24 (HTTP 404, run 51574612699).
     register(ModelInfo(
-        model_id="nvidia/nemotron-3-ultra-550b-a55b",
+        model_id="nvidia/nemotron-3.5-super-vl-120b-a12b",
         provider_id="nvidia",
-        display_name="Nemotron 3 Ultra 550B-a55b",
-        supports_tools=True,   # confirmed by probe run 33220369591 (2026-08-28)
+        display_name="Nemotron 3.5 Super VL 120B-a12b",
+        supports_tools=True,   # confirmed by probe run 51575295020 (2026-12-24)
         supports_streaming=True,
         context_window=32768,
         max_output_tokens=4096,
-        speed_tier="slow",
+        speed_tier="medium",
         input_cost_per_1m=0.0,
         output_cost_per_1m=0.0,
         priority=10,
@@ -148,7 +148,7 @@ def _register_defaults() -> None:
         input_cost_per_1m=0.0,
         output_cost_per_1m=0.0,
         priority=10,
-        fallback_model="nvidia/nemotron-3-ultra-550b-a55b",
+        fallback_model="nvidia/nemotron-3.5-super-vl-120b-a12b",
     ))
 
     # Groq (free, fast). Groq's live free models are the GPT-OSS pair registered
@@ -204,7 +204,7 @@ def _register_defaults() -> None:
         priority=12,
         # Was gemini-2.0-flash, never registered here. Falls back across
         # providers, which is the pattern the free-tier entries already use.
-        fallback_model="nvidia/nemotron-3-ultra-550b-a55b",
+        fallback_model="nvidia/nemotron-3.5-super-vl-120b-a12b",
     ))
 
     # Ollama (local, no cost)

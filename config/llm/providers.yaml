@@ -148,7 +148,7 @@ providers:
     # key for 30 s, every other NVIDIA model was skipped, and agent calls failed
     # with "All 1 brain provider attempt(s) failed: nvidia HTTP 429".
     rate_limit_scope: model
-    default_model: ${NVIDIA_DEFAULT_MODEL:-nvidia/nemotron-3-ultra-550b-a55b}
+    default_model: ${NVIDIA_DEFAULT_MODEL:-nvidia/nemotron-3.5-super-vl-120b-a12b}
     notes: The always-on free floor. Kept last among free tiers on purpose.
 
   google:

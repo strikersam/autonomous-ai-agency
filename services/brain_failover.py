@@ -772,11 +772,12 @@ _PROVIDER_REGISTRY: list[dict[str, Any]] = [
         # candidates (see below). Kept in step with it so an import failure
         # cannot resurrect ids that answer 410/404 (glm-5.2, llama-4-*, ...).
         # nemotron-3-super-120b-a12b retired 2026-10-30 (HTTP 404, issue #1813).
-        "default_model": "nvidia/nemotron-3-ultra-550b-a55b",
+        "default_model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
         "models": [
-            "nvidia/nemotron-3-ultra-550b-a55b",
-            "thinkingmachines/inkling-2-small",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "qwen/qwen4-35b-a3b",
             "poolside/laguna-xs-2.1",
+            "thinkingmachines/inkling-2-small",
         ],
         "cooldown": 90.0,  # NVIDIA rate limits are ~40 req/min — 90s cooldown
     },
@@ -1028,9 +1029,8 @@ _PROVIDER_REGISTRY: list[dict[str, Any]] = [
         "key_env": "OPENROUTER_API_KEY",
         "base_url_env": "OPENROUTER_BASE_URL",
         "default_base_url": "https://openrouter.ai/api/v1",
-        "default_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "default_model": "nvidia/nemotron-3.5-super-vl:free",
         "models": [
-            "nvidia/nemotron-3-ultra-550b-a55b:free",
             "nvidia/nemotron-3.5-super-vl:free",
             "google/gemma-4-31b-it:free",
             "meta-llama/llama-3.3-70b-instruct",
