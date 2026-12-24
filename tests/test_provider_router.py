@@ -335,8 +335,8 @@ def test_provider_router_from_env_prioritizes_nvidia_nemotron_default(monkeypatc
     # Its replacement, the 120B super, answered every probe until 2026-10-20
     # and has returned 404 since (#1813). The 550B ultra is the documented
     # fallback: intermittent in 2026-08, it answered with real tool_calls in
-    # probe runs 33220369591 and 33241283346 and is not on the drift list.
-    assert router.providers[0].default_model == "nvidia/nemotron-3-ultra-550b-a55b"
+    # probe runs 33220369591 and 33241283346, then went 404 on 2026-12-24.
+    assert router.providers[0].default_model == "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 
 @pytest.mark.anyio

@@ -4270,7 +4270,7 @@ def _nvidia_nim_provider_record() -> Optional[Dict]:
     ).rstrip("/").removesuffix("/v1")
     model = (
         # nemotron-3-super-120b-a12b retired 2026-10-30 (HTTP 404, issue #1813).
-        os.environ.get("NVIDIA_DEFAULT_MODEL") or "nvidia/nemotron-3-ultra-550b-a55b"
+        os.environ.get("NVIDIA_DEFAULT_MODEL") or "nvidia/nemotron-3.5-super-vl-120b-a12b"
     )
     return {
         "provider_id": "nvidia-nim",

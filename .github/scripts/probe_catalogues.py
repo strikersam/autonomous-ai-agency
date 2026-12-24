@@ -92,6 +92,14 @@ def _auth_headers(provider, key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
+def _as_production(payload: dict | None) -> dict | None:
+    """*payload* as the app sends it: thinking is off for Nemotron 3 models."""
+    if payload is None:
+        return None
+    from packages.ai.router import with_nemotron_thinking_off
+    return with_nemotron_thinking_off(payload)
+
+
 def _request(provider, path: str, key: str, payload: dict | None = None) -> dict:
     """One request to a provider. Raises on transport or HTTP error."""
     base = (provider.base_url or "").rstrip("/")
@@ -99,6 +107,7 @@ def _request(provider, path: str, key: str, payload: dict | None = None) -> dict
     if (provider.auth_style or "").lower() == "query" and key:
         url = f"{url}?{urllib.parse.urlencode({'key': key})}"
 
+    payload = _as_production(payload)
     data = json.dumps(payload).encode() if payload is not None else None
     headers = {
         "Accept": "application/json",
@@ -131,6 +140,15 @@ def list_models(provider, key: str) -> list[dict]:
     return [record for record in records if isinstance(record, dict)]
 
 
+def _why_empty(choice: dict, text: str) -> str:
+    """Why a 200 carried no text: a cut-off and hidden thinking look the same."""
+    if text:
+        return ""
+    message = choice.get("message") or {}
+    thinking = message.get("reasoning_content") or message.get("reasoning") or ""
+    return f" (no text; finish={choice.get('finish_reason')}, thinking={len(str(thinking))} chars)"
+
+
 def probe_chat(provider, key: str, model_id: str) -> tuple[bool, str]:
     """Send the smallest possible completion.
 
@@ -149,7 +167,8 @@ def probe_chat(provider, key: str, model_id: str) -> tuple[bool, str]:
     payload = {
         "model": model_id,
         "messages": [{"role": "user", "content": "Reply with the word: ok"}],
-        spec["wraps_max_tokens"]: 8,
+        # 8 tokens cut reasoning models off mid-thought: HTTP 200, empty text.
+        spec["wraps_max_tokens"]: 256,
     }
     try:
         body = _request(provider, spec["path"], key, payload)
@@ -163,7 +182,7 @@ def probe_chat(provider, key: str, model_id: str) -> tuple[bool, str]:
     choices = body.get("choices") or body.get("content") or [{}]
     first = choices[0] if isinstance(choices, list) and choices else {}
     text = (first.get("message") or {}).get("content") or first.get("text") or ""
-    print(f"    {model_id}: HTTP 200 — {str(text)[:80]!r}")
+    print(f"    {model_id}: HTTP 200 — {str(text)[:80]!r}{_why_empty(first, text)}")
     return True, "HTTP 200"
 
 
@@ -201,7 +220,8 @@ def probe_tools(provider, key: str, model_id: str) -> bool:
         "messages": [{"role": "user", "content": "What is the weather in Paris?"}],
         "tools": [_PROBE_TOOL],
         "tool_choice": "auto",
-        spec["wraps_max_tokens"]: 128,
+        # A reasoning model can spend 128 tokens thinking before it calls the tool.
+        spec["wraps_max_tokens"]: 512,
     }
     try:
         body = _request(provider, spec["path"], key, payload)

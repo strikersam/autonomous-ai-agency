@@ -72,7 +72,7 @@ def _resolve_nvidia_default_model() -> str:
         return SAFE_DEFAULT_MODEL
     except Exception:
         # nemotron-3-super-120b-a12b retired 2026-10-30 (HTTP 404, issue #1813).
-        return "nvidia/nemotron-3-ultra-550b-a55b"
+        return "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 
 _NVIDIA_DEFAULT_MODEL = _resolve_nvidia_default_model()

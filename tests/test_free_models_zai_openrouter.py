@@ -16,7 +16,7 @@ from services import brain_failover as bf
 ZAI_URL = "https://api.z.ai/api/paas/v4"
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 ZAI_FREE = "glm-4.5-flash"
-OPENROUTER_FREE = "nvidia/nemotron-3-ultra-550b-a55b:free"
+OPENROUTER_FREE = "nvidia/nemotron-3.5-super-vl:free"
 # HTTP 404 "This model is unavailable for free" on 2026-12-23.
 NO_LONGER_FREE = ("nvidia/nemotron-3-super-120b-a12b:free", "qwen/qwen3.8-27b:free")
 
