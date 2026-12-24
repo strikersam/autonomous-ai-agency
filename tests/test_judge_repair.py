@@ -75,7 +75,7 @@ async def test_a_fix_that_did_not_work_keeps_the_verdict_and_the_finished_steps(
 async def test_only_the_fix_itself_is_committed_and_a_lost_commit_is_no_approval(tmp_path, commits_work):
     runner, committed = _Reviewed(_repo(tmp_path / "a"), [NO, YES]), []
     runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
-    runner._commit_step = lambda text, files: committed.append(files) or ("abc" if commits_work else None)
+    runner._commit_step = lambda text, files, deleted=(): committed.append(files) or ("abc" if commits_work else None)
     steps = [{"step_id": n, "status": "applied", "description": "d", "changed_files": [f"f{n}.md"]} for n in (1, 2, 3)]
     commits = []
     judge, paused = await runner._judge_and_revise(
@@ -385,7 +385,7 @@ async def test_an_earlier_file_changed_by_a_later_step_is_committed_before_the_r
     runner = _Reviewed(root, [YES])
     runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
     if not commits_work:
-        runner._commit_step = lambda text, files: None
+        runner._commit_step = lambda text, files, deleted=(): None
     steps, commits = [{"step_id": 1, "status": "applied", "changed_files": ["[id].md"]}], ["base"]
     judge, _ = await runner._judge_and_revise(
         PLAN, steps, commits, None, resume=None, restored=0, auto_commit=True, user_id=None, memory_store=None)

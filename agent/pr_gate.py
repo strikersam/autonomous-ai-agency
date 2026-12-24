@@ -67,7 +67,7 @@ _GUARD_TESTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 # A file is "gutted" when it loses at least this many lines and more than
 # twice what it gains. From #1696: App.js -62/+26, index.html -1490/+51.
 _GUT_MIN_DELETED = 40
-_REMOVAL_WORDS = re.compile(r"\b(delete|remove|drop|rewrite|replace|deprecate)\b", re.I)
+_REMOVAL_WORDS = re.compile(r"\b(delete|remove|drop|rewrite|replace|deprecate|move|rename)\b", re.I)
 _JUDGE_REJECT = {"REJECTED", "BLOCKED"}
 
 
@@ -159,7 +159,7 @@ def _check_scope(ctx: _Ctx) -> None:
 
 
 def _numstat(ctx: _Ctx) -> dict[str, tuple[int, int]] | None:
-    rc, out = _run(["git", "diff", "--ignore-cr-at-eol", "--numstat", ctx.base_ref or "", "--", *ctx.changed], ctx.root)
+    rc, out = _run(["git", "diff", "--no-renames", "--ignore-cr-at-eol", "--numstat", ctx.base_ref or "", "--", *ctx.changed], ctx.root)
     if rc != 0:
         return None
     stats: dict[str, tuple[int, int]] = {}

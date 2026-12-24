@@ -114,13 +114,19 @@ Each sandbox gets 1 CPU, 512 processes and `HOODY_SANDBOX_MEMORY_MB` of memory (
 default), and at most `HOODY_MAX_SANDBOXES` (2) run at once. Both are in Settings → Platform
 controls → Governance and apply to the next sandbox. Keep their product below the server's
 free memory (`free -m`): the defaults suit a 3 GB server. When every slot is busy a task
-waits up to 2 minutes, then tries the next provider. **With no other provider it runs without
-a sandbox, on the backend**, so keep a second provider in `SANDBOX_PROVIDER` if that matters.
+waits up to 2 minutes, then tries the next provider, and with no other provider tries again a
+minute later.
+
+Agents never move to the backend's own server (`TASKS_ONLY_IN_SANDBOX`, on by default). When a
+sandbox cannot open, stops answering or fills the disk, it is removed, the task waits, and the
+next sandbox goes on from the last finished step. The Doctor row "Task sandbox" shows whether
+this is in force.
 
 A sandbox is removed when its task ends. If the backend restarts mid-task, the sandbox
 removes itself about `E2B_TIMEOUT_SEC` (660) seconds after the last tool call and frees its slot. **Disk is
 not capped**: one sandbox can fill the 20 GB disk while it runs, and that disk is shared with
-anything else on the box.
+anything else on the box. With under 2 GB free, an open first removes stopped sandboxes and
+unused image layers, and refuses to start if that is not enough; it touches nothing else.
 Watch free space (`df -h /`), and list or remove leftovers by hand:
 
 ```bash

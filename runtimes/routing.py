@@ -34,6 +34,7 @@ from runtimes.base import (
     TaskResult,
     TaskSpec,
 )
+from services.sandbox_loss import may_run_tasks, sandbox_required
 
 if TYPE_CHECKING:
     from runtimes.registry import RuntimeCapabilityRegistry
@@ -344,6 +345,8 @@ class RuntimeRoutingPolicyEngine:
             or spec.provider_preference
             or self._policy.preferred_runtime_id
         )
+        if preferred_id and not may_run_tasks(preferred_id):
+            preferred_id = "internal_agent"  # works in the same sandboxes, and can resume
         runtime, candidates_info = self._pick_runtime(task_type, preferred_id)
 
         if runtime is None:
@@ -409,11 +412,16 @@ class RuntimeRoutingPolicyEngine:
                     - "health": health snapshot as a dict or `None`
         """
         candidates = self._registry.capable_of(task_type)
+        if sandbox_required() and not any(
+                may_run_tasks(a.RUNTIME_ID) and self._health.is_available(a.RUNTIME_ID) for a in candidates):
+            # Mostly runtimes on the app's own server declare e.g. git work, which the built-in
+            # agent does as well, and in a sandbox.
+            candidates = [*candidates, *filter(None, [self._registry.get("internal_agent")])]
         candidates_info: list[dict[str, object]] = []
         available = []
         for a in candidates:
             health = self._health.get_health(a.RUNTIME_ID)
-            is_avail = self._health.is_available(a.RUNTIME_ID)
+            is_avail = self._health.is_available(a.RUNTIME_ID) and may_run_tasks(a.RUNTIME_ID)
             candidates_info.append({
                 "runtime_id": a.RUNTIME_ID,
                 "tier": a.TIER.value,
@@ -483,7 +491,7 @@ class RuntimeRoutingPolicyEngine:
                               key=lambda fid: fid == primary_runtime.RUNTIME_ID)
         for fid in fallback_ids:
             fb_runtime = self._registry.get(fid)
-            if fb_runtime and self._health.is_available(fid):
+            if fb_runtime and may_run_tasks(fid) and self._health.is_available(fid):
                 # Govern every fallback, not just the primary. A fallback runs a
                 # *different* adapter than the one checked in route_and_execute,
                 # so checking only the primary would let a restricted agent

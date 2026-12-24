@@ -13,7 +13,9 @@ Isolation and capacity (the box is small, so sandboxes must not starve it):
 * a container exits by itself ``config.timeout_sec`` after the last keepalive, so
   one orphaned by a backend restart frees its slot;
 * ``--rm`` deletes its filesystem when it stops, and each open also removes
-  sandbox containers older than ``_MAX_AGE_SEC``.
+  sandbox containers older than ``_MAX_AGE_SEC``;
+* an open first makes room when the box's disk runs low, and fails when it cannot, so
+  the task waits instead of starting in a sandbox it cannot finish in.
 
 The SSH host key is pinned (``HOODY_SSH_HOST_KEY``); without it the provider
 refuses to connect rather than trust whatever answers on that address.
@@ -41,6 +43,7 @@ _START_TIMEOUT_SEC = 600  # the first open pulls the image
 _LIMITS = ("--cpus", "1", "--pids-limit", "512", "--security-opt", "no-new-privileges")
 _SLOT_WAIT_SEC = 120  # how long an open waits for a free slot
 _SLOT_POLL_SEC = 3
+_MIN_FREE_MB = 2048  # below this an open cleans up first; a repo with its packages needs about 1 GB
 _BUSY_EXIT = 75  # EX_TEMPFAIL, from _ADMIT when no slot is free
 
 # Counting and starting under one non-blocking lock: two opens that both counted
@@ -112,6 +115,19 @@ async def _ssh(conn: Any, argv: list[str], *, timeout: float | None = None,
     return HoodyCommandResult(_text(proc.stdout), _text(proc.stderr), int(code))
 
 
+# Docker's own words when the container is gone or Docker is down. ``docker exec`` reports
+# that as a failed command, which must not pass for the command's own answer.
+_GONE = ("Error response from daemon:", "Error: No such container", "Cannot connect to the Docker daemon")
+
+
+async def _exec(conn: Any, argv: list[str], **kwargs: Any) -> HoodyCommandResult:
+    """:func:`_ssh` for ``docker exec``; raises ``ConnectionError`` when the container is gone."""
+    res = await _ssh(conn, argv, **kwargs)
+    if res.exit_code != 0 and res.stderr.strip().startswith(_GONE):
+        raise ConnectionError(f"hoody: the sandbox is gone: {res.stderr.strip()[:200]}")
+    return res
+
+
 class _Commands:
     def __init__(self, conn: Any, name: str) -> None:
         self._conn, self._name = conn, name
@@ -120,15 +136,15 @@ class _Commands:
                   background: bool = False) -> HoodyCommandResult:
         """Run *cmd* under bash in the container. ``timeout=0`` means no limit, as on E2B."""
         if background:
-            return await _ssh(self._conn, ["docker", "exec", "-d", "-w", _WORKDIR,
-                                           self._name, "bash", "-c", cmd], timeout=30)
+            return await _exec(self._conn, ["docker", "exec", "-d", "-w", _WORKDIR,
+                                            self._name, "bash", "-c", cmd], timeout=30)
         argv = ["docker", "exec", "-w", _WORKDIR, self._name]
         if timeout:
             # Kill the command in the container too: an SSH-side timeout alone left it
             # running, holding the sandbox's CPU and memory until the container went.
             argv += ["timeout", "-k", "5", str(int(timeout)), "bash", "-c", cmd]
-            return await _ssh(self._conn, argv, timeout=timeout + 15)
-        return await _ssh(self._conn, argv + ["bash", "-c", cmd], timeout=None)
+            return await _exec(self._conn, argv, timeout=timeout + 15)
+        return await _exec(self._conn, argv + ["bash", "-c", cmd], timeout=None)
 
 
 class _Files:
@@ -138,15 +154,15 @@ class _Files:
     async def write(self, path: str, data: str | bytes) -> None:
         payload = data.encode("utf-8") if isinstance(data, str) else data
         script = 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"'
-        res = await _ssh(self._conn, ["docker", "exec", "-i", self._name, "sh", "-c",
-                                      script, "sh", path], timeout=120, stdin=payload)
+        res = await _exec(self._conn, ["docker", "exec", "-i", self._name, "sh", "-c",
+                                       script, "sh", path], timeout=120, stdin=payload)
         if res.exit_code != 0:
             raise OSError(f"write {path} failed: {res.stderr.strip()[:200]}")
 
     async def read(self, path: str) -> str:
         """Return the file as text; a missing file raises ``FileNotFoundError``."""
-        res = await _ssh(self._conn, ["docker", "exec", self._name, "cat", "--", path],
-                         timeout=120)
+        res = await _exec(self._conn, ["docker", "exec", self._name, "cat", "--", path],
+                          timeout=120)
         if res.exit_code != 0:
             if "No such file" in res.stderr:
                 raise FileNotFoundError(path)
@@ -214,6 +230,36 @@ async def reap_stale(conn: Any, now: float | None = None) -> int:
         await _remove(conn, stale)
         log.warning("Hoody sandbox: removed %d leaked container(s)", len(stale))
     return len(stale)
+
+
+async def _free_mb(conn: Any) -> int | None:
+    """Free space where Docker keeps its data, in MB; ``None`` when unknown."""
+    res = await _ssh(conn, ["sh", "-c", "df -Pm /var/lib/docker 2>/dev/null || df -Pm /"], timeout=30)
+    try:
+        return int(res.stdout.splitlines()[1].split()[3])
+    except (IndexError, ValueError):
+        return None
+
+
+async def make_room(conn: Any) -> None:
+    """Clean the box's disk when it runs low; raise ``RuntimeError`` when that is not enough.
+
+    Removes stopped sandboxes and image layers no image uses. Running sandboxes, other
+    containers, named images, volumes and build caches are not touched.
+    """
+    free = await _free_mb(conn)
+    if free is None or free >= _MIN_FREE_MB:
+        return
+    log.warning("Hoody sandbox: %d MB free on the server; cleaning up", free)
+    for argv in (["docker", "container", "prune", "-f", "--filter", f"label={_LABEL}"],
+                 ["docker", "image", "prune", "-f"]):
+        try:
+            await _ssh(conn, argv, timeout=120)
+        except Exception as exc:  # noqa: BLE001 - the measurement below decides
+            log.warning("Hoody sandbox: cleanup step %s failed: %s", argv[1], exc)
+    free = await _free_mb(conn)
+    if free is not None and free < _MIN_FREE_MB:
+        raise RuntimeError(f"hoody: only {free} MB free on the server after cleaning up")
 
 
 async def _connect(config: Any) -> Any:
@@ -319,6 +365,7 @@ async def open_hoody_sandbox(config: Any) -> HoodySandbox:
             await reap_stale(conn)
         except Exception as exc:  # noqa: BLE001 - reaping is housekeeping, not a gate
             log.warning("Hoody sandbox: stale-container sweep failed: %s", exc)
+        await make_room(conn)
         image = config.template or _DEFAULT_IMAGE
         await _ensure_image(conn, image)
         await _start(conn, [

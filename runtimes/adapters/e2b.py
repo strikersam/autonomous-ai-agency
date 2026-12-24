@@ -47,8 +47,23 @@ from services.e2b_config import (
 from services.e2b_sandbox import E2BSandboxSession
 from runtimes.quarantine import is_e2b_account_refusal as _is_account_refusal
 from runtimes.quarantine import quarantine, quarantined
+from runtimes.sandbox_wait import waiting_result
+from services.sandbox_loss import SandboxLost, sandbox_required
 
 log = logging.getLogger("runtime.e2b")
+
+
+async def _brain() -> tuple[str, dict[str, str] | None]:
+    """The provider the built-in agent uses, as ``(base URL, headers)``."""
+    try:
+        from services.workflow_orchestrator import resolve_provider_for
+
+        base, headers, _ = await resolve_provider_for("internal_agent")
+        if base:
+            return base, {k: v for k, v in (headers or {}).items() if k != "Content-Type"} or None
+    except Exception:  # noqa: BLE001 - the runner's own provider chain still applies
+        log.warning("Could not resolve a provider for the sandbox runtime", exc_info=True)
+    return "http://localhost:11434", None
 
 
 class E2BAdapter(RuntimeAdapter):
@@ -178,6 +193,7 @@ class E2BAdapter(RuntimeAdapter):
         try:
             # The whole provider chain, not just its first provider (failover).
             session = E2BSandboxSession()
+            session.required = sandbox_required()
             await session.open()
         except Exception as exc:
             # Re-raise as RuntimeExecutionError so the coordinator can record
@@ -186,6 +202,9 @@ class E2BAdapter(RuntimeAdapter):
                 await session.close()
             if _is_account_refusal(exc):
                 quarantine(self.RUNTIME_ID, f"E2B account refused sandbox creation: {exc}")
+            if sandbox_required():
+                return await waiting_result(
+                    self.RUNTIME_ID, spec, SandboxLost(f"no sandbox could be opened: {exc}"))
             raise RuntimeExecutionError(
                 self.RUNTIME_ID,
                 f"E2B sandbox open failed: {exc}",
@@ -196,6 +215,8 @@ class E2BAdapter(RuntimeAdapter):
         # the coordinator's timeout cancelling us.
         try:
             return await self._execute_in_session(spec, session, config, started)
+        except SandboxLost as lost:
+            return await waiting_result(self.RUNTIME_ID, spec, lost)
         finally:
             await asyncio.shield(session.close())
 
@@ -242,7 +263,10 @@ class E2BAdapter(RuntimeAdapter):
                 spec.task_id,
             ) from exc
 
+        ollama_base, provider_headers = await _brain()
         runner = AgentRunner(
+            ollama_base=ollama_base,
+            provider_headers=provider_headers,
             # Host-side staging dir; never written when E2B is attached
             # (runner._mcp is the sandbox). Use tempfile.gettempdir() rather
             # than a hardcoded /tmp so the path resolves correctly on Windows
