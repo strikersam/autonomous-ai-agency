@@ -66,6 +66,7 @@ class Initiative:
     # Provenance — where an auto-generated initiative came from and why it scored.
     source: str = "manual"
     rationale: str = ""
+    source_url: str = ""  # where an idea from outside was published
     # Recoverable value per month, when the source can estimate one. Zero means
     # "not estimated", which is why consumers must not present it as a measured
     # figure. It lives here rather than only inside `rationale` prose because

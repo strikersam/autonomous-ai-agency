@@ -266,3 +266,83 @@ async def test_a_person_acting_during_verification_wins(store, monkeypatch):
     monkeypatch.setattr(iv, "verify", verify)
     await ra.run_review_autopilot(store)
     assert (await store.get(task.task_id)).status is TaskStatus.IN_REVIEW
+
+
+# ── an outside idea that is not useful ───────────────────────────────────────
+
+def _evaluated(answer: str, *, approved: bool = True, tags=("portfolio", "research"), body: str | None = None) -> Task:
+    from tasks.models import TaskComment
+
+    task = _in_review(source="portfolio", tags=list(tags))
+    task.add_log("start", event_type="execution_context", actor="a", task_status=task.status)
+    quoted = "\n".join(f"> {line}" for line in answer.splitlines())
+    task.comments.append(TaskComment(author="dev", body=body or f"## Goal: g\n\n### Findings\n**Read it**\n\n{quoted}"))
+    if approved:
+        task.add_log("approved, no tests", event_type="verification_unbacked", actor="a", task_status=task.status)
+    return task
+
+
+async def _after_pass(store, task: Task) -> Task:
+    await store.create(task)
+    await ra.run_review_autopilot(store)
+    return await store.get(task.task_id)
+
+
+@pytest.mark.parametrize("line", ["NOT USEFUL: Ollama decodes itself.", "**NOT USEFUL:** Ollama decodes itself.",
+                                  "I read the source.\n\nNOT USEFUL: Ollama decodes itself.", "- NOT USEFUL: Ollama decodes itself.",
+                                  "See https://github.com/ollama/ollama/pull/99\nNOT USEFUL: Ollama decodes itself.",
+                                  "**NOT USEFUL: Ollama decodes itself.**", "NOT USEFUL: Ollama decodes itself.\n\n"])
+async def test_an_idea_judged_not_useful_is_closed_with_its_reason(store, line):
+    saved = await _after_pass(store, _evaluated(line))
+    assert saved.status is TaskStatus.WONT_DO and saved.verification is None and not saved.pending_agent_run
+    assert any(e.message.endswith("Ollama decodes itself.") for e in saved.execution_log)
+
+
+async def test_a_useful_idea_gets_its_run_to_build_it(store):
+    saved = await _after_pass(store, _evaluated("USEFUL: add a retry in agent/loop.py"))
+    assert saved.status is TaskStatus.IN_PROGRESS and saved.pending_agent_run
+
+
+@pytest.mark.parametrize("task", [
+    lambda: _evaluated("NOT USEFUL: no", approved=False),
+    lambda: _evaluated("NOT USEFUL: no", tags=("portfolio", "roadmap")),
+    lambda: _evaluated("", body="## Goal: answer NOT USEFUL: when it does not fit"),
+    lambda: _evaluated("NOT USEFUL: at first\nUSEFUL: after reading more"),
+    lambda: _evaluated("NOT USEFUL: the whole engine\n- USEFUL: only the retry in agent/loop.py"),
+    lambda: _evaluated("NOT USEFUL: the engine\n## USEFUL: only the retry"),
+    lambda: _evaluated("NOT USEFUL: the engine\n> USEFUL: only the retry"),
+    lambda: _evaluated("- USEFUL: if it speeds us up\n- NOT USEFUL: if Ollama does it\nI could not decide."),
+    lambda: _evaluated("The template says NOT USEFUL: reason"),
+], ids=["not approved", "our own work", "no findings", "changed its mind", "partly useful, list", "partly useful, heading", "partly useful, quote", "undecided", "only mentioned"])
+async def test_nothing_else_is_closed_as_not_useful(store, task):
+    assert (await _after_pass(store, task())).status is not TaskStatus.WONT_DO
+
+
+async def test_a_persons_comment_after_the_report_keeps_the_task_open(store):
+    from tasks.models import TaskComment
+
+    task = _evaluated("NOT USEFUL: no")
+    task.comments.append(TaskComment(author="o@x.com", body="Look again, I want this."))
+    assert (await _after_pass(store, task)).status is not TaskStatus.WONT_DO
+
+
+async def test_a_useful_idea_that_cites_another_projects_pull_request_is_still_built(store, monkeypatch):
+    _verifier(monkeypatch, "APPROVED")  # PR stands for the other project's pull request
+    saved = await _after_pass(store, _evaluated(f"See {PR}\nUSEFUL: add a retry in agent/loop.py"))
+    assert saved.status is TaskStatus.IN_PROGRESS and saved.pending_agent_run
+
+
+async def test_the_newest_pull_request_is_the_one_that_is_checked(store, monkeypatch):
+    from tasks import independent_verifier as iv
+    from tasks.models import TaskComment
+
+    seen: list[str] = []
+
+    async def verify(task, result):
+        seen.append(ra._PR_RE.search(result.output).group(0))
+
+    monkeypatch.setattr(iv, "verify", verify)
+    task = _evaluated("See https://github.com/ollama/ollama/pull/99\nUSEFUL: add a retry")
+    task.comments.append(TaskComment(author="dev", body=f"**PR:** {PR}"))
+    await _after_pass(store, task)
+    assert seen == [PR]

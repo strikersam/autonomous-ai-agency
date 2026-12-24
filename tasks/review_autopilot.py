@@ -20,6 +20,9 @@ by the live ``AGENCY_REVIEW_AUTOPILOT`` control (default on):
    verify; this also clears the tasks the 2026-10-11
    "diff unavailable" judge bug parked.
 
+   An idea from outside whose approved report ends in "NOT USEFUL: <why>" is
+   closed as Won't Do with that reason; it is never marked done.
+
 Outward-facing work (deploy, release, external writes) is never touched at
 either gate: those stay with a person. Every decision is logged on the task.
 """
@@ -71,6 +74,7 @@ class AutopilotResult:
     requeued: int = 0
     failed: int = 0
     waiting: int = 0
+    not_useful: int = 0
     notes: list[str] = field(default_factory=list)
 
 
@@ -188,7 +192,7 @@ class _RecordedRun:
     """A finished task's stored output, in the shape the independent verifier reads."""
 
     def __init__(self, task: Task) -> None:
-        texts = [task.result or ""] + [c.body for c in discussion(task)]
+        texts = [task.result or ""] + [c.body for c in reversed(discussion(task))]  # the verifier takes the first link
         self.output = "\n".join(t for t in texts if t)
         self.metadata: dict[str, Any] = {}
         self.artifacts: list[Any] = []
@@ -257,6 +261,38 @@ def _requeue(workflow: TaskWorkflowService) -> Apply:
     return apply
 
 
+_NOT_USEFUL = re.compile(r"(?:(?:[-*+#]+|\d+[.)])[ \t]+)*[*_]*NOT USEFUL[*_]*:[*_]*[ \t]*(.+)")
+
+
+def _evaluation(task: Task) -> str:
+    """The findings of an outside idea's latest run when that run changed no files, else ''.
+
+    Only the newest comment counts, so a person who answers the report keeps the task open. The
+    findings are quoted by agent/judge_brief.py, and only a run that changed no files has them.
+    """
+    if task.source != "portfolio" or "research" not in task.tags:
+        return ""
+    said = discussion(task)[-1:]
+    return said[0].body.partition("### Findings")[2] if said else ""
+
+
+def _not_useful(task: Task) -> str:
+    """Why an evaluated idea does not fit us, or '' unless the judged report ends with that answer."""
+    if not _times(task, "verification_unbacked"):
+        return ""
+    quoted = [line[1:].strip() for line in _evaluation(task).splitlines() if line.startswith(">")]
+    last = next((line for line in reversed(quoted) if line), "")
+    answer = _NOT_USEFUL.fullmatch(last)
+    return answer[1].rstrip(" *_")[:300] if answer else ""
+
+
+def _close_not_useful(workflow: TaskWorkflowService, why: str) -> Apply:
+    def apply(task: Task) -> None:
+        task.pending_agent_run = False
+        workflow.transition(task, TaskStatus.WONT_DO, actor=ACTOR, message=f"Evaluated, not useful for us: {why}")
+    return apply
+
+
 async def _review_one(task: Task, workflow: TaskWorkflowService,
                       budget: dict[str, int]) -> tuple[str, Apply] | None:
     """The decision on one in-review task, or None to leave it for a later pass.
@@ -270,7 +306,10 @@ async def _review_one(task: Task, workflow: TaskWorkflowService,
         return "failed", _fail(workflow, _failed_verdict_reason(task))
     if _logged(task, DECLINED):  # left in review by an earlier version of this pass
         return "failed", _fail(workflow, "The verifier could not pass it")
-    if _pull_request_linked(task):
+    # An evaluation changed nothing, so a pull request it links is another project's.
+    if why := _not_useful(task):
+        return "not_useful", _close_not_useful(workflow, why)
+    if _pull_request_linked(task) and not _evaluation(task):
         if budget["runs"] <= 0:
             return None
         budget["runs"] -= 1
@@ -311,9 +350,9 @@ async def run_review_autopilot(store: TaskStore | None = None) -> AutopilotResul
             await step(store, workflow, result)
         except Exception:
             log.exception("Review autopilot: %s failed", step.__name__)
-    if result.approved or result.declined or result.completed or result.requeued or result.failed or result.waiting:
-        log.info("Review autopilot: approved=%d declined=%d completed=%d requeued=%d failed=%d waiting=%d",
-                 result.approved, result.declined, result.completed, result.requeued, result.failed, result.waiting)
+    counts = {k: v for k, v in vars(result).items() if k != "notes"}
+    if any(counts.values()):
+        log.info("Review autopilot: %s", " ".join(f"{k}={v}" for k, v in counts.items()))
     return result
 
 
