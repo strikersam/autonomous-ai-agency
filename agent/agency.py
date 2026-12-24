@@ -943,7 +943,7 @@ class Agency:
                 future.result(timeout=limit)
             else:
                 # Fallback: fresh loop (only used before attach_main_loop)
-                asyncio.run(self._run_cycle_as_ceo())
+                asyncio.run(asyncio.wait_for(self._run_cycle_as_ceo(), limit))
         except TimeoutError:
             # The timeout error has an empty message, and the cycle kept running on
             # the main loop while the next tick started another (2026-11-15 13:16).

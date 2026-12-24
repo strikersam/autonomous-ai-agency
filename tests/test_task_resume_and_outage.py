@@ -1134,3 +1134,38 @@ async def test_a_step_that_failed_for_good_ends_the_run_and_starts_fresh(tmp_pat
     second = _Runner(_repo(tmp_path / "b"))
     await second.go()
     assert second.planned == 1, "the next attempt plans with the reason instead of repeating the step"
+
+
+async def test_the_next_planner_is_told_why_the_step_failed(tmp_path, monkeypatch):
+    from agent import lessons
+
+    monkeypatch.setattr(lessons, "_store", lessons.LessonStore(tmp_path / "lessons.db"))
+
+    class Fails(_Runner):
+        async def _execute_step(self, goal, step, *a, **kw):
+            return {**await super()._execute_step(goal, step, *a, **kw), "status": "failed", "issues": ["clock mixes units"]}
+
+    await Fails(_repo(tmp_path / "a")).go()
+    planner = AgentRunner(ollama_base="http://localhost:1", workspace_root=_repo(tmp_path / "b"))
+    planner._chat_json = AsyncMock(return_value=PLAN.model_dump())
+    await planner._generate_plan("x", [], None, 30)
+    assert "clock mixes units" in str(planner._chat_json.await_args.args[1])
+
+
+@pytest.mark.parametrize("fails_at,interrupted,next_ran", [(2, "time_budget", [2, 3]), (1, None, [1, 2, 3])])
+async def test_a_repair_that_did_not_fit_goes_first_next_time(tmp_path, fails_at, interrupted, next_ran):
+    """Only once: a step that had the whole budget to itself and still failed is a failure."""
+    class NoTime(_Runner):
+        def _exploration_time_up(self, share=0.6, expected_s=0.0):
+            return True
+
+        async def _execute_step(self, goal, step, *a, **kw):
+            result = await super()._execute_step(goal, step, *a, **kw)
+            return result if step["id"] != fails_at else {
+                **result, "status": "failed", "failure_phase": "empirical_verification", "issues": ["tests fail"]}
+
+    result = await NoTime(_repo(tmp_path / "a")).go()
+    assert result.get("interrupted") == interrupted
+    second = _Runner(_repo(tmp_path / "b"))
+    await second.go()
+    assert second.ran == next_ran

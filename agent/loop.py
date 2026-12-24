@@ -977,6 +977,10 @@ class AgentRunner:
                         interrupted = run_resume.OUTAGE
                         break
                     await resume.record(self, result)
+                    if result.get("out_of_time") and len(step_results) - restored > 1:
+                        # Earlier steps used the time its repair needed: it goes first in the next attempt.
+                        interrupted = run_resume.TIME_BUDGET
+                        break
                     if result.get("status") == "failed":
                         # A board task needs every step, so the rest cannot save it. Ending here gives
                         # the next attempt the reason now, instead of repeating this step for hours.

@@ -103,7 +103,10 @@ async def execute_with_repairs(
     failures: list[Any] = []
     tests_failed = False
     for attempt in range(1, MAX_REPAIRS + 1):
-        if not _failed_its_tests(result) or out_of_time(slowest):
+        if not _failed_its_tests(result):
+            break
+        if out_of_time(slowest):
+            result = {**result, "out_of_time": True}  # not repaired, which is not the same as beyond repair
             break
         log.info("step %s: its tests fail; repair %d of %d", step.get("id"), attempt, MAX_REPAIRS)
         tests_failed = tests_failed or _tests_failed(result)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import re
 import subprocess  # nosec B404 - constant git argv, list form (no shell)
+import time
 from pathlib import Path
 
 log = logging.getLogger("qwen-proxy")
@@ -17,6 +18,7 @@ _TASK_CHARS = 4_000
 _MAX_PHRASES = 12
 _COMMON = 4  # a phrase on more lines than this says nothing about where the problem is
 _MAX_PLACES = 10
+_SECONDS = 15.0  # for all searches together: they run on the task's own time
 _CODE = ("*.py", "*.js", "*.jsx", "*.ts", "*.tsx", "*.sh")
 _NOT_TESTS = (":!tests", ":!*/tests/*", ":!*.test.*")
 
@@ -31,11 +33,11 @@ def phrases(task: str) -> list[str]:
     return list(found)[:_MAX_PHRASES]
 
 
-def _grep(root: Path, phrase: str) -> list[str]:
+def _grep(root: Path, phrase: str, seconds: float) -> list[str]:
     try:
         proc = subprocess.run(  # nosec B603 B607 - constant git argv, list form (no shell)
             ["git", "grep", "-nIF", "-e", phrase, "--", *_CODE, *_NOT_TESTS],
-            cwd=root, capture_output=True, timeout=10)
+            cwd=root, capture_output=True, timeout=seconds)
     except (OSError, subprocess.SubprocessError):
         return []
     return proc.stdout.decode("utf-8", errors="replace").splitlines() if proc.returncode == 0 else []
@@ -43,14 +45,21 @@ def _grep(root: Path, phrase: str) -> list[str]:
 
 def places(root: str | Path, task: str) -> list[str]:
     """``path:line: text`` for the lines of code that hold words of *task*."""
+    from packages.runs.redaction import redact_text
+
     found: dict[str, None] = {}
+    deadline = time.monotonic() + _SECONDS
     for phrase in phrases(task):
-        hits = _grep(Path(root), phrase)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            log.warning("planning: the code search ran out of time")
+            break
+        hits = _grep(Path(root), phrase, left)
         if len(hits) <= _COMMON:
             for hit in hits:
                 path, _, rest = hit.partition(":")
                 line, _, text = rest.partition(":")
-                found.setdefault(f"{path}:{line}: {text.strip()[:160]}")
+                found.setdefault(f"{path}:{line}: {redact_text(text.strip())[:160]}")
     return list(found)[:_MAX_PLACES]
 
 

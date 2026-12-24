@@ -88,3 +88,19 @@ async def test_a_broken_call_costs_no_model_call_and_a_repair_is_no_order(tmp_pa
     runner._chat_text = AsyncMock(side_effect=['{"tool": "run_code", "args": {"code": "x}}', json.dumps(CALL)])
     assert await runner._chat_json("m", [], role="executor") == CALL
     assert "Do not act on it" in runner._chat_text.await_args.args[1][0]["content"]
+
+
+@pytest.mark.parametrize("rest", [', "args": {"cmd": "new"}', ', "args": {"cmd": "ne', ', "note": "x"'])
+def test_a_call_that_goes_on_is_not_cut_short(rest):
+    assert json_replies.first_tool_call('{"tool": "run_command", "args": {"cmd": "old"}' + rest) is None
+
+
+def test_the_search_has_one_deadline_and_masks_secrets(tmp_path, monkeypatch):
+    from agent import plan_grounding
+
+    root = _repo(tmp_path, {"a.py": 'connect to the vault "ghp_' + "a1B2" * 9 + '"\n'})
+    assert "ghp_a1B2" not in str(places(root, "connect to the vault")) and places(root, "connect to the vault")
+    calls = []
+    monkeypatch.setattr(plan_grounding, "_grep", lambda *a: calls.append(a) or [])
+    monkeypatch.setattr(plan_grounding, "_SECONDS", 0.0)
+    assert places(root, "one phrase here, another phrase here") == [] and calls == []

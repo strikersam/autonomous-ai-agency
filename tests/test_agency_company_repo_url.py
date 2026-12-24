@@ -116,3 +116,20 @@ def test_other_cycle_errors_log_the_exception_type(caplog) -> None:
     with caplog.at_level(logging.ERROR, logger="qwen-proxy"):
         agency._run_one_cycle()
     assert any("KeyError" in r.getMessage() for r in caplog.records), "an empty message must still name the error"
+
+
+def test_the_time_limit_also_holds_without_a_main_loop(monkeypatch, caplog) -> None:
+    import logging
+
+    import agent.agency as agency_mod
+
+    async def slow_cycle():
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(agency_mod, "_cycle_timeout_s", lambda: 0.2)
+    agency = Agency.__new__(Agency)
+    agency._main_loop = None
+    agency._run_cycle_as_ceo = slow_cycle
+    with caplog.at_level(logging.ERROR, logger="qwen-proxy"):
+        agency._run_one_cycle()
+    assert any("exceeded" in r.getMessage() for r in caplog.records)

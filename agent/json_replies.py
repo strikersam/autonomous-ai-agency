@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 # The bare "return a valid JSON object" was read as a request to run the tool call: the model
@@ -14,10 +15,15 @@ REPAIR_PROMPT = (
 )
 
 
+# What may follow complete ``args``: stray closers, or the start of a further call.
+_HARMLESS_TAIL = re.compile(r'["}\]\s]*\Z|\s*,\s*\{')
+
+
 def first_tool_call(raw: str) -> dict[str, Any] | None:
     """The first ``{"tool": ..., "args": {...}}`` in *raw* when only its last bracket is missing.
 
-    Nothing is guessed inside a value: ``args`` must be complete, so a cut-off text is never accepted.
+    Nothing is guessed inside a value: ``args`` must be complete, and further keys of the same object
+    (a second ``args``, say) are not ignored, so a cut-off or changed call is never accepted.
     """
     start = raw.find("{")
     if start < 0:
@@ -40,6 +46,8 @@ def first_tool_call(raw: str) -> dict[str, Any] | None:
             if depth <= 0:
                 return None
             if depth == 1:
+                if not _HARMLESS_TAIL.match(raw, i + 1):
+                    return None
                 try:
                     call = json.loads(raw[start:i + 1] + "}")
                 except json.JSONDecodeError:
