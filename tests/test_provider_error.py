@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -45,11 +46,20 @@ def test_reads_the_sentence_from_each_error_shape(body, expected):
         "https://tunnel.example.dev/v1?key=abc",
         "owner@example.com",
         "Bearer short1",
+        "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+        "aB3dE-fG7hI_jK1lMnOpQrStUvWxYz0123456789",
+        "abcd1234efgh.IjKlMnOpQrStUv",
+        "hf_abcdefghij",
+        "SK-abcdefgh",
+        "key_sk-abcdefgh",
+        "3f9a1b2c****c1d2",
+        "my-tunnel-abc.trycloudflare.com",
+        "10.1.2.3:11434",
     ],
 )
 def test_never_repeats_anything_that_identifies_a_key_or_account(secret):
     shown = provider_message(_body(f"Refused for {secret} today"))
-    assert secret not in shown and shown.startswith("Refused for [") and shown.endswith("today")
+    assert secret not in shown and shown.startswith("Refused for ") and shown.endswith("] today")
 
 
 def test_the_configured_key_is_hidden_whatever_it_looks_like():
@@ -58,7 +68,7 @@ def test_the_configured_key_is_hidden_whatever_it_looks_like():
 
 def test_model_ids_stay_readable_and_long_text_is_cut():
     text = "Model nvidia/nemotron-3-ultra-550b-a55b is overloaded"
-    assert provider_message(_body(text)) == text
+    assert provider_message(_body(text), model="nvidia/nemotron-3-ultra-550b-a55b") == text
     assert len(provider_message(_body("word " * 200))) <= MAX_MESSAGE_CHARS
 
 
@@ -71,11 +81,36 @@ def test_model_ids_stay_readable_and_long_text_is_cut():
         ("API key expired. Please renew the API key.", True),
         ("User location is not supported for the API use.", False),
         ("Invalid value for temperature", False),
+        ("The API key you provided is invalid", True),
+        ("You sent a valid API key but the request body is malformed", False),
+        ("Your api key is valid, but parameter temperature is invalid", False),
+        ("api_key: field not found in request body", False),
         ("", False),
     ],
 )
 def test_key_refused(message, refused):
     assert key_refused(message) is refused
+
+
+def test_half_a_character_pair_cannot_break_the_response():
+    shown = provider_message('{"error": {"message": "bad \\ud800 value"}}')
+    assert shown.encode("utf-8") and shown.startswith("bad ")
+
+
+@pytest.mark.parametrize("unit", ["a.", "a-", "sk-", "a@", "1"])
+def test_hostile_text_is_read_quickly(unit):
+    start = time.perf_counter()
+    provider_message(_body(unit * 9_000))
+    assert time.perf_counter() - start < 0.5
+
+
+def test_ollama_timeout_is_a_timeout(monkeypatch):
+    async def get(_self, _url, **_kw):
+        raise httpx.ReadTimeout("slow")
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    result = asyncio.run(brain_liveness.probe_model_liveness("ollama", "m", base_url="https://o.example"))
+    assert result.timed_out is True
 
 
 def _probe(monkeypatch, answer):

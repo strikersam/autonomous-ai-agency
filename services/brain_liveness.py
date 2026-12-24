@@ -293,7 +293,7 @@ async def _probe_openai_compat(
         provider=provider, model=model, live=live,
         status_code=resp.status_code, reason=reason, elapsed_ms=elapsed_ms,
         provider_message=(
-            provider_message(resp.text, api_key) if resp.status_code >= 400 else ""),
+            provider_message(resp.text, api_key, model) if resp.status_code >= 400 else ""),
     )
 
 
@@ -308,6 +308,8 @@ async def _probe_ollama(
         # Step 1: confirm Ollama is up.
         try:
             r = await client.get(tags_url)
+        except httpx.TimeoutException:
+            raise  # the caller reports it as a timeout, not as a failure
         except Exception as exc:  # noqa: BLE001
             return ProbeResult(
                 provider="ollama", model=model, live=False,

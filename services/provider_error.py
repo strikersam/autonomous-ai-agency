@@ -15,18 +15,30 @@ MAX_MESSAGE_CHARS = 200
 
 # Bodies are read only to find one sentence; never parse an unbounded one.
 _MAX_BODY_CHARS = 20_000
-_URL = re.compile(r"\b[a-z][a-z0-9+.\-]*://\S+", re.IGNORECASE)
-_EMAIL = re.compile(r"\b[\w.+\-]+@[\w\-]+\.[\w.\-]+")
-# Known key shapes, including a provider's own partly masked echo ("sk-ab***yz").
-_KEY_SHAPE = re.compile(
-    r"\b(?:sk|gsk|csk|nvapi|AQ|pk)[-_.][\w.*\-]{6,}|\bAIza[\w*\-]{6,}|\bBearer\s+\S+")
-# Any other long unbroken run with a digit: keys, account ids, request ids.
-# Hyphens and dots break the run, so model ids stay readable.
-_LONG_TOKEN = re.compile(r"\b(?=\w*\d)\w{20,}\b")
+# The patterns below backtrack on hostile text, so they only ever see this much.
+_MAX_REDACT_CHARS = 2_000
+_HIDDEN = "[hidden]"
+_REDACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b[a-z][a-z0-9+.\-]*://\S+", re.IGNORECASE), "[link]"),
+    (re.compile(r"\b[\w.+\-]+@[\w\-]+\.[\w.\-]+"), _HIDDEN),
+    # A provider's own masked echo of the key ("3f9a****c1d2").
+    (re.compile(r"\S*\*{2,}\S*"), _HIDDEN),
+    (re.compile(r"\bBearer\s+\S+", re.IGNORECASE), _HIDDEN),
+    (re.compile(r"(?<![A-Za-z0-9])(?:sk|gsk|csk|nvapi|aq|pk|hf|org|proj)[-_.][\w.\-]{6,}|\bAIza[\w\-]{6,}",
+                re.IGNORECASE), _HIDDEN),
+    # Addresses: IPv4, and host names of three or more labels.
+    (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b(?::\d+)?"), "[address]"),
+    (re.compile(r"\b(?:[a-z0-9\-]+\.){2,}[a-z]{2,6}\b(?::\d+)?", re.IGNORECASE), "[address]"),
+    # Any other long run with a digit: keys, UUIDs, account and request ids.
+    (re.compile(r"(?<![\w+/=.\-])(?=[\w+/=.\-]*\d)[\w+/=.\-]{20,}"), _HIDDEN),
+)
 
+# Only wording that blames the key itself: "a valid API key but ..." must not match.
 _KEY_REFUSED = re.compile(
-    r"valid api key|invalid auth key|(?:api|auth)[ _]key[^.]{0,40}(?:invalid|not valid|expired|not found)"
-    r"|invalid (?:api|auth)[ _]?key|incorrect api key",
+    r"(?:pass|provide|use|supply) a valid api[ _]?key"
+    r"|(?:api|auth)[ _]?key\b[^.,:;]{0,30}\b(?:invalid|not valid|expired)\b"
+    r"|(?:api|auth)[ _]?key not found"
+    r"|(?:invalid|incorrect) (?:api|auth)[ _]?key",
     re.IGNORECASE,
 )
 
@@ -49,17 +61,21 @@ def _find_message(data: Any) -> str:
     return ""
 
 
-def redact(text: str, api_key: str | None = None) -> str:
-    """*text* without the key, key-shaped strings, long ids, URLs or e-mail addresses."""
+def redact(text: str, api_key: str | None = None, keep: str = "") -> str:
+    """*text* without keys, long ids, addresses, URLs or e-mail addresses.
+
+    *keep* is one string shown as is: the model id we asked for looks like a long id.
+    """
     if api_key:
-        text = text.replace(api_key, "[hidden]")
-    for pattern, label in ((_URL, "[link]"), (_EMAIL, "[hidden]"),
-                           (_KEY_SHAPE, "[hidden]"), (_LONG_TOKEN, "[hidden]")):
-        text = pattern.sub(label, text)
-    return text
+        text = text.replace(api_key, _HIDDEN)
+    text = text[:_MAX_REDACT_CHARS]
+    parts = text.split(keep) if keep else [text]
+    for pattern, label in _REDACTIONS:
+        parts = [pattern.sub(label, part) for part in parts]
+    return keep.join(parts)
 
 
-def provider_message(body: str, api_key: str | None = None) -> str:
+def provider_message(body: str, api_key: str | None = None, model: str = "") -> str:
     """The provider's own error sentence, safe to show an admin; "" when there is none.
 
     A body that is not JSON (an HTML error page) yields "": it says nothing useful
@@ -69,7 +85,9 @@ def provider_message(body: str, api_key: str | None = None) -> str:
         message = _find_message(json.loads((body or "")[:_MAX_BODY_CHARS]))
     except (ValueError, RecursionError):
         return ""
-    clean = " ".join(redact(message, api_key).split())
+    # JSON may escape half a character pair, which no response could then encode.
+    message = message.encode("utf-8", "replace").decode("utf-8")
+    clean = " ".join(redact(message, api_key, model).split())
     return clean if len(clean) <= MAX_MESSAGE_CHARS else clean[:MAX_MESSAGE_CHARS - 1].rstrip() + "…"
 
 

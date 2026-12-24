@@ -32,8 +32,9 @@ from services.provider_error import key_refused
 
 log = logging.getLogger("qwen-proxy")
 
-# Bound concurrent probes so one run never opens a burst of provider requests.
-_MAX_CONCURRENT = 6
+# Each probe goes to a different provider. Twelve at a time keeps the worst case,
+# every provider hanging, at two rounds: under the ~100 s many proxies allow.
+_MAX_CONCURRENT = 12
 # Large free models can need 10-15 s for the first token, so the default 10 s
 # probe timeout called working providers "Failed". The second limit is a wall
 # clock: a provider that trickles keep-alive bytes never trips the first.
