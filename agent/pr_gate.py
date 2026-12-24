@@ -449,6 +449,18 @@ def changes_since(root: str | Path, base: str, max_chars: int = 12000) -> str | 
     return out.strip() if len(out) <= max_chars else out[:max_chars] + "\n… diff truncated"
 
 
+# What tools leave behind, and local settings: never part of a change.
+_LEFTOVER = re.compile(
+    r"(^|/)(__pycache__|node_modules|htmlcov|\.(pytest|mypy|ruff)_cache|\.venv)/"
+    r"|(^|/)(\.coverage(\.[^/]*)?|coverage\.xml|\.env(?![^/]*\.(example|sample|template|dist)$)[^/]*|[^/]+\.(pyc|log))$")
+
+
+def left_out(root: str | Path) -> list[str]:
+    """New files that no commit holds: only a command made them, so the pull request will not have them."""
+    out = _git_out(["git", "ls-files", "-z", "--others", "--exclude-standard", "--", ".", *_OWN_FILES], Path(root))
+    return [path for path in out.split("\0") if path and not _LEFTOVER.search(path)]
+
+
 def uncommitted(root: str | Path, files: list[str]) -> list[str]:
     """Those of *files*, all committed before, whose content differs from the last commit."""
     if not files:

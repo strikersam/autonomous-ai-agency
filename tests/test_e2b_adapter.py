@@ -301,6 +301,28 @@ async def test_execute_with_repo_url_clones(monkeypatch, patched_async_sandbox, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", ["APPROVED", "BLOCKED"])
+async def test_a_blocked_run_is_not_pushed_and_says_why(
+        monkeypatch, patched_async_sandbox, patched_agent_runner, verdict):
+    monkeypatch.setenv("E2B_API_KEY", "e2b_test_key_abc123")
+    monkeypatch.setenv("E2B_ENABLED", "true")
+
+    async def run(self, **kwargs):
+        return {"steps": [{"status": "applied", "changed_files": ["a.py"]}], "report": "All steps applied fine",
+                "judge": {"verdict": verdict, "notes": "Could not be committed."}}
+
+    monkeypatch.setattr(patched_agent_runner[1], "run", run)
+    fake = _FakeAsyncSandboxClass.next_sandbox = _FakeSandbox()
+    result = await E2BAdapter().execute(TaskSpec(
+        task_id="task-9", instruction="Fix it", task_type="repo_editing",
+        context={"repo_url": "https://github.com/owner/repo", "github_token": "ghp_test_token"}))  # nosec B105 - fake
+    blocked = verdict == "BLOCKED"
+    assert any("checkout -b" in cmd for cmd, _ in fake.commands.run_log) == (not blocked)
+    assert (result.metadata["e2b"]["pushed_branch"] is None) == blocked and result.success == (not blocked)
+    assert ("Not delivered: Could not be committed." in result.metadata.get("agent_comment", "")) == blocked
+
+
+@pytest.mark.asyncio
 async def test_execute_in_sandbox_pytest_retry(monkeypatch, patched_async_sandbox, patched_agent_runner):
     """When in-sandbox pytest fails, execute() retries once with failure feedback."""
     monkeypatch.setenv("E2B_API_KEY", "e2b_test_key_abc123")

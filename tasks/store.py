@@ -101,16 +101,19 @@ def _is_duplicate_key_error(exc: Exception) -> bool:
 _VALIDATE_OFFLOAD_MIN = 200
 
 
+def _readable(doc: dict[str, Any]) -> Task | None:
+    """The task in *doc*, or None (logged, without its values) when the record is invalid."""
+    try:
+        return Task.model_validate(doc)
+    except ValidationError as exc:
+        log.error("Task %s skipped, its record is invalid: %s",
+                  doc.get("task_id"), [(e["loc"], e["type"]) for e in exc.errors()])
+        return None
+
+
 def _validate_all(docs: list[dict[str, Any]]) -> list[Task]:
     """The valid tasks in *docs*: one unreadable record must not empty every list and stop dispatch."""
-    tasks: list[Task] = []
-    for doc in docs:
-        try:
-            tasks.append(Task.model_validate(doc))
-        except ValidationError as exc:
-            log.error("Task %s left out of a list, its record is invalid: %s",
-                      doc.get("task_id"), [(e["loc"], e["type"]) for e in exc.errors()])
-    return tasks
+    return [task for task in map(_readable, docs) if task is not None]
 
 
 async def _validate_tasks(docs: list[dict[str, Any]]) -> list[Task]:
@@ -475,7 +478,14 @@ class TaskStore:
             not is_continuation(d),
             _ts_to_float(d.get("updated_at", d.get("created_at", 0))),
         ))
-        return await _validate_tasks(docs[:limit])
+        # Fill up past unreadable records, or a few of them at the front would hold every slot.
+        ready: list[Task] = []
+        step = max(limit, 1)
+        for start in range(0, len(docs), step):
+            ready += await _validate_tasks(docs[start:start + step])
+            if len(ready) >= limit:
+                break
+        return ready[:limit]
 
     async def list_blocked(self, *, limit: int = 50) -> list[Task]:
         """Return BLOCKED tasks that are candidates for auto-retry."""
@@ -735,7 +745,9 @@ class TaskStore:
                 )
                 continue
 
-            task = Task.model_validate(doc)
+            task = _readable(doc)
+            if task is None:
+                continue
             task.status = TaskStatus.TODO
             task.pending_agent_run = True
             # Count the retry, or the cap above never trips.
@@ -789,7 +801,9 @@ class TaskStore:
             task_id = doc.get("task_id") or doc.get("_id")
             if not task_id or task_id in active:
                 continue
-            task = Task.model_validate(doc)
+            task = _readable(doc)
+            if task is None:
+                continue
             task.pending_agent_run = True
             task.add_log(
                 "Task re-queued by reconciler (TODO was never queued for an agent run)",
@@ -854,7 +868,9 @@ class TaskStore:
                 if age_s < min(MIN_RETRY_AGE_S * 2 ** retry_count, 4 * 3600):
                     continue  # too soon — let the brain recover first
 
-            task = Task.model_validate(doc)
+            task = _readable(doc)
+            if task is None:
+                continue
             task.status = TaskStatus.TODO
             task.pending_agent_run = True
             # Count the retry, or the cap above never trips: production re-ran

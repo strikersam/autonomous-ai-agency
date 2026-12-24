@@ -471,6 +471,13 @@ async def test_the_gate_sees_what_a_command_deleted(tmp_path, agent, monkeypatch
     assert "src.py (-1/+0, deleted)" in said and "the plan did not name" in said
 
 
+async def test_what_a_command_moved_is_checked_too(tmp_path, agent, monkeypatch):
+    seen = await _run_with_commands(
+        tmp_path, agent, monkeypatch, {2: "rm src.py && echo 'def broken(:' > new.py"})
+    assert "A\tnew.py" in seen.log
+    assert any("Checks fail on the final files" in b and "new.py" in b for b in seen.blockers)
+
+
 async def test_a_file_made_and_removed_in_one_run_is_gone_from_the_pull_request(tmp_path, agent, monkeypatch):
     seen = await _run_with_commands(tmp_path, agent, monkeypatch, {2: "rm f1.md"})
     assert seen.log == ["A\tf1.md", "D\tf1.md", "A\tf2.md", "A\tf3.md"]
