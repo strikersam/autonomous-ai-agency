@@ -599,6 +599,20 @@ loops:
     gate: none
     purpose: Ping the Altare backend (KEEPALIVE_URL overrides) to prevent spin-down; warms a separate Hermes host only when HERMES_KEEPALIVE_URL is set.
 
+  - id: verify-backend-deploy
+    name: Backend Deploy Check
+    summary: "Checks that the newest version is live, and asks the host to deploy it again when it is not."
+    pattern: infra-heartbeat
+    level: L3
+    trigger: schedule
+    cadence: twice a day, and after every push to master
+    runs_per_day: 2
+    cost: low
+    source: .github/workflows/deploy-backend.yml
+    self_heal: true
+    gate: none
+    purpose: Compare the commit Altare serves with master and fire its deploy hook once (secret ALTARE_DEPLOY_HOOK_URL) when a push was dropped.
+
   # ── Inbound intake + retrospective (signal loop) ─────────────────────────
   - id: inbound-issue-triage
     name: Inbound Issue Triage

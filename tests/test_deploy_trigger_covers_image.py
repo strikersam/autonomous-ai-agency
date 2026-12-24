@@ -1,10 +1,10 @@
 """Regression guard: a backend deploy cannot report success without the new build.
 
-Deploys are manual since 2026-11-27 (see ``test_deploy_backend_single_trigger.py``):
-the workflow has no ``push`` trigger, so the old guard that its ``paths:``
-filter covered everything ``Dockerfile.backend`` ships no longer applies. A
-manual deploy builds the whole image from master. What still matters is that the
-verification step can fail when the new build never goes live.
+Altare deploys every push to master and the workflow checks each one (see
+``test_deploy_backend_single_trigger.py``). It has no ``paths:`` filter, so the old
+guard that the filter covered everything ``Dockerfile.backend`` ships no longer
+applies. What still matters is that the verification step can fail when the new
+build never goes live.
 """
 from __future__ import annotations
 

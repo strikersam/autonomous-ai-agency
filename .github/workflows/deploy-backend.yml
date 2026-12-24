@@ -10,6 +10,9 @@ name: Verify Backend Deploy (Altare)
 on:
   push:
     branches: [master]
+  schedule:
+    # Merges made with GITHUB_TOKEN (Dependabot auto-merge) start no push run.
+    - cron: "23 7,15 * * *"
   workflow_dispatch:
     inputs:
       reason:
@@ -42,43 +45,50 @@ jobs:
           # instance serving while the new image builds, so "any 200" passes
           # against the old build (how a failed Render build once went green).
           echo "Waiting for $EXPECTED_SHA to come live at $HEALTH_URL"
-          MAX_ATTEMPTS=40      # 40 x 30s = 20 minutes
+          MAX_ATTEMPTS=40      # 40 x 30s = 20 minutes, longer when health times out
           SLEEP_SECONDS=30
           REDEPLOY_AT=12       # 6 minutes: a normal deploy is live in 1 to 3
           ATTEMPT=0
-          UNVERIFIABLE=0
+          WAITED=0             # checks since the commit we wait for last changed
+          NO_COMMIT=0          # answers in a row that named no commit
+          ASKED=""
           sleep 30             # Altare may still be pulling the merge
 
           while [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; do
             ATTEMPT=$((ATTEMPT + 1))
+            WAITED=$((WAITED + 1))
             # A newer merge may have replaced this one: wait for that commit instead.
             HEAD_SHA=$(git ls-remote "$REPO_URL" refs/heads/master 2>/dev/null | cut -f1 || true)
-            EXPECTED_SHA="${HEAD_SHA:-$EXPECTED_SHA}"
-            BODY=$(curl -sf --max-time 15 "$HEALTH_URL" || true)
-            if [ -n "$BODY" ]; then
-              LIVE_SHA=$(printf '%s' "$BODY" | jq -r '.commit // empty')
-              if [ -n "$LIVE_SHA" ]; then
-                if [ "$LIVE_SHA" = "$EXPECTED_SHA" ]; then
-                  echo "Live commit matches: $LIVE_SHA"
-                  exit 0
-                fi
-                echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — live commit is ${LIVE_SHA:0:7}, still the old build"
-              else
-                # The host stamped no commit (none of version._COMMIT_ENV_VARS set,
-                # or the running image predates /api/health reporting it). We cannot
-                # tell old from new, so accept reachability rather than fail a
-                # deploy we have no evidence against — but say so.
-                UNVERIFIABLE=1
-                echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — health OK but no commit reported"
-                if [ "$ATTEMPT" -ge 4 ]; then
-                  echo "::warning::Backend is up but does not report a build commit, so this deploy could not be verified. Set GIT_COMMIT (or SOURCE_COMMIT) to the deployed SHA in the Altare console (server -> Environment)."
-                  exit 0
-                fi
-              fi
-            else
-              echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — health endpoint not responding"
+            if [ -n "$HEAD_SHA" ] && [ "$HEAD_SHA" != "$EXPECTED_SHA" ]; then
+              EXPECTED_SHA="$HEAD_SHA"
+              WAITED=1
             fi
-            if [ "$ATTEMPT" -eq "$REDEPLOY_AT" ]; then
+            BODY=$(curl -sf --max-time 15 "$HEALTH_URL" || true)
+            # An error page or half an answer counts as no answer.
+            LIVE_SHA=$(printf '%s' "$BODY" | jq -r '.commit // empty' 2>/dev/null) || BODY=""
+            if [ -z "$BODY" ]; then
+              echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — health endpoint not responding"
+            elif [ -n "$LIVE_SHA" ]; then
+              NO_COMMIT=0
+              if [ "$LIVE_SHA" = "$EXPECTED_SHA" ]; then
+                echo "Live commit matches: $LIVE_SHA"
+                exit 0
+              fi
+              echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — live commit is ${LIVE_SHA:0:7}, still the old build"
+            else
+              # The host stamped no commit (none of version._COMMIT_ENV_VARS set, or
+              # the image predates /api/health reporting it). We cannot tell old from
+              # new, so accept reachability rather than fail a deploy we have no
+              # evidence against, but say so.
+              NO_COMMIT=$((NO_COMMIT + 1))
+              echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — health OK but no commit reported"
+              if [ "$NO_COMMIT" -ge 4 ]; then
+                echo "::warning::Backend is up but does not report a build commit, so this deploy could not be verified. Set GIT_COMMIT (or SOURCE_COMMIT) to the deployed SHA in the Altare console (server -> Environment)."
+                exit 0
+              fi
+            fi
+            if [ "$WAITED" -ge "$REDEPLOY_AT" ] && [ -z "$ASKED" ]; then
+              ASKED=1
               if [ -n "$DEPLOY_HOOK" ]; then
                 CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST "$DEPLOY_HOOK" || true)
                 echo "::warning::Altare did not deploy ${EXPECTED_SHA:0:7} by itself; asked it again (HTTP $CODE)."
@@ -89,10 +99,6 @@ jobs:
             sleep "$SLEEP_SECONDS"
           done
 
-          if [ "$UNVERIFIABLE" = "1" ]; then
-            echo "::warning::Could not verify the deployed commit; backend was reachable throughout."
-            exit 0
-          fi
-          echo "::error::$EXPECTED_SHA never went live after $((MAX_ATTEMPTS * SLEEP_SECONDS / 60)) minutes."
+          echo "::error::$EXPECTED_SHA is not live after $MAX_ATTEMPTS checks."
           echo "In the Altare console: Deployments -> History shows whether it was tried; Deploy latest starts it by hand."
           exit 1

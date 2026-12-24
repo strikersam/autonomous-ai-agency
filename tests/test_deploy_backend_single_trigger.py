@@ -42,13 +42,16 @@ OLD, NEW = "a" * 40, "b" * 40
 _CURL = """#!/bin/sh
 case "$*" in
   *POST*) echo x >> "$STATE/fired"; [ "$HOOK_WORKS" = 1 ] && echo "$MASTER" > "$STATE/live"; printf 200 ;;
-  *) printf '{"commit":"%s"}' "$(cat "$STATE/live")" ;;
+  *)
+    n=$(($(cat "$STATE/asked" 2>/dev/null || echo 0) + 1)); echo "$n" > "$STATE/asked"
+    if [ "$n" -le "$ODD_ANSWERS" ]; then printf '%s' "$ODD_BODY"
+    else printf '{"commit":"%s"}' "$(cat "$STATE/live")"; fi ;;
 esac
 """
 
 
 def _run(tmp_path: Path, *, live: str, hook: str = "https://hook.test/secret-part", works: bool = True,
-         expected: str = NEW) -> tuple[subprocess.CompletedProcess, int]:
+         expected: str = NEW, odd: tuple[int, str] = (0, "")) -> tuple[subprocess.CompletedProcess, int]:
     """Run the workflow's own script with stand-ins for the network and the clock."""
     if os.name == "nt" or not (shutil.which("bash") and shutil.which("jq")):
         pytest.skip("needs a Unix bash and jq")
@@ -65,16 +68,18 @@ def _run(tmp_path: Path, *, live: str, hook: str = "https://hook.test/secret-par
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "STATE": str(tmp_path), "MASTER": NEW,
         "HOOK_WORKS": "1" if works else "0", "EXPECTED_SHA": expected, "DEPLOY_HOOK": hook,
-        "REPO_URL": "https://repo.test", "HEALTH_URL": "https://health.test",
+        "ODD_ANSWERS": str(odd[0]), "ODD_BODY": odd[1], "REPO_URL": "https://repo.test", "HEALTH_URL": "https://health.test",
     }
     script = _steps()["Verify the new build is actually live"]["run"]
-    done = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    done = subprocess.run(  # nosec B603 B607 - fixed argv, stand-ins only
+        ["bash", "-e", "-c", script], env=env, capture_output=True, text=True, timeout=60)
     fired = tmp_path / "fired"
     return done, len(fired.read_text().split()) if fired.exists() else 0
 
 
 def test_every_merge_is_checked() -> None:
-    assert set(_triggers()) == {"push", "workflow_dispatch"}
+    """The schedule catches merges made with GITHUB_TOKEN, which start no push run."""
+    assert set(_triggers()) == {"push", "schedule", "workflow_dispatch"}
     assert _triggers()["push"] == {"branches": ["master"]}
 
 
@@ -87,6 +92,8 @@ def test_a_dropped_deploy_is_asked_for_once_and_then_passes(tmp_path: Path) -> N
     done, fired = _run(tmp_path, live=OLD)
     assert (done.returncode, fired) == (0, 1), done.stdout
     assert "secret-part" not in done.stdout + done.stderr
+    # Six minutes: a normal deploy must get its time before it is asked for again.
+    assert done.stdout.count("still the old build") == 12
 
 
 def test_a_deploy_that_never_comes_fails_after_one_request(tmp_path: Path) -> None:
@@ -103,6 +110,18 @@ def test_without_the_hook_a_dropped_deploy_still_fails(tmp_path: Path) -> None:
 def test_a_newer_merge_replaces_the_expected_commit(tmp_path: Path) -> None:
     done, fired = _run(tmp_path, live=NEW, expected=OLD)
     assert (done.returncode, fired) == (0, 0), done.stdout
+
+
+@pytest.mark.parametrize("body", ["<html>starting</html>", '{"commit":"aaa', '{"status":"ok"}'])
+def test_an_odd_answer_neither_ends_the_check_nor_passes_it(tmp_path: Path, body: str) -> None:
+    done, fired = _run(tmp_path, live=OLD, works=False, odd=(2, body))
+    assert (done.returncode, fired) == (1, 1), done.stdout
+
+
+def test_a_host_that_names_no_commit_is_reported_not_failed(tmp_path: Path) -> None:
+    done, fired = _run(tmp_path, live=OLD, odd=(99, '{"status":"ok"}'))
+    assert (done.returncode, fired) == (0, 0)
+    assert "could not be verified" in done.stdout
 
 
 def test_the_check_reads_the_altare_backend() -> None:
