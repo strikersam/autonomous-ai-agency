@@ -74,13 +74,15 @@ async def reason_lost(sandbox: Any, workdir: str, error: BaseException) -> str |
     return None
 
 
-def doubtful(raw: str) -> bool:
-    """Whether a ``run_command`` answer may come from a lost sandbox: disk full, or killed with it."""
+def why_doubtful(raw: str) -> str:
+    """Why a ``run_command`` answer may come from a lost sandbox (disk full, killed with it), or ``""``."""
     try:
         code = json.loads(raw).get("exit_code")
     except (ValueError, AttributeError):
-        return False
-    return code == 137 or bool(code and NO_SPACE in raw)
+        return ""
+    if code and NO_SPACE in raw:
+        return NO_SPACE
+    return "a command was killed" if code == 137 else ""
 
 
 def not_finished(error: BaseException) -> str:

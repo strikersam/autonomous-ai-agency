@@ -43,6 +43,7 @@ from runtimes.base import (
     TaskSpec,
 )
 from runtimes.sandbox_wait import waiting_result
+from services.sandbox_extract import left_out, too_large
 from services.sandbox_loss import SandboxLost, sandbox_required
 
 # Nvidia NIM endpoint — OpenAI-compatible, free tier.
@@ -611,13 +612,10 @@ class InternalAgentAdapter(RuntimeAdapter):
         changed_files: list[str] = []
         for step in result.get("steps", []):
             changed_files.extend(step.get("changed_files", []))
-        left = sorted(set(changed_files) & set(getattr(_e2b_session, "left_behind", None) or ()))
-        unique_files = sorted(set(changed_files) - set(left))
+        left = left_out(_e2b_session, changed_files)
+        unique_files = sorted({f for f in changed_files if os.path.normpath(f) not in left})
 
         metadata = dict(spec.context)
-        if left:
-            metadata["task_status"] = "in_review"
-            metadata["review_reason"] = f"Too large to deliver, left out: {', '.join(left[:10])}"
         metadata["raw_result"] = result
         metadata["changed_files"] = unique_files
         if spec.context.get("task", {}).get("requires_approval"):
@@ -684,6 +682,8 @@ class InternalAgentAdapter(RuntimeAdapter):
             pr_blockers=list(result.get("pr_blockers") or []),
         )
         did_work, output_text = delivery.success, delivery.output
+        if left:
+            did_work, output_text = False, f"Not delivered: {too_large(left)}\n\n{output_text}"
         if output_text.startswith("Not delivered"):
             # Posted as a task comment, so the next attempt sees what to fix.
             metadata["agent_comment"] = f"{metadata.get('agent_comment', '')}\n\n{output_text}".strip()

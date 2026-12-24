@@ -202,6 +202,21 @@ async def test_attaching_reports_every_reason_there_is_no_sandbox(monkeypatch, s
     assert await e2b_sandbox.maybe_attach_e2b(runner) is None
 
 
+async def test_a_quarantined_e2b_account_does_not_keep_hoody_from_opening(monkeypatch, sandbox_set_up):
+    from runtimes import quarantine
+
+    monkeypatch.setattr(quarantine, "quarantined", lambda _: "no credit")
+    monkeypatch.setattr(e2b_sandbox, "is_e2b_sdk_importable", lambda: True)
+
+    async def _open(self):
+        self._config = SimpleNamespace(provider="hoody", template="", timeout_sec=600)
+
+    monkeypatch.setattr(e2b_sandbox.E2BSandboxSession, "open", _open)
+    runner = SimpleNamespace(_mcp=None)
+    assert await e2b_sandbox.maybe_attach_e2b(runner) is None
+    assert await e2b_sandbox.maybe_attach_e2b(runner, required=True) is runner._mcp
+
+
 # ── the internal agent: wait, then go on from the failed step ────────────────
 
 def _spec(repo) -> TaskSpec:
@@ -306,6 +321,60 @@ async def test_losing_it_once_everything_is_copied_changes_nothing(tmp_path, age
     assert agent.sessions[0]._closed
 
 
+async def test_losing_it_with_nothing_copied_is_never_a_success(tmp_path, agent, monkeypatch):
+    monkeypatch.setattr(internal_agent.AgentRunner, "_sync_sandbox_to_host",
+                        lambda self: asyncio.sleep(0, result=False))
+    _, _, result = await _lose_at_copy(tmp_path, agent, monkeypatch, 1)
+    assert not result.success and result.metadata["sandbox_lost"]
+
+
+async def test_a_copy_that_fails_in_a_live_sandbox_is_not_a_success(tmp_path):
+    session, host = await _session(tmp_path)
+    session._sandbox.answers["ls-files"] = RuntimeError("git crashed")
+    with pytest.raises(SandboxLost, match="could not be copied back"):
+        await session.extract_changes_to_worktree(str(host))
+    runner = internal_agent.AgentRunner(ollama_base="http://localhost:1", workspace_root=host)
+
+    async def _fails(path):
+        raise OSError("x")
+
+    runner._mcp = SimpleNamespace(extract_changes_to_worktree=_fails)
+    assert await runner._sync_sandbox_to_host() is False
+
+
+async def test_losing_it_at_the_same_step_again_and_again_keeps_the_steps_before(tmp_path, agent):
+    repo = _repo(tmp_path / "repo")
+    adapter = internal_agent.InternalAgentAdapter({"workspace_root": str(repo)})
+    agent.drop_at = 2
+    for _ in range(5):  # more often than MAX_STALLS
+        await adapter.execute(_spec(repo))
+    assert (agent.planned, agent.ran) == (1, [1] + [2] * 5)
+
+
+@pytest.mark.parametrize("error", [SandboxLost("gone"), RuntimeError("broken import")])
+async def test_no_way_of_failing_to_attach_leaves_a_copy_or_runs_here(tmp_path, monkeypatch, sandbox_set_up, error):
+    async def _attach(*a, **kw):
+        raise error
+
+    async def _run(*a, **kw):
+        raise AssertionError("the agent ran on the app's server")
+
+    copies, opened = [], internal_agent.InternalAgentAdapter._open_workspace
+
+    async def _open(self, *a):
+        made = await opened(self, *a)
+        copies.append(made[0])
+        return made
+
+    monkeypatch.setattr("services.e2b_sandbox.maybe_attach_e2b", _attach)
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", _run)
+    monkeypatch.setattr(internal_agent.InternalAgentAdapter, "_open_workspace", _open)
+    repo = _repo(tmp_path / "repo")
+    adapter = internal_agent.InternalAgentAdapter({"workspace_root": str(repo)})
+    assert (await adapter.execute(_spec(repo))).metadata["sandbox_lost"]
+    assert copies and not Path(copies[0]).exists()
+
+
 async def test_a_loss_while_the_source_goes_in_cleans_up_and_waits(tmp_path, agent, monkeypatch):
     repo, copies = _repo(tmp_path / "repo"), []
 
@@ -326,9 +395,23 @@ async def test_a_file_too_large_to_deliver_is_said_to_be_missing(tmp_path, agent
     adapter = internal_agent.InternalAgentAdapter({"workspace_root": str(repo)})
     result = await adapter.execute(_spec(repo))
     assert set(result.artifacts) == {"f1.md", "f2.md", "f3.md"}
-    assert result.metadata["task_status"] == "in_review" and "big.json" in result.metadata["review_reason"]
-    blockers = sandbox_extract.left_behind_blockers(agent.sessions[0], ["f1.md", "big.json"])
-    assert len(blockers) == 1 and "big.json" in blockers[0], "no pull request without it"
+    assert not result.success and "big.json" in result.output
+    assert "big.json" in result.metadata["agent_comment"], "the next attempt must see what to change"
+    c, t = _coordinator(), _task()
+    await c._apply_result(t, None, result)
+    assert t.status not in (TaskStatus.DONE, TaskStatus.IN_REVIEW)
+
+
+async def test_no_pull_request_opens_without_a_file_that_stayed_behind(tmp_path, monkeypatch):
+    from agent import pr_gate
+
+    monkeypatch.setattr(pr_gate, "run_pr_gate", lambda *a, **kw: pr_gate.GateReport())
+    runner = internal_agent.AgentRunner(ollama_base="http://localhost:1", workspace_root=tmp_path)
+    runner._mcp = SimpleNamespace(left_behind=frozenset({"big.json"}))
+    steps = [{"status": "applied", "changed_files": ["f1.md", "./big.json"]}]
+    blockers = await runner._pr_blockers(steps)
+    assert len(blockers) == 1 and "big.json" in blockers[0]
+    assert await runner._pr_blockers([{"status": "applied", "changed_files": ["f1.md"]}]) == []
 
 
 async def test_a_step_is_committed_without_the_file_that_stayed_behind(tmp_path):
@@ -336,7 +419,7 @@ async def test_a_step_is_committed_without_the_file_that_stayed_behind(tmp_path)
     runner = internal_agent.AgentRunner(ollama_base="http://localhost:1", workspace_root=host)
     runner._mcp = SimpleNamespace(left_behind=frozenset({"big.json"}))
     (Path(host) / "f3.md").write_text("x")
-    assert runner._commit_step("s", ["f3.md", "big.json"])
+    assert runner._commit_step("s", ["f3.md", "./big.json"])
     assert runner._commit_step("s", ["big.json"]) is None
 
 
@@ -455,6 +538,16 @@ async def test_two_drops_far_apart_are_no_lasting_outage():
     assert t.status == TaskStatus.TODO
 
 
+async def test_losses_before_a_run_that_had_a_sandbox_no_longer_count():
+    c, t = _coordinator(), _task()
+    for _ in range(5):
+        await c._apply_result(t, None, _lost())
+    outage.defer(t, outage.BrainOutage("no brain provider answered"))
+    _age(t)
+    await c._apply_result(t, None, _lost())
+    assert t.status == TaskStatus.TODO
+
+
 def test_a_lost_run_with_finished_steps_is_a_continuation():
     entry = {"event_type": outage.SANDBOX_EVENT, "metadata": {"done": 2}}
     assert outage.is_continuation({"execution_log": [entry]})
@@ -505,6 +598,22 @@ async def test_routing_never_picks_a_runtime_that_works_on_this_server(monkeypat
         await engine.route_and_execute(TaskSpec(task_id="t", instruction="x", task_type="code_generation",
                                                 provider_preference="aider"))
     assert (set(ran) == {"internal_agent"}) if required else (ran[:2] == ["e2b", "aider"])
+
+
+@pytest.mark.parametrize("task_type", ["repo_editing", "git_operations", "code_generation", "general"])
+def test_every_kind_of_task_has_a_runtime_when_a_sandbox_is_required(sandbox_set_up, task_type):
+    """With the capabilities the real adapters declare."""
+    from runtimes.adapters.aider import AiderAdapter
+    from runtimes.adapters.e2b import E2BAdapter
+    from runtimes.registry import RuntimeCapabilityRegistry
+    from runtimes.routing import RuntimeRoutingPolicyEngine
+
+    registry = RuntimeCapabilityRegistry()
+    for adapter in (E2BAdapter(), AiderAdapter(), internal_agent.InternalAgentAdapter({})):
+        registry.register(adapter)
+    health = SimpleNamespace(is_available=lambda _: True, get_health=lambda _: None)
+    engine = RuntimeRoutingPolicyEngine(registry=registry, health_service=health)
+    assert engine._pick_runtime(task_type, "aider")[0].RUNTIME_ID == "internal_agent"
 
 
 async def test_the_e2b_runtime_builds_a_real_agent(tmp_path, monkeypatch, sandbox_set_up):
@@ -595,9 +704,20 @@ async def test_the_server_is_cleaned_only_when_it_runs_low(monkeypatch, free, cl
 @pytest.mark.skipif(not _docker_up(), reason="needs a Docker daemon")
 async def test_a_killed_container_is_a_loss_not_a_failed_command(ssh_box, monkeypatch):  # noqa: F811
     config, _ = ssh_box
-    monkeypatch.setattr(hoody_sandbox, "_MIN_FREE_MB", 10**9)
-    with pytest.raises(RuntimeError, match="MB free on the server"):  # an open checks the disk first
-        await hoody_sandbox.open_hoody_sandbox(config)
+    room = hoody_sandbox.make_room
+
+    async def _full(conn):  # never the real cleanup: this is somebody's Docker
+        raise RuntimeError("hoody: only 1 MB free on the server")
+
+    monkeypatch.setattr(hoody_sandbox, "make_room", _full)
+    try:
+        refused = await hoody_sandbox.open_hoody_sandbox(config)
+    except RuntimeError as exc:
+        assert "1 MB free" in str(exc)
+    else:
+        await refused.kill()
+        pytest.fail("a sandbox opened without a look at the disk")
+    monkeypatch.setattr(hoody_sandbox, "make_room", room)
     monkeypatch.setattr(hoody_sandbox, "_MIN_FREE_MB", 1)
     sandbox = await hoody_sandbox.open_hoody_sandbox(config)
     try:

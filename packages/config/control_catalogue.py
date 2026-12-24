@@ -1711,8 +1711,8 @@ _GOVERNANCE: tuple[ControlSpec, ...] = (
         "Run tasks only in a sandbox",
         "governance",
         "true",
-        "Once a sandbox server such as Hoody is set up, tasks never run commands on the "
-        "app's own server. When the sandbox cannot open, is lost or is full, the task "
+        "Once a sandbox server such as Hoody is set up, agents never run commands on the "
+        "app's own server; only the last checks before a pull request do. When the sandbox cannot open, is lost or is full, the task "
         "waits and goes on from its last finished step. Off: it then runs on the app's "
         "server and uses its disk.",
         live=True,

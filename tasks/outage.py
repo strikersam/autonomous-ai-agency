@@ -118,7 +118,8 @@ def _defer_for_sandbox(task: Task, exc: SandboxOutage) -> bool:
         event, delay, why = SANDBOX_BUSY, _BUSY_S, "All sandboxes are busy"
     else:
         earlier, best = [], 0
-        for entry in _entries(task, SANDBOX_EVENT, _RESETS | {CONTINUED}):
+        # A run that got as far as asking a brain had a sandbox.
+        for entry in _entries(task, SANDBOX_EVENT, _RESETS | {CONTINUED, EVENT}):
             done = int((entry.metadata or {}).get("done", 0))
             earlier, best = ([entry], done) if done > best else ([*earlier, entry], best)
         if exc.steps_done > best:

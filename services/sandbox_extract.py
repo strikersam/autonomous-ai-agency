@@ -83,10 +83,14 @@ async def copy_back(
     return written
 
 
-def left_behind_blockers(session: Any, changed: list[str]) -> list[str]:
-    """Why a pull request must not open when a changed file stayed in the sandbox."""
-    left = sorted(set(changed) & set(getattr(session, "left_behind", None) or ()))
-    if not left:
-        return []
-    return [f"Too large to deliver (over {MAX_FILE_BYTES // 2**20} MB each or {MAX_TOTAL_BYTES // 2**20} MB "
-            f"together): {', '.join(left[:10])}. Leave these out of the change or add them to .gitignore."]
+def left_out(session: Any, changed: list[str]) -> list[str]:
+    """The files of *changed* that stayed in the sandbox because of their size."""
+    left = getattr(session, "left_behind", None) or ()
+    return sorted({os.path.normpath(f) for f in changed} & set(left))
+
+
+def too_large(files: list[str]) -> str:
+    """What to tell the agent and the operator about *files* that stayed in the sandbox."""
+    return (f"too large to deliver (over {MAX_FILE_BYTES // 2**20} MB each or {MAX_TOTAL_BYTES // 2**20} MB "
+            f"together): {', '.join(files[:10])}. Leave them out of the change, make them smaller, "
+            "or add them to .gitignore if they are build output.")

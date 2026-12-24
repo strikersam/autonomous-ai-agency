@@ -412,6 +412,10 @@ class RuntimeRoutingPolicyEngine:
                     - "health": health snapshot as a dict or `None`
         """
         candidates = self._registry.capable_of(task_type)
+        if not any(may_run_tasks(a.RUNTIME_ID) for a in candidates):
+            # Only runtimes on the app's own server declare e.g. git work, which the built-in
+            # agent does as well, and in a sandbox.
+            candidates = [*candidates, *filter(None, [self._registry.get("internal_agent")])]
         candidates_info: list[dict[str, object]] = []
         available = []
         for a in candidates:

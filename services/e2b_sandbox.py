@@ -229,8 +229,8 @@ class E2BSandboxSession:
             if isinstance(exc, MCPUnavailableError):
                 raise
             raise MCPUnavailableError(f"E2B call_tool({name}) failed: {exc}") from exc
-        if self.required and name == "run_command" and sandbox_loss.doubtful(answer):
-            await self._stop_if_lost(OSError(answer))
+        if self.required and name == "run_command" and sandbox_loss.why_doubtful(answer):
+            await self._stop_if_lost(OSError(sandbox_loss.why_doubtful(answer)))
         return answer
 
     async def _stop_if_lost(self, error: BaseException) -> None:
@@ -720,6 +720,8 @@ class E2BSandboxSession:
             log.warning("E2B extract_changes_to_worktree failed: %s", exc)
             if self.required:
                 await self._stop_if_lost(exc)
+                # Going on would report edits as delivered that never left the sandbox.
+                raise sandbox_loss.SandboxLost(f"the edits could not be copied back: {str(exc)[:200]}") from exc
             return []
 
 

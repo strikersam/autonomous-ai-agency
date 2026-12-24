@@ -3646,7 +3646,7 @@ class AgentRunner:
         kept on ``self._gate_report`` for the PR body.
         """
         from agent.pr_gate import GateReport, resolve_base, run_pr_gate
-        from services.sandbox_extract import left_behind_blockers
+        from services.sandbox_extract import left_out, too_large
 
         self._gate_report = GateReport()
         applied = [step for step in step_results if step.get("status") == "applied"]
@@ -3667,7 +3667,8 @@ class AgentRunner:
                 goal=plan.goal if plan else "", planned_files=planned, base_ref=base, chosen_files=chosen,
             )
             self._gate_base = base
-            return self._gate_report.blockers + left_behind_blockers(self._mcp, changed)
+            left = left_out(self._mcp, changed)
+            return self._gate_report.blockers + ([too_large(left)] if left else [])
         except Exception:
             log.warning("PR gate failed to run; not opening a PR", exc_info=True)
             return ["The pre-PR checks could not run."]
@@ -3693,8 +3694,9 @@ class AgentRunner:
         if kill_switch_engaged():
             log.warning("kill switch engaged — not committing step: %s", description)
             return None
-        left = getattr(self._mcp, "left_behind", None) or ()
-        changed_files = [f for f in changed_files if f not in left]  # git refuses all for one missing
+        from services.sandbox_extract import left_out
+        left = left_out(self._mcp, changed_files)
+        changed_files = [f for f in changed_files if os.path.normpath(f) not in left]  # git refuses all for one missing
         if not changed_files:
             return None
         try:
