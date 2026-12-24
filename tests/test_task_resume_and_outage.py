@@ -1169,3 +1169,13 @@ async def test_a_repair_that_did_not_fit_goes_first_next_time(tmp_path, fails_at
     second = _Runner(_repo(tmp_path / "b"))
     await second.go()
     assert second.ran == next_ran
+
+
+async def test_a_failed_step_is_final_even_without_a_brain_for_the_judge(tmp_path):
+    class Fails(_Runner):
+        async def _execute_step(self, goal, step, *a, **kw):
+            return {**await super()._execute_step(goal, step, *a, **kw), "status": "failed", "issues": ["tests fail"]}
+
+    result = await Fails(_repo(tmp_path / "a"), judge=RuntimeError(DOWN)).go()
+    assert "interrupted" not in result
+    assert result["judge"]["verdict"] == "REJECTED" and "tests fail" in result["judge"]["notes"]

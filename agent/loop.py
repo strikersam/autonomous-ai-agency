@@ -913,6 +913,7 @@ class AgentRunner:
             _time_budget_s = self._run_budget_s
             time_budget_exceeded = False
             interrupted: str | None = None
+            failed_step: dict[str, Any] | None = None
             restored = len(step_results)
             # Code Mode A/B seed: a run with no session id still needs its own
             # seed, or step N of every such run would land in the same arm.
@@ -986,6 +987,7 @@ class AgentRunner:
                         # the next attempt the reason now, instead of repeating this step for hours.
                         log.info("step %s failed; ending the run after %d of %d steps", step_data["id"],
                                  len(step_results), len(plan.steps))
+                        failed_step = result
                         break
 
                 # ── Durable checkpoint: snapshot after each step ──
@@ -1083,7 +1085,9 @@ class AgentRunner:
 
             # Judge the overall run result
             judge: dict[str, Any] = {}
-            if step_results:
+            if failed_step is not None:
+                judge = step_repair.unfinished_verdict(failed_step)
+            elif step_results:
                 # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
                 judge_model = _resolve_role_model("judge", requested_model)
                 from agent.judge_brief import judge_system
@@ -1379,7 +1383,7 @@ class AgentRunner:
             # rather than fail planning, but do not swallow silently.
             log.debug("Lessons-block injection failed (non-fatal): %s", exc)
         try:
-            _where = await asyncio.to_thread(grounding_block, self.tools.root, instruction)
+            _where = await asyncio.to_thread(grounding_block, self.tools.root, instruction, self.tools.refusal)
             if _where:
                 messages[-1]["content"] = f"{messages[-1]['content']}\n\n{_where}"
         except Exception:  # a hint must never cost the plan

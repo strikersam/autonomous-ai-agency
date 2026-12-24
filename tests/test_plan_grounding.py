@@ -104,3 +104,17 @@ def test_the_search_has_one_deadline_and_masks_secrets(tmp_path, monkeypatch):
     monkeypatch.setattr(plan_grounding, "_grep", lambda *a: calls.append(a) or [])
     monkeypatch.setattr(plan_grounding, "_SECONDS", 0.0)
     assert places(root, "one phrase here, another phrase here") == [] and calls == []
+
+
+def test_windows_line_ends_and_git_colours_do_not_hide_the_place(tmp_path):
+    root = _repo(tmp_path, {"agent/agency.py": LINE})
+    subprocess.run(["git", "config", "color.ui", "always"], cwd=root, check=True)  # nosec - constant argv
+    subprocess.run(["git", "config", "grep.column", "true"], cwd=root, check=True)  # nosec - constant argv
+    assert places(root, "Agency tick error\r\nseen today") == [f"agent/agency.py:1: {LINE}"]
+
+
+def test_files_the_agent_may_not_read_are_not_quoted(tmp_path):
+    from agent.tools import WorkspaceTools
+
+    root = _repo(tmp_path, {".aws/x.py": "the vault opens here\n", "ok.py": "the vault opens here\n"})
+    assert places(root, "the vault opens here", WorkspaceTools(root).refusal) == ["ok.py:1: the vault opens here"]
