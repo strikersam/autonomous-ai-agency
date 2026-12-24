@@ -236,6 +236,23 @@ async def _poll_cancel(binding: TaskRunBinding) -> None:
         binding.cancel.set()
 
 
+async def stop_requested(binding: TaskRunBinding | None) -> bool:
+    """True when this run was asked to stop, also since the last heartbeat. Never raises."""
+    if binding is None or binding.fenced:
+        return False
+    store, run_id = ((binding.store, binding.run_id) if binding.recording
+                     else (binding.watch_store, binding.watch_run_id))
+    if store is None or run_id is None:
+        return False
+    try:
+        run = await store.get(run_id)
+    except Exception:
+        log.warning("run ledger: could not read whether run %s was cancelled", run_id, exc_info=True)
+        return False
+    return (run is not None and run.cancel_requested
+            and (run.state is RunState.CANCELLED or not run.is_terminal))
+
+
 async def mark(binding: TaskRunBinding | None, state: RunState, reason: str | None = None) -> None:
     """Record a state transition of the bound run. Never raises."""
     if binding is None or not binding.recording or binding.fenced:
