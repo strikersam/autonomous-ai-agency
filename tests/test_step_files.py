@@ -664,6 +664,6 @@ async def test_the_judge_hears_which_files_the_executor_was_asked_to_pick(tmp_pa
     plan = AgentPlan(goal="g", steps=[{"id": 1, "description": "fix it", "files": [], "type": "edit"}])
     step = {"step_id": 1, "status": "applied", "changed_files": ["a.py", "b.py"], "resolved_files": ["a.py", "c.py"]}
     brief = await AgentRunner(ollama_base="http://localhost:1", workspace_root=tmp_path)._judge_brief(plan, [step], [])
-    line = next(row for row in brief.splitlines() if row.startswith("Picked for steps"))
+    line = next(row for row in brief.splitlines() if row.startswith("Picked by the executor"))
     assert "a.py" in line and "b.py" not in line and "c.py" not in line
     assert sf.files_left_open([step], ["a.py"]) == [] and sf.files_left_open([{**step, "status": "failed"}], []) == []

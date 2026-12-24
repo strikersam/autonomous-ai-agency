@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import json_replies, run_resume, step_files, step_repair
+from agent import json_replies, judge_repair, run_resume, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -1088,44 +1088,11 @@ class AgentRunner:
             if failed_step is not None:
                 judge = step_repair.unfinished_verdict(failed_step)
             elif step_results:
-                # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
-                judge_model = _resolve_role_model("judge", requested_model)
-                from agent.judge_brief import judge_system
-                judge_messages = [
-                    # A run that changed no files is judged on its findings (agent/judge_brief.py).
-                    {"role": "system", "content": judge_system(step_results, plan)},
-                    {
-                        "role": "user",
-                        "content": await self._judge_brief(plan, step_results, commits),
-                    },
-                ]
-                judge_outage = False
-                for _ in range(3):
-                    try:
-                        raw = await self._chat_json(judge_model, judge_messages, role="judge")
-                        if "verdict" not in raw:
-                            continue
-                        judge = raw
-                        break
-                    except Exception as exc:  # noqa: BLE001 - retried, then BLOCKED below
-                        judge_outage = run_resume.is_outage_error(exc)
-                        continue
-                if not judge and judge_outage and resume is not None:
-                    # The work is done and saved; only its review is missing.
-                    return await self._interrupted(
-                        resume, plan, step_results, commits, run_resume.OUTAGE)
-                # If all judge attempts failed, mark the run as BLOCKED so callers
-                # can surface a clear failure rather than returning an empty verdict.
-                if not judge:
-                    judge = {
-                        "verdict": "BLOCKED",
-                        "security": "FAIL",
-                        "correctness": "FAIL",
-                        "notes": "Judge produced no valid output after 3 attempts.",
-                        "failure_phase": "judge",
-                    }
-                judge = self._reject_placeholders(judge, step_results)
-                log.info("Agent judge: %s (%s)", judge.get("verdict"), str(judge.get("notes") or "")[:300])
+                judge, interrupted = await self._judge_and_revise(
+                    plan, step_results, commits, requested_model, resume=resume, restored=restored,
+                    auto_commit=auto_commit, user_id=user_id, memory_store=memory_store)
+                if interrupted:
+                    return await self._interrupted(resume, plan, step_results, commits, interrupted)
 
             # Rule 49 evidence for UI changes: screenshot the changed pages,
             # served from the sandbox, once the judge has approved the run.
@@ -3511,6 +3478,94 @@ class AgentRunner:
             if text:
                 parts.append(clip_content(path, text, limit))
         return "\n".join(parts), len(parts)
+
+    async def _judge_run(self, plan: AgentPlan, step_results: list[dict[str, Any]], commits: list[str],
+                         requested_model: str | None, previous: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        """One verdict on the whole run, and whether it is missing because no brain answered."""
+        from agent.judge_brief import judge_system
+
+        # Call-time resolution: requested → BrainConfig (DB) → env → safe default.
+        judge_model = _resolve_role_model("judge", requested_model)
+        brief = await self._judge_brief(plan, step_results, commits)
+        if previous:
+            brief = f"{brief}\n{judge_repair.note_for_judge(previous)}"
+        messages = [
+            # A run that changed no files is judged on its findings (agent/judge_brief.py).
+            {"role": "system", "content": judge_system(step_results, plan)},
+            {"role": "user", "content": brief},
+        ]
+        outage = False
+        for _ in range(3):
+            try:
+                raw = await self._chat_json(judge_model, messages, role="judge")
+            except Exception as exc:  # noqa: BLE001 - retried, then BLOCKED below
+                outage = run_resume.is_outage_error(exc)
+                continue
+            if "verdict" in raw:
+                judge = self._reject_placeholders(raw, step_results)
+                log.info("Agent judge: %s (%s)", judge.get("verdict"), str(judge.get("notes") or "")[:300])
+                return judge, False
+        # BLOCKED lets callers surface a clear failure rather than an empty verdict.
+        return {"verdict": "BLOCKED", "security": "FAIL", "correctness": "FAIL", "failure_phase": "judge",
+                "notes": "Judge produced no valid output after 3 attempts."}, outage
+
+    async def _judge_and_revise(
+        self, plan: AgentPlan, step_results: list[dict[str, Any]], commits: list[str],
+        requested_model: str | None, *, resume: Any, restored: int, auto_commit: bool,
+        user_id: str | None, memory_store: UserMemoryStore | None,
+    ) -> tuple[dict[str, Any], str | None]:
+        """The final verdict, after fixing what a rejection named; or why the run must pause first.
+
+        Revision steps are added to *step_results*, their commits to *commits*. They are not saved for a
+        resume: the next attempt restores the planned steps, is judged again and revises again.
+        """
+        judge: dict[str, Any] = {}
+        for revisions in range(judge_repair.MAX_REVISIONS + 1):
+            judge, outage = await self._judge_run(plan, step_results, commits, requested_model, judge)
+            if outage and resume is not None:
+                return judge, run_resume.OUTAGE  # the work is done and saved; only its review is missing
+            if not judge_repair.can_be_revised(judge, step_results, revisions):
+                break
+            ran = len(step_results) - restored
+            elapsed = time.perf_counter() - self._run_started
+            if self._exploration_time_up(0.8, elapsed / ran if ran else 0.0):
+                if resume is not None and ran and not revisions:
+                    return judge, run_resume.TIME_BUDGET
+                break
+            step = judge_repair.revision_step(judge, step_results)
+            log.info("The judge rejected the change; revision %d of %d", revisions + 1, judge_repair.MAX_REVISIONS)
+            result = await self._run_revision(plan.goal, step, step_results, requested_model, user_id, memory_store)
+            if resume is not None and run_resume.is_outage_step(result):
+                return judge, run_resume.OUTAGE
+            step_results.append(result)
+            if result.get("status") != "applied":
+                break
+            if auto_commit and result.get("changed_files"):
+                await self._sync_sandbox_to_host()
+                commit = self._commit_step("fix what the review found", result["changed_files"])
+                if commit:
+                    commits.append(commit)
+        return judge, None
+
+    async def _run_revision(self, goal: str, step: dict[str, Any], step_results: list[dict[str, Any]],
+                            requested_model: str | None, user_id: str | None,
+                            memory_store: UserMemoryStore | None) -> dict[str, Any]:
+        """Run one revision step like a planned one, repairs of its own tests included."""
+        session_id = self._current_session_id
+        self._earlier_steps = step_results
+        self._log_event(session_id, "step_start", {"step_id": step["id"], "description": step["description"]})
+        try:
+            result = await step_repair.execute_with_repairs(
+                step, lambda s: self._execute_step(goal, s, requested_model, user_id, memory_store),
+                lambda expected_s: self._exploration_time_up(0.8, expected_s))
+        except Exception as exc:
+            if not run_resume.is_outage_error(exc):
+                raise
+            result = run_resume.outage_step(step, exc)
+        if step.get("resolved_files"):
+            result["resolved_files"] = step["resolved_files"]
+        self._log_event(session_id, "step_complete", ContextManager.condense_step_result(result))
+        return result
 
     async def _judge_brief(
         self, plan: AgentPlan, step_results: list[dict[str, Any]], commits: list[str]

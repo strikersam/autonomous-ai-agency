@@ -50,6 +50,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset({
     "github_read_repo_file", "github_list_repos", "github_list_branches", "github_get_issue",
     "fetch_url", "web_search", "fetch_rss", "browse_page", "youtube_transcript", "read_tool_output",
     "code_trace", "code_search", "code_impact", "recommend_skills", "get_current_time", "check_delegation",
+    "run_code",  # reads only; a write it proposes is recorded under that write's own tool name
     "time_budget", "stuck_detector",  # loop signals the runner records, not tool calls
 })
 

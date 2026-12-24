@@ -112,7 +112,7 @@ def files_left_open(step_results: list[dict[str, Any]], planned: list[str]) -> l
     """
     picked = sorted({f for s in step_results if s.get("status") == "applied" for f in (s.get("resolved_files") or [])
                      if f in (s.get("changed_files") or []) and f not in planned})
-    return [f"Picked for steps whose files the plan left open: {', '.join(picked)}. These count as planned; "
+    return [f"Picked by the executor when it was asked which files to change: {', '.join(picked)}. These count as planned; "
             "judge whether changing them serves the goal."] if picked else []
 
 
