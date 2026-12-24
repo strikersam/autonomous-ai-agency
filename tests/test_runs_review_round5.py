@@ -63,7 +63,7 @@ async def _crash_inside_work(s1, d1, clock):
     run = await w1.submit("test.flow")
     base.GATE["work"] = asyncio.Event()
     crashed = asyncio.create_task(w1.tick())
-    for _ in range(200):
+    for _ in range(1000):  # the first tick looks for MongoDB for 2 s where none runs
         if "work" in base.CALLS:
             break
         await asyncio.sleep(0.01)
