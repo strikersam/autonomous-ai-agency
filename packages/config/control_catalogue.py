@@ -1701,11 +1701,23 @@ _GOVERNANCE: tuple[ControlSpec, ...] = (
         "2",
         "How many agent sandboxes may run at once on your Hoody server. A task that "
         "finds every slot busy waits up to 2 minutes, then moves to the next sandbox "
-        "provider; with none left it runs without a sandbox, on the backend. 0 = no "
+        "provider; with none left it tries again a minute later. 0 = no "
         "cap. Read when each sandbox opens.",
         live=True,
         minimum=0,
         maximum=50,
+    ),
+    _toggle(
+        "TASKS_ONLY_IN_SANDBOX",
+        "Run tasks only in a sandbox",
+        "governance",
+        "true",
+        "Once a sandbox server such as Hoody is set up, tasks never run commands on the "
+        "app's own server. When the sandbox cannot open, is lost or is full, the task "
+        "waits and goes on from its last finished step. Off: it then runs on the app's "
+        "server and uses its disk.",
+        live=True,
+        risk=RISK_MEDIUM,
     ),
     _number(
         "HOODY_SANDBOX_MEMORY_MB",

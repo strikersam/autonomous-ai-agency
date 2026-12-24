@@ -145,6 +145,7 @@ class RunResume:
         self.restored = 0
         self.stalls = 0
         self._contiguous = True
+        self._loaded: dict[str, Any] | None = None  # the stored progress, while it is being put back
         self._bound = False  # the run edits the checkout that the fingerprint names
         self._before: dict[str, str | None] = {}  # files a restore wrote, as they were
         self._tree: str | None = None  # git tree of the working files after the last step
@@ -180,6 +181,7 @@ class RunResume:
             state = await self._load() if self._bound else None
             if state is None:
                 return []
+            self._loaded = state
             # Counted before anything is written, so progress that cannot be restored is
             # dropped after MAX_STALLS attempts even when each of them ends right here.
             if not await checkpoints.save({**state, "stalls": int(state.get("stalls") or 0) + 1}):
@@ -193,6 +195,7 @@ class RunResume:
             self.restored = len(self.steps)
             await self._save()
             self._tree = await self._working_tree(runner)
+            self._loaded = None
             log.info("Resuming %s: %d of %d step(s) already done", self.key, self.restored,
                      len(self.plan.steps))
             return [saved["result"] for saved in self.steps]
@@ -397,6 +400,7 @@ class RunResume:
             raise RuntimeError(f"could not undo a partial resume of {self.key}") from exc
 
     def _forget(self) -> None:
+        self._loaded = None
         self.plan, self.steps, self.done, self.restored, self.stalls = None, [], set(), 0, 0
 
     # ── save ─────────────────────────────────────────────────────────────────
@@ -516,6 +520,19 @@ class RunResume:
                 target.write_bytes(entry["content"].encode("utf-8"))
             committed |= named
             yield int(saved["result"]["step_id"]), reported
+
+    async def sandbox_lost(self) -> None:
+        """The sandbox went away, which is no stall either.
+
+        Lost while the saved steps were being put back, this object holds only some of them:
+        the progress is then stored again as it was loaded.
+        """
+        from packages.runs import checkpoints
+
+        if self._loaded is not None:
+            await checkpoints.save(self._loaded)
+        else:
+            await self.interrupted(OUTAGE)
 
     async def interrupted(self, reason: str) -> None:
         """The run stopped early; an outage is not the plan's fault, so it is no stall."""

@@ -42,6 +42,8 @@ from runtimes.base import (
     TaskResult,
     TaskSpec,
 )
+from runtimes.sandbox_wait import waiting_result
+from services.sandbox_loss import SandboxLost, sandbox_required
 
 # Nvidia NIM endpoint — OpenAI-compatible, free tier.
 # NOTE: do NOT include /v1 in the base URL; the downstream OpenAI-compatible
@@ -380,6 +382,10 @@ class InternalAgentAdapter(RuntimeAdapter):
         removed: list[str] = []  # filled by whoever removes the folder: a retry may reuse its name
         try:
             return await self._execute_in(spec, base_workspace, worktree_path, worktree_tmp, removed)
+        except SandboxLost as lost:
+            if not removed:
+                await self._remove_for_sure(base_workspace, worktree_path, worktree_tmp)
+            return await waiting_result(self.RUNTIME_ID, spec, lost)
         except BaseException:
             if not removed:
                 await _finish_through_cancels(asyncio.to_thread(
@@ -480,7 +486,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         _e2b_session = None
         try:
             from services.e2b_sandbox import maybe_attach_e2b
-            _e2b_session = await maybe_attach_e2b(runner, spec)
+            _e2b_session = await maybe_attach_e2b(runner, spec, required=sandbox_required())
         except Exception as _e2b_exc:  # pragma: no cover - defensive
             self._log.debug("E2B attach failed; using local tools: %s", _e2b_exc)
             _e2b_session = None
@@ -494,7 +500,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         # run starts; the sandbox and worktree are released either way.
         try:
             await self._seed_sandbox(_e2b_session, spec, worktree_path)
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, SandboxLost):
             await _finish_through_cancels(self._cleanup_failed_run(
                 _sync_harness, worktree_path, base_workspace, _harness_seeded,
                 _worktree_tmp, _e2b_session, removed,
@@ -548,6 +554,13 @@ class InternalAgentAdapter(RuntimeAdapter):
                 time_budget_s=_remaining_budget_s(spec.context),
                 delegation_context=delegation_task_meta(spec.context),
             )
+        except SandboxLost as lost:
+            lost.progress = runner.resume
+            await _finish_through_cancels(self._cleanup_failed_run(
+                _sync_harness, worktree_path, base_workspace, _harness_seeded,
+                _worktree_tmp, _e2b_session, removed,
+            ))
+            raise
         except asyncio.CancelledError:
             # The coordinator's execution timeout cancels this coroutine. Without
             # this branch the sandbox was never closed: its SDK client (aiohttp for
@@ -573,6 +586,17 @@ class InternalAgentAdapter(RuntimeAdapter):
         if _e2b_session is not None:
             try:
                 await self._extract_and_close(_e2b_session, worktree_path)
+            except SandboxLost as lost:
+                if result.get("commits") or result.get("pr_url") or result.get("interrupted"):
+                    # The work is out or saved already: only a last copy of it is missing.
+                    self._log.warning("Sandbox lost after the work was finished: %s", lost)
+                    await _e2b_session.close()
+                else:
+                    await _finish_through_cancels(self._cleanup_failed_run(
+                        _sync_harness, worktree_path, base_workspace, _harness_seeded,
+                        _worktree_tmp, _e2b_session, removed,
+                    ))
+                    raise
             except asyncio.CancelledError:
                 await _finish_through_cancels(self._cleanup_failed_run(
                     _sync_harness, worktree_path, base_workspace, _harness_seeded,

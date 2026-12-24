@@ -29,7 +29,8 @@ clones the real repo into ``SANDBOX_WORKDIR`` and lands results via in-sandbox
 ``git_commit`` + ``git_push``.
 
 When the SDK is missing, the sandbox is unreachable, or the quota is exhausted,
-every call raises :class:`agent.mcp_client.MCPUnavailableError` — and
+every call raises :class:`agent.mcp_client.MCPUnavailableError`, or for a task that must stay
+off the host :class:`services.sandbox_loss.SandboxLost`. On the first,
 ``AgentRunner._dispatch_tool`` catches that and falls back to local
 ``WorkspaceTools``. So unavailability automatically degrades to today's
 behaviour via the existing circuit-breaker pattern.
@@ -58,6 +59,7 @@ from services.e2b_config import (
     resolve_e2b_config,
     resolve_sandbox_configs,
 )
+from services import sandbox_loss
 from services.sandbox_git_auth import git_with_credentials, split_credentials
 
 log = logging.getLogger("qwen-proxy")
@@ -70,6 +72,9 @@ log = logging.getLogger("qwen-proxy")
 SANDBOX_WORKDIR = "/home/user/repo"
 # How often call_tool refreshes the sandbox lifetime (E2BSandboxSession._keepalive).
 _KEEPALIVE_EVERY_S = 60.0
+# A changed file larger than this is build output, not work: it stays in the sandbox.
+_MAX_EXTRACT_BYTES = 5 * 1024 * 1024
+_MAX_EXTRACT_TOTAL = 64 * 1024 * 1024
 
 
 def _scrub_token(text: str, token: str | None) -> str:
@@ -125,6 +130,10 @@ class E2BSandboxSession:
     quota failures so the caller (``AgentRunner._dispatch_tool``) falls back
     to local tools via the existing pattern.
     """
+
+    # True: the run stops when this sandbox is lost, instead of going on on the host.
+    required = False
+    lost: str | None = None
 
     def __init__(self, config: E2BConfig | None = None) -> None:
         # An explicit config pins one provider; otherwise the configured chain.
@@ -204,38 +213,59 @@ class E2BSandboxSession:
         All file/read/edit ops resolve relative paths against
         ``SANDBOX_WORKDIR`` so writes, reads, git, and pytest agree.
         """
+        if self.lost:
+            raise sandbox_loss.SandboxLost(self.lost)
         if not self.is_open:
             raise MCPUnavailableError("E2B sandbox not open")
         sb = self._sandbox
         await self._keepalive(sb)
         try:
-            if name == "write_file":
-                return await self._write_file(sb, arguments)
-            if name == "read_file":
-                return await self._read_file(sb, arguments)
-            if name == "run_command":
-                return await self._run_command(sb, arguments)
-            if name == "apply_diff":
-                return await self._apply_diff(sb, arguments)
-            if name == "search_code":
-                return await self._search_code(sb, arguments)
-            if name == "list_files":
-                return await self._list_files(sb, arguments)
-            if name == "file_index":
-                return await self._file_index(sb, arguments)
-            if name == "clone_repo":
-                return await self._clone_repo(sb, arguments)
-            if name == "git_commit":
-                return await self._git_commit(sb, arguments)
-            if name == "git_push":
-                return await self._git_push(sb, arguments)
-            if name == "git_diff":
-                return await self._git_diff(sb, arguments)
-            raise MCPUnavailableError(f"E2B sandbox does not implement tool: {name}")
-        except MCPUnavailableError:
+            answer = await self._route(sb, name, arguments)
+        except MCPFileNotFoundError:
             raise
         except Exception as exc:
+            if self.required:
+                await self._stop_if_lost(exc)
+                if name == "run_command" and arguments.get("cmd"):
+                    return sandbox_loss.not_finished(exc)  # never run it on the host instead
+            if isinstance(exc, MCPUnavailableError):
+                raise
             raise MCPUnavailableError(f"E2B call_tool({name}) failed: {exc}") from exc
+        if self.required and name == "run_command" and sandbox_loss.says_no_space(answer):
+            await self._stop_if_lost(OSError(sandbox_loss.NO_SPACE))
+        return answer
+
+    async def _stop_if_lost(self, error: BaseException) -> None:
+        """Raise :class:`SandboxLost` when *error* means this sandbox cannot be used any more."""
+        self.lost = await sandbox_loss.reason_lost(self._sandbox, SANDBOX_WORKDIR, error)
+        if self.lost:
+            log.warning("Sandbox lost: %s", self.lost)
+            raise sandbox_loss.SandboxLost(self.lost) from error
+
+    async def _route(self, sb: Any, name: str, arguments: dict[str, Any]) -> str:
+        if name == "write_file":
+            return await self._write_file(sb, arguments)
+        if name == "read_file":
+            return await self._read_file(sb, arguments)
+        if name == "run_command":
+            return await self._run_command(sb, arguments)
+        if name == "apply_diff":
+            return await self._apply_diff(sb, arguments)
+        if name == "search_code":
+            return await self._search_code(sb, arguments)
+        if name == "list_files":
+            return await self._list_files(sb, arguments)
+        if name == "file_index":
+            return await self._file_index(sb, arguments)
+        if name == "clone_repo":
+            return await self._clone_repo(sb, arguments)
+        if name == "git_commit":
+            return await self._git_commit(sb, arguments)
+        if name == "git_push":
+            return await self._git_push(sb, arguments)
+        if name == "git_diff":
+            return await self._git_diff(sb, arguments)
+        raise MCPUnavailableError(f"E2B sandbox does not implement tool: {name}")
 
     async def _keepalive(self, sb: Any) -> None:
         """Push the sandbox's expiry out while the agent is still using it.
@@ -649,6 +679,8 @@ class E2BSandboxSession:
                 if isinstance(stderr, bytes):
                     stderr = stderr.decode(errors="replace")
                 log.warning("E2B seed: tar extract failed: %s", stderr.strip())
+                if self.required:
+                    await self._stop_if_lost(OSError(stderr))
                 return False
 
             # If the worktree is a git repo, init a git repo in the sandbox
@@ -671,6 +703,8 @@ class E2BSandboxSession:
             return True
         except Exception as exc:
             log.warning("E2B seed_from_worktree failed: %s", exc)
+            if self.required:
+                await self._stop_if_lost(exc)
             return False
 
     async def extract_changes_to_worktree(self, worktree_path: str) -> list[str]:
@@ -717,7 +751,11 @@ class E2BSandboxSession:
             # must resolve inside the worktree before the host writes it.
             root = os.path.realpath(worktree_path)
             written: list[str] = []
+            too_big = await self._too_big(changed)
             for f in changed:
+                if f in too_big:
+                    log.warning("E2B extract: left %r in the sandbox: too large for a change", f)
+                    continue
                 host_path = _contained_host_path(root, f)
                 if host_path is None:
                     log.warning("E2B extract: refused path outside worktree or protected: %r", f)
@@ -733,16 +771,40 @@ class E2BSandboxSession:
                     written.append(f)
                 except Exception as exc:
                     log.debug("E2B extract: skip %s (%s)", f, exc)
+                    if self.required and not isinstance(exc, FileNotFoundError):
+                        await self._stop_if_lost(exc)
 
             log.info("E2B extract: %d changed files written back to %s",
                      len(written), worktree_path)
             return written
         except Exception as exc:
             log.warning("E2B extract_changes_to_worktree failed: %s", exc)
+            if self.required:
+                await self._stop_if_lost(exc)
             return []
 
+    async def _too_big(self, paths: list[str]) -> set[str]:
+        """The files of *paths* that would not fit the host's disk budget; empty when unknown."""
+        sizes: dict[str, int] = {}
+        if paths:
+            listed = await self._sandbox.commands.run(
+                f"cd {SANDBOX_WORKDIR} && git ls-files --modified --others --exclude-standard -z "
+                "| xargs -0 -r stat -c '%s %n' 2>/dev/null || true", timeout=30)
+            for line in str(getattr(listed, "stdout", "") or "").splitlines():
+                size, _, name = line.partition(" ")
+                if size.isdigit():
+                    sizes[name] = int(size)
+        big, total = set(), 0
+        for path in sorted(paths, key=lambda p: sizes.get(p, 0)):
+            total += sizes.get(path, 0)
+            if sizes.get(path, 0) > _MAX_EXTRACT_BYTES or total > _MAX_EXTRACT_TOTAL:
+                big.add(path)
+        return big
 
-async def maybe_attach_e2b(runner: Any, spec_or_ctx: Any = None) -> E2BSandboxSession | None:
+
+async def maybe_attach_e2b(
+    runner: Any, spec_or_ctx: Any = None, required: bool = False,
+) -> E2BSandboxSession | None:
     """Open an E2B session and attach it as ``runner._mcp``.
 
     Single wiring line for both the chat code-edit path and the task-execution
@@ -754,6 +816,8 @@ async def maybe_attach_e2b(runner: Any, spec_or_ctx: Any = None) -> E2BSandboxSe
             a no-op and ``runner._mcp`` is left untouched.
         spec_or_ctx: optional :class:`runtimes.base.TaskSpec` or context dict;
             currently unused (kept for forward-compat).
+        required: raise :class:`~services.sandbox_loss.SandboxLost` instead of
+            returning ``None``, now and when the sandbox is lost later on.
 
     Returns:
         The opened :class:`E2BSandboxSession` (caller closes it), or ``None``
@@ -762,6 +826,8 @@ async def maybe_attach_e2b(runner: Any, spec_or_ctx: Any = None) -> E2BSandboxSe
     if not e2b_enabled():
         return None
     if not is_e2b_sdk_importable():
+        if required:
+            raise sandbox_loss.SandboxLost("the sandbox provider's SDK is not installed")
         log.debug("E2B enabled but e2b-code-interpreter SDK not installed; skipping attach")
         return None
     config = resolve_e2b_config()
@@ -770,15 +836,18 @@ async def maybe_attach_e2b(runner: Any, spec_or_ctx: Any = None) -> E2BSandboxSe
     from runtimes.quarantine import E2B_RUNTIME_ID, is_e2b_account_refusal, quarantine, quarantined
 
     refused = quarantined(E2B_RUNTIME_ID)
-    if refused:
+    if refused and not required:  # E2B's own account says nothing about the other providers
         log.info("E2B quarantined (%s); using local tools", refused)
         return None
     # No explicit config: the session walks the whole provider chain, so one
     # refusing provider fails over to the next instead of ending the attach.
     session = E2BSandboxSession()
+    session.required = required
     try:
         await session.open()
     except MCPUnavailableError as exc:
+        if required:
+            raise sandbox_loss.SandboxLost(f"no sandbox could be opened: {exc}") from exc
         if is_e2b_account_refusal(exc):
             quarantine(E2B_RUNTIME_ID, f"E2B account refused sandbox creation: {exc}")
         log.warning("E2B sandbox open failed; falling back to local tools: %s", exc)

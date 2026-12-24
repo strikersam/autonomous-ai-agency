@@ -26,6 +26,7 @@ from tasks.verification import (
     verification_from_run,
     verification_required,
 )
+from services.sandbox_loss import sandbox_required
 from tasks import outage
 from tasks.models import Task, TaskComment, TaskStatus, discussion, goal_ancestry_block
 from tasks.store import TaskStore, get_task_store
@@ -785,6 +786,9 @@ def _is_brain_connection_error(exc: BaseException) -> bool:
     ))
 
 
+# With a sandbox required, only these may be named: the others start a program on the app's
+# own server, and ``e2b`` saves no steps to go on from.
+_OFF_THIS_SERVER = frozenset({"internal_agent", "hermes", "openhands"})
 _TRANSIENT_CLIENT_STATUSES = frozenset({408, 425, 429})
 
 
@@ -1492,6 +1496,8 @@ class TaskExecutionCoordinator:
     def _build_spec(self, task: Task, agent: AgentDefinition | None, *, may_ship: bool = True) -> TaskSpec:
         task_type = task.task_type or (agent.task_types[0] if agent and agent.task_types else "general")
         runtime_preference = task.runtime_id or (agent.runtime_id if agent else None) or "internal_agent"
+        if runtime_preference not in _OFF_THIS_SERVER and sandbox_required():
+            runtime_preference = "internal_agent"  # works in the same sandboxes, and can resume
         model_preference = task.model_preference or (agent.model if agent else None)
         # Always allow paid-free escalation to Nvidia NIM (it's free)
         allow_paid_escalation = True
@@ -1774,6 +1780,12 @@ class TaskExecutionCoordinator:
             # because of the task. Some runtimes report that as a failed result
             # instead of raising, so it needs the same capped re-queue.
             task.error_message = result.output
+            if metadata.get("sandbox_lost"):
+                self._requeue_or_block_unavailable(
+                    task, outage.SandboxOutage(metadata["sandbox_lost"], int(metadata.get("steps_done") or 0)),
+                    what="No sandbox available",
+                )
+                return
             self._requeue_or_block_unavailable(
                 task, outage.BrainOutage((result.output or "")[:300]),
                 what="Brain capacity exhausted",

@@ -3872,6 +3872,8 @@ class AgentRunner:
             owner=self.owner,
         )
         sub._depth = child_depth
+        if getattr(self._mcp, "extract_changes_to_worktree", None) is not None:
+            sub._mcp = self._mcp  # same files as this run, and its commands stay off the host
         # Apply per-role sub-agent config if available
         cfg = self.sub_agents.get(role) if role else None
         if cfg:

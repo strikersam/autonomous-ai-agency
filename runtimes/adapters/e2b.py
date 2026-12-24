@@ -46,6 +46,8 @@ from services.e2b_config import (
 from services.e2b_sandbox import E2BSandboxSession
 from runtimes.quarantine import is_e2b_account_refusal as _is_account_refusal
 from runtimes.quarantine import quarantine, quarantined
+from runtimes.sandbox_wait import waiting_result
+from services.sandbox_loss import SandboxLost, sandbox_required
 
 log = logging.getLogger("runtime.e2b")
 
@@ -177,6 +179,7 @@ class E2BAdapter(RuntimeAdapter):
         try:
             # The whole provider chain, not just its first provider (failover).
             session = E2BSandboxSession()
+            session.required = sandbox_required()
             await session.open()
         except Exception as exc:
             # Re-raise as RuntimeExecutionError so the coordinator can record
@@ -185,6 +188,9 @@ class E2BAdapter(RuntimeAdapter):
                 await session.close()
             if _is_account_refusal(exc):
                 quarantine(self.RUNTIME_ID, f"E2B account refused sandbox creation: {exc}")
+            if sandbox_required():
+                return await waiting_result(
+                    self.RUNTIME_ID, spec, SandboxLost(f"no sandbox could be opened: {exc}"))
             raise RuntimeExecutionError(
                 self.RUNTIME_ID,
                 f"E2B sandbox open failed: {exc}",
@@ -195,6 +201,8 @@ class E2BAdapter(RuntimeAdapter):
         # the coordinator's timeout cancelling us.
         try:
             return await self._execute_in_session(spec, session, config, started)
+        except SandboxLost as lost:
+            return await waiting_result(self.RUNTIME_ID, spec, lost)
         finally:
             await asyncio.shield(session.close())
 

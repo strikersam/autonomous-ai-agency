@@ -10901,6 +10901,18 @@ async def _langfuse_doctor_check() -> _DoctorCheck:
     return _check("pass", f"Keys accepted; {counts}.")
 
 
+def _sandbox_doctor_check() -> _DoctorCheck:
+    """Whether task commands stay off this server. Never raises."""
+    from services import sandbox_loss
+
+    try:
+        status, detail = sandbox_loss.health()
+    except Exception:  # noqa: BLE001 — a diagnostic must never 500
+        log.exception("Doctor sandbox check failed")
+        status, detail = "warn", "Could not read the sandbox settings; see server logs."
+    return _DoctorCheck(id="sandbox", category="Runtime", label="Task sandbox", status=status, detail=detail)
+
+
 async def _disk_doctor_check() -> _DoctorCheck:
     """Disk use against the plan and the task folder budget. Never raises."""
     from services import disk_guard
@@ -11037,6 +11049,7 @@ async def get_doctor_report(user: Optional[dict] = Depends(get_optional_user)) -
     # ── 3. Langfuse: keys accepted and exports landing, not merely keys set ──
     checks.append(await _langfuse_doctor_check())
     checks.append(await _disk_doctor_check())
+    checks.append(_sandbox_doctor_check())
     # ── 3b. Durable runs: do runs survive a restart on this deploy ──
     checks.append(await _run_durability_doctor_check())
 
@@ -11292,6 +11305,7 @@ async def get_public_doctor() -> _DoctorReport:
     # 4b. Langfuse — so a broken trace export is visible without logging in
     checks.append(await _langfuse_doctor_check())
     checks.append(await _disk_doctor_check())
+    checks.append(_sandbox_doctor_check())
 
     # 5. Feature gate status
     workflow_mode = os.environ.get("AGENCY_WORKFLOW_MODE", "orchestrator")
