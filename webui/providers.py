@@ -241,7 +241,7 @@ class ProviderManager:
                     "priority": 10,
                     "default_model": (
                         os.environ.get("NVIDIA_DEFAULT_MODEL")
-                        or "nvidia/nemotron-3-ultra-550b-a55b"
+                        or "nvidia/nemotron-3.5-super-vl-120b-a12b"
                     ),
                     "default_temperature": float(
                         os.environ.get("DEFAULT_TEMPERATURE") or 0.2

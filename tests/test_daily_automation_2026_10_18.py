@@ -110,10 +110,10 @@ class TestNemotron35SuperVLYaml:
         entry = llm_models["models"][MODEL_ID]
         assert entry.get("supports_streaming") is True
 
-    def test_priority_explicit_only(self, llm_models):
-        """Priority in the 60-75 range: explicit-only in the OpenRouter free tier."""
+    def test_priority_leads_the_openrouter_free_tier(self, llm_models):
+        """Was 68, behind the ultra; it leads since that one went 404 (2026-12-24)."""
         entry = llm_models["models"][MODEL_ID]
-        assert entry.get("priority") == 68
+        assert entry.get("priority") == 65
 
     def test_input_cost_zero(self, llm_models):
         entry = llm_models["models"][MODEL_ID]
@@ -136,19 +136,12 @@ class TestNemotron35SuperVLYaml:
             f"{MODEL_ID} should not be in recommended_priority (free-tier fallback only)"
         )
 
-    def test_priority_after_existing_free_openrouter_models(self, llm_models):
-        """Nemotron 3.5 must sit after the existing three free OpenRouter models."""
-        models = llm_models.get("models", {})
-        existing_free = [
-            "nvidia/nemotron-3-super-120b-a12b:free",
-            "google/gemma-4-31b-it:free",
-            "qwen/qwen3.8-27b:free",
+    def test_priority_before_the_other_free_openrouter_models(self, llm_models):
+        """The one OpenRouter free model verified live must be tried first."""
+        models = llm_models["models"]
+        others = [
+            entry["priority"] for mid, entry in models.items()
+            if entry.get("provider") == "openrouter" and mid.endswith(":free") and mid != MODEL_ID
         ]
-        for existing_id in existing_free:
-            if existing_id in models:
-                existing_priority = models[existing_id].get("priority", 0)
-                new_priority = models[MODEL_ID].get("priority", 0)
-                assert new_priority > existing_priority, (
-                    f"{MODEL_ID} priority {new_priority} must be higher number "
-                    f"(lower preference) than {existing_id} at {existing_priority}"
-                )
+        assert others
+        assert models[MODEL_ID]["priority"] < min(others)
