@@ -8,7 +8,7 @@ The dedupe contract asserted here is the one the module actually implements:
 * The FIRST occurrence of each key wins; later repeats are dropped.
 * Input order is preserved and the caller's list/iterable is never mutated:
   a new list is returned.
-* ``None`` in yields an empty list.
+* ``None`` in yields an empty list; so does an empty sequence.
 
 If a future change wants last-wins or ``(source, key)`` pair keying, change the
 implementation AND the expectations here together -- the two must not drift.
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import pytest
 
+import agent.research_signals as research_signals
 from agent.research_signals import (
     SCORE_MAX,
     SCORE_MIN,
@@ -30,6 +31,18 @@ from agent.research_signals import (
 
 def _signal(key: str, score: float, source: str = "web", text: str = "") -> ResearchSignal:
     return ResearchSignal(source=source, key=key, score=score, text=text)
+
+
+def test_public_api_surface_is_exported() -> None:
+    """``__all__`` names exactly the public helpers, and they resolve."""
+    assert sorted(research_signals.__all__) == [
+        "ResearchSignal",
+        "SignalRecorder",
+        "dedupe_signals",
+        "normalise_signals",
+    ]
+    assert research_signals.SCORE_MIN == SCORE_MIN == 0.0
+    assert research_signals.SCORE_MAX == SCORE_MAX == 1.0
 
 
 def test_dedupe_signals_keeps_first_occurrence_without_mutating_input() -> None:
@@ -60,6 +73,12 @@ def test_dedupe_signals_accepts_any_iterable_and_handles_none() -> None:
     assert dedupe_signals([]) == []
 
 
+def test_dedupe_signals_with_distinct_keys_is_order_preserving() -> None:
+    incoming = [_signal(k, 0.5) for k in ("z", "y", "x")]
+
+    assert [s.key for s in dedupe_signals(incoming)] == ["z", "y", "x"]
+
+
 def test_normalise_signals_bounds_scores_without_mutating_input() -> None:
     incoming = [_signal("a", -3.0), _signal("b", 42.0), _signal("c", 0.5)]
     snapshot = list(incoming)
@@ -69,6 +88,7 @@ def test_normalise_signals_bounds_scores_without_mutating_input() -> None:
     assert [s.score for s in result] == [SCORE_MIN, SCORE_MAX, 0.5]
     assert incoming == snapshot
     assert normalise_signals(None) == []
+    assert normalise_signals([]) == []
 
 
 def test_normalise_signals_maps_nan_and_garbage_to_minimum() -> None:
@@ -79,6 +99,16 @@ def test_normalise_signals_maps_nan_and_garbage_to_minimum() -> None:
         SCORE_MIN,
         SCORE_MIN,
     ]
+
+
+def test_normalise_signals_preserves_other_fields() -> None:
+    incoming = [_signal("a", 99.0, source="feed", text="hello")]
+
+    (normalised,) = normalise_signals(incoming)
+
+    assert normalised.source == "feed"
+    assert normalised.text == "hello"
+    assert normalised.score == SCORE_MAX
 
 
 def test_record_clamps_score_and_refuses_duplicates() -> None:
