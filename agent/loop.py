@@ -3549,7 +3549,7 @@ class AgentRunner:
                 break
             if auto_commit:
                 commit = await self._commit_reviewed(
-                    "fix what the review found", result["changed_files"], step_results)
+                    "fix what the review found", result["changed_files"], step_results, result)
                 if not commit:  # the PR would carry the rejected version
                     judge = judge_repair.not_fixed(judge, result, "it could not be committed")
                     break
@@ -3557,7 +3557,8 @@ class AgentRunner:
             step_results.append(result)
         return judge, None
 
-    async def _commit_reviewed(self, text: str, files: list[str], steps: list[dict[str, Any]]) -> str | None:
+    async def _commit_reviewed(self, text: str, files: list[str], steps: list[dict[str, Any]],
+                               newest: dict[str, Any] | None = None) -> str | None:
         """Commit *files* and any earlier step's file a command changed since; "" if none, None if it failed.
 
         The review reads the files on disk, so what it approves must be what the pull request holds.
@@ -3565,7 +3566,29 @@ class AgentRunner:
         await self._sync_sandbox_to_host()
         left = await asyncio.to_thread(pr_gate.uncommitted, self.tools.root, judge_repair.changed(steps))
         every = list(dict.fromkeys([*files, *left]))
-        return self._commit_step(text, every) if every else ""
+        self._late_issues = []
+        if not every:
+            return ""
+        if commit := self._commit_step(text, every):
+            await self._recheck(every, newest or steps[-1])
+        return commit
+
+    async def _recheck(self, files: list[str], newest: dict[str, Any]) -> None:
+        """Check again those of *files* that a command changed after their last check.
+
+        The result is kept with *newest*, the latest step, so a pass on the old content no longer counts.
+        A failure is not kept as a check: the review is told, and a revision's own checks can settle it.
+        """
+        now = {f: self._safe_read(f) for f in files}
+        late = [f for f in files if self._applied_content.get(f) != now[f]]
+        if not late:
+            return
+        self._applied_content = {**self._applied_content, **{f: now[f] for f in late}}
+        self._late_issues = await self._empirical_verify_async([f for f in late if (Path(self.tools.root) / f).is_file()])
+        evidence = self._step_evidence(late)
+        newest["file_fingerprints"] = {**(newest.get("file_fingerprints") or {}), **evidence["file_fingerprints"]}
+        if not self._late_issues:
+            newest["check_results"] = [*(newest.get("check_results") or []), *evidence["check_results"]]
 
     async def _run_revision(self, goal: str, step: dict[str, Any], step_results: list[dict[str, Any]],
                             requested_model: str | None, user_id: str | None,
@@ -3634,6 +3657,7 @@ class AgentRunner:
             lines.append(f"Diff:\n```diff\n{diff}\n```" if diff else "Diff: (unavailable)")
             lines += step_repair.notes_for_judge(step_results)
             if commits:
+                lines += judge_repair.late_note(getattr(self, "_late_issues", []))
                 lines += judge_repair.left_out_note(await asyncio.to_thread(pr_gate.left_out, self.tools.root))
         changed = [f for s in step_results if s.get("status") == "applied" for f in (s.get("changed_files") or [])]
         policy = await asyncio.to_thread(review_policy, self.tools.root, 4000, changed)

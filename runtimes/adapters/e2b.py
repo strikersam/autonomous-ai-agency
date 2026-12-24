@@ -27,6 +27,7 @@ import time
 from typing import Any
 
 from agent.delegation import task_meta as delegation_task_meta
+from runtimes.adapters.delivery import blocked_output
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -324,7 +325,9 @@ class E2BAdapter(RuntimeAdapter):
         # escape to host" — here the "diff" lands directly on the repo via
         # git push, not via a host-side write).
         pushed_branch: str | None = None
-        if repo_url and (spec.context or {}).get("github_token"):
+        judge = result.get("judge") or {}
+        blocked = str(judge.get("verdict") or "").upper() == "BLOCKED"  # nobody reviewed this change
+        if not blocked and repo_url and (spec.context or {}).get("github_token"):
             try:
                 # Create a feature branch for the changes.
                 branch_name = f"e2b-agent/{spec.task_id[:40]}"
@@ -381,13 +384,13 @@ class E2BAdapter(RuntimeAdapter):
         unique_files = sorted(set(changed_files))
 
         output_text = result.get("report") or result.get("summary") or ""
-        judge_verdict = str((result.get("judge") or {}).get("verdict") or "").upper()
         did_work = (
             bool(unique_files)
             or len(output_text.strip()) > 20
-        ) and judge_verdict != "BLOCKED"
-        if judge_verdict == "BLOCKED" and (why := (result.get("judge") or {}).get("notes")):
-            output_text = f"Not delivered: {why} Agent report: {output_text[:500]}"
+        ) and not blocked
+        if blocked and judge.get("notes"):
+            output_text = blocked_output(str(judge["notes"]), output_text)
+            metadata["agent_comment"] = output_text  # the task's discussion, which the next attempt reads
 
         return TaskResult(
             runtime_id=self.RUNTIME_ID,

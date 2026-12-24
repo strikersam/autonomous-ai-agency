@@ -72,6 +72,14 @@ def own_changes(before: dict[str, str], after: dict[str, str]) -> list[str]:
     return [path for path, content in after.items() if before.get(path) != content]
 
 
+def late_note(issues: list[str]) -> list[str]:
+    """The review's line about checks that fail on files a command changed after their step."""
+    if not issues:
+        return []
+    return ["Checks FAIL on the final files, which a command changed after their step. REJECT, naming this:\n"
+            + "\n".join(str(i)[:1500] for i in issues[:3])]
+
+
 def left_out_note(paths: list[str]) -> list[str]:
     """The review's line about files the pull request will not hold."""
     if not paths:

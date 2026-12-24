@@ -412,6 +412,31 @@ def test_tool_leftovers_and_local_settings_are_not_called_left_out(tmp_path):
     from agent.pr_gate import left_out
 
     root = _git_folder(tmp_path / "a")
-    for name in (".coverage", ".env", ".env.local", "run.log", ".coveragerc", ".env.example", ".env.api.example"):
+    for name in (".coverage", ".env", ".env.local", "run.log", ".coveragerc", ".env.example", ".env.api.sample"):
         (root / name).write_text("x", encoding="utf-8")
-    assert sorted(left_out(root)) == [".coveragerc", ".env.api.example", ".env.example"]
+    assert sorted(left_out(root)) == [".coveragerc", ".env.api.sample", ".env.example"]
+
+
+@pytest.mark.parametrize("now,passes", [("X = 2\n", True), ("def broken(:\n", False)])
+async def test_a_late_edit_is_checked_again(tmp_path, now, passes):
+    """A command changed calc.py after its check: the pass on the old content must not stand for the new one."""
+    from agent.verification_evidence import _collect_checks, _final_fingerprints, _mark_stale
+
+    root = _git_folder(tmp_path / "a")
+    (root / "calc.py").write_text("X = 1\n", encoding="utf-8")
+    _git_folder(root, ["add", "-A"], ["commit", "-qm", "steps"])
+    runner = _Reviewed(root, [YES])
+    runner._applied_content = {"calc.py": "X = 1\n"}
+    assert await runner._empirical_verify_async(["calc.py"]) == []
+    first = {"step_id": 1, "status": "applied", "changed_files": ["calc.py"], **runner._step_evidence(["calc.py"])}
+    steps = [first, {"step_id": 2, "status": "applied", "changed_files": []}]
+    (root / "calc.py").write_text(now, encoding="utf-8")
+    assert await runner._commit_reviewed("late", [], steps)
+    checks, final = _collect_checks(steps), _final_fingerprints(steps)
+    _mark_stale(checks, final)
+    static = [c for c in checks if c.strategy == "static"]
+    assert static[0].status == "untrusted"
+    assert static[0].reason.startswith("superseded" if passes else "stale")
+    assert any(c.status == "passed" for c in static) == passes
+    brief = await runner._judge_brief(PLAN, steps, ["base"])
+    assert ("Checks FAIL on the final files" in brief) == (not passes)

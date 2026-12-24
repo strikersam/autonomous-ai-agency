@@ -22,6 +22,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 
+from packages.security.redact import redact_secrets
 from packages.task_dirs import TaskDir
 from runtimes.tracking import spawn_process
 
@@ -39,6 +40,11 @@ _GITHUB_REPO_RE = re.compile(
 )
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9/_.-]{1,100}$")
 _CLONE_TIMEOUT_S = 180
+
+
+def blocked_output(judge_notes: str, output: str) -> str:
+    """What a run without a usable review tells the person and the next attempt."""
+    return f"Not delivered: {redact_secrets(judge_notes)} Agent report: {output[:500]}"
 
 
 @dataclass
@@ -127,7 +133,7 @@ def assess_delivery(
         )
     if not did_work:
         if str(judge_verdict).upper() == "BLOCKED" and judge_notes:
-            output = f"Not delivered: {judge_notes} Agent report: {output[:500]}"
+            output = blocked_output(judge_notes, output)
         return DeliveryOutcome(success=False, output=output)
     if auto_commit and changed_files and not pr_url and pr_blockers:
         reasons = "\n".join(f"- {b}" for b in pr_blockers)

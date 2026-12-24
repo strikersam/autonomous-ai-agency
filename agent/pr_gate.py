@@ -452,7 +452,7 @@ def changes_since(root: str | Path, base: str, max_chars: int = 12000) -> str | 
 # What tools leave behind, and local settings: never part of a change.
 _LEFTOVER = re.compile(
     r"(^|/)(__pycache__|node_modules|htmlcov|\.(pytest|mypy|ruff)_cache|\.venv)/"
-    r"|(^|/)(\.coverage(\.[^/]*)?|coverage\.xml|\.env(?![^/]*\.example$)[^/]*|[^/]+\.(pyc|log))$")
+    r"|(^|/)(\.coverage(\.[^/]*)?|coverage\.xml|\.env(?![^/]*\.(example|sample|template|dist)$)[^/]*|[^/]+\.(pyc|log))$")
 
 
 def left_out(root: str | Path) -> list[str]:

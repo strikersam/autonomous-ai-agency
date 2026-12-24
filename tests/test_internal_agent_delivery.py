@@ -54,8 +54,10 @@ def test_report_only_run_unchanged():
 
 
 def test_a_blocked_run_says_why():
-    out = _assess(did_work=False, pr_url=None, judge_verdict="BLOCKED", judge_notes="Some changes could not be committed.")
+    out = _assess(did_work=False, pr_url=None, judge_verdict="BLOCKED", 
+                  judge_notes="Some changes could not be committed. See https://bob:hunter2pw@h/x")
     assert not out.success and out.output.startswith("Not delivered: Some changes could not be committed.")
+    assert "hunter2pw" not in out.output
 
 
 def test_judge_rejected_goes_to_review():
