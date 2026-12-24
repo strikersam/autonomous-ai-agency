@@ -1,7 +1,7 @@
 # Graph Report - qwen-server-docs  (2026-12-24)
 
 ## Corpus Check
-- 1405 files · ~1,586,629 words
+- 1405 files · ~1,586,670 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `56fa398a`
+- Built from commit: `39184b0c`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -5910,17 +5910,17 @@ Nodes (3): name, runs-on, image-scan
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `AgentRunner` connect `AgentRunner` to `Security Analysis — local-llm-server`, `backend/server.py`, `subprocess`, `WorkflowOrchestrator`, `TaskSpec`, `direct_chat.py`, `Agency Core — Progress & Resume Log`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`, `proxy.py`, `Evidence-driven verification`, `write_gate.py`, `judge_brief.py`, `WorkspaceTools`, `Competitor Analysis — Autonomous AI Agency`, `agent/code_mode_connectors.py`, `ContextPruner`, `AgentJobRequest`, `workflow_orchestrator.py`, `TokenBudget`, `InternalAgentAdapter`, `RepoConnection`, `Section-by-Section Acceptance Criteria`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `pr_gate.py`, `ceo_dispatcher.py`, `build_tool_prompt`, `CEODispatcher`, `Universality: case-coverage matrix`, `MongoLessonStore`, `ContextManager`, `Agent Governance Guide`, `1. Capability-by-capability`, `race`, `brain_config.py`, `empirical_verify.py`, `Deploy: FreeBuff Telegram bot (24×7)`, `agent/models.py`, `MCPUnavailableError`?**
-  _High betweenness centrality (0.025) - this node is a cross-community bridge._
+- **Why does `jobs` connect `process` to `context_plan_gate.py`?**
+  _High betweenness centrality (0.026) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.009865350290882206 - nodes in this community are weakly interconnected._
-- **Why does `Completed Task Archive — October 2026` connect `ProviderRouter` to `NotificationDispatcher`, `MongoLessonStore`, `telegram_bot.py`, `get_webhook_info`, `build_tool_prompt`, `PortfolioManager`, `cost_tracker.py`, `get_company_access`, `get_task_store`, `write_gate.py`, `tasks/service.py`, `KnowledgeScreen.jsx`, `_env_int`, `probe_catalogues.py`, `seo_api.py`, `MCPClient`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `process` connect `process` to `steps`?**
+  _High betweenness centrality (0.026) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.016659810777457835 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `KnowledgeScreen.jsx` to `useSafeData`, `ProviderRouter`, `api.js`, `Glyph`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `Security Analysis — local-llm-server`, `backend/server.py`, `subprocess`, `WorkflowOrchestrator`, `TaskSpec`, `direct_chat.py`, `Agency Core — Progress & Resume Log`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`, `proxy.py`, `Evidence-driven verification`, `write_gate.py`, `judge_brief.py`, `WorkspaceTools`, `Competitor Analysis — Autonomous AI Agency`, `agent/code_mode_connectors.py`, `ContextPruner`, `AgentJobRequest`, `workflow_orchestrator.py`, `TokenBudget`, `InternalAgentAdapter`, `RepoConnection`, `Section-by-Section Acceptance Criteria`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `pr_gate.py`, `ceo_dispatcher.py`, `build_tool_prompt`, `CEODispatcher`, `Universality: case-coverage matrix`, `MongoLessonStore`, `ContextManager`, `Agent Governance Guide`, `1. Capability-by-capability`, `race`, `brain_config.py`, `empirical_verify.py`, `Deploy: FreeBuff Telegram bot (24×7)`, `agent/models.py`, `MCPUnavailableError`?**
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **Should `Task` be split into smaller, more focused modules?**
   _Cohesion score 0.055087719298245616 - nodes in this community are weakly interconnected._
