@@ -249,7 +249,8 @@ async def stop_requested(binding: TaskRunBinding | None) -> bool:
     except Exception:
         log.warning("run ledger: could not read whether run %s was cancelled", run_id, exc_info=True)
         return False
-    return run is not None and run.cancel_requested and not run.is_terminal
+    return (run is not None and run.cancel_requested
+            and (run.state is RunState.CANCELLED or not run.is_terminal))
 
 
 async def mark(binding: TaskRunBinding | None, state: RunState, reason: str | None = None) -> None:

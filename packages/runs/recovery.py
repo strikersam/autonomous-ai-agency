@@ -77,6 +77,11 @@ def backoff_s(attempt: int, *, rand: Callable[[], float] = random.random) -> flo
     return min(base * 2 ** max(attempt - 2, 0), 24 * 3600) * (1 + 0.25 * rand())
 
 
+def _disowned(run: RunRecord, task: Any) -> bool:
+    """A cancelled run its task no longer points to: a person closed the task and reopened it."""
+    return run.cancel_requested and task.current_run_id != run.run_id
+
+
 class RecoveryService:
     """Recovers the task runs of one task store's backend."""
 
@@ -171,6 +176,11 @@ class RecoveryService:
             if task is None:
                 await walk(self._runs, run.run_id, RunState.FAILED, token=token,
                            reason="task deleted", actor=ACTOR)
+                return
+            if _disowned(run, task):
+                await walk(self._runs, run.run_id, RunState.CANCELLED, token=token,
+                           reason="its task was closed and reopened", actor=ACTOR)
+                report.settled.append(run.run_id)
                 return
             if await self._settle_from_task(run, task, token, report):
                 return
@@ -297,7 +307,7 @@ class RecoveryService:
             if await self._lease_live(run.task_id, now):
                 continue
             task = await self._tasks.get(run.task_id)
-            if task is not None and not _is_closed(task):
+            if task is not None and not _is_closed(task) and not _disowned(run, task):
                 await self._requeue(run.run_id, task, report)
 
     # ── 5. leftover runs ──────────────────────────────────────────────────────

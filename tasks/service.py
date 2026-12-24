@@ -182,6 +182,9 @@ class TaskWorkflowService:
 
         if status in {TaskStatus.TODO, TaskStatus.IN_PROGRESS} and task.status not in {TaskStatus.TODO, TaskStatus.IN_PROGRESS}:
             self._retire_verdict(task, actor)
+            if task.status is TaskStatus.WONT_DO:
+                # Closing asked this run to stop; the reopened work gets a run of its own.
+                task.current_run_id = None
         task.status = status
         task.blocked_reason = blocked_reason if status is TaskStatus.BLOCKED else None
         task.review_reason = review_reason if status is TaskStatus.IN_REVIEW else None
@@ -1221,16 +1224,39 @@ class TaskExecutionCoordinator:
                 except Exception:
                     pass
         finally:
-            if task.status is not TaskStatus.WONT_DO and await _runs.stop_requested(binding):
-                self._keep_closed(task)
-            # Fenced: a worker whose lease was taken over drops its result here.
-            saved = await _runs.settle(self.store, binding, task)
+            if await self._reopened_meanwhile(binding, task):
+                saved = False
+                await _runs.mark(binding, RunState.CANCELLED, "closed and reopened while it was running")
+            else:
+                # Fenced: a worker whose lease was taken over drops its result here.
+                saved = await _runs.settle(self.store, binding, task)
             await _runs.unbind(binding, task)
             await self._release_task(task_id)
             self._active_task_ids.discard(task_id)
             if saved:
                 notify_if_held(task)
         return task
+
+    async def _reopened_meanwhile(self, binding: Any, task: Task) -> bool:
+        """What a person did to the task while it ran wins over this run's outcome.
+
+        Closed: the outcome is replaced by Won't Do. Closed and reopened: True, the
+        stored task belongs to a new run and must not be written by this one.
+        """
+        if not await _runs.stop_requested(binding):
+            return False
+        try:
+            stored = await self.store.get(task.task_id)
+        except Exception:
+            log.warning("Task %s: could not read it before the final write", task.task_id, exc_info=True)
+            return False
+        if stored is None:
+            return False
+        if stored.status is TaskStatus.WONT_DO:
+            if task.status is not TaskStatus.WONT_DO:
+                self._keep_closed(task)
+            return False
+        return stored.current_run_id != (binding.run_id or binding.watch_run_id)
 
     @staticmethod
     def _keep_closed(task: Task) -> None:
