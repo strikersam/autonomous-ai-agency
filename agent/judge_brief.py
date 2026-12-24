@@ -56,7 +56,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset({
 
 _PER_RESULT_CHARS = 800
 _FINDINGS_CHARS = 9000
-_CONCLUSION_CHARS = 2000
+_CONCLUSION_CHARS = 6000  # a finish answer is what the person reads, so the judge gets as much of it
 _COMMAND_CHARS = 300
 
 
@@ -118,7 +118,7 @@ def conclusions(step_results: list[dict[str, Any]], plan: Any = None) -> str:
                 if isinstance(o, dict) and o.get("tool") == "finish"]
         if said and said[-1] and said[-1] != "done inspecting":
             # Quoted, so a heading in it does not pass for a section of the report.
-            quoted = "\n".join(f"> {line}" for line in redact_secrets(said[-1])[:_CONCLUSION_CHARS].splitlines())
+            quoted = "\n".join(f"> {line}" for line in _clip(redact_secrets(said[-1]), _CONCLUSION_CHARS).splitlines())
             parts.append(f"**{str(step.get('description') or '')[:100]}**\n\n{quoted}")
     return "\n\n".join(parts)
 
@@ -137,23 +137,29 @@ def _text(value: Any) -> str:
         return str(value)
 
 
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + f" … [clipped, {len(text)} chars in total]"
+
+
 def findings(step_results: list[dict[str, Any]]) -> str:
     """The run's observations, newest last, bounded so the judge prompt stays small.
 
     Each result is clipped with an explicit marker, so the judge never mistakes
     a clipped observation for an incomplete answer.
     """
+    from packages.security.redact import redact_secrets
+
     parts: list[str] = []
     for step in step_results:
         parts.append(f"Step {step.get('step_id')} ({step.get('status')}): {step.get('description', '')}")
         for obs in step.get("observations") or []:
             if not isinstance(obs, dict):
                 continue
-            body = _text(obs.get("result"))
-            if len(body) > _PER_RESULT_CHARS:
-                body = body[:_PER_RESULT_CHARS] + f" … [clipped, {len(body)} chars in total]"
+            # Redacted before it is cut: half a key no longer looks like one.
+            limit = _CONCLUSION_CHARS if obs.get("tool") == "finish" else _PER_RESULT_CHARS
+            body = _clip(redact_secrets(_text(obs.get("result"))), limit)
             args = obs.get("args")
-            command = str(args.get("cmd") or "")[:_COMMAND_CHARS] if isinstance(args, dict) else ""
+            command = redact_secrets(str(args.get("cmd") or ""))[:_COMMAND_CHARS] if isinstance(args, dict) else ""
             parts.append(f"- {obs.get('tool', '?')}{f' `{command}`' if command else ''}: {body}")
     text = "\n".join(parts)
     if len(text) > _FINDINGS_CHARS:

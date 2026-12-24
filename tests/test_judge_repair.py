@@ -280,3 +280,23 @@ async def test_a_run_remembers_the_commit_it_started_from(tmp_path):
     runner = _Reviewed(_git_folder(tmp_path / "a"), [YES])
     await runner.go()
     assert runner._start_commit == head_commit(tmp_path / "a") != ""
+
+
+def test_a_key_in_a_command_or_its_output_never_reaches_the_judge():
+    from agent.judge_brief import findings
+
+    key = "ghp_" + "a1B2" * 9
+    ran = {"tool": "run_command", "args": {"cmd": f"{'x' * 270} curl -H 'Authorization: Bearer {key}'"},
+           "result": f"{'y' * 780} {key}"}
+    text = findings(_check(ran))
+    assert "ghp_" not in text and "curl" in text
+
+
+def test_a_long_answer_reaches_the_judge_and_says_where_it_was_cut():
+    from agent.judge_brief import conclusions, findings
+
+    whole = "word " * 900 + "RECOMMENDATION"
+    steps = _check({"tool": "finish", "result": whole})
+    assert "RECOMMENDATION" in findings(steps) and "RECOMMENDATION" in conclusions(steps)
+    too_long = _check({"tool": "finish", "result": "word " * 2000})
+    assert "[clipped, 9999 chars in total]" in conclusions(too_long)
