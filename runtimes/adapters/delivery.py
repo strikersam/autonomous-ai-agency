@@ -44,7 +44,7 @@ _CLONE_TIMEOUT_S = 180
 
 def blocked_output(judge_notes: str, output: str) -> str:
     """What a run without a usable review tells the person and the next attempt."""
-    return f"Not delivered: {redact_secrets(judge_notes)} Agent report: {output[:500]}"
+    return f"Not delivered: {redact_secrets(judge_notes)} Agent report: {redact_secrets(output)[:500]}"
 
 
 @dataclass

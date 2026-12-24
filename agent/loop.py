@@ -3580,11 +3580,11 @@ class AgentRunner:
         A failure is not kept as a check: the review is told, and a revision's own checks can settle it.
         """
         now = {f: self._safe_read(f) for f in files}
-        late = [f for f in files if self._applied_content.get(f) != now[f]]
+        late = [f for f in files if self._applied_content.get(f) != now[f] and (Path(self.tools.root) / f).is_file()]
         if not late:
             return
         self._applied_content = {**self._applied_content, **{f: now[f] for f in late}}
-        self._late_issues = await self._empirical_verify_async([f for f in late if (Path(self.tools.root) / f).is_file()])
+        self._late_issues = await self._empirical_verify_async(late)
         evidence = self._step_evidence(late)
         newest["file_fingerprints"] = {**(newest.get("file_fingerprints") or {}), **evidence["file_fingerprints"]}
         if not self._late_issues:

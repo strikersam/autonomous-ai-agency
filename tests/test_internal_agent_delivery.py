@@ -58,6 +58,8 @@ def test_a_blocked_run_says_why():
                   judge_notes="Some changes could not be committed. See https://bob:hunter2pw@h/x")
     assert not out.success and out.output.startswith("Not delivered: Some changes could not be committed.")
     assert "hunter2pw" not in out.output
+    from runtimes.adapters.delivery import blocked_output
+    assert "hunter2pw" not in blocked_output("why", "failed at https://bob:hunter2pw@h/x")
 
 
 def test_judge_rejected_goes_to_review():
