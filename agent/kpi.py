@@ -49,6 +49,39 @@ class AutonomySnapshot:
     safety_blocks: int = 0
     uptime_seconds: int = 0
     events_logged: int = 0
+    # Additive member: appended last, with a default, so every existing
+    # positional and keyword construction of the 14 fields above is unchanged.
+    oversight_events: int = 0
+
+    @property
+    def oversight_count(self) -> int:
+        """Human-oversight events, clamped to 0 (negative counts are treated as 0)."""
+        return max(0, self.oversight_events)
+
+    @property
+    def autonomous_count(self) -> int:
+        """Machine-taken work (steps applied + slices executed), clamped to 0."""
+        return max(0, self.steps_applied) + max(0, self.slices_executed)
+
+    @property
+    def oversight_rate(self) -> float | None:
+        """Share of decisions that involved human oversight (0.0-1.0).
+
+        Returns None when there is no denominator, rather than raising
+        ZeroDivisionError.
+        """
+        denominator = self.oversight_count + self.autonomous_count
+        if denominator <= 0:
+            return None
+        return self.oversight_count / denominator
+
+    @property
+    def autonomy_ratio(self) -> float | None:
+        """Complement of oversight_rate; None on an absent denominator."""
+        denominator = self.oversight_count + self.autonomous_count
+        if denominator <= 0:
+            return None
+        return self.autonomous_count / denominator
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -66,8 +99,8 @@ class AutonomySnapshot:
             "safety_blocks": self.safety_blocks,
             "uptime_seconds": self.uptime_seconds,
             "events_logged": self.events_logged,
+            "oversight_events": self.oversight_events,
         }
-
 
 class AutonomyTracker:
     """Singleton tracker for autonomy KPIs.
