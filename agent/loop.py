@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import run_resume, step_files
+from agent import run_resume, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -953,7 +953,10 @@ class AgentRunner:
                 result = {}
                 try:
                     async with _timed_phase("execute_step", step_id=step_data["id"]):
-                        result = await self._execute_step(plan.goal, step_data, requested_model, user_id, memory_store)
+                        result = await step_repair.execute_with_repairs(
+                            step_data,
+                            lambda s: self._execute_step(plan.goal, s, requested_model, user_id, memory_store),
+                            lambda: self._exploration_time_up(0.8))
                 except Exception as exc:
                     if resume is None or not run_resume.is_outage_error(exc):
                         raise
@@ -1405,8 +1408,8 @@ class AgentRunner:
         plan.steps = plan.steps[:max_steps]
         return step_files.reject_placeholders(plan)
 
-    def _exploration_time_up(self) -> bool:
-        """True once 60% of the run's time budget is spent (never without a budget).
+    def _exploration_time_up(self, share: float = 0.6) -> bool:
+        """True once *share* (60%) of the run's time budget is spent (never without a budget).
 
         The remaining 40% covers the write and verify calls of the current step
         and the judge, which cannot be skipped the way exploration can.
@@ -1415,7 +1418,7 @@ class AgentRunner:
         started = getattr(self, "_run_started", None)
         if budget <= 0 or started is None:
             return False
-        return time.perf_counter() - started > budget * 0.6
+        return time.perf_counter() - started > budget * share
 
     async def _execute_step(
         self,
@@ -1429,7 +1432,7 @@ class AgentRunner:
         observations: list[dict[str, Any]] = []
         context_items: list[dict[str, Any]] = []
         earlier = step_files.earlier_findings(getattr(self, "_earlier_steps", []))
-        changed_files: list[str] = []
+        changed_files: list[str] = list(step.get("carried_changes") or [])  # a repair keeps the first attempt's
         retries = 0
         target_files, file_hints = step_files.split_targets(self.tools.root, step)
 
