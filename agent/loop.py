@@ -3532,19 +3532,24 @@ class AgentRunner:
                 if resume is not None and ran and not revisions:
                     return judge, run_resume.TIME_BUDGET
                 break
-            step = judge_repair.revision_step(judge, step_results)
+            step = judge_repair.revision_step(judge, step_results, [int(p.id) for p in plan.steps])
             log.info("The judge rejected the change; revision %d of %d", revisions + 1, judge_repair.MAX_REVISIONS)
             result = await self._run_revision(plan.goal, step, step_results, requested_model, user_id, memory_store)
             if resume is not None and run_resume.is_outage_step(result):
                 return judge, run_resume.OUTAGE
-            step_results.append(result)
-            if result.get("status") != "applied":
+            if result.get("status") != "applied" or not result["changed_files"]:
+                # Same work, same verdict: asking again would only shop for a better one.
+                judge = judge_repair.not_fixed(
+                    judge, result, "it changed nothing" if result.get("status") == "applied" else "")
                 break
-            if auto_commit and result.get("changed_files"):
+            if auto_commit:
                 await self._sync_sandbox_to_host()
                 commit = self._commit_step("fix what the review found", result["changed_files"])
-                if commit:
-                    commits.append(commit)
+                if not commit:  # the PR would carry the rejected version
+                    judge = judge_repair.not_fixed(judge, result, "it could not be committed")
+                    break
+                commits.append(commit)
+            step_results.append(result)
         return judge, None
 
     async def _run_revision(self, goal: str, step: dict[str, Any], step_results: list[dict[str, Any]],
@@ -3552,6 +3557,7 @@ class AgentRunner:
                             memory_store: UserMemoryStore | None) -> dict[str, Any]:
         """Run one revision step like a planned one, repairs of its own tests included."""
         session_id = self._current_session_id
+        before = dict(self._applied_content)
         self._earlier_steps = step_results
         self._log_event(session_id, "step_start", {"step_id": step["id"], "description": step["description"]})
         try:
@@ -3559,9 +3565,15 @@ class AgentRunner:
                 step, lambda s: self._execute_step(goal, s, requested_model, user_id, memory_store),
                 lambda expected_s: self._exploration_time_up(0.8, expected_s))
         except Exception as exc:
-            if not run_resume.is_outage_error(exc):
-                raise
-            result = run_resume.outage_step(step, exc)
+            if run_resume.is_outage_error(exc):
+                result = run_resume.outage_step(step, exc)
+            else:  # the finished work and its verdict must survive a fix that went wrong
+                log.exception("A revision step failed unexpectedly")
+                result = {"step_id": step["id"], "description": step["description"], "status": "failed",
+                          "issues": [f"unexpected {type(exc).__name__}"], "observations": []}
+        # Its checks covered every file so far; what it reports, commits and is allowed is only its own.
+        result["changed_files"] = judge_repair.own_changes(before, self._applied_content)
+        result["revision"] = True
         if step.get("resolved_files"):
             result["resolved_files"] = step["resolved_files"]
         self._log_event(session_id, "step_complete", ContextManager.condense_step_result(result))

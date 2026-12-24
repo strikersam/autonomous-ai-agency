@@ -398,8 +398,9 @@ def _untested_files(steps: list[dict[str, Any]], checks: list[CheckResult]) -> l
 
 def _run_findings(steps: list[dict[str, Any]], planned: int, budget_hit: bool, ui_gap: str | None) -> list[Finding]:
     out: list[Finding] = []
-    if budget_hit or len(steps) < planned:
-        out.append(Finding(kind="incomplete", message=f"Only {len(steps)} of {planned} planned steps ran"
+    ran = sum(1 for s in steps if not s.get("revision"))  # a fix after the review stands in for no planned step
+    if budget_hit or ran < planned:
+        out.append(Finding(kind="incomplete", message=f"Only {ran} of {planned} planned steps ran"
                            + (" (time budget exceeded)" if budget_hit else "")))
     if ui_gap:
         out.append(Finding(kind="incomplete", message=f"UI evidence missing: {ui_gap}"))
