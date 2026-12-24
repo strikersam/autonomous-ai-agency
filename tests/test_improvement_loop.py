@@ -324,7 +324,14 @@ def test_odd_record_and_other_categories_do_not_stop_the_recheck(tmp_path: Path)
     loop = ImprovementLoop(repo_root=tmp_path)
     (tmp_path / "here.py").write_text("x = 1\n")
     loop._register_issue(_known_marker("./here.py", line_number="one"))
-    loop._register_issue(_known_marker("./note.py", category=IssueCategory.SECURITY))
+    loop._register_issue(_known_marker("./note.py", issue_id="gh-7"))  # a person's report
     loop._register_issue(_known_marker("./gone.py"))
     loop._retire_solved_findings()
     assert [i["file_path"] for i in loop.get_status()["active_issues"]] == ["./here.py", "./note.py"]
+
+
+def test_marker_in_a_folder_with_a_colon_is_parsed(tmp_path: Path):
+    out = MagicMock(stdout="./a:b/c.py:12:# TODO: keep: this\n")
+    with patch("agent.improvement_loop.subprocess.run", return_value=out):
+        (found,) = ImprovementLoop(repo_root=tmp_path)._scan_todo_fixme()
+    assert (found.file_path, found.line_number) == ("./a:b/c.py", 12)

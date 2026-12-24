@@ -41,8 +41,9 @@ _MARKER_PATTERN = r"#[[:space:]]*(FIXME|TODO|HACK|XXX)[[:space:]]*[:(]"
 # packages and the checkouts agents work in, which can sit inside the repo root.
 _SCAN_EXCLUDED_DIRS = ("tests", ".venv", "venv", "site-packages", "node_modules",
                        "llm-task-*")
-_MARKER_TITLE = "Code marker in "
-_UNTESTED_TITLE = "No test coverage: "
+_GREP_LINE = re.compile(r"(.+?):(\d+):(.*)")  # a folder name may hold a colon
+_MARKER_ID = "td_"    # start of the ids this scan gives to markers
+_UNTESTED_ID = "mt_"  # and to modules without a test
 _CRITICAL_CRON = "* * * * *"    # fires within 60 s — for test failures
 _LOW_CRON = "0 9 * * *"         # daily at 9 am — for low-priority issues
 
@@ -436,18 +437,18 @@ class ImprovementLoop:
             )
             issues = []
             for line in result.stdout.splitlines()[:10]:
-                parts = line.split(":", 2)
-                if len(parts) < 3:
+                found = _GREP_LINE.match(line)
+                if not found:
                     continue
-                file_path, line_num, content = parts[0], parts[1], parts[2].strip()
+                file_path, line_num, content = found[1], found[2], found[3].strip()
                 issues.append(DetectedIssue(
-                    issue_id="td_" + secrets.token_hex(4),
+                    issue_id=_MARKER_ID + secrets.token_hex(4),
                     category=IssueCategory.TODO_FIXME,
                     severity=IssueSeverity.MEDIUM,
-                    title=f"{_MARKER_TITLE}{file_path}:{line_num}",
+                    title=f"Code marker in {file_path}:{line_num}",
                     description=f"Unresolved marker: `{content[:200]}`",
                     file_path=file_path,
-                    line_number=int(line_num) if line_num.isdigit() else None,
+                    line_number=int(line_num),
                 ))
             return issues
         except Exception as exc:
@@ -463,13 +464,13 @@ class ImprovementLoop:
         tested = self._tested_modules()
         for issue in self.get_status()["active_issues"]:
             try:
-                title, path = str(issue.get("title", "")), issue.get("file_path")
-                category = issue.get("category")
+                # The id says who filed it: a person's report may carry any title.
+                source, path = str(issue.get("issue_id", ""))[:3], issue.get("file_path")
                 if not path:
                     continue
-                if category == IssueCategory.TODO_FIXME and title.startswith(_MARKER_TITLE):
+                if source == _MARKER_ID:
                     stands = self._marker_stands(path, issue.get("line_number"))
-                elif category == IssueCategory.MISSING_TEST and title.startswith(_UNTESTED_TITLE):
+                elif source == _UNTESTED_ID:
                     stands = (self._repo_root / path).exists() and Path(path).stem not in tested
                 else:
                     continue
@@ -507,10 +508,10 @@ class ImprovementLoop:
                     continue
                 if py_file.stem not in existing:
                     issues.append(DetectedIssue(
-                        issue_id="mt_" + secrets.token_hex(4),
+                        issue_id=_UNTESTED_ID + secrets.token_hex(4),
                         category=IssueCategory.MISSING_TEST,
                         severity=IssueSeverity.LOW,
-                        title=f"{_UNTESTED_TITLE}{py_file.name}",
+                        title=f"No test coverage: {py_file.name}",
                         description=f"`{py_file.name}` has no test file in `tests/`.",
                         file_path=str(py_file.relative_to(self._repo_root)),
                     ))
