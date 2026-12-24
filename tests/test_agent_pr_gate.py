@@ -399,14 +399,13 @@ async def test_judge_brief_includes_the_folder_review_policy_of_changed_files(tm
 
 def test_a_line_ending_rewrite_does_not_hide_the_change(tmp_path):
     """Production 2026-12-24: a CRLF file came back as 451 changed lines and the real edit was cut off."""
-    import subprocess
-
     from agent.empirical_verify import _sandbox_diff_cmd
     from agent.pr_gate import _Ctx, _numstat, worktree_diff
 
     def git(*args):
-        subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.com",
-                        *args], cwd=tmp_path, check=True, capture_output=True)
+        subprocess.run(  # nosec B603 B607 - fixed git argv in a tmp repo
+            ["git", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=tmp_path, check=True, capture_output=True)
 
     git("init", "-q")
     git("config", "core.autocrlf", "false")
