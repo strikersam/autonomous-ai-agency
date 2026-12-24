@@ -1,6 +1,7 @@
 """Regression guard: a backend deploy cannot report success without the new build.
 
-Altare deploys every push to master and the workflow checks each one (see
+Altare deploys every push to master and the workflow checks the newest commit, after
+each ordinary push and twice a day for merges by GitHub's bot (see
 ``test_deploy_backend_single_trigger.py``). It has no ``paths:`` filter, so the old
 guard that the filter covered everything ``Dockerfile.backend`` ships no longer
 applies. What still matters is that the verification step can fail when the new

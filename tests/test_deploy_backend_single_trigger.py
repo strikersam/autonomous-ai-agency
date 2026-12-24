@@ -37,7 +37,7 @@ def _steps() -> dict[str, dict]:
     return {s["name"]: s for s in _spec()["jobs"]["deploy"]["steps"]}
 
 
-OLD, NEW = "a" * 40, "b" * 40
+OLD, NEW, EARLIER = "a" * 40, "b" * 40, "c" * 40
 
 _CURL = """#!/bin/sh
 case "$*" in
@@ -50,8 +50,15 @@ esac
 """
 
 
+_GIT = """#!/bin/sh
+n=$(($(cat "$STATE/looked" 2>/dev/null || echo 0) + 1)); echo "$n" > "$STATE/looked"
+if [ "$n" -gt "$MOVES_AFTER" ]; then sha="$MASTER"; else sha="$EXPECTED_FIRST"; fi
+printf "%s\\trefs/heads/master\\n" "$sha"
+"""
+
+
 def _run(tmp_path: Path, *, live: str, hook: str = "https://hook.test/secret-part", works: bool = True,
-         expected: str = NEW, odd: tuple[int, str] = (0, "")) -> tuple[subprocess.CompletedProcess, int]:
+         expected: str = NEW, odd: tuple[int, str] = (0, ""), moves_after: int = 0) -> tuple[subprocess.CompletedProcess, int]:
     """Run the workflow's own script with stand-ins for the network and the clock."""
     if os.name == "nt" or not (shutil.which("bash") and shutil.which("jq")):
         pytest.skip("needs a Unix bash and jq")
@@ -60,7 +67,7 @@ def _run(tmp_path: Path, *, live: str, hook: str = "https://hook.test/secret-par
     for name, body in {
         "curl": _CURL,
         "sleep": "#!/bin/sh\n",
-        "git": '#!/bin/sh\nprintf "%s\\trefs/heads/master\\n" "$MASTER"\n',
+        "git": _GIT,
     }.items():
         (bin_dir / name).write_text(body, encoding="utf-8")
         (bin_dir / name).chmod(0o755)
@@ -68,7 +75,8 @@ def _run(tmp_path: Path, *, live: str, hook: str = "https://hook.test/secret-par
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "STATE": str(tmp_path), "MASTER": NEW,
         "HOOK_WORKS": "1" if works else "0", "EXPECTED_SHA": expected, "DEPLOY_HOOK": hook,
-        "ODD_ANSWERS": str(odd[0]), "ODD_BODY": odd[1], "REPO_URL": "https://repo.test", "HEALTH_URL": "https://health.test",
+        "ODD_ANSWERS": str(odd[0]), "ODD_BODY": odd[1],
+        "MOVES_AFTER": str(moves_after), "EXPECTED_FIRST": expected, "REPO_URL": "https://repo.test", "HEALTH_URL": "https://health.test",
     }
     script = _steps()["Verify the new build is actually live"]["run"]
     done = subprocess.run(  # nosec B603 B607 - fixed argv, stand-ins only
@@ -118,10 +126,18 @@ def test_an_odd_answer_neither_ends_the_check_nor_passes_it(tmp_path: Path, body
     assert (done.returncode, fired) == (1, 1), done.stdout
 
 
-def test_a_host_that_names_no_commit_is_reported_not_failed(tmp_path: Path) -> None:
-    done, fired = _run(tmp_path, live=OLD, odd=(99, '{"status":"ok"}'))
-    assert (done.returncode, fired) == (0, 0)
-    assert "could not be verified" in done.stdout
+@pytest.mark.parametrize("body", ["", '{"status":"ok"}'])
+def test_no_known_commit_fails_without_asking_for_a_deploy(tmp_path: Path, body: str) -> None:
+    """Nothing shows that the old build is serving, so nothing is deployed on a guess."""
+    done, fired = _run(tmp_path, live=OLD, odd=(99, body))
+    assert (done.returncode, fired) == (1, 0), done.stdout
+    assert "Could not confirm" in done.stdout
+
+
+def test_a_late_merge_gets_the_full_time_and_its_own_request(tmp_path: Path) -> None:
+    done, fired = _run(tmp_path, live=OLD, works=False, expected=EARLIER, moves_after=14)
+    assert (done.returncode, fired) == (1, 2), done.stdout
+    assert done.stdout.count("still the old build") == 14 + 40
 
 
 def test_the_check_reads_the_altare_backend() -> None:
