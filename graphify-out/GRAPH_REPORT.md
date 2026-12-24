@@ -1,7 +1,7 @@
 # Graph Report - qwen-server-docs  (2026-12-24)
 
 ## Corpus Check
-- 1405 files · ~1,585,954 words
+- 1405 files · ~1,585,983 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0aa345e7`
+- Built from commit: `492fb15c`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -5902,17 +5902,17 @@ Nodes (4): Phase 8: Documentation Finalization (Week 10), Step 8.1: Architecture
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `ProviderRouter` to `_env_int`, `verification.py`, `telegram_bot.py`, `get_webhook_info`, `Task`, `PortfolioManager`, `NotificationDispatcher`, `cost_tracker.py`, `services/self_heal.py`, `Roadmap Items (from `docs/roadmap-killer-todos.md`)`, `KnowledgeScreen.jsx`, `probe_catalogues.py`, `get_company_access`, `get_report`, `MCPClient`, `WorkspaceTools`, `unsafe_target_reason`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `jobs` connect `process-quick-note.yml` to `process`?**
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.010157863418390563 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `KnowledgeScreen.jsx` to `ProviderRouter`, `api.js`, `WorkspaceTools`, `Glyph`?**
-  _High betweenness centrality (0.015) - this node is a cross-community bridge._
+- **Why does `process` connect `process` to `process-quick-note.yml`, `steps`?**
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.02042828965905889 - nodes in this community are weakly interconnected._
-- **Why does `CompanyGraphService` connect `CompanyGraphService` to `Specialist`, `CompanyGraphStore`, `get_company_graph_store`, `company_cleanup.py`, `company_api.py`?**
-  _High betweenness centrality (0.014) - this node is a cross-community bridge._
+- **Why does `steps` connect `steps` to `process`, `env`?**
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **Should `local_controller.py` be split into smaller, more focused modules?**
   _Cohesion score 0.048846675712347354 - nodes in this community are weakly interconnected._
