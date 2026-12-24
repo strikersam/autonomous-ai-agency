@@ -449,6 +449,15 @@ def changes_since(root: str | Path, base: str, max_chars: int = 12000) -> str | 
     return out.strip() if len(out) <= max_chars else out[:max_chars] + "\n… diff truncated"
 
 
+def uncommitted(root: str | Path, files: list[str]) -> list[str]:
+    """Those of *files*, all committed before, whose content differs from the last commit."""
+    if not files:
+        return []
+    out = _git_out(["git", "--literal-pathspecs", "diff", "--name-only", "-z", "--relative", "HEAD", "--", *files],
+                   Path(root))
+    return [path for path in out.split("\0") if path]
+
+
 def _git_out(argv: list[str], root: Path) -> str:
     """Full stdout of a git command (``_run`` keeps only the tail); "" on error."""
     try:

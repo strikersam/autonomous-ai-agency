@@ -158,7 +158,7 @@ which need no registry state.
 `backend/server.py` and `proxy.py` are also over the limit and are being migrated per
 `REWRITE_PLAN.md`. Neither is licence to add more.
 
-**`agent/loop.py`** (4,219) is the pre-existing `AgentRunner` plan/execute/verify loop,
+**`agent/loop.py`** (4,222) is the pre-existing `AgentRunner` plan/execute/verify loop,
 a risky module (`agent/CLAUDE.md`). The durable side effect recording of the 2026-11
 reliability plan added a small net delta to `_auto_push_and_pr` and keeps its logic
 in `packages/runs/side_effects.py`. How a step reads, names and rewrites files lives in

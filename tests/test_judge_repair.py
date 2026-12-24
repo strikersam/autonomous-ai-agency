@@ -316,3 +316,30 @@ async def test_a_file_that_is_not_utf8_does_not_stop_the_review(tmp_path, tracke
     (root / "latin.txt").write_bytes(b"caf\xe9 cr\xe8me \x8d\n")
     brief = await _brief_of_a_check(runner, {"tool": "run_command", "args": {"cmd": "x"}, "result": "done"})
     assert "latin.txt" in brief and "Diff:" in brief
+
+
+async def test_an_earlier_file_fixed_by_a_command_is_committed_with_the_revision(tmp_path):
+    """The next review reads the files on disk; what it approves must be what the pull request holds."""
+    import subprocess  # nosec B404 - fixed git argv in a tmp repo
+
+    root = _git_folder(tmp_path / "a")
+    for name in ("f1.md", "f2.md", "f3.md"):
+        (root / name).write_text("rejected\n", encoding="utf-8")
+    _git_folder(root, ["add", "-A"], ["commit", "-qm", "steps"])
+    runner = _Reviewed(root, [NO, YES])
+    runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
+    normal = runner._execute_step
+
+    async def by_command_too(goal, step, *a, **kw):
+        (root / "f2.md").write_text("fixed by sed\n", encoding="utf-8")
+        (root / "junk.log").write_text("left by the command", encoding="utf-8")
+        return await normal(goal, step, *a, **kw)
+
+    runner._execute_step = by_command_too
+    steps = [{"step_id": n, "status": "applied", "changed_files": [f"f{n}.md"]} for n in (1, 2, 3)]
+    judge, _ = await runner._judge_and_revise(
+        PLAN, steps, ["base"], None, resume=None, restored=0, auto_commit=True, user_id=None, memory_store=None)
+    shown = subprocess.run(["git", "show", "--format=", "--name-only", "HEAD"],  # nosec B603 B607
+                           cwd=root, capture_output=True, text=True, check=True).stdout.split()
+    assert judge["verdict"] == "APPROVED" and shown == ["f1.md", "f2.md"]
+    assert steps[-1]["changed_files"] == ["f1.md"], "it reports only what it recorded"

@@ -18,7 +18,7 @@ _ASK = (
 )
 
 
-def _changed(steps: list[dict[str, Any]]) -> list[str]:
+def changed(steps: list[dict[str, Any]]) -> list[str]:
     return list(dict.fromkeys(
         f for s in steps if s.get("status") == "applied" for f in s.get("changed_files") or []))
 
@@ -26,7 +26,7 @@ def _changed(steps: list[dict[str, Any]]) -> list[str]:
 def can_be_revised(judge: dict[str, Any], steps: list[dict[str, Any]], revisions: int) -> bool:
     """A rejected change with reasons, all of whose steps were applied."""
     return (revisions < MAX_REVISIONS and str(judge.get("verdict") or "").upper().startswith("REJECTED")
-            and bool(str(judge.get("notes") or "").strip()) and bool(_changed(steps))
+            and bool(str(judge.get("notes") or "").strip()) and bool(changed(steps))
             and all(s.get("status") == "applied" for s in steps))
 
 
@@ -41,17 +41,17 @@ def revision_step(judge: dict[str, Any], steps: list[dict[str, Any]], planned: l
 
     Its id is past every *planned* one, run or not: it must never pass for a planned step that was skipped.
     """
-    changed = _changed(steps)
+    files = changed(steps)
     return {
         "id": max([*planned, *(int(s.get("step_id") or 0) for s in steps)]) + 1,
         "description": _ASK,
         "type": "edit",
         "files": [],
-        "file_hints": [f"the files the review finds fault with, most likely among: {', '.join(changed[:20])}"],
+        "file_hints": [f"the files the review finds fault with, most likely among: {', '.join(files[:20])}"],
         "risky": False,
         "acceptance": "Every defect in `review` is fixed.",
         "review": _framed(judge),
-        "carried_changes": changed,
+        "carried_changes": files,
     }
 
 

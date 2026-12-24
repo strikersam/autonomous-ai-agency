@@ -3545,7 +3545,10 @@ class AgentRunner:
                 break
             if auto_commit:
                 await self._sync_sandbox_to_host()
-                commit = self._commit_step("fix what the review found", result["changed_files"])
+                # The next review reads the files on disk, so an earlier file fixed by a command goes along.
+                left = await asyncio.to_thread(pr_gate.uncommitted, self.tools.root, judge_repair.changed(step_results))
+                commit = self._commit_step(
+                    "fix what the review found", list(dict.fromkeys([*result["changed_files"], *left])))
                 if not commit:  # the PR would carry the rejected version
                     judge = judge_repair.not_fixed(judge, result, "it could not be committed")
                     break
