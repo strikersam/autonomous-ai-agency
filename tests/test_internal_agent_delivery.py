@@ -53,6 +53,11 @@ def test_report_only_run_unchanged():
     assert out.success is True and out.task_status is None
 
 
+def test_a_blocked_run_says_why():
+    out = _assess(did_work=False, pr_url=None, judge_verdict="BLOCKED", judge_notes="Some changes could not be committed.")
+    assert not out.success and out.output.startswith("Not delivered: Some changes could not be committed.")
+
+
 def test_judge_rejected_goes_to_review():
     assert _assess(judge_verdict="rejected").task_status == "in_review"
 

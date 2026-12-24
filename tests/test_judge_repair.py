@@ -393,3 +393,16 @@ async def test_an_earlier_file_changed_by_a_later_step_is_committed_before_the_r
                           cwd=root, capture_output=True, text=True, check=True).stdout.split()
     assert (judge["verdict"], len(commits), left) == (
         ("APPROVED", 2, ["i.md"]) if commits_work else ("BLOCKED", 1, ["[id].md", "i.md"]))
+
+
+async def test_the_reviewer_is_told_which_new_files_the_pull_request_lacks(tmp_path):
+    """A command split f1.md in two: the pull request got "see part.md" without part.md, and it was approved."""
+    root = _git_folder(tmp_path / "a")
+    (root / "f1.md").write_text("see part.md", encoding="utf-8")
+    _git_folder(root, ["add", "-A"], ["commit", "-qm", "steps"])
+    runner = _Reviewed(root, [YES])
+    steps = [{"step_id": 1, "status": "applied", "changed_files": ["f1.md"]}]
+    assert "does NOT include" not in await runner._judge_brief(PLAN, steps, ["base"])
+    (root / "part.md").write_text("the content", encoding="utf-8")
+    assert "does NOT include: part.md." in await runner._judge_brief(PLAN, steps, ["base"])
+    assert "does NOT include" not in await runner._judge_brief(PLAN, steps, []), "nothing is committed without a PR"

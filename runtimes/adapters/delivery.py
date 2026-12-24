@@ -116,6 +116,7 @@ def assess_delivery(
     pr_url: str | None,
     judge_verdict: str,
     pr_blockers: list[str] | None = None,
+    judge_notes: str = "",
 ) -> DeliveryOutcome:
     """Decide the honest outcome of a run (see module docstring)."""
     if pr_url and not did_work:
@@ -125,6 +126,8 @@ def assess_delivery(
             review_reason=f"PR {pr_url} opened, but some steps failed — review it.",
         )
     if not did_work:
+        if str(judge_verdict).upper() == "BLOCKED" and judge_notes:
+            output = f"Not delivered: {judge_notes} Agent report: {output[:500]}"
         return DeliveryOutcome(success=False, output=output)
     if auto_commit and changed_files and not pr_url and pr_blockers:
         reasons = "\n".join(f"- {b}" for b in pr_blockers)

@@ -20,7 +20,7 @@ _ASK = (
 
 UNSAVED: dict[str, Any] = {
     "verdict": "BLOCKED", "security": "WARN", "correctness": "FAIL", "failure_phase": "commit",
-    "notes": "A later step changed files of an earlier one, and that change could not be committed.",
+    "notes": "Some of this run's changes could not be committed.",
 }
 
 
@@ -70,6 +70,15 @@ def note_for_judge(judge: dict[str, Any]) -> str:
 def own_changes(before: dict[str, str], after: dict[str, str]) -> list[str]:
     """The files whose content a revision really changed, from the writes the runner recorded."""
     return [path for path, content in after.items() if before.get(path) != content]
+
+
+def left_out_note(paths: list[str]) -> list[str]:
+    """The review's line about files the pull request will not hold."""
+    if not paths:
+        return []
+    more = f" and {len(paths) - 20} more" if len(paths) > 20 else ""
+    return [f"New files on disk that the change does NOT include: {', '.join(paths[:20])}{more}. They do not matter "
+            "when they are only output of a command; REJECT, naming them, when the change needs one of them."]
 
 
 def not_fixed(judge: dict[str, Any], result: dict[str, Any], why: str = "") -> dict[str, Any]:
