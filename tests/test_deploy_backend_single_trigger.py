@@ -60,8 +60,8 @@ printf "%s\\trefs/heads/master\\n" "$sha"
 def _run(tmp_path: Path, *, live: str, hook: str = "https://hook.test/secret-part", works: bool = True,
          expected: str = NEW, odd: tuple[int, str] = (0, ""), moves_after: int = 0) -> tuple[subprocess.CompletedProcess, int]:
     """Run the workflow's own script with stand-ins for the network and the clock."""
-    if os.name == "nt" or not (shutil.which("bash") and shutil.which("jq")):
-        pytest.skip("needs a Unix bash and jq")
+    if os.name == "nt" or not all(map(shutil.which, ("bash", "jq", "timeout"))):
+        pytest.skip("needs a Unix bash, jq and timeout")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name, body in {
