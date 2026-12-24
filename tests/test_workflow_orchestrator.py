@@ -167,11 +167,8 @@ class TestDeprecationWarnings:
 
     async def test_agent_runner_blocked_in_orchestrator_mode(self, monkeypatch):
         """AgentRunner.run() raises RuntimeError in orchestrator mode."""
-        monkeypatch.setenv("AGENCY_WORKFLOW_MODE", "orchestrator")
-        # Force re-import to pick up the env var
-        import importlib
-        import services.workflow_orchestrator as wo
-        importlib.reload(wo)
+        # Not by reloading the module: that swaps its classes under every later test.
+        monkeypatch.setattr("services.workflow_orchestrator.WORKFLOW_MODE", "orchestrator")
 
         from agent.loop import AgentRunner
         runner = AgentRunner(ollama_base="http://localhost:11434")
@@ -220,10 +217,7 @@ class TestDeprecationWarnings:
 
     async def test_multiswarm_blocked_in_orchestrator_mode(self, monkeypatch):
         """MultiAgentSwarm.run() raises RuntimeError in orchestrator mode."""
-        monkeypatch.setenv("AGENCY_WORKFLOW_MODE", "orchestrator")
-        import importlib
-        import services.workflow_orchestrator as wo
-        importlib.reload(wo)
+        monkeypatch.setattr("services.workflow_orchestrator.WORKFLOW_MODE", "orchestrator")
 
         from agent.coordinator import MultiAgentSwarm, AgentSpec, TaskSpec
         swarm = MultiAgentSwarm(ollama_base="http://localhost:11434")
