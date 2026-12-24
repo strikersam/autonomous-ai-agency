@@ -43,7 +43,7 @@ from runtimes.base import (
     TaskSpec,
 )
 from runtimes.sandbox_wait import waiting_result
-from services.sandbox_extract import left_out, too_large
+from services.sandbox_extract import left_out, project_name, too_large
 from services.sandbox_loss import SandboxLost, sandbox_required
 
 # Nvidia NIM endpoint — OpenAI-compatible, free tier.
@@ -613,7 +613,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         for step in result.get("steps", []):
             changed_files.extend(step.get("changed_files", []))
         left = left_out(_e2b_session, changed_files)
-        unique_files = sorted({f for f in changed_files if os.path.normpath(f) not in left})
+        unique_files = sorted({f for f in changed_files if project_name(f) not in left})
 
         metadata = dict(spec.context)
         metadata["raw_result"] = result

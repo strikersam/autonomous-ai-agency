@@ -10,28 +10,54 @@ log = logging.getLogger("qwen-proxy")
 # A changed file larger than this is build output, not work: it stays in the sandbox.
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
+_LIST = "/tmp/agency-changes"  # nosec B108 - inside the sandbox
 
 
 def _text(value: Any) -> str:
     return value.decode(errors="replace") if isinstance(value, bytes) else str(value or "")
 
 
-async def _changed(session: Any, workdir: str) -> list[str]:
-    """The changed and new files; NUL-separated by git, or it quotes any name with an umlaut."""
-    if session._seeded:
-        command = (f"git -C {workdir} ls-files --modified --others --exclude-standard -z "
-                   "| tr '\\0' '\\n'")
-    else:  # no baseline: everything is a change
-        command = f"cd {workdir} && find . -type f -not -path './.git/*' -printf '%P\\n'"
-    listed = await session._sandbox.commands.run(command, timeout=30)
+async def _git(session: Any, workdir: str, *commands: str) -> list[str]:
+    """The file names these git commands print; raises when one fails, or "cannot tell" reads as "none".
+
+    NUL-separated by git, or it quotes any name with an umlaut, and written to a file first,
+    since a pipe hides git's exit code.
+    """
+    parts = " && ".join(f"git -C {workdir} {command} -z >> {_LIST}" for command in commands)
+    listed = await session._sandbox.commands.run(
+        f"rm -f {_LIST} && {parts} && tr '\\0' '\\n' < {_LIST}", timeout=30)
+    if getattr(listed, "exit_code", 0):
+        raise RuntimeError(f"git could not list the changes: {_text(getattr(listed, 'stderr', '')).strip()[:200]}")
     return sorted({line for line in _text(getattr(listed, "stdout", "")).splitlines() if line.strip()})
+
+
+async def _changed(session: Any, workdir: str) -> list[str]:
+    """The changed and new files, those the agent committed in the sandbox included."""
+    if session._seeded:
+        if not session._base_sha:
+            return await _git(session, workdir, "ls-files --modified --others --exclude-standard")
+        return await _git(session, workdir, f"diff --name-only --no-renames --diff-filter=d {session._base_sha}",
+                          "ls-files --others --exclude-standard")
+    listed = await session._sandbox.commands.run(  # no baseline: everything is a change
+        f"cd {workdir} && find . -type f -not -path './.git/*' -printf '%P\\n'", timeout=30)
+    return sorted({line for line in _text(getattr(listed, "stdout", "")).splitlines() if line.strip()})
+
+
+async def deleted(session: Any) -> frozenset[str]:
+    """The files of the source that the agent has deleted in the sandbox; empty when unknown."""
+    if not getattr(session, "_seeded", False) or not getattr(session, "_base_sha", None):
+        return frozenset()
+    from services.e2b_sandbox import SANDBOX_WORKDIR
+
+    return frozenset(await _git(
+        session, SANDBOX_WORKDIR, f"diff --name-only --no-renames --diff-filter=D {session._base_sha}"))
 
 
 async def _too_big(session: Any, workdir: str, paths: list[str]) -> frozenset[str]:
     """The files of *paths* that would not fit the host's disk budget; empty when unknown."""
     if not paths:
         return frozenset()
-    source = ("git ls-files --modified --others --exclude-standard -z" if session._seeded
+    source = (f"cat {_LIST}" if session._seeded  # from _changed, just now
               else "find . -type f -not -path './.git/*' -printf '%P\\0'")
     listed = await session._sandbox.commands.run(
         f"cd {workdir} && {source} | xargs -0 -r stat -c '%s %n' 2>/dev/null || true", timeout=30)
@@ -48,6 +74,13 @@ async def _too_big(session: Any, workdir: str, paths: list[str]) -> frozenset[st
         else:
             total += size
     return frozenset(big)
+
+
+def _remove(root: str, path: str) -> None:
+    """Delete *path* from the host copy; a link itself, never what it points to."""
+    target = os.path.join(root, path)
+    if os.path.islink(target) or os.path.isfile(target):
+        os.unlink(target)
 
 
 async def copy_back(
@@ -79,14 +112,24 @@ async def copy_back(
             log.debug("E2B extract: skip %s (%s)", path, exc)
             if session.required and not isinstance(exc, FileNotFoundError):
                 await session._stop_if_lost(exc)
+    for path in sorted(await deleted(session)):
+        if host_path_of(root, path) is not None:
+            _remove(root, path)
     log.info("E2B extract: %d changed files written back to %s", len(written), worktree_path)
     return written
+
+
+def project_name(path: str) -> str:
+    """*path* as git names it: ``./a.md`` and the sandbox's absolute path are ``a.md``."""
+    from services.e2b_sandbox import SANDBOX_WORKDIR
+
+    return os.path.normpath(path.removeprefix(f"{SANDBOX_WORKDIR}/"))
 
 
 def left_out(session: Any, changed: list[str]) -> list[str]:
     """The files of *changed* that stayed in the sandbox because of their size."""
     left = getattr(session, "left_behind", None) or ()
-    return sorted({os.path.normpath(f) for f in changed} & set(left))
+    return sorted({project_name(f) for f in changed} & set(left))
 
 
 def too_large(files: list[str]) -> str:

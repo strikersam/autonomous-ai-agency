@@ -507,7 +507,7 @@ class RunResume:
             _git(self.root, "checkout", "-q", "HEAD", "--", *tracked)
         committed = {posixpath.normpath(path) for path in tracked}
         for saved in self.steps:
-            reported = list(saved["result"].get("changed_files") or [])
+            reported = [*(saved["result"].get("changed_files") or []), *(saved["result"].get("deleted_files") or [])]
             named = {posixpath.normpath(path) for path in reported}  # "./a.md" is git's "a.md"
             for path, entry in saved["files"].items():
                 target = self.root / path

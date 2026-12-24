@@ -152,6 +152,48 @@ async def test_names_git_would_quote_come_back_too(tmp_path):
     assert set(await session.extract_changes_to_worktree(str(host))) == names
 
 
+async def test_deletions_moves_and_sandbox_commits_come_back(tmp_path):
+    host = _repo(tmp_path / "host")
+    for name in ("gone.md", "old.md", "keep.md"):
+        (Path(host) / name).write_text(name)
+    _git(host, "add", ".")
+    _git(host, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "more")
+    session = await _seeded(tmp_path / "box", host)
+    session._sandbox, session.required = _Box(tmp_path / "box"), True
+    ident = "git -c user.name=a -c user.email=a@b"
+    await session.call_tool("run_command", {"cmd": f"rm gone.md && git mv old.md new.md && {ident} commit -qm x"
+                                                   " && echo later >> keep.md"})
+    assert await sandbox_extract.deleted(session) == {"gone.md", "old.md"}
+    assert set(await session.extract_changes_to_worktree(str(host))) == {"new.md", "keep.md"}
+    assert not (Path(host) / "gone.md").exists() and not (Path(host) / "old.md").exists()
+    assert (Path(host) / "new.md").read_text() == "old.md"
+    assert (Path(host) / "README.md").exists()
+
+
+async def test_a_deletion_removes_a_link_not_its_target_and_never_leaves_the_folder(tmp_path, monkeypatch):
+    session, host = await _session(tmp_path)
+    outside = tmp_path / "outside.md"
+    outside.write_text("x")
+    (Path(host) / "target.md").write_text("x")
+    (Path(host) / "link.md").symlink_to("target.md")
+
+    async def _deleted(_):
+        return frozenset({"link.md", "../outside.md", ".git/config"})
+
+    monkeypatch.setattr(sandbox_extract, "deleted", _deleted)
+    await session.extract_changes_to_worktree(str(host))
+    assert not (Path(host) / "link.md").is_symlink() and (Path(host) / "target.md").exists()
+    assert outside.exists() and (Path(host) / ".git" / "config").exists()
+
+
+@pytest.mark.parametrize("damage", ["rm -rf .git", "echo junk > .git/index"])
+async def test_a_broken_git_folder_is_not_read_as_no_changes(tmp_path, damage):
+    session, host = await _session(tmp_path)
+    await session.call_tool("run_command", {"cmd": f"echo x > a.md; {damage}"})
+    with pytest.raises(SandboxLost, match="could not be copied back"):
+        await session.extract_changes_to_worktree(str(host))
+
+
 async def test_a_read_that_fails_because_the_sandbox_is_gone_is_a_loss(tmp_path):
     session, host = await _session(tmp_path)
     (tmp_path / "box" / "a.md").write_text("a")
@@ -214,7 +256,8 @@ async def test_a_quarantined_e2b_account_does_not_keep_hoody_from_opening(monkey
     monkeypatch.setattr(e2b_sandbox.E2BSandboxSession, "open", _open)
     runner = SimpleNamespace(_mcp=None)
     assert await e2b_sandbox.maybe_attach_e2b(runner) is None
-    assert await e2b_sandbox.maybe_attach_e2b(runner, required=True) is runner._mcp
+    session = await e2b_sandbox.maybe_attach_e2b(runner, required=True)
+    assert session is not None and session is runner._mcp
 
 
 # ── the internal agent: wait, then go on from the failed step ────────────────
@@ -304,6 +347,42 @@ async def _lose_at_copy(tmp_path, agent, monkeypatch, nth):
     monkeypatch.setattr(sandbox_extract, "copy_back", _copy)
     adapter = internal_agent.InternalAgentAdapter({"workspace_root": str(repo)})
     return adapter, repo, await adapter.execute(_spec(repo))
+
+
+def _git(root, *args) -> str:
+    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout  # nosec B603 B607
+
+
+@pytest.mark.parametrize("drop_at", [None, 3])
+async def test_a_deletion_by_a_command_is_committed_with_its_step(tmp_path, agent, monkeypatch, drop_at):
+    """Also when the sandbox is lost afterwards and the next run commits the restored steps."""
+    repo, shown = _repo(tmp_path / "repo"), []
+    step = internal_agent.AgentRunner._execute_step
+
+    async def _step(self, goal, data, *a, **kw):
+        result = await step(self, goal, data, *a, **kw)
+        if data["id"] == 2:
+            await self._mcp.call_tool("run_command", {"cmd": "rm README.md"})
+        return result
+
+    async def _report(self, *a, **kw):
+        shown.append(_git(self.tools.root, "log", "--reverse", "--name-status", "--format=%s", "-3"))
+        return {"verdict": "APPROVED"}
+
+    monkeypatch.setattr(internal_agent.AgentRunner, "_execute_step", _step)
+    monkeypatch.setattr(internal_agent.AgentRunner, "_chat_json", _report)
+    adapter = internal_agent.InternalAgentAdapter({"workspace_root": str(repo)})
+    spec = _spec(repo)
+    spec.context["auto_commit"] = True
+    agent.drop_at = drop_at
+    result = await adapter.execute(spec)
+    if drop_at:
+        assert result.metadata["sandbox_lost"]
+        agent.drop_at = None
+        await adapter.execute(spec)
+        assert agent.ran == [1, 2, 3, 3]
+    lines = [line for line in shown[-1].splitlines() if line]
+    assert [line for line in lines if "\t" in line] == ["A\tf1.md", "D\tREADME.md", "A\tf2.md", "A\tf3.md"]
 
 
 async def test_losing_the_sandbox_after_the_last_step_repeats_no_step(tmp_path, agent, monkeypatch):
@@ -420,6 +499,7 @@ async def test_a_step_is_committed_without_the_file_that_stayed_behind(tmp_path)
     runner._mcp = SimpleNamespace(left_behind=frozenset({"big.json"}))
     (Path(host) / "f3.md").write_text("x")
     assert runner._commit_step("s", ["f3.md", "./big.json"])
+    assert sandbox_extract.left_out(runner._mcp, [f"{e2b_sandbox.SANDBOX_WORKDIR}/big.json"]) == ["big.json"]
     assert runner._commit_step("s", ["big.json"]) is None
 
 
@@ -605,15 +685,29 @@ def test_every_kind_of_task_has_a_runtime_when_a_sandbox_is_required(sandbox_set
     """With the capabilities the real adapters declare."""
     from runtimes.adapters.aider import AiderAdapter
     from runtimes.adapters.e2b import E2BAdapter
+    from runtimes.adapters.openhands import OpenHandsAdapter
     from runtimes.registry import RuntimeCapabilityRegistry
     from runtimes.routing import RuntimeRoutingPolicyEngine
 
     registry = RuntimeCapabilityRegistry()
     for adapter in (E2BAdapter(), AiderAdapter(), internal_agent.InternalAgentAdapter({})):
         registry.register(adapter)
-    health = SimpleNamespace(is_available=lambda _: True, get_health=lambda _: None)
+    registry.register(OpenHandsAdapter())  # may run tasks, declares git work, and is down here
+    health = SimpleNamespace(is_available=lambda name: name != "openhands", get_health=lambda _: None)
     engine = RuntimeRoutingPolicyEngine(registry=registry, health_service=health)
     assert engine._pick_runtime(task_type, "aider")[0].RUNTIME_ID == "internal_agent"
+
+
+def test_without_the_requirement_a_task_nobody_can_do_still_finds_nobody(monkeypatch):
+    from runtimes.registry import RuntimeCapabilityRegistry
+    from runtimes.routing import RuntimeRoutingPolicyEngine
+
+    monkeypatch.setenv("E2B_ENABLED", "false")
+    registry = RuntimeCapabilityRegistry()
+    registry.register(internal_agent.InternalAgentAdapter({}))
+    health = SimpleNamespace(is_available=lambda _: True, get_health=lambda _: None)
+    engine = RuntimeRoutingPolicyEngine(registry=registry, health_service=health)
+    assert engine._pick_runtime("git_operations", None)[0] is None
 
 
 async def test_the_e2b_runtime_builds_a_real_agent(tmp_path, monkeypatch, sandbox_set_up):

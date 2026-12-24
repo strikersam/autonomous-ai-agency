@@ -34,7 +34,7 @@ from runtimes.base import (
     TaskResult,
     TaskSpec,
 )
-from services.sandbox_loss import may_run_tasks
+from services.sandbox_loss import may_run_tasks, sandbox_required
 
 if TYPE_CHECKING:
     from runtimes.registry import RuntimeCapabilityRegistry
@@ -412,8 +412,9 @@ class RuntimeRoutingPolicyEngine:
                     - "health": health snapshot as a dict or `None`
         """
         candidates = self._registry.capable_of(task_type)
-        if not any(may_run_tasks(a.RUNTIME_ID) for a in candidates):
-            # Only runtimes on the app's own server declare e.g. git work, which the built-in
+        if sandbox_required() and not any(
+                may_run_tasks(a.RUNTIME_ID) and self._health.is_available(a.RUNTIME_ID) for a in candidates):
+            # Mostly runtimes on the app's own server declare e.g. git work, which the built-in
             # agent does as well, and in a sandbox.
             candidates = [*candidates, *filter(None, [self._registry.get("internal_agent")])]
         candidates_info: list[dict[str, object]] = []
