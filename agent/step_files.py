@@ -593,6 +593,8 @@ def _under_heading(lines: list[str], search: list[str],
     places = [i for i, line in enumerate(present) if line == search[0].rstrip()]
     if replace[1 + blanks + len(added):] != kept or len(places) != 1 or all(a.rstrip() in ("", *present) for a in added):
         return [], search, replace
+    if any(a.startswith(("- ", "* ")) and a.rstrip() in present for a in added):  # an entry would stand there twice
+        return [], search, replace
     top = places[0] + 1
     while top < len(lines) and top <= places[0] + blanks and not lines[top].strip():
         top += 1
