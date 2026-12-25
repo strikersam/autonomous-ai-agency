@@ -37,6 +37,7 @@ from datetime import datetime
 from typing import Any
 
 from models.company_graph import SpecialistFamily
+from tasks.verification import REPORT_ONLY_TAG
 
 log = logging.getLogger("company_graph.agency")
 
@@ -129,10 +130,9 @@ COMPANY_SCHEDULES = [
             "1. Fetch each website URL, record HTTP status, TLS expiry, and response time.\n"
             "2. Compare detected tech stack against the Company Graph's last recorded stack.\n"
             "3. Flag any: HTTP non-200, TLS expiring <30 days, load time >3s, new systems detected.\n"
-            "4. If ANY degradation found: create a GitHub issue with severity (P1=down, P2=degraded, P3=change).\n"
+            "4. If ANY degradation found: report it with its severity (P1=down, P2=degraded, P3=change).\n"
             "5. Update Company Graph via PATCH /api/company/{company_id} with findings.\n\n"
-            "Signal-driven: only create issues when state changes from last scan — "
-            "do not create duplicate issues for ongoing outages."
+            "Say what changed since the last scan and what is an ongoing outage."
         ),
         "specialist_family": "frontend",
         "priority": 4,
@@ -178,10 +178,10 @@ COMPANY_SCHEDULES = [
             "3. Scan any linked repositories for committed secrets (gitleaks or truffleHog patterns).\n"
             "4. Check Python/Node dependency freshness against the repo's requirements.txt/package.json.\n\n"
             "Output:\n"
-            "- Create GitHub issues for HIGH/CRITICAL findings with remediation steps.\n"
-            "- For MEDIUM/LOW: add to a weekly digest comment on an existing 'security-audit' issue.\n"
+            "- HIGH/CRITICAL findings first, each with remediation steps.\n"
+            "- MEDIUM/LOW findings after them, one line each.\n"
             "- End the report with a security score from 0 to 100 and what lowered it.\n\n"
-            "Only report NEW findings not already tracked in open GitHub issues."
+            "If an earlier report is in the task discussion, say which findings are new."
         ),
         "specialist_family": "security",
         "priority": 2,
@@ -198,8 +198,7 @@ COMPANY_SCHEDULES = [
             "3. For each ADDED system: assess impact (new CDN? new CMS? potential cost/security implication).\n"
             "4. For each REMOVED system: flag as possible migration or incident signal.\n"
             "5. Update the Company Graph with new detected_systems.\n"
-            "6. Create a GitHub issue titled '[Stack Delta] {date}' summarising changes if any occurred.\n\n"
-            "Do not create an issue if nothing changed — only signal on delta."
+            "6. Summarise the changes in the report. If nothing changed, say so in one line."
         ),
         "specialist_family": "backend",
         "priority": 5,
@@ -217,8 +216,7 @@ COMPANY_SCHEDULES = [
             "4. Check that every public function has a type annotation (Python) or JSDoc (JS).\n"
             "5. Identify the single highest-value cleanup task (worst file, lowest coverage, etc.).\n\n"
             "Output:\n"
-            "- Create a GitHub issue titled '[Quality] {date}' only if quality is declining.\n"
-            "- If improving, comment on the existing quality issue with the metric update.\n"
+            "- The measured numbers, and whether quality is declining or improving where an earlier report allows it.\n"
             "- End the report with a quality score from 0.0 to 1.0 (coverage and lint pass rate)."
         ),
         "specialist_family": "engineering",
@@ -236,9 +234,8 @@ COMPANY_SCHEDULES = [
             "3. Check HackerNews/GitHub trending for frameworks matching the company's detected tech stack.\n"
             "4. Check CVE feeds for vulnerabilities in the company's detected systems.\n\n"
             "Output rules:\n"
-            "- Only create a GitHub issue if the trend is DIRECTLY actionable for this company's stack.\n"
-            "- Issue title format: '[Trend] {category}: {title}' with recommendation and effort estimate.\n"
-            "- Skip trends already tracked in open GitHub issues (check first).\n"
+            "- Only report trends that are DIRECTLY actionable for this company's stack.\n"
+            "- For each: category, title, source link, recommendation and effort estimate.\n"
             "- New Ollama models: always actionable if better than current default model."
         ),
         "specialist_family": "analytics",
@@ -257,8 +254,7 @@ COMPANY_SCHEDULES = [
             "4. GET /api/health — verify all backend services are UP.\n"
             "5. Update specialist statistics: success_count, error_count, last_activity.\n\n"
             "Alert: if any specialist has been inactive >2× its scheduled interval, "
-            "create a P2 GitHub issue: '[Health] Specialist {name} stalled at {last_activity}'.\n"
-            "Do not create duplicate alerts for already-open health issues."
+            "report it as P2: 'Specialist {name} stalled at {last_activity}'."
         ),
         "specialist_family": "operations",
         "priority": 8,
@@ -282,8 +278,8 @@ RUNTIME_IDS: dict[str, str] = {
 # Added to every schedule marked `reports_only`.
 _REPORT_ONLY = (
     "This is a scan: change no files in the repository, commit nothing and open no pull request. "
-    "The result is your report. If something needed for a step does not exist, say so in the "
-    "report and go on; do not build it."
+    "The result is your report. If something needed for a step does not exist or refuses your "
+    "request, say so in the report and go on; do not build it."
 )
 
 
@@ -303,11 +299,11 @@ def schedule_instruction(company: Any, schedule_def: dict[str, Any]) -> str:
         lines.append("Company priorities, most important first:")
         lines.extend(f"{i}. {p}" for i, p in enumerate(priorities, 1))
         lines.append("Put work that advances a higher-ranked priority first, and say "
-                     "which priority each finding, issue or pull request serves.")
+                     "which priority each finding or pull request serves.")
     lines.append(f"Task: {schedule_def['instruction']}")
     if schedule_def.get("reports_only"):
         lines.append(_REPORT_ONLY)
-    return "\n".join(lines)
+    return "\n".join(lines).replace("{company_id}", company.id)
 
 
 class CompanyAgencyService:
@@ -513,11 +509,13 @@ class CompanyAgencyService:
                         # Name taken by another company: keep ours distinct.
                         schedule_name = f"company:{_co_label}-{company_id[-6:]}:{schedule_def['name_suffix']}"
                     instruction = schedule_instruction(company, schedule_def)
+                    report_tags = [REPORT_ONLY_TAG] if schedule_def.get("reports_only") else []
                     # Someone paused it: the replacement must not start running again.
                     paused = bool(existing_jobs) and not any(j.enabled for j in existing_jobs)
                     if existing_jobs and (
                         existing_jobs[0].instruction != instruction
                         or existing_jobs[0].cron != schedule_def["cron"]
+                        or not set(report_tags) <= set(existing_jobs[0].tags or [])
                     ):
                         # Priorities, the task text or the cadence changed: replace the job
                         # under its own name so runs use what the company wants now.
@@ -558,6 +556,7 @@ class CompanyAgencyService:
                             schedule_def["name_suffix"],
                             f"priority-{schedule_def['priority']}",
                             f"runtime-{runtime_id}",
+                            *report_tags,
                         ],
                     )
                     if paused:
