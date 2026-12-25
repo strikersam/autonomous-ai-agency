@@ -2196,6 +2196,8 @@ class AgentRunner:
             one_repo=getattr(self, "one_repo", False))
         if refused:
             return refused
+        if getattr(self, "_mcp", None) is not None:
+            self._mcp.used = True  # the agent works in there now: its sandbox gets no login any more
         # ── A3: Capability Registry dynamic dispatch ─────────────────────────
         # Try the tool registry first for dynamically registered tools.
         # Falls back to the hardcoded if/elif chain for legacy tools.

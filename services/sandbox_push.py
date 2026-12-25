@@ -27,6 +27,7 @@ from services.sandbox_git_auth import split_credentials
 log = logging.getLogger("qwen-proxy")
 
 MAX_BUNDLE_BYTES = 20 * 1024 * 1024
+_SIGNATURE = b"# v2 git bundle\n"  # git would follow any other file, such as a "gitdir:" link on this server
 _BUNDLE = "/tmp/agency-push"  # nosec B108 - inside the sandbox
 _SHA = re.compile(r"[0-9a-f]{40}")
 _TIMEOUT_S = 120
@@ -38,6 +39,7 @@ class PushTarget:
 
     slug: str = ""
     token: str = field(default="", repr=False)
+    base: str = ""  # the commit that clone stood on
     pushed: dict[str, str] = field(default_factory=dict)  # branch -> the commit this session put there
 
     @classmethod
@@ -45,7 +47,7 @@ class PushTarget:
         """The target for a clone of *repo_url*; a login in the address wins over *token*."""
         clean, userinfo = split_credentials(repo_url)
         slug = repo_slug(clean) if clean.startswith("https://github.com/") else ""
-        return cls(slug, unquote(userinfo.rpartition(":")[2]) or token or "")
+        return cls(slug, token=unquote(userinfo.rpartition(":")[2]) or token or "")
 
 
 def _address(slug: str) -> str:
@@ -81,6 +83,10 @@ async def _git(root: str, env: dict[str, str], *args: str) -> str:
     return out.decode(errors="replace")
 
 
+def _max_text() -> int:
+    return MAX_BUNDLE_BYTES * 4 // 3 + 4
+
+
 async def _bundle(session: Any, workdir: str, base: str, branch: str) -> bytes:
     """The commits of *branch* since *base*, read out of the sandbox."""
     made = await session._shell(
@@ -90,34 +96,39 @@ async def _bundle(session: Any, workdir: str, base: str, branch: str) -> bytes:
         raise MCPUnavailableError(f"git push failed: no new commits on '{branch}' could be read: "
                                   f"{made['stderr'].strip()[:300]}")
     size = made["stdout"].strip().rpartition("\n")[2]
-    if not size.isdigit() or int(size) > MAX_BUNDLE_BYTES * 4 // 3 + 4:
+    if not size.isdigit() or int(size) > _max_text():
         raise MCPUnavailableError("git push refused: the change is too large")
     text = await session._sandbox.files.read(f"{_BUNDLE}.b64")
+    if len(text) > _max_text():  # the size above is only what the sandbox said
+        raise MCPUnavailableError("git push refused: the change is too large")
     try:
-        return base64.b64decode(text, validate=True)
+        data = base64.b64decode(text, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise MCPUnavailableError("git push failed: the commits could not be read") from exc
+    if not data.startswith(_SIGNATURE):
+        raise MCPUnavailableError("git push refused: the sandbox did not return a git bundle")
+    return data
 
 
-async def push(session: Any, workdir: str, target: PushTarget, base: str | None, branch: str) -> None:
+async def push(session: Any, workdir: str, target: PushTarget, branch: str) -> None:
     """Push *branch* (already checked by ``branch_refusal``) to *target*; raises when it was not pushed.
 
     A branch that exists already is refused unless this session put it there: it is someone else's work.
     """
     if not target.slug or not target.token:
         raise MCPUnavailableError("git push refused: this task was given no repository to push to")
-    if not _SHA.fullmatch(base or ""):
+    if not _SHA.fullmatch(target.base):
         raise MCPUnavailableError("git push refused: the commit this work started from is unknown")
-    data = await _bundle(session, workdir, str(base), branch)
+    base, data = target.base, await _bundle(session, workdir, target.base, branch)
     env, address, ref = _env(target.token), _address(target.slug), f"refs/heads/{branch}"
     with tempfile.TemporaryDirectory(prefix="agency-push-", ignore_cleanup_errors=True) as root:
         bundle = os.path.join(root, "work.bundle")
         await asyncio.to_thread(_write, bundle, data)
         await _git(root, env, "init", "-q", "--bare", "--template=", "repo.git")
         repo = os.path.join(root, "repo.git")
-        await _git(repo, env, "fetch", "-q", "--no-tags", "--depth=1", address, str(base))
+        await _git(repo, env, "fetch", "-q", "--no-tags", "--depth=1", address, base)
         await _git(repo, env, "fetch", "-q", "--no-tags", bundle, f"{ref}:{ref}")
-        changed = await _git(repo, env, "diff", "--name-only", "--no-renames", "-z", str(base), ref)
+        changed = await _git(repo, env, "diff", "--name-only", "--no-renames", "-z", base, ref)
         if hit := deploy_files([name for name in changed.split("\0") if name]):
             raise MCPUnavailableError("git push refused: CI and deploy files are left to a person: " + ", ".join(hit[:10]))
         lease = f"--force-with-lease={ref}:{target.pushed.get(branch, '')}"

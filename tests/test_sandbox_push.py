@@ -66,10 +66,11 @@ async def shop(tmp_path, monkeypatch):
     box = _Box(tmp_path)
     session = e2b_sandbox.E2BSandboxSession(E2BConfig(api_key="k"))
     session._sandbox = box
-    session._seeded = session._used = True
+    session._seeded = session.used = True
     session._cloned_branches.add("develop")
     session._push_target = sandbox_push.PushTarget.of(f"https://{TOKEN}@github.com/acme/shop", None)
     await session._remember_base(box)
+    session._push_target.base = session._base_sha
     return session, origin, work
 
 
@@ -139,14 +140,92 @@ async def test_what_cannot_be_checked_is_not_pushed(shop, monkeypatch, change):
     else:
         _commit(work)
     if change == "no base":
-        session._base_sha = None
+        session._push_target.base = ""
     if change == "no login":
-        session._push_target = sandbox_push.PushTarget.of("https://github.com/acme/shop", "")
+        session._push_target = sandbox_push.PushTarget("acme/shop", base=session._push_target.base)
     if change == "too large":
         monkeypatch.setattr(sandbox_push, "MAX_BUNDLE_BYTES", 3)
     with pytest.raises(MCPUnavailableError, match="git push (failed|refused)"):
         await session._git_push(session._sandbox, {"branch": "agent/x"})
     assert _branches(origin) == ["develop"]
+
+
+@pytest.fixture(autouse=True)
+def _no_server_login(monkeypatch):
+    for name in ("GITHUB_TOKEN", "GH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+
+
+async def _replace_git(session, monkeypatch, script: str) -> None:
+    """The agent puts its own git in front of the sandbox's."""
+    run = session._sandbox.run
+    monkeypatch.setattr(session._sandbox, "commands", session._sandbox)
+
+    async def replaced(cmd, timeout=0):
+        return await run(f"git() {{ {script}\n}}; {cmd}", timeout)
+
+    monkeypatch.setattr(session._sandbox, "run", replaced)
+
+
+async def test_only_a_bundle_is_read_never_a_repository_of_this_server(shop, tmp_path, monkeypatch):
+    session, origin, work = shop
+    private = tmp_path / "private"
+    _git(tmp_path, "clone", "-q", str(origin), str(private))
+    _commit(private, "private.py")
+    out = f"{tmp_path.as_posix()}/agency-push"
+    await _replace_git(session, monkeypatch, f"echo 'gitdir: {(private / '.git').as_posix()}' > '{out}'")
+    with pytest.raises(MCPUnavailableError, match="did not return a git bundle"):
+        await session._git_push(session._sandbox, {"branch": "agent/x"})
+    assert _branches(origin) == ["develop"]
+
+
+async def test_the_size_is_checked_again_on_the_server(shop, monkeypatch):
+    session, origin, work = shop
+    _commit(work)
+    monkeypatch.setattr(sandbox_push, "MAX_BUNDLE_BYTES", 60)
+    run = session._sandbox.run
+
+    async def lying(cmd, timeout=0):
+        return await run(f"stat() {{ echo 1; }}; {cmd}", timeout)
+
+    monkeypatch.setattr(session._sandbox, "run", lying)
+    with pytest.raises(MCPUnavailableError, match="too large"):
+        await session._git_push(session._sandbox, {"branch": "agent/x"})
+    assert _branches(origin) == ["develop"]
+
+
+async def test_a_later_clone_does_not_move_the_commit_changes_are_measured_from():
+    box = _Recorder(stdout="a" * 40)
+    session = e2b_sandbox.E2BSandboxSession(E2BConfig(api_key="k"))
+    session._sandbox = box
+    for sha in ("a" * 40, "b" * 40):
+        box.stdout = sha
+        await session._route(box, "clone_repo", {"repo_url": "https://github.com/acme/shop"})
+    assert session._push_target.base == "a" * 40
+
+
+async def test_an_agents_own_first_clone_gets_no_login(monkeypatch, tmp_path):
+    from agent.loop import AgentRunner
+
+    monkeypatch.setenv("GITHUB_TOKEN", TOKEN)
+    box = _Recorder()
+    session = e2b_sandbox.E2BSandboxSession(E2BConfig(api_key="k"))
+    session._sandbox = box
+    session._last_keepalive = float("inf")
+    runner = AgentRunner(ollama_base="http://x", workspace_root=tmp_path)
+    runner._mcp = session
+    await runner._dispatch_tool("clone_repo", {"repo_url": "https://github.com/acme/shop"})
+    assert [cmd for cmd in box.ran if " clone " in cmd] and box.logins == 0
+
+
+async def test_a_branch_name_never_runs_as_a_command():
+    box = _Recorder()
+    session = e2b_sandbox.E2BSandboxSession(E2BConfig(api_key="k"))
+    session._sandbox = box
+    with pytest.raises(MCPUnavailableError, match="not a branch name"):
+        await session._route(box, "clone_repo", {"repo_url": "https://github.com/a/b", "branch": "main; cp x y"})
+    await session._route(box, "clone_repo", {"repo_url": "https://github.com/a/b; cp x y"})
+    assert "'https://github.com/a/b; cp x y'" in next(cmd for cmd in box.ran if " clone " in cmd)
 
 
 async def test_the_target_stays_that_of_the_first_clone():
@@ -173,17 +252,17 @@ async def test_no_login_enters_after_a_command_ran(monkeypatch):
 def test_only_github_is_a_target():
     assert sandbox_push.PushTarget.of("https://evil.test/acme/shop", TOKEN).slug == ""
     target = sandbox_push.PushTarget.of("https://x-access-token:a%2Fb@github.com/acme/shop.git", None)
-    assert target == sandbox_push.PushTarget("acme/shop", "a/b")
+    assert target == sandbox_push.PushTarget("acme/shop", token="a/b")  # nosec B106 - made up
 
 
 class _Recorder:
-    def __init__(self) -> None:
-        self.logins, self.ran = 0, []
+    def __init__(self, stdout: str = "") -> None:
+        self.logins, self.ran, self.stdout = 0, [], stdout
         self.commands = self.files = self
 
     async def run(self, cmd, timeout=0):
         self.ran.append(cmd)
-        return _Result(subprocess.CompletedProcess([], 0, "", ""))
+        return _Result(subprocess.CompletedProcess([], 0, self.stdout, ""))
 
     async def write(self, path, content):
         self.logins += TOKEN in str(content)

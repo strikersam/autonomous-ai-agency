@@ -20,10 +20,15 @@ _REPO_ARG = {
 }
 
 
+def is_plain_branch(name: str) -> bool:
+    """Whether *name* is only a branch name: no option, no second target and nothing a shell would run."""
+    return bool(_BRANCH.fullmatch(name))
+
+
 def branch_refusal(branch: Any, *protected: str | None) -> str | None:
     """Why an agent may not write to *branch*, or None. Only a plain branch name is accepted."""
     name = str(branch or "").strip()
-    if not _BRANCH.fullmatch(name) or name.startswith(("refs/", "heads/")) or name.upper() == "HEAD":
+    if not is_plain_branch(name) or name.startswith(("refs/", "heads/")) or name.upper() == "HEAD":
         return "name the branch to write to, for example 'agent/my-change'"
     if is_protected_branch(name) or name.lower() in {p.lower() for p in protected if p}:
         return f"'{name}' is a protected branch; use a branch of your own, a person merges the pull request"
