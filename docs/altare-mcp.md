@@ -55,7 +55,9 @@ deploys** in Settings → Platform controls.
 
 It acts only on merges that arrived while the build was running. A build that started
 behind master may be a rollback and is left alone; the GitHub check still reports it, and
-its hook call, when it gets through, deploys master.
+its hook call, when it gets through, deploys master. So a merge dropped while an earlier one
+was still building, or just before the backend restarted, is not asked for from here: use
+**Deploy latest** in the console. Nothing is asked for while the saved switch cannot be read.
 
 ## Security
 

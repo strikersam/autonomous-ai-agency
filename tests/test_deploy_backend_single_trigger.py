@@ -110,12 +110,14 @@ def test_a_deploy_that_never_comes_fails_after_one_request(tmp_path: Path) -> No
     assert (done.returncode, fired) == (1, 1), done.stdout
 
 
-@pytest.mark.parametrize(("code", "said"), [("200", "asked it again"), ("403", "refused this runner"), ("000", "refused this runner")])
+@pytest.mark.parametrize(("code", "said"), [
+    ("200", "asked it again (HTTP 200)"), ("403", "request (HTTP 403)"), ("000", "hook did not answer")])
 def test_the_run_says_whether_altare_took_the_request(tmp_path: Path, code: str, said: str) -> None:
     done, fired = _run(tmp_path, live=OLD, works=False, code=code)
     assert (done.returncode, fired) == (1, 1), done.stdout
-    assert said in done.stdout and f"(HTTP {code})" in done.stdout
+    assert said in done.stdout
     assert ("asked it again" in done.stdout) == (code == "200")
+    assert ("refused" in done.stdout) == (code == "403")
 
 
 def test_without_the_hook_a_dropped_deploy_still_fails(tmp_path: Path) -> None:

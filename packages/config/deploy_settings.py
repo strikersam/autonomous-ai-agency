@@ -9,12 +9,19 @@ from __future__ import annotations
 
 import os
 
-from packages.config.runs_settings import _flag
+from packages.config.runs_settings import _FALSEY, _flag
 
 
 def deploy_catchup_enabled() -> bool:
     """``DEPLOY_CATCHUP_ENABLED``: ask the host again after a dropped deploy."""
     return _flag("DEPLOY_CATCHUP_ENABLED", True)
+
+
+def is_on(saved: str | None) -> bool:
+    """A saved dashboard value of the switch; without one the environment decides."""
+    if saved is None:
+        return deploy_catchup_enabled()
+    return saved.strip().lower() not in _FALSEY
 
 
 def deploy_hook_url() -> str:

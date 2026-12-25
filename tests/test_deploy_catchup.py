@@ -25,10 +25,17 @@ class _World:
     def __init__(self) -> None:
         self.master, self.github, self.hook_answer = OLD, 200, 200
         self.now, self.fired, self.auth = 1000.0, 0, []
+        self.saved: dict[str, str] | None = {}
+
+    async def read_overrides(self) -> dict[str, str]:
+        if self.saved is None:
+            raise ConnectionError("storage is down")
+        return self.saved
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.github.com":
             assert request.url.path.endswith("/commits/master")
+            assert request.headers["accept"] == "application/vnd.github.sha"  # a bare commit id
             self.auth.append(request.headers.get("authorization"))
             return httpx.Response(self.github, text=self.master)
         assert (request.method, str(request.url)) == ("POST", HOOK)
@@ -47,6 +54,7 @@ def world(monkeypatch) -> _World:
                         lambda **kw: real(transport=httpx.MockTransport(w.handle), **kw))
     monkeypatch.setattr(deploy_catchup.time, "monotonic", lambda: w.now)
     monkeypatch.setattr(deploy_catchup, "deployed_commit", lambda: OLD)
+    monkeypatch.setattr(deploy_catchup.control_overrides, "read_overrides", w.read_overrides)
     monkeypatch.setattr(settings, "gh_pat", "test-pat")
     monkeypatch.setenv("AGENCY_DEPLOY_HOOK_SECRET_URL", HOOK)
     monkeypatch.delenv("DEPLOY_CATCHUP_ENABLED", raising=False)
@@ -108,6 +116,40 @@ async def test_a_refused_request_is_repeated_a_few_times(world, caplog, answer):
     assert world.fired == MAX_REQUESTS
     assert "gave up" in caplog.text
     assert "secret-part" not in caplog.text
+    world.master = NEWER
+    await _rounds(world, catchup, 4 * GRACE_SECONDS)
+    assert world.fired == 2 * MAX_REQUESTS  # a newer merge gets its own requests
+
+
+@pytest.mark.parametrize("saved", [None, {"DEPLOY_CATCHUP_ENABLED": "false"}])
+async def test_a_saved_off_holds_when_it_was_not_applied_at_startup(world, saved):
+    world.saved = saved
+    catchup = DeployCatchup()
+    await catchup.check()
+    world.master = NEW
+    await _rounds(world, catchup, 3 * GRACE_SECONDS)
+    assert world.fired == 0
+    world.saved = {"DEPLOY_CATCHUP_ENABLED": "true"}
+    await _rounds(world, catchup, CHECK_SECONDS)
+    assert world.fired == 1
+
+
+async def test_a_redirect_does_not_put_the_address_in_the_debug_log(caplog):
+    """Over a real connection: a mock transport skips httpcore, which logs headers."""
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(f"HTTP/1.1 302 Found\r\nLocation: {HOOK}\r\nContent-Length: 0\r\n\r\n".encode())
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        with caplog.at_level(logging.DEBUG):
+            async with httpx.AsyncClient(trust_env=False) as client:
+                taken = await deploy_catchup._call_hook(client, f"http://127.0.0.1:{port}/secret-part", "b" * 7)
+    assert taken is False
+    assert "HTTP 302" in caplog.text and "secret-part" not in caplog.text
 
 
 async def test_no_answer_from_github_is_not_a_dropped_merge(world):

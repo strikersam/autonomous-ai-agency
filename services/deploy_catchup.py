@@ -16,13 +16,15 @@ import time
 
 import httpx
 
-from packages.config import deploy_settings, settings
+from packages.config import control_overrides, deploy_settings, settings
 from version import deployed_commit
 
 log = logging.getLogger("qwen-proxy")
 
-# httpx logs every request address at INFO, and the hook's address is its password.
-logging.getLogger("httpx").setLevel(logging.WARNING)
+# The hook's address is its password. httpx logs every request address at INFO, and
+# httpcore every answer header at DEBUG, where a redirect can repeat it.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 CHECK_SECONDS = 120
 # A normal deploy is live in 1 to 3 minutes. The GitHub check asks after 6 to 7, so this
@@ -48,7 +50,7 @@ class DeployCatchup:
             return False
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
             master = await _master_commit(client)
-            if not master or not self._is_due(live, master):
+            if not master or not self._is_due(live, master) or not await _switch_is_on():
                 return False
             self._requests += 1
             self._accepted = await _call_hook(client, hook, master[:7])
@@ -69,6 +71,21 @@ class DeployCatchup:
             self._requests, self._accepted = 0, False
         overdue = time.monotonic() - self._since >= GRACE_SECONDS
         return overdue and not self._accepted and self._requests < MAX_REQUESTS
+
+
+async def _switch_is_on() -> bool:
+    """The saved switch, read again before a deploy.
+
+    A process that could not read the dashboard's choices at startup runs on the
+    defaults, so without this it could ignore a saved "off".
+    """
+    try:
+        saved = await control_overrides.read_overrides()
+    except Exception as exc:  # noqa: BLE001 - unknown means do not deploy
+        log.warning("Deploy catch-up: the saved switch could not be read (%s); asking later",
+                    type(exc).__name__)
+        return False
+    return deploy_settings.is_on(saved.get("DEPLOY_CATCHUP_ENABLED"))
 
 
 async def _master_commit(client: httpx.AsyncClient) -> str:

@@ -82,6 +82,7 @@ jobs:
                   CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST "$DEPLOY_HOOK" || true)
                   case "$CODE" in
                     2??) echo "::warning::Altare did not deploy ${EXPECTED_SHA:0:7} by itself; asked it again (HTTP $CODE)." ;;
+                    000|"") echo "::warning::Altare did not deploy ${EXPECTED_SHA:0:7} by itself, and the deploy hook did not answer. The running backend asks as well when AGENCY_DEPLOY_HOOK_SECRET_URL is set there." ;;
                     *) echo "::warning::Altare did not deploy ${EXPECTED_SHA:0:7} by itself and refused this runner's request (HTTP $CODE). The running backend asks as well when AGENCY_DEPLOY_HOOK_SECRET_URL is set there." ;;
                   esac
                 else
