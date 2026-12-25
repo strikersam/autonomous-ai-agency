@@ -359,6 +359,10 @@ async def test_a_deletion_needs_a_pull_request_too(repo, monkeypatch, name, succ
     assert bool(result.metadata.get("edit_comments")) is not success
 
 
+def test_a_deletion_counts_when_the_start_is_unknown(repo):
+    assert kept_edits.really_deleted(str(repo), None, ["gone.md", "README.md"]) == ["gone.md"]
+
+
 @pytest.mark.asyncio
 async def test_a_failed_task_shows_the_edits_it_could_not_publish():
     from unittest.mock import AsyncMock, MagicMock

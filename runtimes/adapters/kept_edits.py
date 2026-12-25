@@ -79,9 +79,9 @@ def start_point(path: str) -> StartPoint | None:
 def really_deleted(path: str, start: StartPoint | None, names: list[str]) -> list[str]:
     """Those of *names* that were in the project at *start* and are gone now."""
     gone = [n for n in dict.fromkeys(names) if not os.path.lexists(os.path.join(path, n))]
+    if start is None or not gone:
+        return gone  # with no start to compare to, a missing file counts as deleted
     try:
-        if start is None or not gone:
-            return []
         listed = _git(path, "ls-tree", "-r", "-z", "--name-only", start.commit, "--", *(f":(top,literal){n}" for n in gone))
     except (subprocess.SubprocessError, OSError) as exc:
         log.warning("Could not check the files a task deleted: %s", exc)
