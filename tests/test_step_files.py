@@ -729,3 +729,43 @@ def test_a_copy_of_the_heading_in_fenced_code_is_no_second_one():
 def test_a_comment_in_code_is_not_a_heading():
     edit = (["## helpers", "def x():"], ["## helpers", "@cache", "def x():"])
     assert sf._apply_edits([edit], "## helpers\ndef b():\n    pass", "app.py")[0] is None
+
+
+_OTHER = "- **Checks report what they found** (2026-12-24). A task that only asks for a check."
+
+
+@pytest.mark.parametrize("search,replace,expected", [
+    (["", "### Added", "- x"], ["", "### Added", "- new", "- x"], ["- new", _LONG, _OTHER]),  # no such sub-heading
+    (["", "### Added"], ["", "### Added", "- new"], ["- new", _LONG, _OTHER]),
+    (["", "### Fixed", "- x"], ["", "### Fixed", "- new", "- x"], ["- new", _LONG, _OTHER]),  # it is further down
+    ([_LONG[:60]], ["- new", _LONG[:40]], ["- new", _LONG, _OTHER]),                 # one line, quoted in two lengths
+    (["", _LONG[:60]], ["- new", _LONG[:60]], ["- new", _LONG, _OTHER]),             # a blank line that is not there
+    ([_LONG[:60], _OTHER[:50]], [_LONG[:60], "- new", _OTHER[:50]], [_LONG, "- new", _OTHER]),
+])
+@pytest.mark.parametrize("top", [[], ["# Changelog", ""]])
+def test_the_usual_ways_to_add_a_changelog_line_work(top, search, replace, expected):
+    """Production 2026-12-25: 4 of 15 failed tasks stopped at their changelog edit."""
+    edit = ([*top, "## [Unreleased]", *search], [*top, "## [Unreleased]", *replace])
+    text = "\n".join(["intro", "## [Unreleased]", _LONG, _OTHER, "## [1.0]", "### Fixed", "- a"])
+    done = "\n".join(["intro", "## [Unreleased]", *expected, "## [1.0]", "### Fixed", "- a"])
+    assert sf._apply_edits([edit], text, "CHANGELOG.md") == (done, "")
+
+
+@pytest.mark.parametrize("search,replace", [
+    ([_LONG[:60], "- x"], ["- new", "- x"]),                              # drops a line
+    ([_LONG[:60]], ["- new", _LONG[:60] + " Changed."]),                  # rewrites a line
+    ([_LONG[:60], "- x"], ["- new", _LONG[:60], "- more", "- x"]),        # adds in two places
+    ([_OTHER[:50], "- x"], [_OTHER[:50], "- new", "- x"]),                # that line does not follow the heading
+    (["- x"], ["- new", _OTHER[:50], "- x"]),                             # repeats part of an entry
+])
+def test_a_changelog_edit_that_does_more_than_add_is_refused(search, replace):
+    text = "\n".join(["## A", _LONG, _OTHER, "### Fixed", "- a"])
+    assert sf._apply_edits([(["## A", *search], ["## A", *replace])], text, "CHANGELOG.md")[0] is None
+
+
+def test_a_refused_edit_shows_what_really_follows_the_heading():
+    text = f"## A\n{_LONG}\n{_OTHER}"
+    problem = sf._apply_edits([(["## A", "- x"], ["## A", "- new"])], text, "CHANGELOG.md")[1]
+    assert _LONG[:60] in problem and "SEARCH only the line '## A'" in problem
+    problem = sf._apply_edits([(["## A", "- x"], ["## A", _LONG, "- x"])], text, "CHANGELOG.md")[1]
+    assert "already in the file" in problem and "ACTION: none" in problem
