@@ -171,7 +171,7 @@ logic belongs in helper modules, not here.
 
 | Service | Platform | Trigger |
 |---------|----------|---------|
-| Proxy + Backend | Render (`deploy-backend.yml`) | Manual dispatch only (auto-deploy off to save the free quota) |
+| Proxy + Backend | Altare (deploys by itself; `deploy-backend.yml` checks it) | Push to `master` |
 | Frontend SPA | **GitHub Pages** (`deploy-frontend.yml`, `actions/deploy-pages`) | Push to `master` |
 | Remote Admin / Worker | Cloudflare Workers (`deploy-cloudflare.yml`) | Push to `master` |
 
