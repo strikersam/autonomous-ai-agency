@@ -13,7 +13,7 @@ from packages.ai import gemini_transport as gt
 URL = "https://generativelanguage.googleapis.com/v1beta/models/m:generateContent"
 REFUSED = {"error": {"code": 400, "message": "User location is not supported for the API use.",
                      "status": "FAILED_PRECONDITION"}}
-_FAMILY = {None: "default", "0.0.0.0": "ipv4", "::": "ipv6"}
+_FAMILY = {None: "default", **{address: family for family, address in gt._LOCAL_ADDRESS.items()}}
 
 
 @pytest.fixture(autouse=True)
