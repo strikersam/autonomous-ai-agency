@@ -821,6 +821,21 @@ def test_an_entry_is_refused_when_its_section_is_unclear(quoted, text):
     assert sf._apply_edits([([*quoted, "- x"], [*quoted, "- new", "- x"])], text, "CHANGELOG.md")[0] is None
 
 
+@pytest.mark.parametrize("quoted", [["## Unreleased"], ["## Unreleased", "", "### Security"], ["## [1.2.0]"]])
+@pytest.mark.parametrize("top", [[], ["# Changelog", ""]])
+def test_a_refusal_never_points_to_another_section(top, quoted):
+    edit = ([*top, *quoted, "- x"], [*top, *quoted, "- new", "- x"])
+    problem = sf._apply_edits([edit], _KEPT, "CHANGELOG.md")[1]
+    assert f"no heading {quoted[0]!r}" in problem and "'## [Unreleased]'" in problem
+    assert "SEARCH only the line" not in problem
+
+
+def test_only_a_changelog_title_is_passed_over():
+    text = "# [Unreleased]\n- a\n# 1.1.0\n## Security\n- b\n"
+    edit = (["# Unreleased", "## Security", "- x"], ["# Unreleased", "## Security", "- new", "- x"])
+    assert sf._apply_edits([edit], text, "CHANGELOG.md")[0] is None
+
+
 def test_a_sub_heading_that_repeats_in_its_section_means_the_first():
     """This repository's own changelog has 27 "### Fixed" below Unreleased."""
     edit = (["## [Unreleased]", "", "### Fixed", "- x"], ["## [Unreleased]", "", "### Fixed", "- new", "- x"])

@@ -575,6 +575,7 @@ def _line_starts(lines: list[str], search: list[str],
 
 _HEADING = re.compile(r"#{1,6} \S")
 _ENTRY = re.compile(r"(?:[-*+]|\d{1,9}[.)])\s")
+_TITLE = re.compile(r"# change ?log", re.I)
 _CODE_FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 
 
@@ -633,7 +634,7 @@ def _under_heading(lines: list[str], search: list[str],
 def _known_heading(present: list[str], search: list[str]) -> tuple[int | None, int]:
     """Where the heading that *search* starts with stands, and how many quoted lines precede it.
 
-    Only a title may precede it: models put a "# Changelog" on top that is not there. Any other
+    Only that title may precede it: models put a "# Changelog" on top that is not there. Any other
     heading that is not in the file once leaves the section unclear.
     """
     outside = _outside_code(present)
@@ -643,7 +644,7 @@ def _known_heading(present: list[str], search: list[str]) -> tuple[int | None, i
         places = [i for i in outside if present[i] == line.rstrip()]
         if len(places) == 1 and _HEADING.match(line):
             return places[0], skipped
-        if not line.startswith("# "):
+        if not _TITLE.fullmatch(line.rstrip()):
             break
     return None, 0
 
@@ -712,7 +713,14 @@ def _advice(lines: list[str], search: list[str], replace: list[str], path: str) 
     if known:
         return (f"This line is already in the file: {known[0][:120]!r}. Leave it out; if it was the whole change and "
                 "an earlier edit in this run added it, answer ACTION: none.")
-    heading, _ = _known_heading(present, search)
+    heads = [present[i] for i in _outside_code(present) if _HEADING.match(present[i])]
+    missing = next((s.rstrip() for s in search if _HEADING.match(s) and not _TITLE.fullmatch(s.rstrip())
+                    and s.rstrip() not in heads), None)
+    if missing:
+        sections = [line[:120] for line in heads if _level(line) <= _level(missing)][:4]
+        return f"{advice} The file has no heading {missing[:120]!r}. Its first headings are: {sections}."
+    quoted_heads = [line.rstrip() for line in search if _HEADING.match(line) and not _TITLE.fullmatch(line.rstrip())]
+    heading, _ = _known_heading(present, quoted_heads[:1])
     if heading is None or len(present[heading]) > 200:
         return advice
     after = [line[:120] for line in present[heading + 1:heading + 12] if line][:3]
