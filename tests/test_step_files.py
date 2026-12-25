@@ -705,6 +705,10 @@ def test_lines_added_under_a_heading_need_only_the_heading(search, replace, text
     (["## A", "- wrong"], ["## A", "- new", "- wrong"], "## A\n- new\n- old"),       # is already there
     (["## A", "- wrong"], ["## A", "- new", "- b", "- wrong"], "## A\n- b\n- old"),  # one of two is already there
     (["## A", "- wrong"], ["## A", "- wrong"], "## A\n- old"),                     # adds nothing
+    (["## A", "- wrong"], ["## A", "+ b", "+ new", "- wrong"], "## A\n+ b"),        # the same with another marker
+    (["## A", "- wrong"], ["## A", "1. b", "2. new", "- wrong"], "## A\n1. b"),
+    (["## A", "x():"], ["## A", "@cache", "x():"], "```python\n## A\ny():\n```"),   # a comment in fenced code
+    (["## A", "x():"], ["## A", "@cache", "x():"], "````\n```\n## A\n~~~\n````"),   # the inner fence closes nothing
 ])
 def test_an_inexact_edit_under_a_heading_is_refused_when_it_leaves_doubt(search, replace, text):
     assert sf._apply_edits([(search, replace)], text, "docs/changelog.md")[0] is None
@@ -714,6 +718,12 @@ def test_a_repeated_sub_heading_is_no_duplicate_entry():
     edit = (["## A", "- wrong"], ["## A", "### Fixed", "- new", "- wrong"])
     text = "## A\n- old\n## B\n### Fixed\n- b"
     assert sf._apply_edits([edit], text, "CHANGELOG.md") == ("## A\n### Fixed\n- new\n- old\n## B\n### Fixed\n- b", "")
+
+
+def test_a_copy_of_the_heading_in_fenced_code_is_no_second_one():
+    edit = (["## A", "- wrong"], ["## A", "- new", "- wrong"])
+    code = "~~~md\n## A\n~~~\n"
+    assert sf._apply_edits([edit], f"{code}## A\n- old", "CHANGELOG.md") == (f"{code}## A\n- new\n- old", "")
 
 
 def test_a_comment_in_code_is_not_a_heading():

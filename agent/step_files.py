@@ -575,6 +575,23 @@ def _line_starts(lines: list[str], search: list[str],
 
 
 _HEADING = re.compile(r"#{1,6} \S")
+_ENTRY = re.compile(r"(?:[-*+]|\d{1,9}[.)])\s")
+_CODE_FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
+
+
+def _outside_code(lines: list[str]) -> list[int]:
+    """The lines of a Markdown text that stand outside fenced code, where a "# comment" is no heading."""
+    outside, fence = [], ""
+    for i, line in enumerate(lines):
+        mark = _CODE_FENCE.match(line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not line[mark.end():].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+        else:
+            outside.append(i)
+    return outside
 
 
 def _under_heading(lines: list[str], search: list[str],
@@ -590,10 +607,10 @@ def _under_heading(lines: list[str], search: list[str],
         return [], search, replace
     added = replace[1 + blanks:len(replace) - len(kept)]
     present = [line.rstrip() for line in lines]
-    places = [i for i, line in enumerate(present) if line == search[0].rstrip()]
+    places = [i for i in _outside_code(present) if present[i] == search[0].rstrip()]
     if replace[1 + blanks + len(added):] != kept or len(places) != 1 or all(a.rstrip() in ("", *present) for a in added):
         return [], search, replace
-    if any(a.startswith(("- ", "* ")) and a.rstrip() in present for a in added):  # an entry would stand there twice
+    if any(_ENTRY.match(a) and a.rstrip() in present for a in added):  # an entry would stand there twice
         return [], search, replace
     top = places[0] + 1
     while top < len(lines) and top <= places[0] + blanks and not lines[top].strip():
