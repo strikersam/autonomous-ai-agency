@@ -47,6 +47,7 @@ from packages.ai.brain_config import (
     provider_api_key,
     provider_base_url,
 )
+from packages.ai.gemini_transport import gemini_client_options
 from services.provider_error import provider_message
 
 log = logging.getLogger("brain_liveness")
@@ -280,7 +281,7 @@ async def _probe_openai_compat(
     # answer-room floor (with_fixed_sampling) would just spend tokens here.
     payload = {**with_fixed_sampling(payload), "max_tokens": _PROBE_MAX_TOKENS}
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(timeout=timeout, **gemini_client_options(url)) as client:
         resp = await client.post(url, json=payload, headers=headers)
 
     elapsed_ms = int((time.monotonic() - start) * 1000)

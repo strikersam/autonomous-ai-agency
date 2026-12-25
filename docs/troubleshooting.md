@@ -150,6 +150,12 @@ ollama pull qwen3-coder:30b   # Pull if missing
 
 Check that `OLLAMA_MODELS` in `.env` points to where models are stored and that the Ollama process inherits this env var. The start scripts load `.env` automatically — if you started Ollama manually without sourcing `.env`, models may not be found.
 
+### Gemini says "User location is not supported for the API use"
+
+**Cause:** Google judges the location from the server's IP address, not the key. A hosting range can be listed under the wrong country, for IPv4 and IPv6 separately.
+
+**Fix:** The app retries over IPv4 and IPv6 by itself. Look for `gemini:` in the log. `ipv6 works, using it` (or `ipv4`) means the location is no longer refused. `Google refuses this server's location (ipv4: ..., ipv6: ...)` means Google accepts neither (`ConnectError` or `ConnectTimeout` means it could not connect that way): move the app to a server with another address.
+
 ### Responses get cut off mid-sentence
 
 `PROXY_DEFAULT_MAX_TOKENS` is too low. Claude Code needs at least 4096; 8192 is recommended.

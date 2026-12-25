@@ -9,6 +9,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from packages.ai.gemini_transport import gemini_client_options
+
 log = logging.getLogger("llm-wiki")
 
 
@@ -217,7 +219,7 @@ async def chat_completion_text(
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
         try:
-            async with httpx.AsyncClient(timeout=timeout) as c:
+            async with httpx.AsyncClient(timeout=timeout, **gemini_client_options(url)) as c:
                 return await _do(c)
         except Exception as exc:
             last_exc = exc
