@@ -589,7 +589,10 @@ Push to `master` — CI does the rest:
    **Verify Backend Deploy** (`deploy-backend.yml`) checks that the commit is live and
    asks Altare once more when it dropped the push. For that, create a deploy hook in the
    Altare console (Deployments → Deploy hooks) and save its URL as the GitHub repository
-   secret `ALTARE_DEPLOY_HOOK_URL`; without it the check only warns and then fails
+   secret `ALTARE_DEPLOY_HOOK_URL`; without it the check only warns and then fails.
+   Altare refuses many GitHub runners, so also save the URL in the app's own environment as
+   `AGENCY_DEPLOY_HOOK_SECRET_URL`: the running build then asks itself
+   ([dropped pushes](altare-mcp.md#dropped-pushes))
 3. React build → GitHub Pages
 
 ```text
