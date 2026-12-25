@@ -1,7 +1,7 @@
-# Graph Report - qwen-server-scans  (2026-12-25)
+# Graph Report - qwen-server-waiting  (2026-12-25)
 
 ## Corpus Check
-- 1417 files · ~1,598,372 words
+- 1417 files · ~1,598,403 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `23eea01c`
+- Built from commit: `9fcdc2f2`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -5792,16 +5792,16 @@ Nodes (3): browserslist, development, production
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Completed Task Archive — October 2026` connect `get_webhook_info` to `cost_tracker.py`, `prompts.py`, `telegram_bot.py`, `_env_int`, `NotificationDispatcher`, `PortfolioManager`, `_process_callback`, `AdminScreen.jsx`, `tasks/service.py`, `probe_catalogues.py`, `Active Task Tracker`, `seo_api.py`, `get_company_access`, `KnowledgeScreen.jsx`, `ProviderRouter`, `MCPClient`, `._dispatch_tool`, `services/self_heal.py`?**
-  _High betweenness centrality (0.027) - this node is a cross-community bridge._
+  _High betweenness centrality (0.039) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.012049062049062049 - nodes in this community are weakly interconnected._
 - **Why does `listCompanies()` connect `AdminScreen.jsx` to `WorkspaceTools`, `api.js`, `get_webhook_info`, `KnowledgeScreen.jsx`, `Glyph`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+  _High betweenness centrality (0.033) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.012421652421652421 - nodes in this community are weakly interconnected._
 - **Why does `AgentRunner` connect `AgentRunner` to `resolve_provider_for`, `backend/server.py`, `AgentJobRequest`, `SkillRegistry`, `MCPUnavailableError`, `EvidenceReport`, `TaskSpec`, `ceo_dispatcher.py`, `proxy.py`, `code_mode_metrics.py`, `failover_client.py`, `.__init__`, `policy.py`, `delegation.py`, `FreeBuffAgent`, `direct_chat.py`, `ReactScratchpad`, `WorkflowOrchestrator`, `Security Analysis — local-llm-server`, `WorkspaceTools`, `ContextManager`, `prompts.py`, `Competitor Analysis — Autonomous AI Agency`, `RepoConnection`, `code_mode_mcp_router.py`, `agent/code_mode_connectors.py`, `TokenBudget`, `build_governance_router`, `CEODispatcher`, `internal_agent.py`, `GitHubTools`, `enforcement.py`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `HarnessEnrichment`, `._dispatch_tool`, `race`, `Agency Core — Progress & Resume Log`, `MultiAgentSwarm`, `judge_brief.py`, `loop.py`, `pr_gate.py`, `write_gate.py`?**
-  _High betweenness centrality (0.024) - this node is a cross-community bridge._
+  _High betweenness centrality (0.022) - this node is a cross-community bridge._
 - **Should `subprocess` be split into smaller, more focused modules?**
   _Cohesion score 0.05076679005817028 - nodes in this community are weakly interconnected._
