@@ -1,17 +1,17 @@
 # Graph Report - qwen-server-changelog  (2026-12-25)
 
 ## Corpus Check
-- 1412 files · ~1,595,278 words
+- 1412 files · ~1,595,348 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
 ## Summary
-- 29717 nodes · 58511 edges · 1359 communities (1152 shown, 207 thin omitted)
+- 29717 nodes · 58513 edges · 1359 communities (1152 shown, 207 thin omitted)
 - Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3383 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `e284cf3d`
+- Built from commit: `cad5aabb`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
