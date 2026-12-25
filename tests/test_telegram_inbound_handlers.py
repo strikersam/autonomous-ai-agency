@@ -211,3 +211,157 @@ async def test_resolve_reply_to_decision_swallows_store_exception(monkeypatch):
 
     message = {"chat": {"id": 42}, "reply_to_message": {"message_id": 9}}
     assert await tih._resolve_reply_to_decision(message) is None
+
+
+@pytest.mark.asyncio
+async def test_resolve_reply_to_decision_returns_store_hit(monkeypatch):
+    """A healthy store's lookup result is passed straight back to the caller."""
+    class _GoodStore:
+        def lookup_by_message(self, chat_id, telegram_message_id):
+            return {"decision_id": "dec_1", "run_id": "wfo_1"}
+
+    monkeypatch.setattr(tih, "_get_decisions_store", lambda: _GoodStore())
+
+    message = {"chat": {"id": 42}, "reply_to_message": {"message_id": 9}}
+    assert await tih._resolve_reply_to_decision(message) == {
+        "decision_id": "dec_1", "run_id": "wfo_1"
+    }
+
+
+@pytest.mark.asyncio
+async def test_resolve_reply_to_decision_none_when_ids_missing(monkeypatch):
+    """chat id or parent message id of 0 short-circuits before any store access."""
+    monkeypatch.setattr(tih, "_get_decisions_store", lambda: pytest.fail("store consulted"))
+
+    assert await tih._resolve_reply_to_decision(
+        {"chat": {"id": 0}, "reply_to_message": {"message_id": 9}}
+    ) is None
+    assert await tih._resolve_reply_to_decision(
+        {"chat": {"id": 42}, "reply_to_message": {}}
+    ) is None
+
+
+# -- execute-now background task is observable, not merely awaited-away ----------------
+
+
+@pytest.mark.asyncio
+async def test_route_plain_text_execute_now_runs_orchestrator_in_tracked_task(sent, monkeypatch):
+    """The fire-and-forget coroutine is registered in ``telegram_bot._bg_tasks``.
+
+    Instead of sleeping, we await the exact task handle the module puts in the
+    shared set, which proves ``orchestrator.execute`` was really invoked.
+    """
+    import asyncio
+
+    monkeypatch.setattr(ir, "classify_plain_text", lambda text: "execute_now")
+
+    seen: list = []
+
+    class _Orch:
+        async def execute(self, request):
+            seen.append(request)
+
+            class _Run:
+                run_id = "wfo_1"
+                status = "running"
+
+            return _Run()
+
+    monkeypatch.setattr(tih, "_get_workflow_orchestrator", lambda: _Orch())
+
+    await tih._route_plain_text("tok", 42, 7, "ship it")
+
+    tasks = list(getattr(tb, "_bg_tasks", set()))
+    assert tasks, "module did not register a background task"
+    await asyncio.gather(*tasks)
+
+    assert len(sent) == 1
+    assert "launched in background" in sent[0][2]
+    assert len(seen) == 1
+    assert seen[0].request == "ship it"
+    assert seen[0].user_id == "telegram:7"
+    assert seen[0].metadata["source"] == "telegram_plain_text"
+    assert seen[0].metadata["intent"] == "execute_now"
+
+
+# -- /paste command -----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_handle_paste_non_admin_is_refused(sent, monkeypatch):
+    monkeypatch.setattr(tih, "_is_admin", lambda user_id: False)
+
+    await tih.handle_paste("tok", 42, 7, ["/paste", "/tmp/paste.txt"])
+
+    assert len(sent) == 1
+    assert "/paste is admin-only" in sent[0][2]
+
+
+@pytest.mark.asyncio
+async def test_handle_paste_usage_when_no_path_sent(sent, monkeypatch):
+    monkeypatch.setattr(tih, "_is_admin", lambda user_id: True)
+
+    await tih.handle_paste("tok", 42, 7, ["/paste"])
+
+    assert len(sent) == 1
+    assert "Usage: /paste <path>" == sent[0][2]
+
+
+@pytest.mark.asyncio
+async def test_handle_paste_rejects_relative_path(sent, monkeypatch):
+    monkeypatch.setattr(tih, "_is_admin", lambda user_id: True)
+
+    await tih.handle_paste("tok", 42, 7, ["/paste", "relative/paste.txt"])
+
+    assert len(sent) == 1
+    assert "Path must be absolute." == sent[0][2]
+
+
+@pytest.mark.asyncio
+async def test_handle_paste_missing_file_reports_not_found(sent, monkeypatch, tmp_path):
+    monkeypatch.setattr(tih, "_is_admin", lambda user_id: True)
+    missing = str(tmp_path / "nope.txt")
+
+    await tih.handle_paste("tok", 42, 7, ["/paste", missing])
+
+    assert len(sent) == 1
+    assert "Not found" in sent[0][2]
+
+
+@pytest.mark.asyncio
+async def test_handle_paste_read_error_is_reported_not_raised(sent, monkeypatch, tmp_path):
+    """OSError from the reader degrades to a single 'read failed' reply.
+
+    The error path is forced by monkeypatching ``pathlib.Path.read_text`` (the
+    class ``handle_paste`` imports locally), not by chmod -- tests may run as
+    root, where permission bits do not deny access.
+    """
+    from pathlib import Path
+
+    monkeypatch.setattr(tih, "_is_admin", lambda user_id: True)
+    target = tmp_path / "paste.txt"
+    target.write_text("body", encoding="utf-8")
+
+    def _boom(self, *args, **kwargs):
+        raise OSError("EIO: simulated read failure")
+
+    monkeypatch.setattr(Path, "read_text", _boom)
+
+    await tih.handle_paste("tok", 42, 7, ["/paste", str(target)])
+
+    assert len(sent) == 1
+    assert "read failed:" in sent[0][2]
+
+
+@pytest.mark.asyncio
+async def test_handle_paste_short_body_is_delivered_whole(sent, monkeypatch, tmp_path):
+    monkeypatch.setattr(tih, "_is_admin", lambda user_id: True)
+    monkeypatch.setattr(ir, "sanitize_paste_for_preview", lambda body, max_chars=700: body)
+    target = tmp_path / "paste.txt"
+    target.write_text("tiny paste", encoding="utf-8")
+
+    await tih.handle_paste("tok", 42, 7, ["/paste", str(target)])
+
+    assert len(sent) == 1
+    assert "truncated" not in sent[0][2]
+    assert "tiny paste" in sent[0][2]
