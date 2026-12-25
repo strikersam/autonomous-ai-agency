@@ -1,7 +1,7 @@
 # Graph Report - qwen-server-keepalive  (2026-12-25)
 
 ## Corpus Check
-- 1416 files · ~1,597,678 words
+- 1416 files · ~1,597,718 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `8968b184`
+- Built from commit: `46ef027f`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1256,8 +1256,6 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `1. Task model extensions (`tasks/models.py`)` --references--> `TaskStatus`  [INFERRED]
-  docs/context/agile-ui.md → tasks/models.py
 - `B. Wiring — where things must go` --references--> `BrainConfig`  [INFERRED]
   CLAUDE.md → packages/ai/brain_config.py
 - `B. Wiring — where things must go` --references--> `BrainConfig`  [INFERRED]
@@ -1266,6 +1264,8 @@
   docs/plans/db-brain-switcher.md → packages/ai/brain_config.py
 - `Step 2.4: Consolidate brain config` --references--> `BrainConfig`  [INFERRED]
   REWRITE_PLAN.md → packages/ai/brain_config.py
+- `Phase 2 — Review-comment resolution (Codex / CodeRabbit)` --references--> `GitHubClient`  [INFERRED]
+  docs/architecture/autonomous-sdlc-loop.md → packages/bounty/github_client.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5726,16 +5726,16 @@ Nodes (3): browserslist, development, production
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `MCPClient`, `PortfolioManager`, `DetectedSystem`, `seo_api.py`, `fmtErr`, `probe_catalogues.py`, `TaskStatus`, `_env_int`, `onboarding_questions.py`, `telegram_inbound_handlers.py`, `Task`, `Glyph`, `telegram_bot.py`, `loop.py`, `tasks/service.py`, `._dispatch_tool`, `NotificationDispatcher`?**
-  _High betweenness centrality (0.024) - this node is a cross-community bridge._
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.014732816203404438 - nodes in this community are weakly interconnected._
-- **Why does `Platform Guide — the full tour` connect `Platform Guide — the full tour` to `The full agent capability roster`, `AgentJobRequest`, `ScheduleStore`, `README.md`, `Setup`, `TokenBudget`, `runtimes/manager.py`?**
+- **Why does `listCompanies()` connect `Glyph` to `WorkspaceTools`, `api.js`, `fmtErr`, `ai/router.py`?**
   _High betweenness centrality (0.022) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.018792222488940708 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `Glyph` to `WorkspaceTools`, `api.js`, `fmtErr`, `ai/router.py`?**
-  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **Why does `AgentJobRequest` connect `AgentJobRequest` to `backend/server.py`?**
+  _High betweenness centrality (0.019) - this node is a cross-community bridge._
 - **Should `providers/base.py` be split into smaller, more focused modules?**
   _Cohesion score 0.04655127196433255 - nodes in this community are weakly interconnected._
