@@ -7,6 +7,8 @@ name: Verify Backend Deploy (Altare)
 # merge. So every push waits here for its commit to serve. If it does not, Altare is
 # asked once more through its deploy hook (secret ALTARE_DEPLOY_HOOK_URL, from the
 # Altare console -> Deployments -> Deploy hooks); without that secret the run only fails.
+# Altare's bot protection refuses many GitHub runners (HTTP 403), so the running backend
+# asks too, after ten minutes (services/deploy_catchup.py).
 on:
   push:
     branches: [master]
@@ -78,7 +80,11 @@ jobs:
                 ASKED=1
                 if [ -n "$DEPLOY_HOOK" ]; then
                   CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST "$DEPLOY_HOOK" || true)
-                  echo "::warning::Altare did not deploy ${EXPECTED_SHA:0:7} by itself; asked it again (HTTP $CODE)."
+                  case "$CODE" in
+                    2??) echo "::warning::Altare did not deploy ${EXPECTED_SHA:0:7} by itself; asked it again (HTTP $CODE)." ;;
+                    000|"") echo "::warning::Altare did not deploy ${EXPECTED_SHA:0:7} by itself, and the deploy hook did not answer. The running backend asks as well when AGENCY_DEPLOY_HOOK_SECRET_URL is set there." ;;
+                    *) echo "::warning::Altare did not deploy ${EXPECTED_SHA:0:7} by itself and refused this runner's request (HTTP $CODE). The running backend asks as well when AGENCY_DEPLOY_HOOK_SECRET_URL is set there." ;;
+                  esac
                 else
                   echo "::warning::Altare did not deploy ${EXPECTED_SHA:0:7}, and ALTARE_DEPLOY_HOOK_URL is not set, so this run cannot ask again."
                 fi

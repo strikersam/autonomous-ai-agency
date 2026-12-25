@@ -493,6 +493,17 @@ def test_portfolio_intake_controls_are_live(clean_overrides):
     assert settings.portfolio_auto_materialize_every_polls == 120
 
 
+def test_deploy_catchup_switch_is_live_and_its_hook_stays_secret(clean_overrides, monkeypatch):
+    from packages.config import deploy_settings
+
+    assert get_control("DEPLOY_CATCHUP_ENABLED").live
+    assert get_control("AGENCY_DEPLOY_HOOK_SECRET_URL") is None
+    monkeypatch.delenv("DEPLOY_CATCHUP_ENABLED", raising=False)
+    assert deploy_settings.deploy_catchup_enabled() is True
+    control_overrides.apply_overrides({"DEPLOY_CATCHUP_ENABLED": "false"})
+    assert deploy_settings.deploy_catchup_enabled() is False
+
+
 def test_trend_approval_toggle_is_live(clean_overrides):
     from packages.config import settings
 
