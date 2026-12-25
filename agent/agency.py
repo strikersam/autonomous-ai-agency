@@ -527,8 +527,8 @@ class Agency:
                         f"Repo: {await _company_repo_url(store, company)}\n\n"
                         "Look at this company's connected repository. Identify the single\n"
                         "highest-value improvement: a bug fix, a test gap, a doc inconsistency,\n"
-                        "or a code quality issue. Implement the fix and open a pull request.\n"
-                        "Do NOT merge — just open the PR for review."
+                        "or a code quality issue. Implement the fix and leave it in the\n"
+                        "workspace: the platform opens the pull request for review. Do not merge."
                     ),
                 ))
                 directives[-1].tags = [f"company:{cid}"]

@@ -150,19 +150,14 @@ def test_gh_resolution_exception_falls_back_to_report_only(coordinator):
 
 
 def test_company_bound_task_does_not_use_self_repo_path(coordinator):
-    """A task with company_id set must go through the existing E2B
-    company-repo wiring, not the self-repo path — even if its task_type
-    happens to match the ship-code set. e2b_config off means neither path
-    injects context, which is the current (unchanged) company-task default
-    when E2B isn't configured."""
+    """A company's task goes to the company's repository or nowhere, never to the
+    agency's own, even if its task_type matches the ship-code set
+    (tests/test_company_tasks_open_prs.py covers the company side)."""
     task = Task(owner_id="system", title="Fix the bug", task_type="issue", company_id="co_123")
     repo_patch, token_patch = _mock_gh()
     with repo_patch, token_patch, patch("services.e2b_config.e2b_enabled", return_value=False):
         spec = coordinator._build_spec(task, agent=None)
 
-    # company_id branch taken (not self-repo branch) — self-repo's
-    # auto_commit/repo_url must NOT appear since e2b is off and
-    # _resolve_company_repo was never reached to set them either.
     assert "auto_commit" not in spec.context
     assert "repo_url" not in spec.context
 

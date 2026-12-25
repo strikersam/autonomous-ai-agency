@@ -47,6 +47,14 @@ PROTECTED_PATHS: tuple[str, ...] = (
     "wrangler.jsonc", "netlify.toml", "render.yaml", "Dockerfile*",
 )
 
+# The part of that list that holds in any repository: what runs in CI, steers agents or deploys.
+_PROTECTED_ANYWHERE: tuple[str, ...] = (
+    ".github/workflows/*", ".claude/hooks/*", ".claude/settings.json",
+    "wrangler.*", "netlify.toml", "render.yaml", "Dockerfile*",
+    ".github/actions/*", ".gitlab-ci.yml", ".circleci/*", "azure-pipelines.yml", "Jenkinsfile", "vercel.json",
+    "fly.toml", "Procfile", "*/Dockerfile*",
+)
+
 # Paths whose change does not need a changelog entry.
 _NO_CHANGELOG = ("docs/*", ".claude/state/*", "graphify-out/*", "*.md")
 # Paths a plan does not have to name.
@@ -92,6 +100,8 @@ class _Ctx:
     base_ref: str | None
     report: GateReport
     chosen: list[str] = field(default_factory=list)
+    project_rules: bool = True
+    run_code: bool = True
 
 
 def _norm(path: str) -> str:
@@ -100,6 +110,11 @@ def _norm(path: str) -> str:
 
 def _matches(path: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatch(path, p) for p in patterns)
+
+
+def deploy_files(paths: list[str]) -> list[str]:
+    """Those of *paths* that run in CI, steer agents or deploy: never an agent's to change, in any repository."""
+    return [p for p in paths if _matches(_norm(p), _PROTECTED_ANYWHERE)]
 
 
 def _is_test(path: str) -> bool:
@@ -127,7 +142,8 @@ def _last_line(out: str) -> str:
 
 
 def _check_protected(ctx: _Ctx) -> None:
-    hit = [f for f in ctx.changed if _matches(f, PROTECTED_PATHS)]
+    paths = PROTECTED_PATHS if ctx.project_rules else _PROTECTED_ANYWHERE
+    hit = [f for f in ctx.changed if _matches(f, paths)]
     if hit:
         ctx.report.blockers.append(
             "Protected paths changed: " + ", ".join(hit) + ". An agent PR may not change "
@@ -239,7 +255,7 @@ def _check_changelog(ctx: _Ctx) -> None:
             f"'## [Unreleased]' in {' and '.join(CHANGELOGS)} (missing: {', '.join(missing)})."
         )
         return
-    if (ctx.root / PARITY_SCRIPT).exists():
+    if ctx.run_code and (ctx.root / PARITY_SCRIPT).exists():
         rc, out = _run([sys.executable, PARITY_SCRIPT], ctx.root, check_env())
         if rc != 0:
             ctx.report.blockers.append(f"Changelog files differ (they must be byte-identical):\n{out}")
@@ -261,7 +277,8 @@ def _check_python(ctx: _Ctx) -> bool:
     source = [f for f in py if not _is_test(f)]
     tests = [f for f in py if _is_test(f)]
     if py:
-        rc, out = _run([sys.executable, "-m", "py_compile", *py], ctx.root, check_env())
+        # -I: without it Python would load a py_compile.py or tokenize.py from the project itself
+        rc, out = _run([sys.executable, "-I", "-m", "py_compile", *py], ctx.root, check_env())
         if rc != 0:
             ctx.report.blockers.append(f"Changed files do not compile:\n{out}")
             return False
@@ -272,7 +289,7 @@ def _check_python(ctx: _Ctx) -> bool:
             f"covering {', '.join(source[:5])}."
         )
     to_run = tests + [t for t in _guard_tests(ctx) if t not in tests]
-    if to_run:
+    if to_run and ctx.run_code:
         rc, out = _run([sys.executable, "-m", "pytest", "-x", "-q", *to_run], ctx.root, check_env())
         if rc != 0 and re.search(r"No module named pytest\s*$", out):
             ctx.report.blockers.append("The tests could not run: pytest is not installed where the agency runs. "
@@ -317,6 +334,8 @@ def run_pr_gate(
     planned_files: list[str] | None = None,
     base_ref: str | None = None,
     chosen_files: list[str] | None = None,
+    project_rules: bool = True,
+    run_code: bool = True,
 ) -> GateReport:
     """Run every pre-PR check over ``changed_files`` and report blockers and evidence.
 
@@ -324,11 +343,15 @@ def run_pr_gate(
     callers that pass neither get the original file-level checks only.
     ``chosen_files`` were picked by the executor where the plan had a placeholder:
     they are in scope, but only the plan can authorise removing a file.
+    ``project_rules`` is False for another project's repository: this project's app files
+    and its two changelogs mean nothing there.
+    ``run_code`` is False when nothing of the project may run on this server (a company's repository):
+    the caller then runs its tests in the sandbox.
     """
     changed = sorted({_norm(f) for f in changed_files if f.strip()})
     planned = sorted({_norm(f) for f in planned_files if f.strip()}) if planned_files else None
     chosen = [_norm(f) for f in chosen_files or [] if f.strip()]
-    ctx = _Ctx(Path(root), changed, goal, planned, base_ref, GateReport(), chosen)
+    ctx = _Ctx(Path(root), changed, goal, planned, base_ref, GateReport(), chosen, project_rules, run_code)
     if not changed:
         return ctx.report
     _check_protected(ctx)
@@ -336,8 +359,10 @@ def run_pr_gate(
     _check_destructive(ctx)
     _check_tests_not_weakened(ctx)
     if _check_python(ctx):
-        _check_frontend(ctx)
-        _check_changelog(ctx)
+        if run_code:
+            _check_frontend(ctx)
+        if project_rules:
+            _check_changelog(ctx)
     if ctx.report.blockers:
         log.info("pr_gate: %d blocker(s) for %d changed file(s)", len(ctx.report.blockers), len(changed))
     return ctx.report

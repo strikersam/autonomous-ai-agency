@@ -143,6 +143,21 @@ class GitHubPolicyProbe:
             return resp.json()
 
 
+_BRANCH_GUESSED = "uncertain (repo metadata unavailable)"
+
+
+async def delivery_branch(conn: RepoConnection, probe: RepoPolicyProbe) -> str:
+    """The branch work on *conn* starts from; GitHub is asked when it could not be when it was connected."""
+    stored = conn.default_branch or "main"
+    if conn.policy is None or not (conn.policy.detection_note or "").startswith(_BRANCH_GUESSED):
+        return stored
+    try:
+        return str((await probe.get_repo(conn.owner, conn.repo)).get("default_branch") or stored)
+    except Exception as exc:  # noqa: BLE001 - keep the guess; a wrong one stops the task before any change
+        log.warning("repo-connection: default branch of %s/%s unknown: %s", conn.owner, conn.repo, type(exc).__name__)
+        return stored
+
+
 async def detect_delivery_policy(
     owner: str,
     repo: str,
@@ -168,7 +183,7 @@ async def detect_delivery_policy(
         log.warning("repo-connection: get_repo failed for %s/%s: %s", owner, repo, exc)
         return DeliveryPolicy(
             mode="pr_required", default_branch=default_branch, protected=True,
-            detection_note="uncertain (repo metadata unavailable) → pr_required",
+            detection_note=f"{_BRANCH_GUESSED} → pr_required",
         )
 
     try:

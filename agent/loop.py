@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import changelog_pair, json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_effects, step_files, step_repair
+from agent import branch_guard, changelog_pair, json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_effects, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -435,6 +435,7 @@ class AgentRunner:
         # does on GitHub: no commits/pushes to protected branches and no PR merges —
         # the agent proposes via PR and a human merges.
         self.github = GitHubTools(github_token, agent_initiated=True)
+        self.one_repo = False  # a company's run: its tools may write only to repo_url
         self.ctx = ContextManager(owner=f"run_{uuid.uuid4().hex}", mask_step=4)
         # 3-phase context-pruner middleware: runs before every LLM call to enforce
         # token budgets and wrap older context as historical memory.
@@ -2190,6 +2191,13 @@ class AgentRunner:
         user_id: str | None = None,
         memory_store: UserMemoryStore | None = None,
     ) -> Any:
+        refused = branch_guard.tool_refusal(
+            tool, args, repo_url=getattr(self, "repo_url", None), base_branch=getattr(self, "base_branch", None),
+            one_repo=getattr(self, "one_repo", False))
+        if refused:
+            return refused
+        if getattr(self, "_mcp", None) is not None:
+            self._mcp.used = True  # the agent works in there now: its sandbox gets no login any more
         # ── A3: Capability Registry dynamic dispatch ─────────────────────────
         # Try the tool registry first for dynamically registered tools.
         # Falls back to the hardcoded if/elif chain for legacy tools.
@@ -3245,6 +3253,11 @@ class AgentRunner:
             self._last_check_results = outcome.results
             return []
         if not ev.is_sandbox(self._mcp):
+            if getattr(self, "one_repo", False):  # a company's code never runs on this server
+                outcome = ev.CheckOutcome()
+                outcome.record("unit:pytest", "unit", "unavailable", files=py_files, reason="no sandbox to run it in")
+                self._last_check_results = outcome.results
+                return []
             return await asyncio.to_thread(self._empirical_verify, changed_files)
         try:
             outcome = await ev.verify_in_sandbox(self._mcp, py_files)
@@ -3701,6 +3714,7 @@ class AgentRunner:
         commits it is sized against the base it started from. The report is
         kept on ``self._gate_report`` for the PR body.
         """
+        from agent.empirical_verify import final_checks
         from agent.pr_gate import GateReport, resolve_base, run_pr_gate
         from services.sandbox_extract import left_out, too_large
 
@@ -3723,7 +3737,12 @@ class AgentRunner:
             self._gate_report = await asyncio.to_thread(
                 run_pr_gate, self.tools.root, changed,
                 goal=plan.goal if plan else "", planned_files=planned, base_ref=base, chosen_files=chosen,
+                project_rules=branch_guard.is_own_repo(self.repo_url), run_code=not getattr(self, "one_repo", False),
             )
+            if getattr(self, "one_repo", False):
+                final = await final_checks(self._mcp, Path(self.tools.root), changed)
+                self._gate_report.blockers += final.issues
+                self._gate_report.evidence += final.checks + final.notes
             self._gate_base = base
             left = left_out(self._mcp, changed)
             return self._gate_report.blockers + step_effects.blockers(step_results) + (
@@ -3951,6 +3970,7 @@ class AgentRunner:
             owner=self.owner,
         )
         sub._depth = child_depth
+        sub.repo_url, sub.base_branch, sub.one_repo = self.repo_url, self.base_branch, self.one_repo
         if getattr(self._mcp, "extract_changes_to_worktree", None) is not None:
             sub._mcp = self._mcp  # same files as this run, and its commands stay off the host
         # Apply per-role sub-agent config if available

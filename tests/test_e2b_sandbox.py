@@ -388,23 +388,6 @@ async def test_call_tool_git_commit(monkeypatch, patched_async_sandbox, fake_san
 
 
 @pytest.mark.asyncio
-async def test_call_tool_git_push_scrubs_token(monkeypatch, patched_async_sandbox, fake_sandbox):
-    monkeypatch.setenv("E2B_API_KEY", "e2b_test_key_abc123")
-    monkeypatch.setenv("E2B_ENABLED", "true")
-    monkeypatch.setenv("GITHUB_TOKEN", "ghp_push_token_abc")
-    _FakeAsyncSandboxClass.next_sandbox = fake_sandbox
-    # First call: get-url returns the clean URL
-    fake_sandbox.set_command_result("git -C /home/user/repo remote get-url", _FakeCommandResult(stdout="https://github.com/owner/repo\n", exit_code=0))
-    fake_sandbox.set_command_result("git -C /home/user/repo push", _FakeCommandResult(stdout="", exit_code=0))
-    session = E2BSandboxSession()
-    await session.open()
-    result = await session.call_tool("git_push", {"branch": "feature-x"})
-    data = json.loads(result)
-    assert data["pushed"] is True
-    _assert_token_only_in_a_removed_file(fake_sandbox, "ghp_push_token_abc")
-
-
-@pytest.mark.asyncio
 async def test_a_login_in_the_clone_url_is_moved_out_of_the_command(
         monkeypatch, patched_async_sandbox, fake_sandbox):
     """internal_agent embeds the token in the URL; production showed it in docker's event log."""
@@ -417,11 +400,11 @@ async def test_a_login_in_the_clone_url_is_moved_out_of_the_command(
     _assert_token_only_in_a_removed_file(fake_sandbox, "ghp_in_url")
     assert "ghp_other" not in str(fake_sandbox.files.written)  # the URL's own login wins
 
-    # A later push still has that login, though .git/config no longer holds it.
+    # What runs in the sandbox could read a login, so none enters it after that.
     fake_sandbox.files.written.clear()
-    fake_sandbox.set_command_result("remote get-url", _FakeCommandResult(stdout="https://github.com/o/r\n"))
-    await session.call_tool("git_push", {"branch": "b"})
-    _assert_token_only_in_a_removed_file(fake_sandbox, "ghp_in_url")
+    await session.call_tool("run_command", {"cmd": "true"})
+    await session.call_tool("clone_repo", {"repo_url": "https://ghp_in_url@github.com/o/r"})
+    assert not fake_sandbox.files.written and not [c for c, _ in fake_sandbox.commands_run if "ghp_" in c]
 
 
 @pytest.mark.asyncio
