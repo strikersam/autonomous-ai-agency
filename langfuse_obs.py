@@ -546,7 +546,7 @@ def emit_chat_observation(
         _emit_http_only()
         return
 
-    lf = get_langfuse_client()
+    lf = _shared_client()  # a client starts threads of its own, so never one per chat
     if lf is None:
         return
     # _emit_sdk uses the v2 client API (lf.trace). The v3+ SDK (the 4.x and 5.x

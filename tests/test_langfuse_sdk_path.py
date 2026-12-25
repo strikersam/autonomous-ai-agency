@@ -23,6 +23,7 @@ def _call() -> None:
 def _wire(monkeypatch, client):
     calls = {"http": 0, "sdk": 0}
     monkeypatch.setattr(langfuse_obs, "_langfuse_enabled", lambda: True)
+    monkeypatch.setattr(langfuse_obs, "_CLIENT", None)
     monkeypatch.setattr(langfuse_obs, "get_langfuse_client", lambda: client)
     monkeypatch.setattr(langfuse_obs, "_emit_langfuse_http",
                         lambda **_: calls.__setitem__("http", calls["http"] + 1))
@@ -57,3 +58,12 @@ def test_v2_client_still_uses_the_sdk(monkeypatch):
     calls = _wire(monkeypatch, _V2Client())
     _call()
     assert calls == {"http": 0, "sdk": 1}
+
+
+def test_every_chat_uses_the_same_client(monkeypatch):
+    """Production 2026-12-25: one client per chat left 10,000 threads and 3,200 dead connections behind."""
+    calls, made = _wire(monkeypatch, None), []
+    monkeypatch.setattr(langfuse_obs, "get_langfuse_client", lambda: made.append(_V2Client()) or made[-1])
+    for _ in range(3):
+        _call()
+    assert len(made) == 1 and calls["sdk"] == 3
