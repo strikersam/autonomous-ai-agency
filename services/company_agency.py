@@ -129,10 +129,9 @@ COMPANY_SCHEDULES = [
             "1. Fetch each website URL, record HTTP status, TLS expiry, and response time.\n"
             "2. Compare detected tech stack against the Company Graph's last recorded stack.\n"
             "3. Flag any: HTTP non-200, TLS expiring <30 days, load time >3s, new systems detected.\n"
-            "4. If ANY degradation found: create a GitHub issue with severity (P1=down, P2=degraded, P3=change).\n"
+            "4. If ANY degradation found: report it with its severity (P1=down, P2=degraded, P3=change).\n"
             "5. Update Company Graph via PATCH /api/company/{company_id} with findings.\n\n"
-            "Signal-driven: only create issues when state changes from last scan — "
-            "do not create duplicate issues for ongoing outages."
+            "Say what changed since the last scan and what is an ongoing outage."
         ),
         "specialist_family": "frontend",
         "priority": 4,
@@ -178,10 +177,10 @@ COMPANY_SCHEDULES = [
             "3. Scan any linked repositories for committed secrets (gitleaks or truffleHog patterns).\n"
             "4. Check Python/Node dependency freshness against the repo's requirements.txt/package.json.\n\n"
             "Output:\n"
-            "- Create GitHub issues for HIGH/CRITICAL findings with remediation steps.\n"
-            "- For MEDIUM/LOW: add to a weekly digest comment on an existing 'security-audit' issue.\n"
+            "- HIGH/CRITICAL findings first, each with remediation steps.\n"
+            "- MEDIUM/LOW findings after them, one line each.\n"
             "- End the report with a security score from 0 to 100 and what lowered it.\n\n"
-            "Only report NEW findings not already tracked in open GitHub issues."
+            "If an earlier report is in the task discussion, say which findings are new."
         ),
         "specialist_family": "security",
         "priority": 2,
@@ -198,8 +197,7 @@ COMPANY_SCHEDULES = [
             "3. For each ADDED system: assess impact (new CDN? new CMS? potential cost/security implication).\n"
             "4. For each REMOVED system: flag as possible migration or incident signal.\n"
             "5. Update the Company Graph with new detected_systems.\n"
-            "6. Create a GitHub issue titled '[Stack Delta] {date}' summarising changes if any occurred.\n\n"
-            "Do not create an issue if nothing changed — only signal on delta."
+            "6. Summarise the changes in the report. If nothing changed, say so in one line."
         ),
         "specialist_family": "backend",
         "priority": 5,
@@ -217,8 +215,7 @@ COMPANY_SCHEDULES = [
             "4. Check that every public function has a type annotation (Python) or JSDoc (JS).\n"
             "5. Identify the single highest-value cleanup task (worst file, lowest coverage, etc.).\n\n"
             "Output:\n"
-            "- Create a GitHub issue titled '[Quality] {date}' only if quality is declining.\n"
-            "- If improving, comment on the existing quality issue with the metric update.\n"
+            "- The measured numbers, and whether quality is declining or improving where an earlier report allows it.\n"
             "- End the report with a quality score from 0.0 to 1.0 (coverage and lint pass rate)."
         ),
         "specialist_family": "engineering",
@@ -236,9 +233,8 @@ COMPANY_SCHEDULES = [
             "3. Check HackerNews/GitHub trending for frameworks matching the company's detected tech stack.\n"
             "4. Check CVE feeds for vulnerabilities in the company's detected systems.\n\n"
             "Output rules:\n"
-            "- Only create a GitHub issue if the trend is DIRECTLY actionable for this company's stack.\n"
-            "- Issue title format: '[Trend] {category}: {title}' with recommendation and effort estimate.\n"
-            "- Skip trends already tracked in open GitHub issues (check first).\n"
+            "- Only report trends that are DIRECTLY actionable for this company's stack.\n"
+            "- For each: category, title, source link, recommendation and effort estimate.\n"
             "- New Ollama models: always actionable if better than current default model."
         ),
         "specialist_family": "analytics",
@@ -257,8 +253,7 @@ COMPANY_SCHEDULES = [
             "4. GET /api/health — verify all backend services are UP.\n"
             "5. Update specialist statistics: success_count, error_count, last_activity.\n\n"
             "Alert: if any specialist has been inactive >2× its scheduled interval, "
-            "create a P2 GitHub issue: '[Health] Specialist {name} stalled at {last_activity}'.\n"
-            "Do not create duplicate alerts for already-open health issues."
+            "report it as P2: 'Specialist {name} stalled at {last_activity}'."
         ),
         "specialist_family": "operations",
         "priority": 8,

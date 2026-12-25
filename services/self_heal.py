@@ -292,6 +292,9 @@ async def _heal_stuck_tasks() -> dict[str, int]:
             # Waiting for its next run, not stuck: the dispatcher will pick it up, and
             # touching it here would send it to the back of the queue.
             continue
+        if t.waiting_on_children or (t.requires_approval and not t.execution_approved):
+            # Waits on purpose; the reconciler leaves the same tasks alone.
+            continue
         started = t.started_at
         if not started:
             continue

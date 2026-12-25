@@ -84,3 +84,24 @@ async def test_a_task_waiting_for_its_next_run_keeps_its_place_in_the_queue(monk
     assert (await _heal_stuck_tasks())["moved"] == 0
     assert (await store.get(waiting.task_id)).status is TaskStatus.IN_PROGRESS
     assert [t.title for t in await store.list_pending()] == ["Long local run", "Newer work"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("waits_for", [{"requires_approval": True}, {"waiting_on_children": True}],
+                         ids=["approval", "subtasks"])
+async def test_a_task_that_waits_on_purpose_is_not_queued(monkeypatch, waits_for):
+    """The reconciler leaves these alone; self-heal queued them, so a parent could start before its subtasks."""
+    store = TaskStore()
+    task = await _stuck_task(store)
+    for name, value in waits_for.items():
+        setattr(task, name, value)
+    await store.update(task)
+
+    async def _dead(task_id: str) -> bool:
+        return False
+
+    monkeypatch.setattr(store, "_run_lease_live", _dead)
+    monkeypatch.setattr(ts, "get_task_store", lambda: store)
+
+    assert (await _heal_stuck_tasks())["moved"] == 0
+    assert (await store.get(task.task_id)).pending_agent_run is False

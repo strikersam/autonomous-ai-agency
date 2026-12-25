@@ -503,11 +503,12 @@ class Agency:
                         f"Company: {company.name} (ID: {cid})\n"
                         f"Domain: {company.domain}\n\n"
                         "Check the health of this company:\n"
-                        "1. GET /api/company/{cid} — verify the record exists.\n"
+                        f"1. GET /api/company/{cid} — verify the record exists.\n"
                         "2. Check each specialist has recent activity (< 2x schedule interval).\n"
-                        "3. If any specialist is stalled, create a GitHub issue with the findings.\n"
+                        "3. Name every specialist that is stalled.\n"
                         "4. Review recent task results and flag any recurring failures.\n\n"
-                        "Only create a GitHub issue if something actionable is wrong."
+                        "The result is your report: what you checked, what you found, and what you could\n"
+                        "not check and why (for example a refused request). Change no files."
                     ),
                 ))
                 directives[-1].tags = [f"company:{cid}"]
