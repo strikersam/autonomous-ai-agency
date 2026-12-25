@@ -13,8 +13,11 @@ sys.path.insert(0, str(ROOT / ".github" / "scripts"))
 import verifier_verdict as vv  # noqa: E402
 
 
+HEAD, OLD = "a" * 40, "b" * 40
+
+
 def _pr(body: str = "", author: str = "strikersam", labels: tuple[str, ...] = ()) -> dict:
-    return {"body": body, "user": {"login": author}, "labels": [{"name": n} for n in labels]}
+    return {"body": body, "user": {"login": author}, "labels": [{"name": n} for n in labels], "head": {"sha": HEAD}}
 
 
 def _c(body: str, login: str = "strikersam") -> dict:
@@ -42,7 +45,31 @@ def test_missing_verdict_blocks():
 
 
 def test_pass_in_body_allows():
-    assert vv.decide(_pr("Verdict: PASS+NOTES"), [], "strikersam").ok
+    assert vv.decide(_pr(f"Verdict: PASS+NOTES {HEAD}"), [], "strikersam").ok
+
+
+@pytest.mark.parametrize("text,ok", [
+    (f"Verdict: PASS {HEAD}", True),
+    (f"**Verdict: PASS+NOTES** `{HEAD}`", True),
+    (f"Verified-head: {HEAD}\nVerdict: PASS", True),
+    (f"Verdict: PASS {OLD}", False),                                  # code was pushed after the check
+    ("Verdict: PASS", False),                                         # says nothing about the commit
+    (f"Verdict: PASS {HEAD[:8]}", False),
+    (f"Verdict: PASS {OLD}\n\nNot checked: {HEAD}", False),            # named, but not as the checked commit
+    (f"Verdict: PASS {OLD}\n```\nVerified-head: {HEAD}\n```", False),  # an example
+    (f"Verdict: FAIL {HEAD}\nVerdict: PASS {OLD}", False),
+    (f"Verified-head: {HEAD}\nVerified-head: {OLD}\nVerdict: PASS", False),
+])
+def test_a_pass_counts_only_for_the_commit_it_names(text, ok):
+    decision = vv.decide(_pr(), [_c(text)], "strikersam")
+    assert decision.ok is ok
+    assert ok or "commit" in decision.reason
+
+
+def test_the_latest_verdict_decides_also_when_it_is_about_an_older_commit():
+    new, old = _c(f"Verdict: PASS {HEAD}"), _c(f"Verdict: PASS {OLD}")
+    assert vv.decide(_pr(), [old, new], "strikersam").ok
+    assert not vv.decide(_pr(), [new, old], "strikersam").ok  # the latest verdict decides, as before
 
 
 def test_later_fail_comment_blocks():
@@ -51,12 +78,12 @@ def test_later_fail_comment_blocks():
 
 
 def test_fail_then_pass_allows():
-    comments = [_c("Verdict: FAIL"), _c("Fixed, re-verified.\nVerdict: PASS", "github-actions[bot]")]
+    comments = [_c("Verdict: FAIL"), _c(f"Fixed, re-verified.\nVerdict: PASS {HEAD}", "github-actions[bot]")]
     assert vv.decide(_pr(), comments, "strikersam").ok
 
 
 def test_untrusted_commenter_cannot_clear_gate():
-    d = vv.decide(_pr(), [_c("Verdict: PASS", "drive-by-user")], "strikersam")
+    d = vv.decide(_pr(), [_c(f"Verdict: PASS {HEAD}", "drive-by-user")], "strikersam")
     assert not d.ok
 
 
@@ -74,8 +101,16 @@ def test_workflow_permissions_and_status_context():
 
 
 def test_empty_login_is_never_trusted():
-    pr = {"body": "", "user": {}, "labels": []}
-    assert not vv.decide(pr, [{"body": "Verdict: PASS", "user": None}], "strikersam").ok
+    pr = {"body": "", "user": {}, "labels": [], "head": {"sha": HEAD}}
+    assert not vv.decide(pr, [{"body": f"Verdict: PASS {HEAD}", "user": None}], "strikersam").ok
+
+
+def test_the_agency_verifier_names_the_commit_in_the_form_the_gate_reads():
+    from tasks.independent_verifier import verdict_comment
+
+    comment = verdict_comment({"judge": {"verdict": "APPROVED"}, "verified_head": HEAD})
+    assert vv.decide(_pr(), [_c(comment)], "strikersam").ok
+    assert not vv.decide({**_pr(), "head": {"sha": OLD}}, [_c(comment)], "strikersam").ok
 
 
 def test_api_failure_exits_nonzero(monkeypatch):

@@ -68,6 +68,51 @@ def test_unknown_task_type_stays_report_only(coordinator):
     assert "repo_url" not in spec.context
 
 
+def _scheduled(**changes):
+    task = {"owner_id": "system", "title": "agency: Fix the bug", "task_type": "scheduled",
+            "source": "scheduler", "tags": ["agency", "dev"], **changes}
+    return Task(**task)
+
+
+def test_work_the_agency_scheduled_for_itself_ships(coordinator):
+    """Production 2026-12-25: an approved change of an "agency: ..." task reached no branch, yet it was Done."""
+    repo_patch, token_patch = _mock_gh()
+    with repo_patch, token_patch:
+        spec = coordinator._build_spec(_scheduled(), agent=None)
+    assert spec.context["auto_commit"] is True
+    assert spec.context["repo_url"] == "https://github.com/owner/repo"
+
+
+@pytest.mark.parametrize("changes,may_ship", [
+    ({"tags": ["company-agency", "company:c1"]}, True),  # a company's work is not for the agency's own repository
+    ({"company_id": "c1"}, True),
+    ({"source": "playbook"}, True),                      # a step of a user's playbook
+    ({}, False),                                         # the owner may not ship
+])
+def test_other_scheduled_work_stays_report_only(coordinator, changes, may_ship):
+    repo_patch, token_patch = _mock_gh()
+    with repo_patch, token_patch, patch("services.e2b_config.e2b_enabled", return_value=False):
+        spec = coordinator._build_spec(_scheduled(**changes), agent=None, may_ship=may_ship)
+    assert "auto_commit" not in spec.context and "github_token" not in spec.context
+
+
+def test_a_scheduled_change_without_a_pull_request_is_no_success():
+    from runtimes.adapters.delivery import assess_delivery
+
+    run = {"did_work": True, "output": "report", "auto_commit": True, "task_type": "scheduled",
+           "commits": ["c"], "judge_verdict": "APPROVED"}
+    assert not assess_delivery(**run, changed_files=["a.py"], pr_url=None).success
+    assert assess_delivery(**run, changed_files=["a.py"], pr_url="https://github.com/o/r/pull/1").success
+    report = assess_delivery(**run, changed_files=[], pr_url=None)  # a report needs no pull request
+    assert report.success and report.task_status is None
+
+
+def test_hermes_hands_back_the_edits_it_kept():
+    from services.hermes_server import _returned_metadata
+
+    assert _returned_metadata({"edit_comments": ["diff"], "context": {"github_token": "x"}}) == {"edit_comments": ["diff"]}
+
+
 def test_flag_off_falls_back_to_report_only(coordinator):
     """SELF_REPO_AUTO_COMMIT_ENABLED=false is the rollback lever — even with
     valid GitHub credentials, the task must stay report-only."""
