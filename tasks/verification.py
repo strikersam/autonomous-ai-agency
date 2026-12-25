@@ -15,6 +15,9 @@ The judge's approval counts only with proof behind it: the step's tests ran
 and passed (``executed_checks``) and, for a UI change, every changed page was
 screenshotted in a real browser (``ui_evidence``, agent/ui_evidence.py).
 
+Two rules on top (operator, 2026-12-25): an approved report from a scheduled scan that changed no
+file needs no test, and changed files count only once they are in a pull request (``task_verdict``).
+
 The gate lives in ``TaskWorkflowService.transition`` and ``create_task`` (both
 see the actor). Code that assigns ``task.status`` directly must call
 ``settle_success`` instead; the two CEO-dispatch paths in ``backend/server.py``
@@ -49,6 +52,8 @@ _MACHINE_NAMES = frozenset({
 })
 
 WAITING_REASON = "Waiting for an independent verifier (rule 49)"
+# On a scheduled job whose whole result is its report: it looks, and changes nothing.
+REPORT_ONLY_TAG = "report-only"
 
 
 def _clip(items: list[str]) -> list[str]:
@@ -224,7 +229,39 @@ def _ui_proof_gap(raw: dict[str, Any]) -> str | None:
     return None
 
 
-def _unbacked_reason(raw: dict[str, Any]) -> str | None:
+def is_report_task(task: Any) -> bool:
+    """A task the scheduler created from a job marked as report-only."""
+    return getattr(task, "source", None) == "scheduler" and REPORT_ONLY_TAG in (getattr(task, "tags", None) or [])
+
+
+def _touched(steps: list[dict[str, Any]]) -> bool:
+    return any(s.get(key) for s in steps for key in ("changed_files", "moved_files", "deleted_files"))
+
+
+def _only_reported(raw: dict[str, Any]) -> bool:
+    """Every step worked, none changed a file or was planned to, and the run says what it found."""
+    from agent.judge_brief import conclusions
+
+    steps = list(raw.get("steps") or [])
+    planned = (raw.get("plan") or {}).get("steps") or []
+    return (
+        bool(steps) and all(s.get("status") == "applied" for s in steps) and not _touched(steps)
+        and not any(s.get("type") in ("edit", "create") for s in planned)
+        and not raw.get("commits") and not raw.get("pr_url")
+        and bool(conclusions(steps).strip())
+    )
+
+
+def _undelivered(raw: dict[str, Any]) -> bool:
+    """The run changed files, and they are in no pull request."""
+    from tasks.independent_verifier import PR_RE
+
+    return _touched(list(raw.get("steps") or [])) and not PR_RE.fullmatch(str(raw.get("pr_url") or "").strip())
+
+
+def _unbacked_reason(raw: dict[str, Any], report_only: bool = False) -> str | None:
+    if report_only and _only_reported(raw):
+        return None
     steps = list(raw.get("steps") or [])
     if not _executed(steps) and not _documents_checked(raw):
         from agent import empirical_verify
@@ -256,12 +293,12 @@ def _unbacked_reason(raw: dict[str, Any]) -> str | None:
     return None
 
 
-def unbacked_note(raw: dict[str, Any] | None) -> str | None:
+def unbacked_note(raw: dict[str, Any] | None, *, report_only: bool = False) -> str | None:
     """Why an approving judge did not count as a pass, or None."""
     if not isinstance(raw, dict) or not isinstance(raw.get("judge"), dict):
         return None
     if _judge_verdict(raw["judge"]) in PASSING:
-        reason = _unbacked_reason(raw)
+        reason = _unbacked_reason(raw, report_only)
         if reason:
             return f"The reviewing agent approved the change, but {reason}"
         return _evidence_note(raw)
@@ -281,19 +318,36 @@ def _ui_lines(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
     return checked, evidence
 
 
-def verification_from_run(raw: dict[str, Any] | None) -> TaskVerification | None:
+def verification_from_run(raw: dict[str, Any] | None, *, report_only: bool = False) -> TaskVerification | None:
     """Build the report from an agent-loop result; None if no judge ran.
 
     The judge is a separate role that reviews the finished run, so its verdict
     is the independent one. The per-step lines and screenshots are the
     evidence behind it. When the run carries an evidence report
     (agent/verification_evidence.py), its deterministic decision can only make
-    the verdict stricter: see ``apply_evidence``.
+    the verdict stricter: see ``apply_evidence``. *report_only*: see ``task_verdict``.
     """
-    return apply_evidence(_judge_report(raw), raw)
+    return apply_evidence(_judge_report(raw, report_only), raw)
 
 
-def _judge_report(raw: dict[str, Any] | None) -> TaskVerification | None:
+def task_verdict(task: Any, raw: dict[str, Any] | None) -> tuple[TaskVerification | None, str | None]:
+    """(verdict, why an approval does not count) for *task*'s finished run.
+
+    The work of a report task is its report, so an approval of it needs no test. An approval of
+    changed files is withheld until they are in a pull request: the workspace is discarded, so
+    otherwise the task would be done and the work gone. A high-risk change keeps its verdict: it
+    is held for a person in any case (``approval_reason``).
+    """
+    report_only = is_report_task(task)
+    verdict = verification_from_run(raw, report_only=report_only)
+    if verdict is not None and verdict.passed and _undelivered(raw or {}):
+        note = ("The change was approved, but it is in no pull request, so it is not delivered "
+                "and the task is not done (rule 49).")
+        return (verdict if approval_reason(raw) else None), note
+    return verdict, unbacked_note(raw, report_only=report_only)
+
+
+def _judge_report(raw: dict[str, Any] | None, report_only: bool = False) -> TaskVerification | None:
     if not isinstance(raw, dict):
         return None
     judge = raw.get("judge") or {}
@@ -301,12 +355,14 @@ def _judge_report(raw: dict[str, Any] | None) -> TaskVerification | None:
     if verdict is None:
         return None
     steps = list(raw.get("steps") or [])
-    if verdict in PASSING and evidence_policy_enforced() and _unbacked_reason(raw):
+    if verdict in PASSING and evidence_policy_enforced() and _unbacked_reason(raw, report_only):
         # An approving review of a diff is not proof it works (rule 49:
         # exercise the real artifact; screenshots for UI changes). Without
         # that the task waits for a person; unbacked_note() explains why.
         return None
     checked, defects, fixed = _step_lines(steps)
+    if report_only and _only_reported(raw):
+        checked.append("The report was reviewed; no file was changed")
     ui_checked, ui_evidence = _ui_lines(raw)
     checked += ui_checked
     for key in ("security", "correctness"):
@@ -510,7 +566,7 @@ def settle_success(task: Any, raw_result: dict[str, Any] | None, *, actor: str) 
 
     # Only this run's verdict counts: a verdict already on the task is about
     # earlier work (these paths re-run tasks without going through transition).
-    task.verification = verification_from_run(raw_result)
+    task.verification, note = task_verdict(task, raw_result)
     if not verification_required() or has_passing_verdict(task):
         hold = approval_reason(raw_result) if has_passing_verdict(task) else None
         if hold:
@@ -525,7 +581,6 @@ def settle_success(task: Any, raw_result: dict[str, Any] | None, *, actor: str) 
         task.pending_agent_run = status is TaskStatus.IN_PROGRESS
         task.add_log(message, event_type="status_changed", actor=actor, task_status=status)
         return
-    note = unbacked_note(raw_result)
     task.status = TaskStatus.IN_REVIEW
     task.review_reason = WAITING_REASON
     task.pending_agent_run = False

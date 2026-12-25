@@ -57,7 +57,7 @@ async def _run(coordinator: TaskExecutionCoordinator, store: TaskStore, **fields
 
 
 def _held(monkeypatch, module) -> None:
-    monkeypatch.setattr(module, "verification_from_run", lambda raw: PASSED.model_copy())
+    monkeypatch.setattr(module, "task_verdict", lambda task, raw: (PASSED.model_copy(), None))
     monkeypatch.setattr(module, "approval_reason", lambda raw: "High-risk change verified")
 
 
