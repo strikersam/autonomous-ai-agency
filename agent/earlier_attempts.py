@@ -33,7 +33,12 @@ def mark_text(instruction: str, conversation: list[dict[str, Any]]) -> str:
     reports = {turn["content"] for turn in conversation if _is_report(turn)}
     if not reports:
         return instruction
-    # Longest first: a report may begin like another one. A person who quotes a report is no agent author.
+    # Whole comments only: a report may begin like another one. A person who quotes a report is no agent author.
     texts = "|".join(re.escape(text) for text in sorted(reports, key=len, reverse=True))
-    return re.sub(rf"^(- (?:agent|runtime):[^\n]*?: )({texts})", lambda m: m[1] + _NOTE + m[2],
+    return re.sub(rf"^(- (?:agent|runtime):[^\n]*?: )({texts})(?=\n- |\n\n|\Z)", lambda m: m[1] + _NOTE + m[2],
                   instruction, flags=re.MULTILINE)
+
+
+def without_notes(text: str) -> str:
+    """*text* as it was before marking, for a search of the project for its words."""
+    return text.replace(_NOTE, "")

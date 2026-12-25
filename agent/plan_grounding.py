@@ -13,6 +13,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from agent.earlier_attempts import without_notes
+
 log = logging.getLogger("qwen-proxy")
 
 _TASK_CHARS = 4_000
@@ -27,7 +29,7 @@ _NOT_TESTS = (":!tests", ":!*/tests/*", ":!*.test.*")
 def phrases(task: str) -> list[str]:
     """Runs of plain words from *task*, split where a log line's values and punctuation would be."""
     found: dict[str, None] = {}
-    for part in re.split(r"\d+|[^\w\s./-]+|[\r\n]+", task[:_TASK_CHARS]):
+    for part in re.split(r"\d+|[^\w\s./-]+|[\r\n]+", without_notes(task)[:_TASK_CHARS]):
         text = part.strip(" \t./-")
         if 12 <= len(text) <= 120 and len(text.split()) >= 2:
             found.setdefault(text)
