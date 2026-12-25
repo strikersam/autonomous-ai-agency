@@ -264,7 +264,7 @@ def _tool_prompt_messages(
                 "- git_diff(workspace_id): git diff HEAD of container workspace\n"
                 "- git_create_branch(workspace_id, branch_name): Create git branch in container\n"
                 "- git_commit(workspace_id, message, paths=None): Commit changes in container\n"
-                "- git_push(workspace_id, branch=None): Push branch from container to remote\n"
+                "- git_push(workspace_id, branch): Push a branch of your own to the remote; never the default branch\n"
                 "- delete_workspace(workspace_id): Remove container workspace when done\n"
                 "- finish(reason)\n\n"
                 "Return ONLY a JSON object in this EXACT format:\n"

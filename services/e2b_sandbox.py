@@ -26,7 +26,7 @@ run. This makes the "writes go to sandbox, diffs escape to host" model real.
 
 For the **company-repo flow**, :class:`runtimes.adapters.e2b.E2BAdapter`
 clones the real repo into ``SANDBOX_WORKDIR`` and lands results via in-sandbox
-``git_commit`` + ``git_push``.
+``git_commit`` and :mod:`services.sandbox_push`, which pushes from this server.
 
 When the SDK is missing, the sandbox is unreachable, or the quota is exhausted,
 every call raises :class:`agent.mcp_client.MCPUnavailableError`, or for a task that must stay
@@ -46,9 +46,11 @@ import inspect
 import json as _json
 import logging
 import os
+import shlex
 import time
 from typing import Any
 
+from agent.branch_guard import branch_refusal, is_plain_branch
 from agent.mcp_client import MCPFileNotFoundError, MCPUnavailableError
 from packages.security.git_dirs import is_gits_own
 from runtimes.adapters.workspace_baseline import is_protected
@@ -59,7 +61,7 @@ from services.e2b_config import (
     resolve_e2b_config,
     resolve_sandbox_configs,
 )
-from services import sandbox_extract, sandbox_heartbeat, sandbox_loss
+from services import sandbox_extract, sandbox_heartbeat, sandbox_loss, sandbox_push
 from services.sandbox_git_auth import git_with_credentials, merge_base, split_credentials
 
 log = logging.getLogger("qwen-proxy")
@@ -134,6 +136,7 @@ class E2BSandboxSession:
     left_behind: frozenset[str] = frozenset()  # changed files too large to copy to the host
 
     _heartbeat: Any = None  # set by open()
+    used = True  # something ran in here: from then on no login may enter; a new session starts unused
 
     def __init__(self, config: E2BConfig | None = None) -> None:
         # An explicit config pins one provider; otherwise the configured chain.
@@ -149,7 +152,9 @@ class E2BSandboxSession:
         # Track whether the working dir has been seeded (clone or seed_from_worktree).
         # Used by extract_changes_to_worktree to decide whether extraction is safe.
         self._seeded = False
-        self._clone_url = ""  # as given to clone_repo; may carry a login that git_push reuses
+        self._push_target = sandbox_push.PushTarget()  # set by the first clone
+        self.used = False
+        self._cloned_branches: set[str] = set()  # what the clones stand on; never pushed to
         self._base_sha: str | None = None  # commit the agent's work starts from (judge diff base)
 
     @property
@@ -245,6 +250,7 @@ class E2BSandboxSession:
             raise sandbox_loss.SandboxLost(self.lost) from error
 
     async def _route(self, sb: Any, name: str, arguments: dict[str, Any]) -> str:
+        self.used = self.used or name != "clone_repo"
         if name == "write_file":
             return await self._write_file(sb, arguments)
         if name == "read_file":
@@ -486,6 +492,9 @@ class E2BSandboxSession:
         branch = str(args.get("branch", "main"))
         if not repo_url:
             raise MCPUnavailableError("clone_repo: repo_url is required")
+        if not is_plain_branch(branch):
+            raise MCPUnavailableError("clone_repo: that is not a branch name")
+        self._cloned_branches.add(branch)
         token = (
             os.environ.get("GITHUB_TOKEN")
             or os.environ.get("GH_TOKEN")
@@ -493,13 +502,19 @@ class E2BSandboxSession:
             or ""
         )
         clean_url, userinfo = split_credentials(repo_url)
+        first = not (self.used or self._seeded)
+        if not first:  # what ran here could read a login: public repositories only
+            repo_url, token, userinfo = clean_url, "", ""
+        else:
+            self._push_target = sandbox_push.PushTarget.of(repo_url, args.get("github_token"))
+        self.used = True
         try:
             async with git_with_credentials(sb, repo_url, token) as git:
                 # Remove stale content first, from outside it: commands may start in
                 # SANDBOX_WORKDIR, and git refuses to run in a deleted directory.
                 result = await sb.commands.run(
                     f"cd / && rm -rf {SANDBOX_WORKDIR} && mkdir -p {SANDBOX_WORKDIR} && "
-                    f"{git} clone --depth=20 --branch {branch} {clean_url} {SANDBOX_WORKDIR}",
+                    f"{git} clone --depth=20 --branch {branch} {shlex.quote(clean_url)} {SANDBOX_WORKDIR}",
                     timeout=120,
                 )
         except Exception as exc:
@@ -512,8 +527,9 @@ class E2BSandboxSession:
                 f"git clone failed: {_scrub_token(stderr, token).strip()}"
             )
         self._seeded = True
-        self._clone_url = repo_url
         await self._remember_base(sb)
+        if first:  # before the agent can replace git in here; a later clone never changes it
+            self._push_target.base = self._base_sha or ""
         return _json.dumps({"cloned": True, "branch": branch})
 
     async def _remember_base(self, sb: Any) -> None:
@@ -596,38 +612,11 @@ class E2BSandboxSession:
         return _json.dumps({"committed": True, "message": message})
 
     async def _git_push(self, sb: Any, args: dict[str, Any]) -> str:
-        branch = args.get("branch")
-        token = (
-            os.environ.get("GITHUB_TOKEN")
-            or os.environ.get("GH_TOKEN")
-            or args.get("github_token")
-            or ""
-        )
-        try:
-            remote_result = await sb.commands.run(
-                f"git -C {SANDBOX_WORKDIR} remote get-url origin", timeout=10
-            )
-        except Exception as exc:
-            raise MCPUnavailableError(f"git remote get-url failed: {exc}") from exc
-        remote_url = (getattr(remote_result, "stdout", "") or "").strip()
-        if isinstance(remote_url, bytes):
-            remote_url = remote_url.decode(errors="replace")
-        if split_credentials(self._clone_url)[0] == remote_url:
-            remote_url = self._clone_url
-        target = f"push --set-upstream origin {branch}" if branch else "push"
-        try:
-            async with git_with_credentials(sb, remote_url, token) as git:
-                result = await sb.commands.run(f"{git} -C {SANDBOX_WORKDIR} {target}", timeout=60)
-        except Exception as exc:
-            raise MCPUnavailableError(f"git push failed: {_scrub_token(str(exc), token)}") from exc
-        rc = getattr(result, "exit_code", getattr(result, "returncode", 0))
-        stderr = getattr(result, "stderr", "") or getattr(result, "stdout", "") or ""
-        if isinstance(stderr, bytes):
-            stderr = stderr.decode(errors="replace")
-        if rc != 0:
-            raise MCPUnavailableError(
-                f"git push failed: {_scrub_token(stderr, token).strip()}"
-            )
+        branch = args.get("branch") or (await self._shell(
+            f"git -C {SANDBOX_WORKDIR} rev-parse --abbrev-ref HEAD", 10))["stdout"].strip()
+        if refused := branch_refusal(branch, *self._cloned_branches):
+            raise MCPUnavailableError(f"git push refused: {refused}")
+        await sandbox_push.push(self, SANDBOX_WORKDIR, self._push_target, branch)
         return _json.dumps({"pushed": True})
 
     async def _git_diff(self, sb: Any, args: dict[str, Any]) -> str:

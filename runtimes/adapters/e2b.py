@@ -231,8 +231,8 @@ class E2BAdapter(RuntimeAdapter):
 
         The caller owns closing ``session``.
         """
-        # Clone the real repo when one is provided (the company-repo wiring
-        # in TaskExecutionCoordinator populates spec.context["repo_url"]).
+        # Clone the real repo when one is provided (tasks/company_repo.py finds a
+        # company's; the agency's own tasks name the agency's).
         repo_url = (spec.context.get("repo_url") or spec.repo_url) if spec.context else None
         base_branch = (spec.context.get("base_branch") or "main") if spec.context else "main"
         if repo_url:
@@ -287,6 +287,7 @@ class E2BAdapter(RuntimeAdapter):
         # sandbox the repo was cloned into. A second session here would edit a
         # different, empty sandbox and take a second slot under HOODY_MAX_SANDBOXES.
         runner._mcp = session
+        runner.one_repo = bool((spec.context or {}).get("clone_required"))
 
         # ── Plan → Execute → Verify ────────────────────────────────────────
         try:
