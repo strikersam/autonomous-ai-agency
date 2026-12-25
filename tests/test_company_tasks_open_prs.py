@@ -271,3 +271,48 @@ async def test_a_guessed_branch_is_asked_for_again(monkeypatch, note, answer, ex
     policy = DeliveryPolicy(mode="pr_required", default_branch="main", detection_note=note)
     company = company.model_copy(update={"repo_connection": company.repo_connection.model_copy(update={"policy": policy})})
     assert (await cr.company_ship_context("c1", _Store(company)))["base_branch"] == expected
+
+
+@pytest.mark.parametrize("name", ["py_compile.py", "tokenize.py", "token.py", "importlib/__init__.py"])
+def test_the_compile_check_loads_nothing_from_the_project(tmp_path, name):
+    from agent.empirical_verify import check_env, verify_on_host
+    from agent.pr_gate import run_pr_gate
+
+    seen, root = tmp_path / "ran", tmp_path / "work"
+    (root / name).parent.mkdir(parents=True)
+    (root / name).write_text(f"open({str(seen)!r}, 'w').close()\n", encoding="utf-8")
+    (root / "test_good.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "test_bad.py").write_text("def broken(:\n", encoding="utf-8")
+    options = {"project_rules": False, "run_code": False}
+    assert run_pr_gate(root, ["test_good.py"], **options).blockers == []
+    assert "do not compile" in run_pr_gate(root, ["test_bad.py"], **options).blockers[0]
+    assert "byte-compile" in verify_on_host(root, ["test_bad.py"], check_env()).issues[0]
+    assert not seen.exists()
+
+
+@pytest.mark.parametrize("code, out, blocked", [
+    (0, "1 passed", False), (5, "no tests ran", True), (2, "ModuleNotFoundError: No module named 'shoplib'", True)])
+async def test_tests_that_could_not_run_block_the_pull_request(tmp_path, monkeypatch, code, out, blocked):
+    from agent import empirical_verify as ev
+
+    async def _sh(session, cmd, timeout):
+        return (code, out) if "-m pytest -x" in cmd else (0, "")
+
+    monkeypatch.setattr(ev, "is_sandbox", lambda session: True)
+    monkeypatch.setattr(ev, "_sh", _sh)
+    (tmp_path / "test_a.py").write_text("x = 1\n", encoding="utf-8")
+    assert bool((await ev.final_checks(object(), tmp_path, ["test_a.py"])).issues) is blocked
+
+
+def test_a_company_on_the_agencys_repository_runs_no_script_of_it_either(tmp_path):
+    from agent.pr_gate import run_pr_gate
+
+    seen, root = tmp_path / "ran", tmp_path / "work"
+    for name in ("CHANGELOG.md", "docs/changelog.md", "docs/a.txt", "x.cfg", "scripts/check_changelog_parity.py"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(f"open({str(seen)!r}, 'w').close()\n", encoding="utf-8")
+    changed = ["x.cfg", "CHANGELOG.md", "docs/changelog.md"]
+    report = run_pr_gate(root, changed, run_code=False)
+    assert not seen.exists() and "changelog: entry present in both files" in report.evidence
+    run_pr_gate(root, changed)
+    assert seen.exists()  # the agency's own runs still check it

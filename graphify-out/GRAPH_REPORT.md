@@ -1,7 +1,7 @@
 # Graph Report - qwen-server-prs  (2026-12-25)
 
 ## Corpus Check
-- 1422 files · ~1,601,940 words
+- 1422 files · ~1,601,999 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0c8af5ff`
+- Built from commit: `6b44fc86`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1325,16 +1325,16 @@
 10. `Glyph()` - 71 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Key findings (so we don't re-investigate)` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/agency-core-progress.md → agent/loop.py
-- `Phase 1 — Plan-PR → Implementation  *(highest leverage; closes the live gap)*` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/autonomous-sdlc-loop.md → agent/loop.py
-- `Running it yourself` --references--> `AgentRunner`  [INFERRED]
-  docs/verification.md → agent/loop.py
 - `Transport notes` --references--> `RenderMCPClient`  [INFERRED]
   docs/render-mcp.md → packages/integrations/render_mcp.py
 - `2.1 Architecture in one picture` --references--> `TaskExecutionCoordinator`  [INFERRED]
   docs/plans/2026-11-14-enterprise-reliability-durable-execution-plan.md → tasks/service.py
+- `Design` --references--> `RepoConnection`  [INFERRED]
+  docs/autonomy/IMPLEMENTATION_PLAN.md → models/company_graph.py
+- `Sequencing recommendation` --references--> `RepoConnection`  [INFERRED]
+  docs/autonomy/IMPLEMENTATION_PLAN.md → models/company_graph.py
+- `1. Task model extensions (`tasks/models.py`)` --references--> `TaskStatus`  [INFERRED]
+  docs/context/agile-ui.md → tasks/models.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5930,17 +5930,17 @@ Nodes (4): A sample of what the agents shipped (all merged, all real), The numbe
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `ProviderRouter` to `seo_api.py`, `company_api.py`, `portfolio_intelligence.py`, `Active Task Tracker`, `KnowledgeScreen.jsx`, `_env_int`, `NotificationDispatcher`, `verification.py`, `cost_tracker.py`, `prompts.py`, `_resume_approved_run`, `probe_catalogues.py`, `AdminScreen.jsx`, `telegram_bot.py`, `get_task_store`, `poller_heartbeat_age_sec`, `TaskWorkflowService`, `._dispatch_tool`, `MCPClient`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `run_code`, `backend/server.py`, `direct_chat.py`, `workflow_orchestrator.py`, `proxy.py`, `RepoConnection`, `Intent: agent pull requests that are right before a human sees them`, `._chat_text`, `ceo_dispatcher.py`, `TokenBudget`, `judge_brief.py`, `write_gate.py`, `WorkspaceTools`, `Competitor Analysis — Autonomous AI Agency`, `FreeBuffAgent`, `._run_impl`, `body_encoding.py`, `coordinator.py`, `e2b.py`, `prompts.py`, `resolve_provider_for`, `Intent: adopt the rest of the AI-native SDLC playbook`, `build_governance_router`, `runtimes/api.py`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `AgentJobRequest`, `Architecture reference`, `pr_gate.py`, `CEODispatcher`, `redact_secrets`, `1. Capability-by-capability`, `argparse`, `._save_snippet`, `verification_strategies.py`, `LocalWorkspace`, `Evidence-driven verification`, `internal_agent.py`, `AgentSessionStore`, `Section-by-Section Acceptance Criteria`, `._dispatch_tool`, `enabled`?**
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
 - **What connects `ADR-0008`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.009557883976488627 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `AdminScreen.jsx` to `WorkspaceTools`, `Glyph`, `KnowledgeScreen.jsx`, `api.js`, `ProviderRouter`?**
-  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **Why does `WindowsServiceManager` connect `WindowsServiceManager` to `typing`, `proxy.py`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.011446808510638298 - nodes in this community are weakly interconnected._
-- **Why does `Settings` connect `Settings` to `typing`, `_env_int`, `._truthy`, `guard_enabled`, `Phase 1: Foundation (Weeks 1-2)`, `resolve_provider_for`, `install_deps_enabled`, `protected_identities`, `mcp_server/server.py`, `Technical Debt Register — local-llm-server`, `.governance_session_grants_enabled`, `.improvement_test_scan_enabled`, `.model_auto_heal_enabled`, `.provider_funds_quarantine_sec`, `.governance_baseline_enforced`, `.provider_auto_disable_reprobe_sec`, `.task_resume_enabled`, `.render_service_id_list`, `.denied_model_patterns`, `.agent_tool_output_offload`, `.agent_delegation_enabled`, `.agent_code_mode_enabled`, `.code_graph_enabled`, `.ollama_reasoning_effort_value`, `.role_reasoning_effort_enabled`, `.is_nemotron_thinking_enabled`, `.anthropic_default_effort_value`, `.sam_avatar_visible_to`, `.is_freellm_catalog_router_included`, `.is_self_repo_auto_commit_enabled`, `enabled`, `.is_render_ops_enabled`?**
-  _High betweenness centrality (0.014) - this node is a cross-community bridge._
+- **Why does `WorkspaceTools` connect `WorkspaceTools` to `typing`, `direct_chat.py`, `AgentRunner`, `Docker AI Governance Audit — Final Report`, `.get_answer`, `internal_agent.py`, `solver.py`, `FreeBuffAgent`, `RepowiseIntelligence`, `workspaces.py`, `.search_codebase`, `4. Threats`, `.get_decision_flownodes`, `2. Container hardening`, `Kept Rules — the 44 that survive the audit`, `AgentSessionStore`, `_register_builtin_tools`, `._dispatch_tool`, `MCPClient`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Should `seo_api.py` be split into smaller, more focused modules?**
   _Cohesion score 0.017117425539198903 - nodes in this community are weakly interconnected._

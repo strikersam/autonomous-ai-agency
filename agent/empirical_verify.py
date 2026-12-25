@@ -259,7 +259,11 @@ async def final_checks(session: Any, root: Path, changed: list[str]) -> CheckOut
     if not is_sandbox(session):
         return CheckOutcome(issues=["This project's tests may only run in a sandbox, and none was available."])
     try:
-        return await verify_in_sandbox(session, py_files)
+        outcome = await verify_in_sandbox(session, py_files)
+        if not outcome.issues and any(r["status"] == "unavailable" for r in outcome.results):
+            outcome.issues.append("The final tests could not run in the sandbox, so nothing shows that the change "
+                                  "works: a test file has no test, or a dependency is missing.")
+        return outcome
     except Exception as exc:  # noqa: BLE001 - without a result the change stays unproven
         log.warning("empirical verify: the final checks could not run: %s", exc)
         return CheckOutcome(issues=["The final tests could not run: the sandbox did not answer."])
@@ -361,7 +365,7 @@ def verify_on_host(root: Path, py_files: list[str], env: dict[str, str]) -> Chec
     began = time.time()
     stage = "static"
     try:
-        code, out = run([sys.executable, "-m", "py_compile", *py_files])
+        code, out = run([sys.executable, "-I", "-m", "py_compile", *py_files])
         if code != 0:
             result.issues.append(f"Changed files fail to byte-compile:\n{out}")
             result.record("static:py_compile", "static", "failed", files=py_files, command="py_compile",

@@ -255,7 +255,7 @@ def _check_changelog(ctx: _Ctx) -> None:
             f"'## [Unreleased]' in {' and '.join(CHANGELOGS)} (missing: {', '.join(missing)})."
         )
         return
-    if (ctx.root / PARITY_SCRIPT).exists():
+    if ctx.run_code and (ctx.root / PARITY_SCRIPT).exists():
         rc, out = _run([sys.executable, PARITY_SCRIPT], ctx.root, check_env())
         if rc != 0:
             ctx.report.blockers.append(f"Changelog files differ (they must be byte-identical):\n{out}")
@@ -277,7 +277,8 @@ def _check_python(ctx: _Ctx) -> bool:
     source = [f for f in py if not _is_test(f)]
     tests = [f for f in py if _is_test(f)]
     if py:
-        rc, out = _run([sys.executable, "-m", "py_compile", *py], ctx.root, check_env())
+        # -I: without it Python would load a py_compile.py or tokenize.py from the project itself
+        rc, out = _run([sys.executable, "-I", "-m", "py_compile", *py], ctx.root, check_env())
         if rc != 0:
             ctx.report.blockers.append(f"Changed files do not compile:\n{out}")
             return False
