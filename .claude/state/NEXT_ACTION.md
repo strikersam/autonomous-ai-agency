@@ -1,3 +1,15 @@
+# NEXT_ACTION — updated 2026-12-25 (daily routine, branch `routine/daily-2026-12-25`)
+
+**What shipped (PR open):** the Telegram Reject button on a workflow approval called `WorkflowOrchestrator.cancel_run`, which does not exist. It now calls a new `reject`, which cancels the run and saves that. Tests: `tests/test_telegram_wfo_reject.py` (11, all fail on master).
+
+## Open items (found with `pylint --enable=E1101,E1120,E1123,E0611`, read but not fixed; one fix per run)
+
+1. `agent/loop.py:2307,2321`: `github_create_branch` and `github_open_pull_request` pass `repo_name=`, but pylint reports the methods want `owner` and `repo`. Check whether the tools can be reached.
+2. `handlers/diagnostics.py:138,218`, `services/workflow_orchestrator.py` (`router.health.check_all_providers`), `runtimes/control.py:191`: names that do not exist, hidden by a broad `except`, so these checks report an error or a default.
+3. `services/skill_bindings.py:861`: `HarnessType` does not exist, so the `ecc-harness-patterns` skill cannot run.
+4. `setup_local_models.py` ends in `setup.r` (truncated) and `scripts/local/start_tunnel.py` lacks `import os`: both fail when started. Nothing in the repo calls them.
+5. The dashboard API has no way to reject a workflow run, only to approve it.
+
 # NEXT_ACTION - 2026-12-20 (Qwen4 durable agency burn-in + /drill)
 
 **Current state:** Local `.env` is configured for installed `qwen4:35b-a3b-q4_K_M`; local inference and health checks returned HTTP 200. Chrome is now unlocked and usable. Traced the hosted task mismatch to `resolve_provider_for`: saved NVIDIA role config preempted the live Home PC provider. Added a local-first precedence fix and a regression test that failed before the change; the operator brain suite passed (15 tests), and the combined operator/failover suite passed (62 tests). Independent verifier is reviewing the diff. No hosted persisted task completion is verified yet, so burn-in remains 0/10.

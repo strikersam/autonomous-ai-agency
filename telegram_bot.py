@@ -1480,6 +1480,43 @@ async def _wait_for_ack(acked: asyncio.Event) -> None:
     await acked.wait()
 
 
+def _wfo_gate_keyboard(run_id: str) -> list[list[dict]]:
+    """The Approve/Reject buttons of a workflow approval message."""
+    return [[
+        {"text": "✅ Approve", "callback_data": f"wfo:approve:{run_id}"},
+        {"text": "❌ Reject", "callback_data": f"wfo:reject:{run_id}"},
+    ]]
+
+
+async def _reject_wfo_run(
+    orchestrator: Any,
+    run_id: str,
+    rejected_by: str,
+    callback_id: str,
+    message: tuple[str, int, int],
+) -> None:
+    """Reject a run waiting at the approval gate and say in the message what happened."""
+    from services.workflow_run_guards import RejectionNotPersisted
+
+    bot_token, chat_id, message_id = message
+    keyboard = None
+    try:
+        await orchestrator.reject(run_id, rejected_by=rejected_by)
+        answer, text = "Rejected.", f"❌ Rejected by {rejected_by}. Run `{run_id}` cancelled."
+    except KeyError:
+        answer = "Run not found."
+        text = f"⚠️ Run `{run_id}` not found — it may have already been resolved."
+    except ValueError as exc:
+        answer, text = "Already resolved.", f"ℹ️ Run `{run_id}` is {exc}, so nothing was rejected."
+    except RejectionNotPersisted:
+        answer = "Not saved. Try again shortly."
+        text = (f"⚠️ Rejection of run `{run_id}` could not be saved, so the run is still "
+                f"awaiting approval. Try again shortly.")
+        keyboard = _wfo_gate_keyboard(run_id)
+    await _answer_callback(bot_token, callback_id, answer)
+    await _edit_message(bot_token, chat_id, message_id, text, keyboard=keyboard)
+
+
 async def _resume_approved_run(
     orchestrator: Any,
     run_id: str,
@@ -1513,10 +1550,7 @@ async def _resume_approved_run(
                 bot_token, chat_id, message_id,
                 f"⚠️ Approval of run `{run_id}` could not be saved, so the run is still "
                 f"awaiting approval. Try again shortly.",
-                keyboard=[[
-                    {"text": "✅ Approve", "callback_data": f"wfo:approve:{run_id}"},
-                    {"text": "❌ Reject", "callback_data": f"wfo:reject:{run_id}"},
-                ]],
+                keyboard=_wfo_gate_keyboard(run_id),
             )
     finally:
         await _wait_for_ack(acked)  # this tap's handler no longer needs the state
@@ -1597,15 +1631,10 @@ async def _process_wfo_callback(
         return
 
     if action == "wfo_reject":
-        if orchestrator.cancel_run(run_id):
-            await _answer_callback(bot_token, callback_id, "Rejected.")
-            await _edit_message(bot_token, chat_id, message_id, f"❌ Rejected by telegram:{user_id}. Run `{run_id}` cancelled.")
-        else:
-            await _answer_callback(bot_token, callback_id, "Run not found.")
-            await _edit_message(
-                bot_token, chat_id, message_id,
-                f"⚠️ Run `{run_id}` not found — it may have already been resolved.",
-            )
+        await _reject_wfo_run(
+            orchestrator, run_id, f"telegram:{user_id}", callback_id,
+            (bot_token, chat_id, message_id),
+        )
         return
 
     await _answer_callback(bot_token, callback_id)

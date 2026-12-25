@@ -24,6 +24,10 @@ class ApprovalNotPersisted(RuntimeError):
     """The approval could not be saved, so the run was neither approved nor queued."""
 
 
+class RejectionNotPersisted(RuntimeError):
+    """The rejection could not be saved, so the run is still waiting for approval."""
+
+
 def begin_attempt(run: Any) -> object:
     """Make the caller the only attempt allowed to publish state for *run*; returns its token."""
     token = object()
@@ -85,6 +89,31 @@ async def persist_approval(store: Any, run: Any) -> None:
         log.warning("WorkflowOrchestrator: approval of run %s could not be saved; not queued",
                     run.run_id, exc_info=True)
         raise ApprovalNotPersisted(f"approval of run {run.run_id} could not be saved") from exc
+
+
+async def reject_and_persist(store: Any, run: Any, rejected_by: str) -> None:
+    """Close *run*, parked at the approval gate, as cancelled and save it.
+
+    Raises ``ValueError`` when the run is not waiting for a decision, and
+    ``RejectionNotPersisted`` when the save failed: the run is then parked again, because a
+    restart would bring the approval request back. The status changes before the save, so an
+    approval that arrives meanwhile is refused.
+    """
+    if run.status != "awaiting_approval":
+        raise ValueError(f"already {run.status}")
+    if run.approved:
+        raise ValueError("already approved")
+    previous_error = run.error
+    run.status, run.error = "cancelled", f"Rejected by {rejected_by}"
+    strict = getattr(store, "save_strict", None)
+    try:
+        await (strict(run) if callable(strict) else store.save(run))
+    except Exception as exc:
+        if run.status == "cancelled":  # not taken over meanwhile (operator resume)
+            run.status, run.error = "awaiting_approval", previous_error
+        log.warning("WorkflowOrchestrator: rejection of run %s could not be saved",
+                    run.run_id, exc_info=True)
+        raise RejectionNotPersisted(f"rejection of run {run.run_id} could not be saved") from exc
 
 
 async def load_in_flight_snapshot(store: Any, run_id: str) -> dict[str, Any] | None:
