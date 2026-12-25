@@ -59,7 +59,7 @@ from services.e2b_config import (
     resolve_e2b_config,
     resolve_sandbox_configs,
 )
-from services import sandbox_extract, sandbox_loss
+from services import sandbox_extract, sandbox_heartbeat, sandbox_loss
 from services.sandbox_git_auth import git_with_credentials, merge_base, split_credentials
 
 log = logging.getLogger("qwen-proxy")
@@ -133,6 +133,8 @@ class E2BSandboxSession:
     lost: str | None = None
     left_behind: frozenset[str] = frozenset()  # changed files too large to copy to the host
 
+    _heartbeat: Any = None  # set by open()
+
     def __init__(self, config: E2BConfig | None = None) -> None:
         # An explicit config pins one provider; otherwise the configured chain.
         self._configs = [config] if config else resolve_sandbox_configs()
@@ -173,6 +175,7 @@ class E2BSandboxSession:
         log.info("Sandbox opened on provider %s", self._config.provider)
         from services.sandbox_leak_trace import track_open
         self._leak_watch = track_open(self, self._config.provider, str(getattr(self._sandbox, "sandbox_id", "")))
+        self._heartbeat = sandbox_heartbeat.start(self)
         # Ensure the working directory exists.
         try:
             await self._sandbox.commands.run(f"mkdir -p {SANDBOX_WORKDIR}", timeout=10)
@@ -190,6 +193,7 @@ class E2BSandboxSession:
         self._closed = True
         from services.sandbox_leak_trace import mark_closed
         mark_closed(self._leak_watch)
+        sandbox_heartbeat.stop(self._heartbeat)
         sb = self._sandbox
         self._sandbox = None
         if sb is None:

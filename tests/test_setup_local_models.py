@@ -46,9 +46,9 @@ def make_venv_python(repo_path):
 # ---------------------------------------------------------------- defaults
 
 
-def test_constructor_defaults_on_a_fresh_instance(monkeypatch):
+def test_constructor_defaults_on_a_fresh_instance(monkeypatch, tmp_path):
     """The real defaults: cwd repo, no models path, empty list/dict."""
-    monkeypatch.chdir("/tmp")
+    monkeypatch.chdir(tmp_path)
     obj = LocalLLMSetup()
     assert obj.repo_path == Path.cwd()
     assert obj.models_path is None

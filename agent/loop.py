@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_effects, step_files, step_repair
+from agent import changelog_pair, json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_effects, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -3517,6 +3517,7 @@ class AgentRunner:
         resume: the next attempt restores the planned steps, is judged again and revises again.
         """
         judge: dict[str, Any] = {}
+        await changelog_pair.complete(self, step_results, f"{commits[0]}^" if commits else "HEAD")
         if auto_commit and (late := await self._commit_reviewed("later edits to earlier files", [], step_results)) != "":
             if late is None:
                 return judge_repair.UNSAVED, None
@@ -3543,6 +3544,7 @@ class AgentRunner:
                 judge = judge_repair.not_fixed(
                     judge, result, "it changed nothing" if result.get("status") == "applied" else "")
                 break
+            await changelog_pair.complete(self, [result], "HEAD")
             if auto_commit:
                 commit = await self._commit_reviewed(
                     "fix what the review found", step_effects.all_files(result), step_results, result)
