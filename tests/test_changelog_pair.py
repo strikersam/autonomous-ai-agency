@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent import changelog_pair, judge_repair
-from tests.test_judge_repair import YES, _Reviewed
+from tests.test_judge_repair import NO, YES, _Reviewed
 from tests.test_task_resume_and_outage import PLAN, _repo, _store  # noqa: F401 - _store is a fixture
 
 ROOT, DOCS = "CHANGELOG.md", "docs/changelog.md"
@@ -68,6 +68,42 @@ async def test_it_leaves_everything_else_alone(tmp_path, case, caplog):
     assert await changelog_pair.complete(_runner(root), steps, "HEAD") is None
     assert not [r for r in caplog.records if r.name == "qwen-proxy" and r.levelname == "WARNING"], "left on purpose"
     assert (root / DOCS).read_bytes() == kept and steps[0]["changed_files"] == named
+
+
+@pytest.mark.parametrize("key", ["moved_files", "deleted_files"])
+async def test_a_changelog_only_a_command_touched_is_copied_without_ending_the_run(tmp_path, key):
+    root = _project(tmp_path / "p")
+    (root / DOCS).write_bytes(("# Mirror\n\n" + NEW).encode())
+    steps = [{**_step("a.py"), key: [DOCS]}]
+    assert await changelog_pair.complete(_runner(root), steps, "HEAD") == ROOT
+    assert steps[0]["changed_files"] == ["a.py", ROOT]
+
+
+async def test_a_fix_the_review_asked_for_reaches_both_changelogs(tmp_path):
+    root = _project(_repo(tmp_path / "a"))
+    runner, fixed = _Reviewed(root, [NO, YES]), NEW.replace("- new", "- corrected")
+    runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
+    for name, title in ((ROOT, "# Changelog"), (DOCS, "# Mirror")):
+        (root / name).write_bytes(f"{title}\n\n{NEW}".encode())
+    _git(root, "commit", "-qam", "step")
+
+    async def revise(goal, step, *a, **kw):
+        (root / DOCS).write_bytes(("# Mirror\n\n" + fixed).encode())
+        runner._applied_content = {**runner._applied_content, DOCS: "# Mirror\n\n" + fixed}
+        return {**_step(DOCS), "step_id": step["id"], "description": "r", "observations": [], "issues": []}
+
+    runner._execute_step = revise
+    runner._commit_step = lambda text, files, deleted=(): files_seen.append(files) or "abc"
+    files_seen = []
+    steps = [{**_step(ROOT, DOCS), "description": "d"}]
+    judge, _ = await runner._judge_and_revise(
+        PLAN, steps, [], None, resume=None, restored=0, auto_commit=True, user_id=None, memory_store=None)
+    assert judge["verdict"] == "APPROVED" and set(files_seen[-1]) == {ROOT, DOCS}
+    assert fixed in (root / ROOT).read_bytes().decode().replace("\r\n", "\n")
+
+
+def test_a_changelog_that_starts_with_a_version():
+    assert changelog_pair.mirrored(BODY, NEW, BODY, BODY) == NEW
 
 
 def test_line_endings_and_a_copy_made_before_a_resume():

@@ -11,7 +11,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from agent import judge_repair, pr_gate, step_files
+from agent import judge_repair, pr_gate, step_effects, step_files
 
 log = logging.getLogger("qwen-proxy")
 
@@ -20,7 +20,7 @@ _FIRST_VERSION = "\n## ["
 
 def _versions(text: str) -> tuple[str, str]:
     """What stands before the first version heading, and everything from there on ('' without one)."""
-    text = text.replace("\r\n", "\n")
+    text = "\n" + text.replace("\r\n", "\n")  # so a version on the first line counts too
     head, mark, rest = text.partition(_FIRST_VERSION)
     return (head, mark + rest) if mark else (text, "")
 
@@ -33,7 +33,7 @@ def mirrored(before: str, after: str, other_before: str, other_now: str) -> str 
         return None
     if _versions(other_before)[1] != old or theirs not in (old, new):  # *new*: copied before a resume
         return None
-    text = head + new
+    text = (head + new)[1:]
     return text.replace("\n", "\r\n") if "\r\n" in other_now else text
 
 
@@ -64,6 +64,8 @@ async def complete(runner: Any, steps: list[dict[str, Any]], base: str) -> str |
         if len(touched) != 1 or not (root / pr_gate.PARITY_SCRIPT).is_file():
             return None
         name = touched[0]
+        step = next(s for s in reversed(steps)
+                    if s.get("status") == "applied" and changed[name] in step_effects.all_files(s))
         other = next(c for c in pr_gate.CHANGELOGS if c != name)
         before, other_before = [
             await asyncio.to_thread(pr_gate.text_at, root, base, path) for path in (name, other)]
@@ -76,7 +78,6 @@ async def complete(runner: Any, steps: list[dict[str, Any]], base: str) -> str |
     except Exception:
         log.warning("Could not copy the changelog entry to the other changelog", exc_info=True)
         return None
-    step = next(s for s in reversed(steps) if s.get("status") == "applied" and changed[name] in (s.get("changed_files") or []))
-    step["changed_files"] = [*step["changed_files"], other]
+    step["changed_files"] = [*(step.get("changed_files") or []), other]
     log.info("Copied the change in %s to %s", name, other)
     return other
