@@ -248,6 +248,23 @@ async def verify_in_sandbox(session: Any, py_files: list[str]) -> CheckOutcome:
     return result
 
 
+async def final_checks(session: Any, root: Path, changed: list[str]) -> CheckOutcome:
+    """The last test run before a company's pull request: in the sandbox, never on this server.
+
+    The project's tests and ``conftest.py`` are its own code and could read this server's files.
+    """
+    py_files = [f for f in changed if f.endswith(".py") and (root / f).is_file()]
+    if not py_files:
+        return CheckOutcome()
+    if not is_sandbox(session):
+        return CheckOutcome(issues=["This project's tests may only run in a sandbox, and none was available."])
+    try:
+        return await verify_in_sandbox(session, py_files)
+    except Exception as exc:  # noqa: BLE001 - without a result the change stays unproven
+        log.warning("empirical verify: the final checks could not run: %s", exc)
+        return CheckOutcome(issues=["The final tests could not run: the sandbox did not answer."])
+
+
 def _record_flaky(result: CheckOutcome, files: list[str], targets: list[str], command: str,
                   out: str, began: float) -> None:
     result.issues.append(

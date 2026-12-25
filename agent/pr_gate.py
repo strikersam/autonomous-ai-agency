@@ -101,6 +101,7 @@ class _Ctx:
     report: GateReport
     chosen: list[str] = field(default_factory=list)
     project_rules: bool = True
+    run_code: bool = True
 
 
 def _norm(path: str) -> str:
@@ -287,7 +288,7 @@ def _check_python(ctx: _Ctx) -> bool:
             f"covering {', '.join(source[:5])}."
         )
     to_run = tests + [t for t in _guard_tests(ctx) if t not in tests]
-    if to_run:
+    if to_run and ctx.run_code:
         rc, out = _run([sys.executable, "-m", "pytest", "-x", "-q", *to_run], ctx.root, check_env())
         if rc != 0 and re.search(r"No module named pytest\s*$", out):
             ctx.report.blockers.append("The tests could not run: pytest is not installed where the agency runs. "
@@ -333,6 +334,7 @@ def run_pr_gate(
     base_ref: str | None = None,
     chosen_files: list[str] | None = None,
     project_rules: bool = True,
+    run_code: bool = True,
 ) -> GateReport:
     """Run every pre-PR check over ``changed_files`` and report blockers and evidence.
 
@@ -342,11 +344,13 @@ def run_pr_gate(
     they are in scope, but only the plan can authorise removing a file.
     ``project_rules`` is False for another project's repository: this project's app files
     and its two changelogs mean nothing there.
+    ``run_code`` is False when nothing of the project may run on this server (a company's repository):
+    the caller then runs its tests in the sandbox.
     """
     changed = sorted({_norm(f) for f in changed_files if f.strip()})
     planned = sorted({_norm(f) for f in planned_files if f.strip()}) if planned_files else None
     chosen = [_norm(f) for f in chosen_files or [] if f.strip()]
-    ctx = _Ctx(Path(root), changed, goal, planned, base_ref, GateReport(), chosen, project_rules)
+    ctx = _Ctx(Path(root), changed, goal, planned, base_ref, GateReport(), chosen, project_rules, run_code)
     if not changed:
         return ctx.report
     _check_protected(ctx)
@@ -354,7 +358,8 @@ def run_pr_gate(
     _check_destructive(ctx)
     _check_tests_not_weakened(ctx)
     if _check_python(ctx):
-        _check_frontend(ctx)
+        if run_code:
+            _check_frontend(ctx)
         if project_rules:
             _check_changelog(ctx)
     if ctx.report.blockers:

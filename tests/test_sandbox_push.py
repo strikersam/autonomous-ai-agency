@@ -96,6 +96,21 @@ async def test_a_branch_reaches_the_repository_and_can_be_pushed_again(shop):
     assert json.loads(await session._git_push(session._sandbox, {}))["pushed"]  # the branch checked out
 
 
+async def test_nothing_can_fail_between_the_push_and_remembering_it(shop, monkeypatch):
+    session, _, work = shop
+    git, calls = sandbox_push._git, []
+
+    async def _watch(root, env, *args):
+        calls.append(args[0])
+        return await git(root, env, *args)
+
+    monkeypatch.setattr(sandbox_push, "_git", _watch)
+    _commit(work)
+    await session._git_push(session._sandbox, {"branch": "agent/x"})
+    assert calls[-1] == "push"
+    assert session._push_target.pushed == {"agent/x": _git(work, "rev-parse", "HEAD").strip()}
+
+
 async def test_hooks_and_push_settings_in_the_sandbox_change_nothing(shop, tmp_path):
     session, origin, work = shop
     before = _git(origin, "rev-parse", "develop")

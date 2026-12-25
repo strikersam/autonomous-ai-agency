@@ -43,6 +43,7 @@ async def company_ship_context(company_id: str, store: Any = None) -> dict[str, 
     try:
         from packages.config import settings
         from packages.config.github_token import github_token
+        from services.repo_connection import GitHubPolicyProbe, delivery_branch
 
         if not settings.is_self_repo_auto_commit_enabled:
             return {}
@@ -60,7 +61,7 @@ async def company_ship_context(company_id: str, store: Any = None) -> dict[str, 
             return {}
         return {
             "repo_url": f"https://github.com/{conn.owner}/{conn.repo}",
-            "base_branch": conn.default_branch or "main",
+            "base_branch": await delivery_branch(conn, GitHubPolicyProbe(token)),
             "github_token": token,
             "auto_commit": True,
             "company_id": company_id,

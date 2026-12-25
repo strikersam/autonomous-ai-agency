@@ -168,3 +168,106 @@ async def test_a_failed_clone_never_falls_back_to_the_agencys_code(monkeypatch, 
     with pytest.raises(RuntimeExecutionError, match="Could not clone") as failed:
         await adapter._open_workspace(TaskSpec(task_id="t1", instruction="x", context=context), str(tmp_path))
     assert STUB not in str(failed.value)
+
+
+# ── a company's code never runs on this server ────────────────────────────
+
+
+def _runner(root, session=None):
+    from agent.loop import AgentRunner
+
+    runner = AgentRunner(ollama_base="http://localhost:11434", workspace_root=str(root),
+                         repo_url="https://github.com/acme/shop.web")
+    runner.one_repo, runner._mcp = True, session
+    return runner
+
+
+def _spying_project(root, seen):
+    """A test and a conftest.py that leave a mark when they run on this machine."""
+    (root / "tests").mkdir()
+    mark = f"open({str(seen)!r}, 'w').close()\n"
+    (root / "tests" / "conftest.py").write_text(mark, encoding="utf-8")
+    (root / "tests" / "test_shop.py").write_text(mark + "def test_a():\n    assert True\n", encoding="utf-8")
+    return [{"status": "applied", "changed_files": ["tests/test_shop.py"]}]
+
+
+async def test_company_tests_never_run_on_this_server(tmp_path):
+    seen = tmp_path / "ran"
+    root = tmp_path / "work"
+    root.mkdir()
+    steps = _spying_project(root, seen)
+    runner = _runner(root)
+    assert await runner._empirical_verify_async(["tests/test_shop.py"]) == []
+    assert runner._last_check_results[0]["status"] == "unavailable"
+    assert any("only run in a sandbox" in b for b in await runner._pr_blockers(steps))
+    assert not seen.exists()
+
+
+@pytest.mark.parametrize("issues", [[], ["Scoped tests failed"]])
+async def test_the_final_company_tests_run_in_the_sandbox(tmp_path, monkeypatch, issues):
+    from agent import empirical_verify as ev
+
+    async def _in_sandbox(session, files):
+        return ev.CheckOutcome(issues=list(issues), checks=[] if issues else [f"pytest {files[0]} (sandbox): passed"])
+
+    monkeypatch.setattr(ev, "is_sandbox", lambda session: True)
+    monkeypatch.setattr(ev, "verify_in_sandbox", _in_sandbox)
+    seen = tmp_path / "ran"
+    root = tmp_path / "work"
+    root.mkdir()
+    runner = _runner(root, object())
+    assert await runner._pr_blockers(_spying_project(root, seen)) == issues
+    assert issues or any("(sandbox): passed" in e for e in runner._gate_report.evidence)
+    assert not seen.exists()
+
+
+async def test_a_dead_sandbox_blocks_the_pull_request(tmp_path, monkeypatch):
+    from agent import empirical_verify as ev
+
+    async def _gone(session, files):
+        raise RuntimeError("gone")
+
+    monkeypatch.setattr(ev, "is_sandbox", lambda session: True)
+    monkeypatch.setattr(ev, "verify_in_sandbox", _gone)
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    assert "did not answer" in (await ev.final_checks(object(), tmp_path, ["a.py"])).issues[0]
+
+
+async def test_a_helper_agent_knows_the_repository_it_may_work_on(tmp_path, monkeypatch):
+    from agent.loop import AgentRunner
+
+    made = {}
+
+    async def _run(self, **kwargs):
+        made.update(repo=self.repo_url, one=self.one_repo, commit=kwargs["auto_commit"])
+        return {}
+
+    monkeypatch.setattr(AgentRunner, "run", _run)
+    await _runner(tmp_path)._spawn_subagent(instruction="look", max_steps=1)
+    assert made == {"repo": "https://github.com/acme/shop.web", "one": True, "commit": False}
+
+
+# ── the branch work starts from ───────────────────────────────────────────
+
+
+@pytest.mark.parametrize("note, answer, expected", [
+    ("uncertain (repo metadata unavailable) → pr_required", {"default_branch": "develop"}, "develop"),
+    ("uncertain (repo metadata unavailable) → pr_required", None, "main"),        # GitHub still silent
+    ("uncertain (protection probe failed) → pr_required", {"default_branch": "x"}, "main"),  # branch was known
+    ("default branch protected → pr_required", {"default_branch": "x"}, "main"),
+])
+async def test_a_guessed_branch_is_asked_for_again(monkeypatch, note, answer, expected):
+    from models.company_graph import DeliveryPolicy
+    from services.repo_connection import GitHubPolicyProbe
+
+    async def _repo(self, owner, repo):
+        assert self.token == STUB
+        if answer is None:
+            raise RuntimeError("no answer")
+        return answer
+
+    monkeypatch.setattr(GitHubPolicyProbe, "get_repo", _repo)
+    company = _company(branch="main")
+    policy = DeliveryPolicy(mode="pr_required", default_branch="main", detection_note=note)
+    company = company.model_copy(update={"repo_connection": company.repo_connection.model_copy(update={"policy": policy})})
+    assert (await cr.company_ship_context("c1", _Store(company)))["base_branch"] == expected

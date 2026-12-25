@@ -3253,6 +3253,11 @@ class AgentRunner:
             self._last_check_results = outcome.results
             return []
         if not ev.is_sandbox(self._mcp):
+            if getattr(self, "one_repo", False):  # a company's code never runs on this server
+                outcome = ev.CheckOutcome()
+                outcome.record("unit:pytest", "unit", "unavailable", files=py_files, reason="no sandbox to run it in")
+                self._last_check_results = outcome.results
+                return []
             return await asyncio.to_thread(self._empirical_verify, changed_files)
         try:
             outcome = await ev.verify_in_sandbox(self._mcp, py_files)
@@ -3709,6 +3714,7 @@ class AgentRunner:
         commits it is sized against the base it started from. The report is
         kept on ``self._gate_report`` for the PR body.
         """
+        from agent.empirical_verify import final_checks
         from agent.pr_gate import GateReport, resolve_base, run_pr_gate
         from services.sandbox_extract import left_out, too_large
 
@@ -3731,8 +3737,12 @@ class AgentRunner:
             self._gate_report = await asyncio.to_thread(
                 run_pr_gate, self.tools.root, changed,
                 goal=plan.goal if plan else "", planned_files=planned, base_ref=base, chosen_files=chosen,
-                project_rules=branch_guard.is_own_repo(self.repo_url),
+                project_rules=branch_guard.is_own_repo(self.repo_url), run_code=not getattr(self, "one_repo", False),
             )
+            if getattr(self, "one_repo", False):
+                final = await final_checks(self._mcp, Path(self.tools.root), changed)
+                self._gate_report.blockers += final.issues
+                self._gate_report.evidence += final.checks + final.notes
             self._gate_base = base
             left = left_out(self._mcp, changed)
             return self._gate_report.blockers + step_effects.blockers(step_results) + (
@@ -3960,7 +3970,7 @@ class AgentRunner:
             owner=self.owner,
         )
         sub._depth = child_depth
-        sub.base_branch, sub.one_repo = self.base_branch, self.one_repo
+        sub.repo_url, sub.base_branch, sub.one_repo = self.repo_url, self.base_branch, self.one_repo
         if getattr(self._mcp, "extract_changes_to_worktree", None) is not None:
             sub._mcp = self._mcp  # same files as this run, and its commands stay off the host
         # Apply per-role sub-agent config if available

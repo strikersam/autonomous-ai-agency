@@ -131,9 +131,10 @@ async def push(session: Any, workdir: str, target: PushTarget, branch: str) -> N
         changed = await _git(repo, env, "diff", "--name-only", "--no-renames", "-z", base, ref)
         if hit := deploy_files([name for name in changed.split("\0") if name]):
             raise MCPUnavailableError("git push refused: CI and deploy files are left to a person: " + ", ".join(hit[:10]))
+        commit = (await _git(repo, env, "rev-parse", ref)).strip()
         lease = f"--force-with-lease={ref}:{target.pushed.get(branch, '')}"
         await _git(repo, env, "push", "-q", lease, address, f"{ref}:{ref}")
-        target.pushed[branch] = (await _git(repo, env, "rev-parse", ref)).strip()
+        target.pushed[branch] = commit  # known before the push, so nothing can fail in between
     log.info("Pushed branch %s to %s", branch, target.slug)
 
 
