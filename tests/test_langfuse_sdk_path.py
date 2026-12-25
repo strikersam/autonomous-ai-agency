@@ -67,3 +67,16 @@ def test_every_chat_uses_the_same_client(monkeypatch):
     for _ in range(3):
         _call()
     assert len(made) == 1 and calls["sdk"] == 3
+
+
+def test_a_chat_does_not_wait_until_langfuse_has_everything():
+    """On the shared client, flush() waits for the entries of every other chat too."""
+    from unittest.mock import MagicMock
+
+    lf = MagicMock()
+    langfuse_obs._emit_sdk(
+        lf, email="a@b.c", department="eng", model="m", session_id=None, prompt_id=None, messages=[],
+        output_text="ok", prompt_tokens=1, completion_tokens=1, meta={}, task_name="chat",
+    )
+    lf.trace.return_value.generation.assert_called_once()
+    lf.flush.assert_not_called()

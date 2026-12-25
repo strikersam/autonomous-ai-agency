@@ -434,7 +434,7 @@ def _emit_sdk(
         },
         metadata=meta,
     )
-    lf.flush()
+    # No flush(): the SDK sends in the background, and a flush would wait for every other chat's entries.
 
 
 def emit_chat_observation(
