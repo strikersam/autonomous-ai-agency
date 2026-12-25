@@ -59,7 +59,7 @@ from services.e2b_config import (
     resolve_e2b_config,
     resolve_sandbox_configs,
 )
-from services import sandbox_extract, sandbox_loss
+from services import sandbox_extract, sandbox_heartbeat, sandbox_loss
 from services.sandbox_git_auth import git_with_credentials, merge_base, split_credentials
 
 log = logging.getLogger("qwen-proxy")
@@ -143,6 +143,7 @@ class E2BSandboxSession:
         self._closed = False
         self._leak_watch: Any = None  # see services.sandbox_leak_trace
         self._last_keepalive = 0.0
+        self._heartbeat: Any = None
         self._preview_hosts: dict[int, str] = {}
         # Track whether the working dir has been seeded (clone or seed_from_worktree).
         # Used by extract_changes_to_worktree to decide whether extraction is safe.
@@ -173,6 +174,7 @@ class E2BSandboxSession:
         log.info("Sandbox opened on provider %s", self._config.provider)
         from services.sandbox_leak_trace import track_open
         self._leak_watch = track_open(self, self._config.provider, str(getattr(self._sandbox, "sandbox_id", "")))
+        self._heartbeat = sandbox_heartbeat.start(self)
         # Ensure the working directory exists.
         try:
             await self._sandbox.commands.run(f"mkdir -p {SANDBOX_WORKDIR}", timeout=10)
@@ -190,6 +192,8 @@ class E2BSandboxSession:
         self._closed = True
         from services.sandbox_leak_trace import mark_closed
         mark_closed(self._leak_watch)
+        if self._heartbeat is not None:
+            self._heartbeat.cancel()
         sb = self._sandbox
         self._sandbox = None
         if sb is None:
