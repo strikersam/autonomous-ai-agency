@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 import httpx
 from packages.ai import inference_policy
 from packages.ai.agent_budget import current_agent, ensure_agent_can_spend, record_agent_spend
+from packages.ai.gemini_transport import gemini_client_options
 from packages.ai.model_policy import drop_denied
 from packages.ai.user_token_quota import ensure_user_within_quota, record_user_tokens
 from packages.ai.response_cache import get_cached, put_cached
@@ -2091,7 +2092,8 @@ class ProviderRouter:
         if provider.type.startswith("emergent-"):
             return await self._post_emergent_chat(provider, payload, timeout_sec)
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout_sec, connect=min(10.0, timeout_sec))
+            timeout=httpx.Timeout(timeout_sec, connect=min(10.0, timeout_sec)),
+            **gemini_client_options(provider.normalized_base_url),
         ) as client:
             if provider.type == "anthropic":
                 response = await client.post(

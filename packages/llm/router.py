@@ -33,6 +33,7 @@ from typing import Any
 import httpx
 
 from packages.ai import inference_policy
+from packages.ai.gemini_transport import gemini_mounts
 from packages.llm.budget import get_budget
 from packages.llm.cache import get_cache, payload_key
 from packages.llm.config import (
@@ -139,11 +140,11 @@ class LLMRouter:
         if self._client is None or self._client.is_closed:
             async with self._client_lock:
                 if self._client is None or self._client.is_closed:
+                    limits = httpx.Limits(max_connections=100, max_keepalive_connections=20)
                     self._client = httpx.AsyncClient(
                         timeout=httpx.Timeout(120.0, connect=10.0),
-                        limits=httpx.Limits(
-                            max_connections=100, max_keepalive_connections=20
-                        ),
+                        limits=limits,
+                        mounts=gemini_mounts(limits=limits),
                         # Never follow a redirect: the privacy mode was checked for the
                         # provider's own endpoint, and a 307 would resend the prompt to a
                         # host nobody checked (a local endpoint redirecting to a cloud).
