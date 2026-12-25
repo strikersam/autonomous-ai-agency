@@ -745,6 +745,9 @@ class InternalAgentAdapter(RuntimeAdapter):
             )
             if tmp is not None:
                 return tmp.name, tmp
+            if spec.context.get("clone_required"):
+                raise RuntimeExecutionError(
+                    self.RUNTIME_ID, f"Could not clone {repo_url}; nothing was changed.", spec.task_id)
         # In a thread: git plus a full workspace copy froze the event loop.
         making = asyncio.ensure_future(
             asyncio.to_thread(self._create_worktree, base_workspace, spec.task_id or "adhoc"))

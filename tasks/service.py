@@ -15,6 +15,7 @@ from packages.config import settings
 from runtimes.base import RuntimeUnavailableError, TaskResult, TaskSpec
 from runtimes.manager import RuntimeManager, get_runtime_manager
 from tasks.verification import (
+    REPORT_ONLY_TAG,
     tag_high_risk,
     WAITING_REASON,
     approval_reason,
@@ -34,6 +35,7 @@ from packages.lifecycle.catalogue import TASK_LIFECYCLE
 
 from packages.runs import task_binding as _runs
 from packages.runs.models import RunState
+from tasks.company_repo import company_id_of, company_ship_context
 from tasks.approval_notice import notify_if_held, request_token
 from tasks.run_lease import claim_task_run, claim_task_run_token, release_task_run  # noqa: F401 (claim_task_run: patched by tests)
 from services.agent_memory import record_task_outcome, resolve_memory_key, with_agent_memory
@@ -65,15 +67,21 @@ class TaskRuleError(ValueError):
 _SELF_REPO_SHIP_CODE_TASK_TYPES = {"portfolio_initiative", "issue", "quick_note", "general"}
 
 
-def _ships_to_own_repo(task: Task, task_type: str) -> bool:
-    """Whether *task* changes the agency's own repository, so its edits must become a pull request.
+def _ships_code(task: Task, task_type: str) -> bool:
+    """Whether *task*'s edits must become a pull request: in its company's repository, else the agency's own.
 
-    The work the agency schedules for itself does ("agency: ..." tasks); without this its approved edits
-    were dropped and the task still ended as Done. A company's scheduled work is about that company.
+    Without this, approved edits of scheduled work were dropped and the task still ended as Done.
+    A report-only job changes no files, so it gets no write access.
     """
     if task_type != "scheduled":
         return task_type in _SELF_REPO_SHIP_CODE_TASK_TYPES
-    return task.source == "scheduler" and not any(tag.startswith("company:") for tag in task.tags or [])
+    return task.source == "scheduler" and REPORT_ONLY_TAG not in (task.tags or [])
+
+
+async def _company_ship_context(task: Task, store: Any) -> dict[str, Any]:
+    """Access to the repository of *task*'s company; empty for the agency's own work."""
+    company_id = company_id_of(task)
+    return await company_ship_context(company_id, store) if company_id else {}
 
 
 async def _owner_may_ship_code(owner_id: str | None) -> bool:
@@ -863,10 +871,8 @@ class TaskExecutionCoordinator:
         self.agent_store = agent_store or get_agent_store()
         self.runtime_manager = runtime_manager or get_runtime_manager()
         self.workspace_root = workspace_root
-        # Company graph store is optional — only used when task.company_id is
-        # set AND E2B is enabled (roadmap ★5 sandbox integration). Lazy-loaded
-        # on first use so a deploy without MongoDB / the company-graph feature
-        # is unaffected.
+        # Optional: only read for a company's task (tasks/company_repo.py), which
+        # falls back to the shared store.
         self._company_graph_store = company_graph_store
         # Default raised 150s → 300s: a full agent run on the FREE cloud brain
         # makes several sequential LLM calls (plan → execute → verify → judge),
@@ -1060,7 +1066,9 @@ class TaskExecutionCoordinator:
             await self.store.update(task)
             await _runs.mark(binding, RunState.RUNNING)
 
-            spec = self._build_spec(task, agent, may_ship=await _owner_may_ship_code(task.owner_id), limit_s=limit_s)
+            may_ship = await _owner_may_ship_code(task.owner_id)
+            company_repo = await _company_ship_context(task, self._company_graph_store) if may_ship else None
+            spec = self._build_spec(task, agent, may_ship=may_ship, limit_s=limit_s, company_repo=company_repo)
             # Per-agent memory (services/agent_memory): the agent's index notes and
             # the notes relevant to this task ride along with the instruction.
             memory_key = await resolve_memory_key(agent.agent_id if agent else None, task_owner=task.owner_id,
@@ -1553,7 +1561,7 @@ class TaskExecutionCoordinator:
         return None
 
     def _build_spec(self, task: Task, agent: AgentDefinition | None, *, may_ship: bool = True,
-                    limit_s: float | None = None) -> TaskSpec:
+                    limit_s: float | None = None, company_repo: dict[str, Any] | None = None) -> TaskSpec:
         task_type = task.task_type or (agent.task_types[0] if agent and agent.task_types else "general")
         runtime_preference = task.runtime_id or (agent.runtime_id if agent else None) or "internal_agent"
         if not may_run_tasks(runtime_preference):
@@ -1615,32 +1623,12 @@ class TaskExecutionCoordinator:
             context["resume"] = {"key": task.task_id, "fingerprint": task_fingerprint(
                 task.title, task.description, task.prompt, [c.body for c in discussion(task)])}
 
-        # ── Onboarded company repo wiring (roadmap ★5 — E2B sandbox) ──────
-        # When a task is bound to a company (task.company_id set) AND the
-        # company has a RepoConnection, resolve repo_url / base_branch /
-        # github_token and inject them into spec.context so the runtime
-        # (E2BAdapter or InternalAgentAdapter) clones the REAL company repo
-        # into the sandbox instead of running against the agency's own
-        # checkout. E2B-enabled check happens here so the legacy path is
-        # untouched when E2B is off — a deploy without E2B_API_KEY continues
-        # to run against the agency checkout exactly as before.
-        if getattr(task, "company_id", None):
-            try:
-                from services.e2b_config import e2b_enabled as _e2b_on
-                if _e2b_on():
-                    repo_info = self._resolve_company_repo(task.company_id)
-                    if repo_info:
-                        context["repo_url"] = repo_info["repo_url"]
-                        context["base_branch"] = repo_info["base_branch"]
-                        context["github_token"] = repo_info["github_token"]
-                        context["company_id"] = task.company_id
-            except Exception as exc:
-                log.warning(
-                    "Task %s company repo resolution failed (continuing with default workspace): %s",
-                    task.task_id, exc,
-                )
-        elif may_ship and _ships_to_own_repo(task, task_type):
-            self._inject_self_repo_ship_context(task, context)
+        # A company's changes go to its own repository or nowhere, never to the agency's.
+        if may_ship and _ships_code(task, task_type):
+            if company_id_of(task):
+                context.update(company_repo or {})
+            else:
+                self._inject_self_repo_ship_context(task, context)
 
         return TaskSpec(
             task_id=task.task_id,
@@ -1710,80 +1698,6 @@ class TaskExecutionCoordinator:
                 "Task %s self-repo context resolution failed (continuing "
                 "report-only): %s", task.task_id, exc,
             )
-
-    def _resolve_company_repo(self, company_id: str) -> dict[str, Any] | None:
-        """Resolve a company's RepoConnection into runtime-ready repo info.
-
-        Returns ``None`` when:
-          * The company doesn't exist.
-          * The company has no RepoConnection (URL-only company — code work
-            pauses ``awaiting_repo_connection`` per the Autonomy Charter).
-          * The CompanyGraphStore isn't reachable (lazy load failure).
-
-        Returns a dict with ``repo_url``, ``base_branch``, ``github_token``
-        when resolution succeeds. The token is read from env (``GITHUB_TOKEN``
-        / ``GH_TOKEN``) — RepoConnection.token_ref is a *reference* into the
-        secrets store, never the token itself, so we resolve it the same way
-        ``mcp_server.workspace.Workspace.clone`` does.
-        """
-        try:
-            store = self._company_graph_store
-            if store is None:
-                # Lazy-load the singleton on first use. Wrapped in try/except
-                # so a deploy without Mongo (or with the company feature off)
-                # degrades gracefully — the task runs against the agency
-                # checkout as before.
-                from services.company_graph_store import get_company_graph_store
-                store = get_company_graph_store()
-                self._company_graph_store = store
-
-            company = None
-            try:
-                company = store.get_company(company_id)
-            except TypeError:
-                # Some store impls are async — try the async path.
-                import asyncio as _asyncio
-                try:
-                    loop = _asyncio.get_event_loop()
-                    if loop.is_running():
-                        # We're inside an event loop already; can't call run
-                        # until. Fall through to None — the runtime will run
-                        # against the default workspace.
-                        company = None
-                    else:
-                        company = _asyncio.run(store.get_company(company_id))
-                except Exception:
-                    company = None
-            if company is None:
-                return None
-
-            repo_conn = getattr(company, "repo_connection", None)
-            if repo_conn is None:
-                return None
-
-            owner = getattr(repo_conn, "owner", None)
-            repo = getattr(repo_conn, "repo", None)
-            if not owner or not repo:
-                return None
-
-            repo_url = f"https://github.com/{owner}/{repo}"
-            base_branch = getattr(repo_conn, "default_branch", "main") or "main"
-            github_token = (
-                os.environ.get("GITHUB_TOKEN")
-                or os.environ.get("GH_TOKEN")
-                or ""
-            )
-            return {
-                "repo_url": repo_url,
-                "base_branch": base_branch,
-                "github_token": github_token,
-            }
-        except Exception as exc:
-            log.debug(
-                "company repo resolution failed for %s: %s",
-                company_id, exc,
-            )
-            return None
 
     async def _independent_check(self, task: Task, result: TaskResult, raw_result: Any) -> Any:
         """Rule 49 for runtimes with no judge of their own: run the independent

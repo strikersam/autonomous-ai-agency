@@ -23,7 +23,7 @@ def test_a_scan_says_that_it_only_reports(schedule):
 
 def test_the_seo_schedule_may_still_fix_what_it_finds():
     seo = next(s for s in COMPANY_SCHEDULES if s["name_suffix"] == "seo-geo-aeo-aio-audit")
-    assert "Open one pull request" in _text(seo) and "change no files" not in _text(seo)
+    assert "the platform opens one pull request" in _text(seo) and "change no files" not in _text(seo)
 
 
 @pytest.mark.parametrize("schedule", COMPANY_SCHEDULES, ids=lambda s: s["name_suffix"])
