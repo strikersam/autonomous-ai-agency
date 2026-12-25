@@ -99,6 +99,21 @@ logging.basicConfig(
 log = logging.getLogger("llm-wiki")
 
 
+# Configuration warnings that must appear exactly once per process. The same
+# misconfiguration can be detected by several independent startup validation
+# blocks (the Telegram webhook check and the generic required-env check), which
+# used to log the identical line two or more times. Message text is unchanged.
+_WARNED_KEYS: set[str] = set()
+
+
+def _warn_config_once(key: str, message: str) -> None:
+    """Log *message* at ERROR level, but only the first time *key* is seen."""
+    if key in _WARNED_KEYS:
+        return
+    _WARNED_KEYS.add(key)
+    log.error(message)
+
+
 _ERROR_LOG_BUFFER: deque[dict[str, object]] = deque(maxlen=250)
 
 # Always-on in-memory activity feed. Mongo-backed activity_log is the durable
@@ -1637,9 +1652,10 @@ def _start_in_web_bot_tasks() -> list:
             base_url = (os.environ.get("RENDER_EXTERNAL_URL")
                         or os.environ.get("SELF_BOOTSTRAP_URL") or "").rstrip("/")
             if not base_url:
-                log.error(
+                _warn_config_once(
+                    "TELEGRAM_WEBHOOK_ENABLED:RENDER_EXTERNAL_URL",
                     "TELEGRAM_WEBHOOK_ENABLED is set but RENDER_EXTERNAL_URL is not — "
-                    "cannot register the webhook; falling back to the getUpdates poller."
+                    "cannot register the webhook; falling back to the getUpdates poller.",
                 )
             else:
                 async def _register() -> None:
