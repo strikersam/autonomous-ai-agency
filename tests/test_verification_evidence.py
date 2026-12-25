@@ -149,7 +149,7 @@ def test_reviewer_approval_contradicted_by_a_failed_step_is_a_failure(monkeypatc
     # Exercise the evidence gate against a legacy approval. The current legacy
     # path also withholds approval for contradictory step evidence, so isolate
     # that path here to prove the independent evidence decision still fails it.
-    monkeypatch.setattr(tv, "_unbacked_reason", lambda _raw: None)
+    monkeypatch.setattr(tv, "_unbacked_reason", lambda *_: None)
     legacy = tv._judge_report(raw)
     assert legacy is not None and legacy.passed  # the old rule would have passed this
     verdict = tv.verification_from_run(raw)
@@ -195,7 +195,8 @@ def test_risk_is_reclassified_from_actual_changes():
 
 def test_medium_risk_verified_run_completes():
     task = Task(owner_id="o", title="t", status=TaskStatus.IN_PROGRESS)
-    tv.settle_success(task, _raw(_contract(), [_step()]), actor="runtime:internal_agent")
+    raw = {**_raw(_contract(), [_step()]), "pr_url": "https://github.com/acme/app/pull/7"}
+    tv.settle_success(task, raw, actor="runtime:internal_agent")
     assert task.status == TaskStatus.DONE
     assert any("Evidence report" in e for e in task.verification.evidence)
 

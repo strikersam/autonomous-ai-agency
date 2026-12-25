@@ -37,6 +37,7 @@ from datetime import datetime
 from typing import Any
 
 from models.company_graph import SpecialistFamily
+from tasks.verification import REPORT_ONLY_TAG
 
 log = logging.getLogger("company_graph.agency")
 
@@ -277,8 +278,8 @@ RUNTIME_IDS: dict[str, str] = {
 # Added to every schedule marked `reports_only`.
 _REPORT_ONLY = (
     "This is a scan: change no files in the repository, commit nothing and open no pull request. "
-    "The result is your report. If something needed for a step does not exist, say so in the "
-    "report and go on; do not build it."
+    "The result is your report. If something needed for a step does not exist or refuses your "
+    "request, say so in the report and go on; do not build it."
 )
 
 
@@ -298,11 +299,11 @@ def schedule_instruction(company: Any, schedule_def: dict[str, Any]) -> str:
         lines.append("Company priorities, most important first:")
         lines.extend(f"{i}. {p}" for i, p in enumerate(priorities, 1))
         lines.append("Put work that advances a higher-ranked priority first, and say "
-                     "which priority each finding, issue or pull request serves.")
+                     "which priority each finding or pull request serves.")
     lines.append(f"Task: {schedule_def['instruction']}")
     if schedule_def.get("reports_only"):
         lines.append(_REPORT_ONLY)
-    return "\n".join(lines)
+    return "\n".join(lines).replace("{company_id}", company.id)
 
 
 class CompanyAgencyService:
@@ -508,11 +509,13 @@ class CompanyAgencyService:
                         # Name taken by another company: keep ours distinct.
                         schedule_name = f"company:{_co_label}-{company_id[-6:]}:{schedule_def['name_suffix']}"
                     instruction = schedule_instruction(company, schedule_def)
+                    report_tags = [REPORT_ONLY_TAG] if schedule_def.get("reports_only") else []
                     # Someone paused it: the replacement must not start running again.
                     paused = bool(existing_jobs) and not any(j.enabled for j in existing_jobs)
                     if existing_jobs and (
                         existing_jobs[0].instruction != instruction
                         or existing_jobs[0].cron != schedule_def["cron"]
+                        or not set(report_tags) <= set(existing_jobs[0].tags or [])
                     ):
                         # Priorities, the task text or the cadence changed: replace the job
                         # under its own name so runs use what the company wants now.
@@ -553,6 +556,7 @@ class CompanyAgencyService:
                             schedule_def["name_suffix"],
                             f"priority-{schedule_def['priority']}",
                             f"runtime-{runtime_id}",
+                            *report_tags,
                         ],
                     )
                     if paused:

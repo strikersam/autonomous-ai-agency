@@ -35,8 +35,15 @@ def test_no_schedule_asks_for_a_company_field_that_does_not_exist(schedule):
 
 @pytest.mark.parametrize("schedule", _SCANS, ids=lambda s: s["name_suffix"])
 def test_a_scan_does_not_ask_for_a_github_issue(schedule):
-    """Agents have no tool to create or list issues, so a scan that needed one was always rejected."""
-    assert "issue" not in schedule["instruction"].lower()
+    """Agents have no tool to create an issue, and a scheduled scan normally cannot list them."""
+    text = schedule_instruction(Company(id="co_x", name="Acme", domain="acme.test"), schedule)
+    assert "issue" not in text.lower()
+
+
+@pytest.mark.parametrize("schedule", COMPANY_SCHEDULES, ids=lambda s: s["name_suffix"])
+def test_a_schedule_names_the_company_in_its_addresses(schedule):
+    text = schedule_instruction(Company(id="co_x", name="Acme", domain="acme.test"), schedule)
+    assert "{company_id}" not in text
 
 
 async def test_the_health_check_names_the_company_and_asks_for_a_report(monkeypatch):

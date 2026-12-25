@@ -447,6 +447,8 @@ class Agency:
         with ``company:{company_id}`` so the task dispatcher routes them
         to the correct company specialists.
         """
+        from tasks.verification import REPORT_ONLY_TAG
+
         directives: list[AgentDirective] = []
         try:
             from services.company_graph_store import get_company_graph_store
@@ -511,7 +513,7 @@ class Agency:
                         "not check and why (for example a refused request). Change no files."
                     ),
                 ))
-                directives[-1].tags = [f"company:{cid}"]
+                directives[-1].tags = [f"company:{cid}", REPORT_ONLY_TAG]
 
             # Every 6th cycle, issue a code-quality or improvement directive
             if self._cycle_count % 6 == 0:
@@ -800,6 +802,7 @@ class Agency:
 
     def _dispatch_directive(self, directive: AgentDirective) -> None:
         from tasks.directive_dedupe import LLM_DIRECTIVE_TAG
+        from tasks.verification import REPORT_ONLY_TAG
         from packages.scheduler.scheduler import get_scheduler
         try:
             scheduler = get_scheduler()
@@ -837,7 +840,7 @@ class Agency:
             # Forward company tags so the task dispatcher routes to
             # the correct company specialists.
             for tag in (directive.tags or []):
-                if tag.startswith("company:") or tag == LLM_DIRECTIVE_TAG:
+                if tag.startswith("company:") or tag in (LLM_DIRECTIVE_TAG, REPORT_ONLY_TAG):
                     job_tags.append(tag)
             job = scheduler.create(
                 name=f"agency: {_name}",

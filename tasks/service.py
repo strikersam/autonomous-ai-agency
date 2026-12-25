@@ -22,8 +22,7 @@ from tasks.verification import (
     human_acceptance,
     is_human_actor,
     rework_or_park,
-    unbacked_note,
-    verification_from_run,
+    task_verdict,
     verification_required,
 )
 from services.sandbox_loss import may_run_tasks
@@ -1882,10 +1881,9 @@ class TaskExecutionCoordinator:
         # Only this run's verdict counts; anything already on the task was about
         # earlier work.
         raw_result = await self._independent_check(task, result, metadata.get("raw_result"))
-        task.verification = verification_from_run(raw_result)
+        task.verification, note = task_verdict(task, raw_result)
         if task.verification is not None and raw_result is not metadata.get("raw_result"):
             task.verification.verifier = "agent:verifier"
-        note = unbacked_note(raw_result)
         if note:
             task.add_log(note, event_type="verification_unbacked", actor=actor, task_status=task.status)
 

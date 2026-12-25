@@ -42,7 +42,14 @@ plan ──► contract ──► execute steps ──► checks per step ──
    Then the existing gate applies: a FAIL is sent back for rework (at most
    `MAX_AUTO_REWORK` = 2 times in a row, then marked `FAILED`), a missing
    verdict waits in review, a PASS completes, and a verified high-risk change
-   waits for a person.
+   waits for a person. Two more rules (`task_verdict`):
+   - **Reports.** A task from a scheduled job tagged `report-only` (the company
+     scans and the health check) needs no test. An approval counts when every
+     step was applied, no file was changed or planned to be, and the run states
+     its findings.
+   - **Delivery.** An approval of changed files counts only when the run's
+     result links the pull request that carries them. Otherwise the task waits
+     in review. A person can still accept it.
 
 ## Check statuses
 

@@ -176,6 +176,7 @@ def test_failed_attempt_is_corrected_and_then_verified(workspace, specs, monkeyp
     assert all(c["status"] == "passed" for c in report2["checks"])
     assert {c["criterion_id"]: c["status"] for c in report2["criteria"]} == {"step-1": "passed", "goal": "passed"}
 
+    second["pr_url"] = "https://github.com/acme/app/pull/7"  # nothing is pushed in this test
     tv.settle_success(task, second, actor="runtime:internal_agent")
     assert task.status == TaskStatus.DONE and task.verification.verdict == "PASS"
     assert any(e.startswith("Evidence report") for e in task.verification.evidence)

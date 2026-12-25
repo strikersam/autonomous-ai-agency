@@ -242,7 +242,7 @@ def test_control_is_live_and_on_by_default():
 
 def test_settle_success_with_judge_approval_is_done():
     task = _task()
-    settle_success(task, RUN, actor="runtime:internal_agent")
+    settle_success(task, {**RUN, "pr_url": "https://github.com/acme/app/pull/7"}, actor="runtime:internal_agent")
     assert task.status is TaskStatus.DONE
     assert task.verification.verdict == "PASS"
 
