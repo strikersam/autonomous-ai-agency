@@ -76,6 +76,20 @@ def start_point(path: str) -> StartPoint | None:
         return None
 
 
+def really_deleted(path: str, start: StartPoint | None, names: list[str]) -> list[str]:
+    """Those of *names* that were in the project at *start* and are gone now."""
+    gone = [n for n in dict.fromkeys(names) if not os.path.lexists(os.path.join(path, n))]
+    if start is None or not gone:
+        return gone  # with no start to compare to, a missing file counts as deleted
+    try:
+        listed = _git(path, "ls-tree", "-r", "-z", "--name-only", start.commit, "--", *(f":(top,literal){n}" for n in gone))
+    except (subprocess.SubprocessError, OSError) as exc:
+        log.warning("Could not check the files a task deleted: %s", exc)
+        return gone  # an unnoticed deletion would end the task as Done
+    there = {os.fsdecode(name) for name in listed.split(b"\0")}
+    return [n for n in gone if n in there]
+
+
 def edit_comments(path: str, start: StartPoint | None, reported: list[str]) -> list[str]:
     """Task comments holding the diff since *start*; files that do not fit are named.
 
@@ -90,7 +104,7 @@ def edit_comments(path: str, start: StartPoint | None, reported: list[str]) -> l
         log.warning("Could not read the edits of a task: %s", exc)
         names = f": {_listed(reported)}" if reported else ""
         return [f"The edits of this run could not be read and are not kept{names}."]
-    head = ("This task does not commit to a repository, so its edits are kept here as a diff. "
+    head = ("These edits are in no pull request, so they are kept here as a diff. "
             "Values that look like a secret are masked.")
     comments = [f"{head} Part {i} of {len(kept)}.\n\n{chunk}" for i, chunk in enumerate(kept, 1)]
     if left_out:

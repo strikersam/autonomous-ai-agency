@@ -1,9 +1,9 @@
 name: Verifier Verdict
 
 # Merge gate for CLAUDE.md rule 49: every PR needs a PASS or PASS+NOTES verdict
-# from an independent verifier (a line "Verdict: PASS" in the PR body or in a
-# comment by the PR author, the repo owner or GitHub Actions). A later FAIL
-# blocks again. Dependabot and PRs labelled verifier-exempt pass.
+# from an independent verifier (a line "Verdict: PASS <full commit id>" in the PR
+# body or in a comment by the PR author, the repo owner or GitHub Actions). It
+# counts only for the commit it names. A later FAIL blocks again. Dependabot and PRs labelled verifier-exempt pass.
 #
 # The result is published as the commit status "Verifier verdict" on the PR's
 # head commit, so a verdict posted as a comment updates the PR (a check run from
