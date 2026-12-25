@@ -276,8 +276,9 @@ test fails, fix the code, not the test.
 **Backend hosting: Altare.** The backend runs on Altare at
 `https://autonomous-ai-agency.go.altare.global` (Render is retired since 2026-12; `render.yaml`
 is kept only for reference). Altare builds and restarts from `master` by itself, so a merge
-ships without a deploy step. `deploy-backend.yml` triggers nothing: run it on manual
-dispatch to confirm the merged commit is the one serving (`/api/health` reports `commit`).
+ships without a deploy step. Altare sometimes drops a push, so `deploy-backend.yml` checks
+after every merge that the commit is serving (`/api/health` reports `commit`) and asks once
+more through the `ALTARE_DEPLOY_HOOK_URL` repository secret.
 Env vars live in the Altare console (server → Environment); operator tunables such as
 `PROVIDER_PRIVACY_MODE` are set in Settings → Platform controls, which persists across deploys.
 
