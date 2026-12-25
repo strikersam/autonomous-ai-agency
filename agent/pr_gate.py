@@ -32,8 +32,8 @@ from agent.empirical_verify import check_env
 log = logging.getLogger("qwen-proxy")
 
 _TEST_TIMEOUT_S = 300
-_CHANGELOGS = ("CHANGELOG.md", "docs/changelog.md")
-_PARITY_SCRIPT = "scripts/check_changelog_parity.py"
+CHANGELOGS = ("CHANGELOG.md", "docs/changelog.md")
+PARITY_SCRIPT = "scripts/check_changelog_parity.py"
 
 # Never changed by an agent PR: the security-sensitive modules of CLAUDE.md
 # rule 15, the app shell, deploy/CI configuration, and this gate with its
@@ -50,7 +50,7 @@ PROTECTED_PATHS: tuple[str, ...] = (
 # Paths whose change does not need a changelog entry.
 _NO_CHANGELOG = ("docs/*", ".claude/state/*", "graphify-out/*", "*.md")
 # Paths a plan does not have to name.
-_SCOPE_EXEMPT = (*_CHANGELOGS, "graphify-out/*", ".claude/state/*", "docs/plans/agent/*")
+_SCOPE_EXEMPT = (*CHANGELOGS, "graphify-out/*", ".claude/state/*", "docs/plans/agent/*")
 
 # Suites that must pass whenever these paths change, whether or not the agent
 # touched a test. The model catalogue tests are what caught #1695 and #1697
@@ -229,18 +229,18 @@ def _check_tests_not_weakened(ctx: _Ctx) -> None:
 
 def _check_changelog(ctx: _Ctx) -> None:
     needs = [f for f in ctx.changed if not _is_test(f) and not _matches(f, _NO_CHANGELOG)
-             and f not in _CHANGELOGS]
+             and f not in CHANGELOGS]
     if not needs:
         return
-    missing = [c for c in _CHANGELOGS if c not in ctx.changed]
+    missing = [c for c in CHANGELOGS if c not in ctx.changed]
     if missing:
         ctx.report.blockers.append(
             "Behaviour change without a changelog entry: add the same entry under "
-            f"'## [Unreleased]' in {' and '.join(_CHANGELOGS)} (missing: {', '.join(missing)})."
+            f"'## [Unreleased]' in {' and '.join(CHANGELOGS)} (missing: {', '.join(missing)})."
         )
         return
-    if (ctx.root / _PARITY_SCRIPT).exists():
-        rc, out = _run([sys.executable, _PARITY_SCRIPT], ctx.root, check_env())
+    if (ctx.root / PARITY_SCRIPT).exists():
+        rc, out = _run([sys.executable, PARITY_SCRIPT], ctx.root, check_env())
         if rc != 0:
             ctx.report.blockers.append(f"Changelog files differ (they must be byte-identical):\n{out}")
             return
@@ -468,6 +468,11 @@ def uncommitted(root: str | Path, files: list[str]) -> list[str]:
     out = _git_out(["git", "--literal-pathspecs", "diff", "--name-only", "-z", "--relative", "HEAD", "--", *files],
                    Path(root))
     return [path for path in out.split("\0") if path]
+
+
+def text_at(root: str | Path, commit: str, path: str) -> str:
+    """The content of *path* in *commit*; "" when it is not there."""
+    return _git_out(["git", "show", f"{commit}:./{path}"], Path(root))
 
 
 def _git_out(argv: list[str], root: Path) -> str:
