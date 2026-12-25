@@ -41,5 +41,5 @@ Each entry compounds into a growing knowledge base for future sessions.
 
 **Context:** Auto-merge on PR #2086.
 **Mistake / Discovery:** The PR body said `**PASS+NOTES**` inside a sentence; `.github/scripts/verifier_verdict.py` only matches a line that starts with `Verdict:`. A cancelled run of the same check (superseded by a newer run) shows a red X while the real status is green.
-**Correction:** Put `Verdict: PASS` or `Verdict: PASS+NOTES` on its own line in the PR body. Re-run a cancelled job with `rerun-failed-jobs` rather than treating it as a failure.
+**Correction:** Put `Verdict: PASS <full commit id>` (or `PASS+NOTES`) on its own line; since 2026-12-25 it counts only for the commit it names. Re-run a cancelled job with `rerun-failed-jobs` rather than treating it as a failure.
 **Pattern:** Write the verdict line in the exact form the gate parses.

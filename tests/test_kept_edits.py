@@ -310,7 +310,7 @@ def test_unreadable_edits_are_reported_not_hidden(tmp_path):
     assert "could not be read" in edit_comments(str(tmp_path), None, [])[0]
 
 
-async def _run(repo, monkeypatch, *, auto_commit=False):
+async def _run(repo, monkeypatch, *, auto_commit=False, pr_url=None, run=None):
     from runtimes.adapters import internal_agent
 
     async def fake_run(self, *args, **kwargs):
@@ -318,9 +318,9 @@ async def _run(repo, monkeypatch, *, auto_commit=False):
         assert root.resolve() != repo.resolve()
         (root / "made.md").write_text("by the task\n", encoding="utf-8")
         return {"steps": [{"status": "applied", "changed_files": ["made.md"]}], "report": "ok",
-                "commits": [], "pr_url": None, "judge": {"verdict": "APPROVED"}}
+                "commits": [], "pr_url": pr_url, "judge": {"verdict": "APPROVED"}}
 
-    monkeypatch.setattr(internal_agent.AgentRunner, "run", fake_run)
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", run or fake_run)
     adapter = internal_agent.InternalAgentAdapter({"workspace_root": str(repo)})
     return await adapter.execute(TaskSpec(
         task_id="t-keep", instruction="x", workspace_path=str(repo), context={"auto_commit": auto_commit}))
@@ -334,9 +334,51 @@ async def test_a_real_run_hands_its_edits_to_the_task(repo, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_run_that_commits_posts_no_diff(repo, monkeypatch):
+async def test_a_run_with_a_pull_request_posts_no_diff(repo, monkeypatch):
+    result = await _run(repo, monkeypatch, auto_commit=True, pr_url="https://github.com/o/r/pull/1")
+    assert result.success and not result.metadata.get("edit_comments")
+
+
+@pytest.mark.asyncio
+async def test_edits_that_reached_no_pull_request_are_kept(repo, monkeypatch):
     result = await _run(repo, monkeypatch, auto_commit=True)
-    assert not result.metadata.get("edit_comments")
+    assert not result.success and "+by the task" in result.metadata["edit_comments"][0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,success", [("README.md", False), ("never-there.md", True)])
+async def test_a_deletion_needs_a_pull_request_too(repo, monkeypatch, name, success):
+    """A file the run made and removed again leaves nothing to deliver."""
+    async def fake_run(self, *_args, **_kwargs):
+        (Path(self.tools.workspace_root) / name).unlink(missing_ok=True)
+        return {"steps": [{"status": "applied", "changed_files": [], "deleted_files": [name]}], "report": "ok",
+                "commits": [], "pr_url": None, "judge": {"verdict": "APPROVED"}}
+
+    result = await _run(repo, monkeypatch, auto_commit=True, run=fake_run)
+    assert result.success is success, result.output
+    assert bool(result.metadata.get("edit_comments")) is not success
+
+
+def test_a_deletion_counts_when_the_start_is_unknown(repo):
+    assert kept_edits.really_deleted(str(repo), None, ["gone.md", "README.md"]) == ["gone.md"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_task_shows_the_edits_it_could_not_publish():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from runtimes.base import TaskResult
+    from tasks.service import TaskExecutionCoordinator, TaskWorkflowService
+
+    coordinator = TaskExecutionCoordinator.__new__(TaskExecutionCoordinator)
+    coordinator.workflow, coordinator.store = TaskWorkflowService(), MagicMock(update=AsyncMock())
+    task = Task(owner_id="u", title="t")
+    task.status = type(task.status).IN_PROGRESS
+    await coordinator._apply_result(task, None, TaskResult(
+        success=False, output="Not delivered", runtime_id="hermes", task_id=task.task_id,
+        metadata={"edit_comments": ["diff one"]}))
+    assert task.status.value == "failed"
+    assert [(c.body, c.kind) for c in task.comments] == [("diff one", "edits")]
 
 
 @pytest.mark.asyncio

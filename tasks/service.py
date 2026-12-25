@@ -66,6 +66,17 @@ class TaskRuleError(ValueError):
 _SELF_REPO_SHIP_CODE_TASK_TYPES = {"portfolio_initiative", "issue", "quick_note", "general"}
 
 
+def _ships_to_own_repo(task: Task, task_type: str) -> bool:
+    """Whether *task* changes the agency's own repository, so its edits must become a pull request.
+
+    The work the agency schedules for itself does ("agency: ..." tasks); without this its approved edits
+    were dropped and the task still ended as Done. A company's scheduled work is about that company.
+    """
+    if task_type != "scheduled":
+        return task_type in _SELF_REPO_SHIP_CODE_TASK_TYPES
+    return task.source == "scheduler" and not any(tag.startswith("company:") for tag in task.tags or [])
+
+
 async def _owner_may_ship_code(owner_id: str | None) -> bool:
     """Whether *owner_id*'s task may run with the platform GitHub token and auto-commit.
 
@@ -1629,7 +1640,7 @@ class TaskExecutionCoordinator:
                     "Task %s company repo resolution failed (continuing with default workspace): %s",
                     task.task_id, exc,
                 )
-        elif task_type in _SELF_REPO_SHIP_CODE_TASK_TYPES and may_ship:
+        elif may_ship and _ships_to_own_repo(task, task_type):
             self._inject_self_repo_ship_context(task, context)
 
         return TaskSpec(
@@ -1852,6 +1863,8 @@ class TaskExecutionCoordinator:
             agent_comment = metadata.get("agent_comment")
             if agent_comment:
                 self.workflow.add_comment(task, author=actor, body=agent_comment)
+            for body in metadata.get("edit_comments") or []:
+                self.workflow.add_comment(task, author=actor, body=body, kind="edits")
             self.workflow.transition(
                 task,
                 TaskStatus.FAILED,

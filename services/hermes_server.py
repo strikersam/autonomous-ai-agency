@@ -118,6 +118,7 @@ def _resolve_model_preference(requested: str | None) -> str | None:
 # it carries the request context, which holds the GitHub token.
 _RETURNED_METADATA = (
     "raw_result", "changed_files", "agent_comment", "task_status", "review_reason", "interrupted",
+    "edit_comments",
 )
 
 

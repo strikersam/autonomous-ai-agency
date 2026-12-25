@@ -4,10 +4,12 @@
 Reads the PR body and its comments and passes only when the most recent
 verdict line from a trusted author is ``PASS`` or ``PASS+NOTES``. A later
 ``FAIL`` overrides an earlier pass, so a re-verification that breaks the
-change blocks it again.
+change blocks it again. A pass counts only for the commit it names, so code
+pushed after the check needs a new verdict.
 
-A verdict line looks like ``Verdict: PASS+NOTES`` (bold markers and a
-leading ``**`` are tolerated). Trusted authors are the PR author's body, the
+A verdict line looks like ``Verdict: PASS+NOTES <full commit id>`` (bold
+markers and a leading ``**`` are tolerated); the commit may also stand on its
+own line, ``Verified-head: <full commit id>``. Trusted authors are the PR author's body, the
 repository owner, and GitHub Actions; a drive-by commenter cannot clear the
 gate. Dependabot PRs and PRs labelled ``verifier-exempt`` are exempt.
 """
@@ -28,6 +30,8 @@ VERDICT_RE = re.compile(
     r"^[ \t*_\-]*verdict\W{0,4}[:\-]\W{0,4}(PASS\+NOTES|PASS|FAIL)\b",
     re.IGNORECASE | re.MULTILINE,
 )
+_HEAD_RE = re.compile(r"^Verified-head:\s*([0-9a-f]{40})\s*$", re.MULTILINE)
+_SHA_RE = re.compile(r"\b[0-9a-f]{40}\b")
 EXEMPT_AUTHORS = frozenset({"dependabot[bot]"})
 EXEMPT_LABEL = "verifier-exempt"
 TRUSTED_BOTS = frozenset({"github-actions[bot]"})
@@ -54,6 +58,19 @@ def last_verdict(text: str) -> str | None:
     return found[-1].upper() if found else None
 
 
+def checked_commit(text: str) -> str | None:
+    """The commit the last verdict in *text* is about, or None when it names none."""
+    plain = _FENCE_RE.sub("", text or "")
+    verdicts = list(VERDICT_RE.finditer(plain))
+    if not verdicts:
+        return None
+    found = _SHA_RE.search(plain[verdicts[-1].end():].split("\n", 1)[0])
+    if found:
+        return found[0]
+    heads = _HEAD_RE.findall(plain)
+    return heads[-1] if heads else None
+
+
 def decide(pr: dict, comments: list[dict], owner: str) -> Decision:
     """Apply the gate to a PR payload and its issue comments (oldest first)."""
     author = (pr.get("user") or {}).get("login", "")
@@ -64,21 +81,26 @@ def decide(pr: dict, comments: list[dict], owner: str) -> Decision:
         return Decision(True, f"exempt: labelled {EXEMPT_LABEL}")
 
     trusted = {x for x in (owner.lower(), author.lower(), *TRUSTED_BOTS) if x}
-    verdict = last_verdict(pr.get("body") or "")
+    source = pr.get("body") or ""
+    verdict = last_verdict(source)
     for comment in comments:
         login = ((comment.get("user") or {}).get("login") or "").lower()
         if login not in trusted:
             continue
         found = last_verdict(comment.get("body") or "")
         if found:
-            verdict = found
+            verdict, source = found, comment["body"]
     if verdict in {"PASS", "PASS+NOTES"}:
+        head = (pr.get("head") or {}).get("sha")
+        if not head or checked_commit(source) != head:
+            return Decision(False, f"the latest {verdict} does not name the current commit: verify it again and "
+                                   "write 'Verdict: PASS <full commit id>'")
         return Decision(True, f"independent verifier verdict: {verdict}")
     if verdict == "FAIL":
         return Decision(False, "latest verifier verdict is FAIL: fix the defects and re-verify")
     return Decision(
         False,
-        "no verifier verdict found. Add a line 'Verdict: PASS' or 'Verdict: PASS+NOTES' "
+        "no verifier verdict found. Add a line 'Verdict: PASS <full commit id>' (or PASS+NOTES) "
         "from an independent verifier to the PR body or a comment (CLAUDE.md rule 49)",
     )
 

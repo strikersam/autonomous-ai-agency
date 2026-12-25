@@ -30,7 +30,7 @@ from packages.task_dirs import TaskDir, claim, release
 from runtimes.adapters.delivery import assess_delivery, clone_repo_workspace
 from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline, only_vanished_files, remove_tree
 from runtimes.adapters.harness_sync import persist_spec, seed_spec
-from runtimes.adapters.kept_edits import edit_comments, start_point
+from runtimes.adapters.kept_edits import edit_comments, really_deleted, start_point
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -663,7 +663,9 @@ class InternalAgentAdapter(RuntimeAdapter):
 
         # Clean up the isolated worktree once the agent is done.
         try:
-            if did_work and not auto_commit:
+            deleted = await asyncio.to_thread(really_deleted, worktree_path, _start, [
+                f for step in steps for f in step.get("deleted_files") or []])
+            if did_work and not (auto_commit and result.get("pr_url")):
                 metadata["edit_comments"] = await asyncio.to_thread(
                     edit_comments, worktree_path, _start, unique_files)
             if _sync_harness:
@@ -677,7 +679,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             output=output_text,
             auto_commit=auto_commit,
             task_type=spec.task_type or "",
-            changed_files=unique_files,
+            changed_files=[*unique_files, *deleted],
             commits=list(result.get("commits") or []),
             pr_url=result.get("pr_url"),
             judge_verdict=judge_verdict,
