@@ -311,6 +311,10 @@ async def test_a_blocked_run_is_not_pushed_and_says_why(
         return {"steps": [{"status": "applied", "changed_files": ["a.py"]}], "report": "All steps applied fine",
                 "judge": {"verdict": verdict, "notes": "Could not be committed."}}
 
+    async def push(session, workdir, target, base, branch):  # tests/test_sandbox_push.py runs the real one
+        assert (target.slug, target.token, branch) == ("owner/repo", "ghp_test_token", "e2b-agent/task-9")
+
+    monkeypatch.setattr("services.sandbox_push.push", push)
     monkeypatch.setattr(patched_agent_runner[1], "run", run)
     fake = _FakeAsyncSandboxClass.next_sandbox = _FakeSandbox()
     result = await E2BAdapter().execute(TaskSpec(

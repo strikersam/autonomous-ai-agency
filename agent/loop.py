@@ -2192,7 +2192,8 @@ class AgentRunner:
         memory_store: UserMemoryStore | None = None,
     ) -> Any:
         refused = branch_guard.tool_refusal(
-            tool, args, repo_url=self.repo_url, base_branch=self.base_branch, one_repo=self.one_repo)
+            tool, args, repo_url=getattr(self, "repo_url", None), base_branch=getattr(self, "base_branch", None),
+            one_repo=getattr(self, "one_repo", False))
         if refused:
             return refused
         # ── A3: Capability Registry dynamic dispatch ─────────────────────────

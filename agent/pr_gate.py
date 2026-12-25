@@ -50,7 +50,9 @@ PROTECTED_PATHS: tuple[str, ...] = (
 # The part of that list that holds in any repository: what runs in CI, steers agents or deploys.
 _PROTECTED_ANYWHERE: tuple[str, ...] = (
     ".github/workflows/*", ".claude/hooks/*", ".claude/settings.json",
-    "wrangler.jsonc", "netlify.toml", "render.yaml", "Dockerfile*",
+    "wrangler.*", "netlify.toml", "render.yaml", "Dockerfile*",
+    ".github/actions/*", ".gitlab-ci.yml", ".circleci/*", "azure-pipelines.yml", "Jenkinsfile", "vercel.json",
+    "fly.toml", "Procfile", "*/Dockerfile*",
 )
 
 # Paths whose change does not need a changelog entry.
@@ -107,6 +109,11 @@ def _norm(path: str) -> str:
 
 def _matches(path: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatch(path, p) for p in patterns)
+
+
+def deploy_files(paths: list[str]) -> list[str]:
+    """Those of *paths* that run in CI, steer agents or deploy: never an agent's to change, in any repository."""
+    return [p for p in paths if _matches(_norm(p), _PROTECTED_ANYWHERE)]
 
 
 def _is_test(path: str) -> bool:

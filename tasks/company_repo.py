@@ -27,8 +27,11 @@ async def _may_use_platform_token(owner_id: str | None) -> bool:
 
     if not owner_id:  # _owner_is_platform takes a missing owner for the platform; write access needs one
         return False
-    # The second finds an admin by user id, which is what a company stores; the first only by email.
-    return await _owner_is_platform(owner_id) or await _owner_may_ship_code(owner_id)
+    if await _owner_is_platform(owner_id):
+        return True
+    # Finds an admin by user id, which is what a company stores; the check above only by email. It also
+    # accepts any name that starts with "system", which is too wide for a company's owner.
+    return not owner_id.startswith("system") and await _owner_may_ship_code(owner_id)
 
 
 async def company_ship_context(company_id: str, store: Any = None) -> dict[str, Any]:

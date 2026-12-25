@@ -1,7 +1,6 @@
 """An agent's own tools never write to a default branch, whatever its name, nor to another company's repository."""
 from __future__ import annotations
 
-import json
 import subprocess  # nosec B404 - fixed git argv in a temp folder
 
 import pytest
@@ -74,6 +73,12 @@ async def test_the_runners_push_tool_asks_the_guard(monkeypatch, tmp_path, gover
     assert await runner._dispatch_tool("git_push", {"branch": "agent/x"}) == "ok"
 
 
+async def test_a_runner_without_a_repository_still_runs_its_tools(tmp_path):
+    runner = AgentRunner.__new__(AgentRunner)  # as the MCP server and some tests build it
+    runner._mcp, runner._get_tool_registry = _Mcp(), lambda: None
+    assert await runner._dispatch_tool_unguarded("git_push", {"branch": "agent/x"}) == "ok"
+
+
 async def test_a_commit_through_the_api_asks_the_guard(monkeypatch, tmp_path):
     runner = AgentRunner(ollama_base="http://x", workspace_root=tmp_path, repo_url=SHOP, base_branch="develop")
     monkeypatch.setattr(runner.github, "commit_changes", lambda **kw: pytest.fail("reached GitHub"))
@@ -136,17 +141,6 @@ async def test_a_second_clone_does_not_open_the_first_branch(monkeypatch):
         await session._git_push(sandbox, {"branch": "develop"})
 
 
-async def test_a_push_names_its_target_and_stays_on_the_cloned_repository(monkeypatch):
-    sandbox = _Sandbox(current="agent/x")
-    session = await _session(monkeypatch, sandbox)
-    assert json.loads(await session._git_push(sandbox, {})) == {"pushed": True}
-    assert sandbox.pushes[0].endswith("origin agent/x:refs/heads/agent/x")
-    sandbox.remote = "https://github.com/agency/own"
-    with pytest.raises(MCPUnavailableError, match="not the repository"):
-        await session._git_push(sandbox, {"branch": "agent/x"})
-    assert len(sandbox.pushes) == 1
-
-
 # ── the checks before a pull request ──────────────────────────────────────
 
 
@@ -157,7 +151,8 @@ def test_another_project_needs_no_agency_changelog(tmp_path, path):
     assert run_pr_gate(tmp_path, [path]).blockers  # the agency's own project keeps its rules
 
 
-@pytest.mark.parametrize("path", [".github/workflows/ci.yml", "Dockerfile", ".claude/settings.json", "netlify.toml"])
+@pytest.mark.parametrize("path", [".github/workflows/ci.yml", "Dockerfile", ".claude/settings.json", "netlify.toml",
+                                  ".gitlab-ci.yml", ".github/actions/x/action.yml", "vercel.json", "deploy/Dockerfile"])
 def test_deploy_and_ci_files_stay_protected_everywhere(tmp_path, path):
     assert "Protected paths" in run_pr_gate(tmp_path, [path], project_rules=False).blockers[0]
 

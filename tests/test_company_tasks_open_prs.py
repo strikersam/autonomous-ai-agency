@@ -105,6 +105,14 @@ async def test_an_admin_known_by_user_id_may_use_it(monkeypatch):
     assert (await cr.company_ship_context("c1", _Store(_company(owner="id-of-an-admin"))))["auto_commit"]
 
 
+async def test_an_owner_whose_name_only_starts_with_system_may_not(monkeypatch):
+    async def _no(owner_id):
+        return False
+
+    monkeypatch.setattr("services.self_company._owner_is_platform", _no)
+    assert await cr.company_ship_context("c1", _Store(_company(owner="system@evil.test"))) == {}
+
+
 async def test_an_ordinary_users_task_gets_no_write_access():
     context = await _context(_task(owner_id="user-7", tags=["company:c1"]), _Store(_company()), may_ship=False)
     assert "auto_commit" not in context and "github_token" not in context
