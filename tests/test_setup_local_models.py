@@ -3,7 +3,7 @@
 Every assertion below is derived from the behaviour that
 ``setup_local_models.py`` actually implements: the real constructor
 defaults, the one ``subprocess.Popen`` call in ``start_services``, the
-20-iteration polling loop, the glob/filter rules in ``scan_models`` and
+20-iteration polling loop, the filter rules in ``scan_models`` and
 the exact strings printed on the "already running" path.
 
 Nothing here touches the network or spawns a process: ``subprocess.run``
@@ -12,6 +12,9 @@ that ``setup_local_models`` itself looks its attributes up on, and the
 loop is driven by patching ``time.sleep``.
 """
 
+from __future__ import annotations
+
+import runpy
 import subprocess
 import time
 from pathlib import Path
@@ -295,3 +298,39 @@ def test_run_exits_on_keyboard_interrupt(setup_obj, capsys):
     assert excinfo.value.code == 1
     out = capsys.readouterr().out
     assert "❌ Setup cancelled." in out
+
+
+def test_the_script_starts_the_wizard(monkeypatch, tmp_path, capsys):
+    """The last line was once cut off (``setup.r``), so the script ended in an AttributeError."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("builtins.input", mock.Mock(side_effect=AssertionError("must not ask")))
+    with mock.patch.object(subprocess, "run", return_value=completed(0)):
+        runpy.run_path(setup_local_models.__file__, run_name="__main__")
+    out = capsys.readouterr().out
+    assert "Setup Wizard" in out and "✅ Setup Complete!" in out
+
+
+def test_start_services_is_not_ready_while_nothing_answers(setup_obj, monkeypatch, capsys):
+    """curl returns 7 when it cannot connect; that was reported as ready."""
+    make_venv_python(setup_obj.repo_path)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    probes = [completed(7), completed(7), completed(0)]
+    with mock.patch.object(subprocess, "Popen"), \
+            mock.patch.object(subprocess, "run", side_effect=probes) as run:
+        assert setup_obj.start_services() is True
+    assert run.call_count == 3
+    assert run.call_args.args[0][-1] == "http://127.0.0.1:8000/health"
+
+    with mock.patch.object(subprocess, "Popen"), \
+            mock.patch.object(subprocess, "run", return_value=completed(7)):
+        assert setup_obj.start_services() is False
+    assert "took too long" in capsys.readouterr().out
+
+
+def test_update_env_changes_only_the_three_model_lines(setup_obj):
+    env = setup_obj.repo_path / ".env"
+    env.write_text("PORT=1\nAGENT_PLANNER_MODEL=a\nAGENT_EXECUTOR_MODEL=b\nAGENT_VERIFIER_MODEL=c\nLAST=2\n")
+    setup_obj.config = {"agent_planner_model": "p", "agent_executor_model": "e", "agent_verifier_model": "v"}
+    assert setup_obj.update_env() is True
+    assert env.read_text() == (
+        "PORT=1\nAGENT_PLANNER_MODEL=p\nAGENT_EXECUTOR_MODEL=e\nAGENT_VERIFIER_MODEL=v\nLAST=2\n")
