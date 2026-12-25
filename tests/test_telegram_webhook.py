@@ -289,3 +289,56 @@ def test_webhook_403_when_secret_unconfigured(client, monkeypatch):
         headers={"X-Telegram-Bot-Api-Secret-Token": SECRET},
     )
     assert resp.status_code == 403
+
+
+
+# ── config-warning de-duplication ────────────────────────────────────────────
+
+
+def test_config_warning_is_emitted_exactly_once_per_process(monkeypatch, caplog):
+    """TELEGRAM_WEBHOOK_ENABLED set with RENDER_EXTERNAL_URL missing used to
+    fill the log with an identical line on every startup check. The warning now
+    goes through one process-wide guard: driving the check repeatedly under the
+    same environment must yield exactly one record, with unchanged text."""
+    import logging
+
+    from backend import server as srv
+
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+
+    srv._WARNED_KEYS.clear()
+    caplog.clear()
+    message = "TELEGRAM_WEBHOOK_ENABLED is set but RENDER_EXTERNAL_URL is not"
+    with caplog.at_level(logging.INFO, logger="llm-wiki"):
+        for _ in range(3):
+            srv._warn_config_once(
+                "TELEGRAM_WEBHOOK_ENABLED:RENDER_EXTERNAL_URL", message
+            )
+
+    assert [r.getMessage() for r in caplog.records] == [message]
+    assert "TELEGRAM_WEBHOOK_ENABLED:RENDER_EXTERNAL_URL" in srv._WARNED_KEYS
+
+
+def test_config_warning_guard_is_resettable_between_cases(monkeypatch, caplog):
+    """The guard is a module-global set, so it must be clearable: a caller that
+    resets it sees the warning again, which is how tests isolate cases."""
+    import logging
+
+    from backend import server as srv
+
+    key = "TELEGRAM_WEBHOOK_ENABLED:RENDER_EXTERNAL_URL"
+    message = "TELEGRAM_WEBHOOK_ENABLED is set but RENDER_EXTERNAL_URL is not"
+
+    srv._WARNED_KEYS.clear()
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="llm-wiki"):
+        srv._warn_config_once(key, message)
+        srv._warn_config_once(key, message)
+    assert len(caplog.records) == 1
+
+    srv._WARNED_KEYS.clear()
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="llm-wiki"):
+        srv._warn_config_once(key, message)
+    assert len(caplog.records) == 1

@@ -99,10 +99,14 @@ logging.basicConfig(
 log = logging.getLogger("llm-wiki")
 
 
-# Configuration warnings that must appear exactly once per process. The same
-# misconfiguration can be detected by several independent startup validation
-# blocks (the Telegram webhook check and the generic required-env check), which
-# used to log the identical line two or more times. Message text is unchanged.
+# Configuration warnings that must appear exactly once per process, keyed by a
+# stable key. Currently a single site emits (the TELEGRAM_WEBHOOK_ENABLED /
+# RENDER_EXTERNAL_URL mismatch checked in _start_in_web_bot_tasks); the guard is
+# what keeps that line single-shot even if a second startup check ever detects
+# the same misconfiguration — such a check must route through this helper rather
+# than logging its own copy. Message text is unchanged.
+# Tests that exercise this deliberately clear _WARNED_KEYS between cases; there
+# is no reset hook because the module-global set is the process-wide fact.
 _WARNED_KEYS: set[str] = set()
 
 
