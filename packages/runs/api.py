@@ -415,11 +415,11 @@ async def retry_run(run_id: str, caller: Caller = Depends(_caller)) -> RunCreate
 
 async def _requeue(store: RunStore, task: Task, new_run: RunRecord, caller: Caller) -> None:
     """Validate the re-queue first, so a rejected retry never leaves a run behind."""
-    task.current_run_id = new_run.run_id
     try:
         TaskWorkflowService(store=get_task_store()).retry(task, actor=caller.actor)
     except (TaskRuleError, ValueError) as exc:
         raise HTTPException(status_code=409, detail="Run cannot be retried") from exc
+    task.current_run_id = new_run.run_id  # after the retry, which detaches a closed task's old run
     try:
         await store.create(new_run)
     except Exception as exc:

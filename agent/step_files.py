@@ -488,7 +488,7 @@ def apply_answer(answer: Answer, view: FileView, clean: Any) -> tuple[str | None
         return None, (f"Your answer also changes {', '.join(answer.others[:3])}, and nothing was written. This request "
                       f"is for one file: return only the change to {answer.target or view.path or answer.path}.")
     if answer.action == "edit":
-        return _changed(answer, view, *_apply_edits(answer.edits, view.text))
+        return _changed(answer, view, *_apply_edits(answer.edits, view.text, answer.path))
     if answer.action == "append":
         if not answer.content.strip():
             return None, "Your answer adds nothing. Return the text to add, or use ACTION: edit."
@@ -513,7 +513,7 @@ def _changed(answer: Answer, view: FileView, text: str | None, problem: str) -> 
 _MIN_LINE_START = 20  # characters; a shorter start of a line says too little about which line is meant
 
 
-def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str) -> tuple[str | None, str]:
+def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str, path: str = "") -> tuple[str | None, str]:
     if not text:
         return None, "That file does not exist yet, so there is nothing to edit. Use ACTION: create."
     lines = text.split("\n")
@@ -523,9 +523,10 @@ def _apply_edits(edits: list[tuple[list[str], list[str]]], text: str) -> tuple[s
         places = _places(lines, search)
         if not places:
             places, search, replace = _line_starts(lines, search, replace)
+        if not places and path.lower().endswith(".md"):
+            places, search, replace = _under_heading(lines, search, replace)
         if len(places) != 1:
-            advice = ("Add surrounding lines to it." if places else
-                      "Copy the lines exactly as shown in the current file, with their indentation.")
+            advice = "Add surrounding lines to it." if places else _advice(lines, search, replace, path)
             return None, (f"Edit {number}: SEARCH matches {len(places)} places in the file; it must match exactly "
                           f"one. {advice} SEARCH began: {search[0][:120]!r}")
         start, end = places[0], places[0] + len(search)
@@ -570,6 +571,161 @@ def _line_starts(lines: list[str], search: list[str],
         return places, search, replace
     whole = lines[places[0] + last].removesuffix("\r")
     return places, [*search[:-1], whole], [*replace[:-1], whole]
+
+
+_HEADING = re.compile(r"#{1,6} \S")
+_ENTRY = re.compile(r"(?:[-*+]|\d{1,9}[.)])\s")
+_TITLE = re.compile(r"# change ?log", re.I)
+_CODE_FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
+
+
+def _outside_code(lines: list[str]) -> list[int]:
+    """The lines of a Markdown text that stand outside fenced code, where a "# comment" is no heading."""
+    outside, fence = [], ""
+    for i, line in enumerate(lines):
+        mark = _CODE_FENCE.match(line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not line[mark.end():].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+        else:
+            outside.append(i)
+    return outside
+
+
+def _under_heading(lines: list[str], search: list[str],
+                   replace: list[str]) -> tuple[list[int], list[str], list[str]]:
+    """The edit reduced to lines added below a heading, when what it quotes around them is inexact.
+
+    It counts only when the replacement keeps every quoted line, so one block of added lines is the whole
+    change, when the heading occurs once and when no added entry is in the file yet. What stands in the
+    file stays as it is.
+    """
+    refused: tuple[list[int], list[str], list[str]] = ([], search, replace)
+    present = [line.rstrip() for line in lines]
+    heading, skipped = _known_heading(present, search)
+    if heading is None or replace[:skipped + 1] != search[:skipped + 1]:
+        return refused
+    quoted, new = [line for line in search[skipped + 1:] if line.strip()], replace[skipped + 1:]
+    before: list[str] = []
+    block: list[int] = []
+    for i, line in enumerate(new):
+        if quoted and _same_line(present, quoted[0], line):
+            quoted.pop(0)
+            before += [] if block else [line]
+        elif line.strip() or block:
+            block.append(i)
+    while block and not new[block[-1]].strip() and block[-1] == len(new) - 1:
+        block.pop()
+    added = [new[i] for i in block]
+    top = _after_quotes(present, heading, before)
+    if quoted or not added or top is None or block != list(range(block[0], block[0] + len(added))):
+        return refused
+    if all(line.rstrip() in ("", *present) for line in added) or _known_entries(present, added):
+        return refused
+    at = block[0]
+    while at and not new[at - 1].strip() and top < len(lines) and not present[top]:  # a quoted blank line, if it is there
+        at, top = at - 1, top + 1
+    kept = lines[top - 1].removesuffix("\r")
+    return [top - 1], [kept], [kept, *added]
+
+
+def _known_heading(present: list[str], search: list[str]) -> tuple[int | None, int]:
+    """Where the heading that *search* starts with stands, and how many quoted lines precede it.
+
+    Only that title may precede it: models put a "# Changelog" on top that is not there. Any other
+    heading that is not in the file once leaves the section unclear.
+    """
+    outside = _outside_code(present)
+    for skipped, line in enumerate(search):
+        if not line.strip():
+            continue
+        places = [i for i in outside if present[i] == line.rstrip()]
+        if len(places) == 1 and _HEADING.match(line):
+            return places[0], skipped
+        if not _TITLE.fullmatch(line.rstrip()):
+            break
+    return None, 0
+
+
+def _line_meant(present: list[str], quote: str) -> int | None:
+    """The one line that *quote* repeats, or begins; ``None`` when it is not clear."""
+    start = quote.rstrip().removesuffix("...").removesuffix("…").rstrip()
+    whole = [i for i, line in enumerate(present) if line and line == quote.rstrip()]
+    found = whole or [i for i, line in enumerate(present) if len(start) >= _MIN_LINE_START and line.startswith(start)]
+    return found[0] if len(found) == 1 else None
+
+
+def _same_line(present: list[str], quote: str, line: str) -> bool:
+    """True when both are the same words, or two quotes of the same line in the file."""
+    if quote.rstrip() == line.rstrip():
+        return True
+    meant = _line_meant(present, quote)
+    return meant is not None and meant == _line_meant(present, line)
+
+
+def _after_quotes(present: list[str], heading: int, before: list[str]) -> int | None:
+    """The line where an addition goes that follows the quotes *before*, or ``None`` when that is not clear.
+
+    A quoted sub-heading leads to where it first stands in the section. The last one is passed over when
+    the section does not have it; a missing section, such as a misspelt one below the title, is not.
+    Any other quote must stand right there.
+    """
+    outside, top = set(_outside_code(present)), heading + 1
+    for number, quote in enumerate(before, 1):
+        at = next((i for i in range(top, len(present)) if present[i]), None)
+        if at is not None and (present[at] == quote.rstrip() or _line_meant(present, quote) == at):
+            top = at + 1
+            heading = at if at in outside and _HEADING.match(quote) else heading
+            continue
+        level = _level(present[heading])
+        if not _HEADING.match(quote) or _level(quote) <= level:
+            return None
+        ends = (i for i in range(heading + 1, len(present))
+                if i in outside and _HEADING.match(present[i]) and _level(present[i]) <= level)
+        found = [i for i in range(top, next(ends, len(present))) if i in outside and present[i] == quote.rstrip()]
+        if found:
+            heading, top = found[0], found[0] + 1
+        elif level == 1 or any(_HEADING.match(later) for later in before[number:]):
+            return None
+    return top
+
+
+def _level(heading: str) -> int:
+    return len(heading) - len(heading.lstrip("#"))
+
+
+def _known_entries(present: list[str], added: list[str]) -> list[str]:
+    """The list entries among *added* that the file already has, in full or in part."""
+    return [line for line in added if _ENTRY.match(line)
+            and (line.rstrip() in present or _line_meant(present, line) is not None)]
+
+
+def _advice(lines: list[str], search: list[str], replace: list[str], path: str) -> str:
+    """What to do about a SEARCH that is not in the file, with the lines that really follow its heading."""
+    advice = "Copy the lines exactly as shown in the current file, with their indentation."
+    if not path.lower().endswith(".md"):
+        return advice
+    present = [line.rstrip() for line in lines]
+    quoted = {line.rstrip() for line in search}
+    known = _known_entries(present, [line for line in replace if line.rstrip() not in quoted])
+    if known:
+        return (f"This line is already in the file: {known[0][:120]!r}. Leave it out; if it was the whole change and "
+                "an earlier edit in this run added it, answer ACTION: none.")
+    heads = [present[i] for i in _outside_code(present) if _HEADING.match(present[i])]
+    missing = next((s.rstrip() for s in search if _HEADING.match(s) and not _TITLE.fullmatch(s.rstrip())
+                    and s.rstrip() not in heads), None)
+    if missing:
+        sections = [line[:120] for line in heads if _level(line) <= _level(missing)][:4]
+        return f"{advice} The file has no heading {missing[:120]!r}. Its first headings are: {sections}."
+    quoted_heads = [line.rstrip() for line in search if _HEADING.match(line) and not _TITLE.fullmatch(line.rstrip())]
+    heading, _ = _known_heading(present, quoted_heads[:1])
+    if heading is None or len(present[heading]) > 200:
+        return advice
+    after = [line[:120] for line in present[heading + 1:heading + 12] if line][:3]
+    return (f"{advice} To add lines below that heading, SEARCH only the line {present[heading]!r} and REPLACE it with "
+            f"that line and yours. What follows it in the file begins: {after}.")
 
 
 def _places(lines: list[str], wanted: list[str]) -> list[int]:

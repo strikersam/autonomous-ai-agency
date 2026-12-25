@@ -32,6 +32,7 @@ STATUS_TO_STATE: dict[str, RunState] = {
     "awaiting_approval": RunState.WAITING_FOR_APPROVAL,
     "done": RunState.SUCCEEDED,
     "failed": RunState.FAILED,
+    "cancelled": RunState.CANCELLED,
 }
 
 

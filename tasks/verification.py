@@ -178,6 +178,19 @@ def _executed(steps: list[dict[str, Any]]) -> bool:
     return any(not _docs_only(s) for s in changed) and not _unchecked(steps)
 
 
+def _documents_checked(raw: dict[str, Any]) -> bool:
+    """A documents-only change the independent verifier read whole and checked in its sandbox.
+
+    Only that second reviewer's run counts (``independent``): the judge of the run that wrote
+    the documents approving them is not enough, and nor is an approval without the checks.
+    """
+    changed = [s for s in raw.get("steps") or [] if s.get("status") == "applied" and s.get("changed_files")]
+    return raw.get("independent") is True and bool(changed) and all(
+        _docs_only(s) and any(isinstance(r, dict) and r.get("check_id") == "docs:content" and r.get("status") == "passed"
+                              for r in s.get("check_results") or [])
+        for s in changed)
+
+
 def _why_unchecked(steps: list[dict[str, Any]]) -> str:
     """What the checks of the untested steps reported, for the waiting note."""
     parts: list[str] = []
@@ -213,7 +226,7 @@ def _ui_proof_gap(raw: dict[str, Any]) -> str | None:
 
 def _unbacked_reason(raw: dict[str, Any]) -> str | None:
     steps = list(raw.get("steps") or [])
-    if not _executed(steps):
+    if not _executed(steps) and not _documents_checked(raw):
         from agent import empirical_verify
 
         if not empirical_verify.enabled():
@@ -229,6 +242,10 @@ def _unbacked_reason(raw: dict[str, Any]) -> str | None:
             )
         changed = [s for s in steps if s.get("status") == "applied" and s.get("changed_files")]
         if changed and all(_docs_only(s) for s in changed):
+            why = next((r.get("reason") for s in changed for r in s.get("check_results") or []
+                        if isinstance(r, dict) and r.get("check_id") == "docs:content" and r.get("reason")), None)
+            if why:
+                return f"its documents are {why}, so it is not verified yet (rule 49)."
             return ("it changed only documentation, which no test can check, so it is not "
                     "verified yet (rule 49). Check the result yourself.")
         return ("no tests or checks were run against it, so it is not verified yet (rule 49). "
@@ -314,6 +331,7 @@ def _judge_report(raw: dict[str, Any] | None) -> TaskVerification | None:
 
 EVIDENCE_VERIFIER = "verifier:evidence"
 HIGH_RISK_TAG = "risk:high-change"
+MAX_TAGS = 20  # per task; tasks.models enforces it
 
 
 def evidence_policy_enforced() -> bool:
@@ -439,6 +457,15 @@ def approval_reason(raw: dict[str, Any] | None) -> str | None:
     return "High-risk change verified; a person must approve it before it is done"
 
 
+def tag_high_risk(task: Any) -> None:
+    """Tag *task* high-risk. A full task gives up its last tag: one with 21 cannot be read back."""
+    tags = list(task.tags or [])
+    if HIGH_RISK_TAG not in tags:
+        if len(tags) >= MAX_TAGS:
+            log.info("Task %s: dropped tag %s to make room for %s", task.task_id, tags[MAX_TAGS - 1], HIGH_RISK_TAG)
+        task.tags = [*tags[:MAX_TAGS - 1], HIGH_RISK_TAG]
+
+
 def hold_for_approval(task: Any, reason: str, *, actor: str) -> None:
     """Park a verified high-risk task in review, out of the review autopilot's reach.
 
@@ -447,8 +474,7 @@ def hold_for_approval(task: Any, reason: str, *, actor: str) -> None:
     """
     from tasks.models import TaskStatus
 
-    if HIGH_RISK_TAG not in (task.tags or []):
-        task.tags = [*(task.tags or []), HIGH_RISK_TAG]
+    tag_high_risk(task)
     task.status = TaskStatus.IN_REVIEW
     task.review_reason = reason
     task.pending_agent_run = False

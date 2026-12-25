@@ -680,3 +680,170 @@ async def test_the_judge_hears_which_files_the_executor_was_asked_to_pick(tmp_pa
 ])
 def test_an_edit_keeps_every_line_ending(search, replace, text, expected):
     assert sf._apply_edits([(search, replace)], text) == (expected, "")
+
+
+@pytest.mark.parametrize("search,replace,text,expected", [
+    (["- **Agents work…"], ["- new", "- **Agents work…"], f"{_LONG}\n", f"- new\n{_LONG}\n"),
+    (["", "- wrong"], ["", "- new", "- wrong"], f"{_LONG}\n", f"- new\n{_LONG}\n"),
+    (["", "- wrong"], ["", "- new", "", "- wrong"], f"\r\n{_LONG}\r\n", f"\r\n- new\r\n\r\n{_LONG}\r\n"),
+    (["- wrong", "- too"], ["- a", "- b", "- wrong", "- too"], "", "- a\n- b\n"),
+])
+def test_lines_added_under_a_heading_need_only_the_heading(search, replace, text, expected):
+    """Production 2026-12-24: 2 of 3 steps done, then the changelog edit "matched 0 places"."""
+    ending = "\r\n" if "\r" in text else "\n"
+    head, other = f"intro{ending}## [Unreleased]{ending}", f"## [1.0]{ending}- x"
+    edit = (["## [Unreleased]", *search], ["## [Unreleased]", *replace])
+    assert sf._apply_edits([edit], head + text + other, "docs/changelog.md") == (head + expected + other, "")
+
+
+@pytest.mark.parametrize("search,replace,text", [
+    (["## A", "- wrong"], ["## A", "- new"], "## A\n- old"),                       # would replace an unseen line
+    (["## A", "- wrong"], ["## A", "- wrong", "- new"], "## A\n- old"),            # added after a line not found
+    (["## A", "- wrong"], ["## A", "- new", "- wrong"], "## A\n- old\n## A\n- b"),  # two such headings
+    (["## A", "- wrong"], ["## B", "- new", "- wrong"], "## A\n- old"),            # changes the heading too
+    (["## A", "- wrong"], ["## A", "- new", "- wrong"], "## A\r\n- old\r\n## A"),    # the same, other line endings
+    (["## A", "- wrong"], ["## A", "- new", "- wrong"], "## A\n- new\n- old"),       # is already there
+    (["## A", "- wrong"], ["## A", "- new", "- b", "- wrong"], "## A\n- b\n- old"),  # one of two is already there
+    (["## A", "- wrong"], ["## A", "- wrong"], "## A\n- old"),                     # adds nothing
+    (["## A", "- wrong"], ["## A", "+ b", "+ new", "- wrong"], "## A\n+ b"),        # the same with another marker
+    (["## A", "- wrong"], ["## A", "1. b", "2. new", "- wrong"], "## A\n1. b"),
+    (["## A", "x():"], ["## A", "@cache", "x():"], "```python\n## A\ny():\n```"),   # a comment in fenced code
+    (["## A", "x():"], ["## A", "@cache", "x():"], "````\n```\n## A\n~~~\n````"),   # the inner fence closes nothing
+])
+def test_an_inexact_edit_under_a_heading_is_refused_when_it_leaves_doubt(search, replace, text):
+    assert sf._apply_edits([(search, replace)], text, "docs/changelog.md")[0] is None
+
+
+def test_a_repeated_sub_heading_is_no_duplicate_entry():
+    edit = (["## A", "- wrong"], ["## A", "### Fixed", "- new", "- wrong"])
+    text = "## A\n- old\n## B\n### Fixed\n- b"
+    assert sf._apply_edits([edit], text, "CHANGELOG.md") == ("## A\n### Fixed\n- new\n- old\n## B\n### Fixed\n- b", "")
+
+
+def test_a_copy_of_the_heading_in_fenced_code_is_no_second_one():
+    edit = (["## A", "- wrong"], ["## A", "- new", "- wrong"])
+    code = "~~~md\n## A\n~~~\n"
+    assert sf._apply_edits([edit], f"{code}## A\n- old", "CHANGELOG.md") == (f"{code}## A\n- new\n- old", "")
+
+
+def test_a_comment_in_code_is_not_a_heading():
+    edit = (["## helpers", "def x():"], ["## helpers", "@cache", "def x():"])
+    assert sf._apply_edits([edit], "## helpers\ndef b():\n    pass", "app.py")[0] is None
+
+
+_OTHER = "- **Checks report what they found** (2026-12-24). A task that only asks for a check."
+
+
+@pytest.mark.parametrize("search,replace,expected", [
+    (["", "### Added", "- x"], ["", "### Added", "- new", "- x"], ["- new", _LONG, _OTHER]),  # no such sub-heading
+    (["", "### Added"], ["", "### Added", "- new"], ["- new", _LONG, _OTHER]),
+    (["", "### Fixed", "- x"], ["", "### Fixed", "- new", "- x"], ["- new", _LONG, _OTHER]),  # it is further down
+    ([_LONG[:60]], ["- new", _LONG[:40]], ["- new", _LONG, _OTHER]),                 # one line, quoted in two lengths
+    (["", _LONG[:60]], ["- new", _LONG[:60]], ["- new", _LONG, _OTHER]),             # a blank line that is not there
+    ([_LONG[:60], _OTHER[:50]], [_LONG[:60], "- new", _OTHER[:50]], [_LONG, "- new", _OTHER]),
+])
+@pytest.mark.parametrize("top", [[], ["# Changelog", ""]])
+def test_the_usual_ways_to_add_a_changelog_line_work(top, search, replace, expected):
+    """Production 2026-12-25: 4 of 15 failed tasks stopped at their changelog edit."""
+    edit = ([*top, "## [Unreleased]", *search], [*top, "## [Unreleased]", *replace])
+    text = "\n".join(["intro", "## [Unreleased]", _LONG, _OTHER, "## [1.0]", "### Fixed", "- a"])
+    done = "\n".join(["intro", "## [Unreleased]", *expected, "## [1.0]", "### Fixed", "- a"])
+    assert sf._apply_edits([edit], text, "CHANGELOG.md") == (done, "")
+
+
+@pytest.mark.parametrize("search,replace", [
+    ([_LONG[:60], "- x"], ["- new", "- x"]),                              # drops a line
+    ([_LONG[:60]], ["- new", _LONG[:60] + " Changed."]),                  # rewrites a line
+    ([_LONG[:60], "- x"], ["- new", _LONG[:60], "- more", "- x"]),        # adds in two places
+    ([_OTHER[:50], "- x"], [_OTHER[:50], "- new", "- x"]),                # that line does not follow the heading
+    (["- x"], ["- new", _OTHER[:50], "- x"]),                             # repeats part of an entry
+])
+def test_a_changelog_edit_that_does_more_than_add_is_refused(search, replace):
+    text = "\n".join(["## A", _LONG, _OTHER, "### Fixed", "- a"])
+    assert sf._apply_edits([(["## A", *search], ["## A", *replace])], text, "CHANGELOG.md")[0] is None
+
+
+def test_a_refused_edit_shows_what_really_follows_the_heading():
+    text = f"## A\n{_LONG}\n{_OTHER}"
+    problem = sf._apply_edits([(["## A", "- x"], ["## A", "- new"])], text, "CHANGELOG.md")[1]
+    assert _LONG[:60] in problem and "SEARCH only the line '## A'" in problem
+    problem = sf._apply_edits([(["## A", "- x"], ["## A", _LONG, "- x"])], text, "CHANGELOG.md")[1]
+    assert "already in the file" in problem and "ACTION: none" in problem
+
+
+_KEPT = """# Changelog
+
+All notable changes.
+
+## [Unreleased]
+
+### Added
+
+- a
+
+### Fixed
+
+- b
+
+## [1.1.0]
+
+### Fixed
+
+- c
+
+### Security
+
+- d
+"""
+
+
+@pytest.mark.parametrize("quoted,above", [
+    (["# Changelog", "", "## [Unreleased]"], "## [Unreleased]\n"),
+    (["# Changelog", "", "## [Unreleased]", "", "### Fixed", ""], "- a\n\n### Fixed\n\n"),
+    (["## [Unreleased]", "", "### Fixed"], "- a\n\n### Fixed\n"),
+    (["## [1.1.0]", "", "### Fixed"], "## [1.1.0]\n\n### Fixed\n"),
+    (["## [Unreleased]", "", "### Removed", ""], "## [Unreleased]\n\n"),  # stands nowhere in that section
+])
+def test_an_entry_lands_in_the_section_the_answer_names(quoted, above):
+    text, problem = sf._apply_edits([([*quoted, "- x"], [*quoted, "- new", "- x"])], _KEPT, "CHANGELOG.md")
+    assert problem == "" and f"{above}- new\n" in text and text.replace("- new\n", "") == _KEPT
+
+
+@pytest.mark.parametrize("quoted,text", [
+    (["## Unreleased", "", "### Security"], _KEPT),               # misspelt: the next heading is in a released version
+    (["## [1.1.0]", "## [Unreleased]"], _KEPT),                   # not in this order
+    (["# Changelog", "", "## Unreleased", "", "### Security"], _KEPT),  # the same with the title on top
+    (["# Changelog", "", "## [1.2.0]", "", "### Security"], _KEPT),
+    (["# Changelog", "", "## Unreleased"], _KEPT),
+    (["## [Unreleased]", "### Removed", "#### Old", "### Fixed"], _KEPT),
+])
+def test_an_entry_is_refused_when_its_section_is_unclear(quoted, text):
+    assert sf._apply_edits([([*quoted, "- x"], [*quoted, "- new", "- x"])], text, "CHANGELOG.md")[0] is None
+
+
+@pytest.mark.parametrize("quoted", [["## Unreleased"], ["## Unreleased", "", "### Security"], ["## [1.2.0]"]])
+@pytest.mark.parametrize("top", [[], ["# Changelog", ""]])
+def test_a_refusal_never_points_to_another_section(top, quoted):
+    edit = ([*top, *quoted, "- x"], [*top, *quoted, "- new", "- x"])
+    problem = sf._apply_edits([edit], _KEPT, "CHANGELOG.md")[1]
+    assert f"no heading {quoted[0]!r}" in problem and "'## [Unreleased]'" in problem
+    assert "SEARCH only the line" not in problem
+
+
+def test_only_a_changelog_title_is_passed_over():
+    text = "# [Unreleased]\n- a\n# 1.1.0\n## Security\n- b\n"
+    edit = (["# Unreleased", "## Security", "- x"], ["# Unreleased", "## Security", "- new", "- x"])
+    assert sf._apply_edits([edit], text, "CHANGELOG.md")[0] is None
+
+
+def test_a_sub_heading_that_repeats_in_its_section_means_the_first():
+    """This repository's own changelog has 27 "### Fixed" below Unreleased."""
+    edit = (["## [Unreleased]", "", "### Fixed", "- x"], ["## [Unreleased]", "", "### Fixed", "- new", "- x"])
+    text = _KEPT.replace("### Added", "### Fixed")
+    assert sf._apply_edits([edit], text, "CHANGELOG.md") == (text.replace("### Fixed\n", "### Fixed\n- new\n", 1), "")
+
+
+def test_a_repeated_list_item_is_normal_outside_markdown():
+    edit = (["  - uses: a@v1", "  - wrong"], ["  - uses: a@v1", "- uses: b@v1", "  - wrong"])
+    problem = sf._apply_edits([edit], "- uses: b@v1\n  - uses: a@v1\n", "ci.yml")[1]
+    assert "Copy the lines exactly" in problem and "already in the file" not in problem

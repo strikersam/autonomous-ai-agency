@@ -178,8 +178,9 @@ def _build_tier_from_yaml(yaml_data: dict[str, Any]) -> dict[str, str]:
 # config doc must never displace it.
 SAFE_DEFAULT_PROVIDER: str = "nvidia"
 # nemotron-3-super-120b-a12b retired 2026-10-30 (HTTP 404, issue #1813).
-# nemotron-3-ultra-550b-a55b promoted; tool calling confirmed by probe run 33220369591.
-SAFE_DEFAULT_MODEL: str = "nvidia/nemotron-3-ultra-550b-a55b"
+# nemotron-3-ultra-550b-a55b answers HTTP 404 since 2026-12-24 (probe run 51574612699);
+# nemotron-3.5-super-vl-120b-a12b answered every probe that day and called tools.
+SAFE_DEFAULT_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 # Provider ids the Brain card recognises. The Literal keeps the Pydantic model
 # strict so a typo in the UI ("cerebrass") fails validation instead of
@@ -205,10 +206,10 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
         "judge":     "openai/gpt-oss-120b",
     },
     "nvidia": {
-        "planner":   "nvidia/nemotron-3-ultra-550b-a55b",
-        "executor":  "nvidia/nemotron-3-ultra-550b-a55b",
-        "verifier":  "nvidia/nemotron-3-ultra-550b-a55b",
-        "judge":     "nvidia/nemotron-3-ultra-550b-a55b",
+        "planner":   "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "executor":  "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "verifier":  "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "judge":     "nvidia/nemotron-3.5-super-vl-120b-a12b",
     },
     "tokenin": {
         "planner":   "myt/deepseek-v4-pro-free",
@@ -399,9 +400,9 @@ PROVIDER_DEFAULT_BASE_URL: dict[str, str] = {
 # the YAML catalog; never reorder existing keys (sort-stable external contract).
 PROVIDER_CANDIDATES: dict[str, list[str]] = {
     "nvidia": [
-        # Promoted to default 2026-10-30: nemotron-3-super retired (HTTP 404,
-        # issue #1813). Tool calling confirmed by probe run 33220369591 (2026-08-28).
-        "nvidia/nemotron-3-ultra-550b-a55b",
+        # Probed 2026-12-24 (run 51628596659, sent as the app sends it): 8 of 8 calls served
+        # and 8 of 8 tool calls. nemotron-3-ultra left the list: HTTP 404.
+        "nvidia/nemotron-3.5-super-vl-120b-a12b",
         # openai/gpt-oss-20b and mistralai/mistral-large-4-1t-a52b removed 2026-12-22:
         # NVIDIA answers HTTP 410 for both. Replaced by two ids that returned
         # tool_calls on catalogue-probe run 51170313298. Mirrors config/models.yaml.
@@ -467,7 +468,6 @@ PROVIDER_CANDIDATES: dict[str, list[str]] = {
     "dashscope": ["qwen-plus", "qwen-max", "qwen-turbo", "qwen-coder-plus"],
     "moonshot": ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
     "openrouter": [
-        "nvidia/nemotron-3-ultra-550b-a55b:free",
         "nvidia/nemotron-3.5-super-vl:free",
         "google/gemma-4-31b-it:free",
         "meta-llama/llama-3.3-70b-instruct",

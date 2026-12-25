@@ -101,11 +101,13 @@ class ContextPruner:
                 result.append(msg)
                 continue
 
-            # Strip <think>...</think> blocks (costly reasoning verbatim, no model value)
-            stripped = _THINK_PATTERN.sub("", content).strip()
+            role = msg.get("role", "")
+            # Strip <think>...</think> blocks (costly reasoning verbatim, no model value).
+            # Only from the model's own turns: a file that merely mentions the tag, shown
+            # in a user message, would lose everything after it.
+            stripped = (_THINK_PATTERN.sub("", content) if role == "assistant" else content).strip()
 
             # Truncate oversized tool outputs (keep first ~2k chars)
-            role = msg.get("role", "")
             if role in ("tool", "function") and len(stripped) > 2000:
                 stripped = stripped[:2000] + " … [tool output truncated by context_pruner]"
 

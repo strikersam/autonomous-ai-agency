@@ -738,7 +738,7 @@ class WorkflowRun:
 
     run_id: str = field(default_factory=lambda: "wfo_" + secrets.token_hex(6))
     started_at: str = field(default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-    status: str = "pending"  # pending → running → awaiting_approval → executing → queued → done | failed
+    status: str = "pending"  # pending → running → awaiting_approval → executing → queued → done | failed | cancelled
 
     # Multi-tenant ownership — set from the originating ExecutionRequest so
     # list_runs/get_run/approve can be scoped per user (admin sees all).
@@ -1174,8 +1174,8 @@ class WorkflowOrchestrator:
             raise ValueError(refusal)
         previous_error, run.error = run.error, None
         result = await self._enqueue_resume(run)
-        if result.status == "failed" and result.error is None:
-            result.error = previous_error  # the queue refused it: keep why it failed
+        if result.status in ("failed", "cancelled") and result.error is None:
+            result.error = previous_error  # the queue refused it: keep why it ended
         return result
 
     async def _enqueue_resume(self, run: WorkflowRun) -> WorkflowRun:
@@ -1342,6 +1342,19 @@ class WorkflowOrchestrator:
         run.approved_by = approved_by
         run.approved_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         log.info("WorkflowOrchestrator: run=%s APPROVED by %s", run_id, approved_by)
+        return run
+
+    async def reject(self, run_id: str, rejected_by: str = "human") -> WorkflowRun:
+        """Cancel a run paused at the ApprovalGate; it never reaches the phases after PLAN.
+
+        Raises ``KeyError`` for an unknown run, else as ``guards.reject_and_persist``.
+        """
+        run = self._runs.get(run_id)
+        if run is None:
+            raise KeyError(f"WorkflowRun {run_id!r} not found")
+        await guards.reject_and_persist(self._get_checkpoint_store(), run, rejected_by)
+        await mirror_run(run)
+        log.info("WorkflowOrchestrator: run=%s REJECTED by %s", run_id, rejected_by)
         return run
 
     async def update_task(

@@ -7,12 +7,14 @@ import logging
 import math
 import os
 import time
+import weakref
 from typing import Any
 from collections.abc import Mapping
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 
+from packages.runs.tree import stop_task
 from tasks.models import (
     ApprovalRequest,
     ClarifyRequest,
@@ -77,13 +79,16 @@ def _safe_ttl(name: str, default: float) -> float:
 # dashboard refresh bursts (N concurrent admin tabs hit one MongoDB query).
 _LIST_ALL_CACHE: dict = {}
 _LIST_ALL_CACHE_TTL: float = _safe_ttl("TASKS_LIST_ALL_CACHE_TTL_SEC", 8.0)
-_LIST_ALL_CACHE_LOCK: asyncio.Lock | None = None
 
 # User-scoped task list cache (board column views). Same 8s default;
 # override via TASKS_LIST_USER_CACHE_TTL_SEC.
 _LIST_USER_CACHE: dict = {}
 _LIST_USER_CACHE_TTL: float = _safe_ttl("TASKS_LIST_USER_CACHE_TTL_SEC", 8.0)
-_LIST_USER_CACHE_LOCK: asyncio.Lock | None = None
+
+# One lock per distinct list query, alive while a request holds it. Equal requests
+# share one database read; different ones do not wait for each other: a board reads
+# a page per column, and one lock for all made the last ones time out (2026-12-24).
+_LIST_LOCKS: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
 # Task counts cache — cheap aggregation but called on every board render.
 _COUNTS_CACHE: dict = {}
@@ -91,18 +96,11 @@ _COUNTS_CACHE_TTL: float = _safe_ttl("TASKS_COUNTS_CACHE_TTL_SEC", 8.0)
 _COUNTS_CACHE_LOCK: asyncio.Lock | None = None
 
 
-def _get_list_all_lock() -> asyncio.Lock:
-    global _LIST_ALL_CACHE_LOCK
-    if _LIST_ALL_CACHE_LOCK is None:
-        _LIST_ALL_CACHE_LOCK = asyncio.Lock()
-    return _LIST_ALL_CACHE_LOCK
-
-
-def _get_list_user_lock() -> asyncio.Lock:
-    global _LIST_USER_CACHE_LOCK
-    if _LIST_USER_CACHE_LOCK is None:
-        _LIST_USER_CACHE_LOCK = asyncio.Lock()
-    return _LIST_USER_CACHE_LOCK
+def _list_lock(cache_key: str) -> asyncio.Lock:
+    lock = _LIST_LOCKS.get(cache_key)
+    if lock is None:
+        lock = _LIST_LOCKS[cache_key] = asyncio.Lock()
+    return lock
 
 
 def _get_counts_lock() -> asyncio.Lock:
@@ -272,7 +270,7 @@ async def list_tasks(
         if cached and time.monotonic() - cached["ts"] < _LIST_ALL_CACHE_TTL:
             tasks = cached["tasks"]
         else:
-            async with _get_list_all_lock():
+            async with _list_lock(cache_key):
                 cached = _LIST_ALL_CACHE.get(cache_key)
                 if cached and time.monotonic() - cached["ts"] < _LIST_ALL_CACHE_TTL:
                     tasks = cached["tasks"]
@@ -286,7 +284,7 @@ async def list_tasks(
         if cached and time.monotonic() - cached["ts"] < _LIST_USER_CACHE_TTL:
             tasks = cached["tasks"]
         else:
-            async with _get_list_user_lock():
+            async with _list_lock(cache_key):
                 cached = _LIST_USER_CACHE.get(cache_key)
                 if cached and time.monotonic() - cached["ts"] < _LIST_USER_CACHE_TTL:
                     tasks = cached["tasks"]
@@ -386,6 +384,9 @@ async def update_task(task_id: str, body: TaskUpdateRequest, request: Request, u
     task, store, actor = await _load_task(request, task_id, user)
     workflow = _get_workflow(request)
     updates = body.model_dump(exclude_none=True)
+    # For these, an explicit null means "none"; for the others it means "leave as is".
+    updates.update({k: None for k in ("story_points", "sprint_id")
+                    if k in body.model_fields_set and getattr(body, k) is None})
 
     if "title" in updates:
         task.title = updates["title"]
@@ -430,6 +431,9 @@ async def update_task(task_id: str, body: TaskUpdateRequest, request: Request, u
             raise HTTPException(status_code=400, detail="Invalid task request") from exc
 
     await store.update(task)
+    if body.status is TaskStatus.WONT_DO:
+        # A run in progress holds its own copy of the task and would save it over this decision.
+        await stop_task(store, task, actor=actor)
     _invalidate_task_caches(user_id=_user_id(user))
     return {"task": task.as_dict()}
 
@@ -655,6 +659,8 @@ async def approve_execution(
     task, store, actor = await _load_task(request, task_id, user)
     workflow = _get_workflow(request)
     try:
+        if body.approve and (body.guidance or "").strip():
+            workflow.add_comment(task, author=actor, body=body.guidance.strip())
         workflow.approve_execution(task, actor=actor, approved=body.approve, reason=body.reason)
     except TaskRuleError as exc:
         raise HTTPException(status_code=400, detail=exc.user_message) from exc
@@ -771,7 +777,10 @@ async def follow_up_task(
 async def escalate_task(task_id: str, request: Request, user: Any = Depends(_current_user)) -> dict[str, Any]:
     task, store, actor = await _load_task(request, task_id, user)
     workflow = _get_workflow(request)
-    workflow.escalate(task, actor=actor)
+    try:
+        workflow.escalate(task, actor=actor)
+    except TaskRuleError as exc:
+        raise HTTPException(status_code=400, detail=exc.user_message) from exc
     await store.update(task)
     _invalidate_task_caches(user_id=_user_id(user))
     return {"task": task.as_dict()}

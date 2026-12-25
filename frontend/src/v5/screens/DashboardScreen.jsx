@@ -2,6 +2,7 @@
 import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import { useSafeData } from '../hooks/useSafeData';
+import { NEWEST_TASKS, OPEN_PAGES, listState, tasksFrom } from '../taskPages';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Sparkline, Donut, BarChart } from '../components/Charts';
 import { Icon } from '../AppShell';
@@ -413,6 +414,7 @@ function CostBreakdownWidget({ data, loading, error, onRetry }) {
 // Mirrors the terminal members of TaskStatus in tasks/models.py.
 const TERMINAL_TASK_STATUSES = new Set(['done', 'failed', 'wont_do']);
 const NEEDS_HUMAN = new Set(['in_review', 'review', 'needs_clarification', 'blocked', 'awaiting_approval']);
+const NEEDS_SHOWN = 5;
 const NEEDS_LABEL = { in_review: 'Ready for review', review: 'Ready for review', needs_clarification: 'Has a question', blocked: 'Stuck', awaiting_approval: 'Needs approval' };
 
 function greeting() {
@@ -431,7 +433,8 @@ function DashboardScreen({ onNavigate } = {}) {
     // /metrics has no time series; the daily request buckets live on /savings.
     usageTrend: '/api/observability/savings?period=week&bucket=day',
     providers: '/api/providers',
-    tasks:     '/api/tasks/?limit=200',
+    tasks:     NEWEST_TASKS,
+    ...OPEN_PAGES,
     // Totals per status: the list above is one page, the counts are not.
     taskCounts: '/api/tasks/counts',
     // Same source the Tasks board uses for its "To be approved" lane.
@@ -451,8 +454,9 @@ function DashboardScreen({ onNavigate } = {}) {
     [data.gated],
   );
   const boardTasks = React.useMemo(
-    () => (data.tasks?.tasks || []).filter(t => !gatedIds.has(t.task_id || t.id)),
-    [data.tasks, gatedIds],
+    () => tasksFrom(data, OPEN_PAGES).filter(t => !gatedIds.has(t.task_id || t.id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.tasks, ...Object.keys(OPEN_PAGES).map(key => data[key]), gatedIds],
   );
 
   // Map /api/tasks/ to the Open Tasks widget (exclude finished/failed)
@@ -590,7 +594,17 @@ function DashboardScreen({ onNavigate } = {}) {
     ...boardTasks
       .filter(t => NEEDS_HUMAN.has(t.status))
       .map(t => ({ id: t.task_id || t.id, title: t.title, status: t.status })),
-  ].slice(0, 5), [gatedTasks, boardTasks]);
+  ], [gatedTasks, boardTasks]);
+
+  const lists = listState(states, ['tasks', 'gated', ...Object.keys(OPEN_PAGES)]);
+  // The lists are capped; the totals per status are not.
+  const waitingTotal = React.useMemo(() => {
+    const { counts, awaiting_approval: gatedBy } = data.taskCounts || {};
+    const total = ['in_review', 'needs_clarification', 'blocked'].reduce((n, s) => n + (Number(counts?.[s]) || 0), 0)
+      + Object.values(gatedBy || {}).reduce((n, v) => n + (Number(v) || 0), 0);
+    return Math.max(total, needsYou.length);
+  }, [data.taskCounts, needsYou]);
+  const more = waitingTotal - Math.min(needsYou.length, NEEDS_SHOWN);
 
   const [detailsOpen, setDetailsOpen] = React.useState(() => {
     try { return localStorage.getItem('home_details_open') === '1'; } catch { return false; }
@@ -607,9 +621,13 @@ function DashboardScreen({ onNavigate } = {}) {
       ? `Your team cannot work: no AI provider can take a request. ${brainCheck.explanation || brainCheck.detail || ''}`.trim()
       : !systemOk
         ? 'Some systems are not responding. Your team may be slower than usual.'
-        : needsYou.length
-          ? `Everything is running. ${needsYou.length === 1 ? 'One thing needs' : `${needsYou.length} things need`} your decision.`
-          : 'Everything is running. Nothing needs you right now.';
+        : waitingTotal
+          ? `Everything is running. ${waitingTotal === 1 ? 'One thing needs' : `${waitingTotal} things need`} your decision.`
+          : lists.error
+            ? 'Everything is running, but your tasks could not be loaded.'
+            : lists.loading
+              ? 'Checking what needs you…'
+              : 'Everything is running. Nothing needs you right now.';
 
   return (
     <div className="dash">
@@ -624,14 +642,21 @@ function DashboardScreen({ onNavigate } = {}) {
 
       <section className="dash-section" aria-labelledby="needs-you">
         <h2 id="needs-you" className="dash-h2">Needs you</h2>
-        {needsYou.length === 0 ? (
+        {waitingTotal === 0 && lists.error ? (
+          <p className="dash-empty">
+            <Icon name="AlertTriangle" size={18} style={{ color: 'var(--warning)', flexShrink: 0 }}/>
+            Could not load what needs you ({lists.error}). It is tried again every 30 seconds.
+          </p>
+        ) : waitingTotal === 0 && lists.loading ? (
+          <p className="dash-empty">Checking what needs you…</p>
+        ) : waitingTotal === 0 ? (
           <p className="dash-empty">
             <Icon name="Check" size={18} style={{ color: 'var(--success)', flexShrink: 0 }}/>
             You are all caught up. Approvals and questions from your team will appear here.
           </p>
         ) : (
           <ul className="dash-list">
-            {needsYou.map(t => (
+            {needsYou.slice(0, NEEDS_SHOWN).map(t => (
               <li key={t.id}>
                 <button type="button" className="dash-row" onClick={() => onNavigate && onNavigate('tasks')}>
                   <span className="dash-row-mark is-warn" aria-hidden="true"/>
@@ -641,6 +666,14 @@ function DashboardScreen({ onNavigate } = {}) {
                 </button>
               </li>
             ))}
+            {more > 0 && (
+              <li>
+                <button type="button" className="dash-row" onClick={() => onNavigate && onNavigate('tasks')}>
+                  <span className="dash-row-text">{more} more on the board</span>
+                  <Icon name="ChevronRight" size={18} style={{ color: 'var(--text-muted)', flexShrink: 0 }}/>
+                </button>
+              </li>
+            )}
           </ul>
         )}
       </section>

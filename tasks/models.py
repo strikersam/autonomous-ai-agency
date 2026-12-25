@@ -6,11 +6,11 @@ import time
 import secrets
 from datetime import datetime
 from enum import Enum
-from typing import Any, Literal, Union
+from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
-from tasks.verification import TaskVerification
+from tasks.verification import MAX_TAGS, TaskVerification
 
 
 class TaskStatus(str, Enum):
@@ -237,8 +237,8 @@ class Task(BaseModel):
     @field_validator("tags")
     @classmethod
     def validate_tags(cls, v: list[str]) -> list[str]:
-        if len(v) > 20:
-            raise ValueError("Maximum 20 tags per task")
+        if len(v) > MAX_TAGS:
+            raise ValueError(f"Maximum {MAX_TAGS} tags per task")
         return [t.strip()[:64] for t in v if t.strip()]
 
     def touch(self) -> None:
@@ -286,8 +286,12 @@ def goal_ancestry_block(task: Task) -> str:
 
 # ── Request/response schemas ──────────────────────────────────────────────────
 
+# Same limits as Task itself: what a request stores must stay readable.
+TaskTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
+TaskTags = Annotated[list[str], Field(max_length=MAX_TAGS)]
+
 class TaskCreateRequest(BaseModel):
-    title: str = Field(..., min_length=1, max_length=512)
+    title: TaskTitle
     description: str = Field(default="", max_length=32_000)
     prompt: str = Field(default="", max_length=32_000)
     agent_id: str | None = Field(default=None, max_length=64)
@@ -295,7 +299,7 @@ class TaskCreateRequest(BaseModel):
     model_preference: str | None = Field(default=None, max_length=200)
     priority: TaskPriority = TaskPriority.MEDIUM
     task_type: str = Field(default="general", max_length=64)
-    tags: list[str] = Field(default_factory=list)
+    tags: TaskTags = Field(default_factory=list)
     due_date: float | None = None
     requires_approval: bool = False
     status: TaskStatus = TaskStatus.TODO
@@ -307,7 +311,7 @@ class TaskCreateRequest(BaseModel):
 
 
 class TaskUpdateRequest(BaseModel):
-    title: str | None = Field(default=None, max_length=512)
+    title: TaskTitle | None = None
     description: str | None = Field(default=None, max_length=32_000)
     prompt: str | None = Field(default=None, max_length=32_000)
     agent_id: str | None = Field(default=None, max_length=64)
@@ -316,7 +320,7 @@ class TaskUpdateRequest(BaseModel):
     status: TaskStatus | None = None
     priority: TaskPriority | None = None
     task_type: str | None = Field(default=None, max_length=64)
-    tags: list[str] | None = None
+    tags: TaskTags | None = None
     due_date: float | None = None
     requires_approval: bool | None = None
     story_points: int | None = Field(default=None, ge=0, le=100)
@@ -353,6 +357,8 @@ class ExecutionApprovalRequest(BaseModel):
     """Decision on the pre-execution approval gate of a ``requires_approval`` task."""
     approve: bool = True
     reason: str | None = Field(default=None, max_length=2000)
+    # Added to the task as a comment before an approved run starts, so the agent reads it.
+    guidance: str | None = Field(default=None, max_length=10_000)
 
 
 class FollowUpRequest(BaseModel):

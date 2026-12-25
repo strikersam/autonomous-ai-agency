@@ -204,7 +204,7 @@ def e2b_enabled() -> bool:
 
     Activation requires ALL of:
       1. ``E2B_ENABLED`` is not explicitly ``false`` (kill-switch).
-      2. ``E2B_ENABLED=true`` OR ``RUNTIME_E2B_ENABLED=true`` OR
+      2. ``E2B_ENABLED=true`` (or ``auto``, the same: item 3 decides) OR ``RUNTIME_E2B_ENABLED=true`` OR
          ``AGENT_SANDBOX_MODE=e2b`` (explicit opt-in).
       3. ``E2B_API_KEY`` is present and non-empty (checked in
          :func:`resolve_e2b_config`; ``e2b_enabled`` only gates the
@@ -217,6 +217,7 @@ def e2b_enabled() -> bool:
     # or AGENT_SANDBOX_MODE=e2b. A bare key is NOT enough.
     explicit_opt_in = (
         _env_truthy("E2B_ENABLED")
+        or os.environ.get("E2B_ENABLED", "").strip().lower() == "auto"
         or _env_truthy("RUNTIME_E2B_ENABLED")
         or _sandbox_mode_e2b()
     )

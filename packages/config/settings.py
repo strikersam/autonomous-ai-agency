@@ -75,7 +75,7 @@ class Settings:
         self.nvidia_api_key: str = os.environ.get("NVIDIA_API_KEY", "")
         self.nvidia_base_url: str = os.environ.get("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com")
         # nemotron-3-super-120b-a12b retired 2026-10-30 (HTTP 404, issue #1813).
-        self.nvidia_default_model: str = os.environ.get("NVIDIA_DEFAULT_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
+        self.nvidia_default_model: str = os.environ.get("NVIDIA_DEFAULT_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b")
         self.cerebras_api_key: str = os.environ.get("CEREBRAS_API_KEY", "")
         self.groq_api_key: str = os.environ.get("GROQ_API_KEY", "")
         self.anthropic_api_key: str = os.environ.get("ANTHROPIC_API_KEY", "")
@@ -521,6 +521,8 @@ class Settings:
         self.mcp_loopback_only_raw: str = os.environ.get(
             "MCP_LOOPBACK_ONLY", "true"
         ).strip().lower()
+        # How long one dispatched task may run. Read at the start of each run.
+        self.task_execution_timeout_sec_raw: str = os.environ.get("TASK_EXECUTION_TIMEOUT_SEC", "600")
         # Rule 49: a task reaches DONE only with an independent PASS verdict
         # (tasks/verification.py). Off restores the old "agent says done" path.
         self.task_verification_required_raw: str = os.environ.get(
@@ -636,6 +638,15 @@ class Settings:
     def task_resume_enabled(self) -> bool:
         """When True, a re-queued task continues from its last finished step."""
         return self.task_resume_raw in {"1", "true", "yes", "on"}
+
+    @property
+    def task_execution_timeout_sec(self) -> float:
+        """Seconds one dispatched task may run; 600 when unset or not a positive number."""
+        try:
+            value = float(self.task_execution_timeout_sec_raw)
+        except ValueError:
+            return 600.0
+        return value if 0 < value < float("inf") else 600.0
 
     @property
     def task_verification_required(self) -> bool:

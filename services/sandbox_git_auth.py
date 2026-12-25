@@ -63,3 +63,20 @@ async def git_with_credentials(sandbox: Any, repo_url: str, token: str | None) -
             await sandbox.commands.run(f"rm -f {path}", timeout=10)
         except Exception as exc:  # noqa: BLE001 - the sandbox itself is deleted after the task
             log.warning("Sandbox git credentials file was not removed: %s", type(exc).__name__)
+
+
+async def merge_base(shell: Any, sandbox: Any, workdir: str, repo_url: str, number: int, token: str | None) -> str:
+    """The commit pull request *number* started from, fetching all history when the short clone lacks it.
+
+    Without it only the last commit could be compared, and earlier changes would go unseen.
+    """
+    find = f"git -C {workdir} merge-base origin/HEAD HEAD"
+    out = await shell(find, 30)
+    if out["exit_code"] != 0 or not out["stdout"].strip():
+        async with git_with_credentials(sandbox, repo_url, token) as git:
+            await shell(f"cd {workdir} && {git} fetch -q --unshallow origin '+refs/heads/*:refs/remotes/origin/*' "
+                        f"pull/{number}/head", 180)
+        out = await shell(find, 30)
+    if out["exit_code"] != 0 or not out["stdout"].strip():
+        raise RuntimeError("the commit this pull request started from could not be found")
+    return out["stdout"].strip()

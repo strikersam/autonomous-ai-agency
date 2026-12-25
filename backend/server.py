@@ -79,6 +79,7 @@ from router import get_router as _get_model_router
 from runtimes.manager import get_runtime_manager
 from schedules import schedules_router
 from tasks.api import task_router
+from tasks.approval_notice import notify_if_held
 from tasks.store import TaskStore, get_task_store, set_task_store
 from setup import setup_router
 from activation_api import activation_router
@@ -4269,7 +4270,7 @@ def _nvidia_nim_provider_record() -> Optional[Dict]:
     ).rstrip("/").removesuffix("/v1")
     model = (
         # nemotron-3-super-120b-a12b retired 2026-10-30 (HTTP 404, issue #1813).
-        os.environ.get("NVIDIA_DEFAULT_MODEL") or "nvidia/nemotron-3-ultra-550b-a55b"
+        os.environ.get("NVIDIA_DEFAULT_MODEL") or "nvidia/nemotron-3.5-super-vl-120b-a12b"
     )
     return {
         "provider_id": "nvidia-nim",
@@ -8600,6 +8601,7 @@ async def _autonomy_bg_cycle():
                             task.status = "failed"
                             task.error_message = "Execution failed"
                         await store.update(task)
+                        notify_if_held(task)
                         dispatch_status["ran"] = True
                         dispatch_status["result_status"] = task.status
                         dispatch_status["result_error"] = (task.error_message or "")[:100]
@@ -9342,7 +9344,8 @@ async def autonomy_tick(request: Request) -> dict[str, object]:
                             else:
                                 task.status = "failed"
                                 task.error_message = "Execution failed"
-                            await _runs.settle(store, binding, task)
+                            if await _runs.settle(store, binding, task):
+                                notify_if_held(task)
                             result["dispatch"]["ran"] = True
                             result["dispatch"]["result_status"] = task.status
                             result["dispatch"]["result_error"] = (task.error_message or "")[:100]
@@ -10901,6 +10904,18 @@ async def _langfuse_doctor_check() -> _DoctorCheck:
     return _check("pass", f"Keys accepted; {counts}.")
 
 
+def _sandbox_doctor_check() -> _DoctorCheck:
+    """Whether task commands stay off this server. Never raises."""
+    from services import sandbox_loss
+
+    try:
+        status, detail = sandbox_loss.health()
+    except Exception:  # noqa: BLE001 — a diagnostic must never 500
+        log.exception("Doctor sandbox check failed")
+        status, detail = "warn", "Could not read the sandbox settings; see server logs."
+    return _DoctorCheck(id="sandbox", category="Runtime", label="Task sandbox", status=status, detail=detail)
+
+
 async def _disk_doctor_check() -> _DoctorCheck:
     """Disk use against the plan and the task folder budget. Never raises."""
     from services import disk_guard
@@ -11037,6 +11052,7 @@ async def get_doctor_report(user: Optional[dict] = Depends(get_optional_user)) -
     # ── 3. Langfuse: keys accepted and exports landing, not merely keys set ──
     checks.append(await _langfuse_doctor_check())
     checks.append(await _disk_doctor_check())
+    checks.append(_sandbox_doctor_check())
     # ── 3b. Durable runs: do runs survive a restart on this deploy ──
     checks.append(await _run_durability_doctor_check())
 
@@ -11292,6 +11308,7 @@ async def get_public_doctor() -> _DoctorReport:
     # 4b. Langfuse — so a broken trace export is visible without logging in
     checks.append(await _langfuse_doctor_check())
     checks.append(await _disk_doctor_check())
+    checks.append(_sandbox_doctor_check())
 
     # 5. Feature gate status
     workflow_mode = os.environ.get("AGENCY_WORKFLOW_MODE", "orchestrator")

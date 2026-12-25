@@ -336,8 +336,38 @@ class TestTheWorkflowInstallsWhatTheImportNeeds:
         install = [line for line in text.splitlines() if "pip install" in line]
         assert install, "the workflow must install the config dependencies"
         joined = " ".join(install)
-        for package in ("pyyaml", "httpx"):
+        for package in ("pyyaml", "httpx", "pydantic"):
             assert package in joined, f"{package} is needed to load the provider config"
+
+
+class TestTheProbeSendsWhatTheAppSends:
+    """On 2026-12-24 a healthy model looked mute: 8 tokens, spent on thinking."""
+
+    MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+
+    def _provider(self) -> SimpleNamespace:
+        return SimpleNamespace(id="nvidia", kind="openai", type="openai",
+                               base_url="https://x/v1", auth_style="bearer", extra_headers={})
+
+    @pytest.mark.parametrize("model, expected", [
+        (MODEL, {"enable_thinking": False}), ("other/model", None),
+    ])
+    def test_thinking_is_off_as_in_production(self, probe, monkeypatch, model, expected) -> None:
+        sent: list[dict] = []
+
+        def _urlopen(request, timeout):
+            sent.append(json.loads(request.data))
+            raise TimeoutError("stop here")
+
+        monkeypatch.setattr(probe.urllib.request, "urlopen", _urlopen)
+        probe.probe_chat(self._provider(), "k", model)
+        assert sent[0].get("chat_template_kwargs") == expected
+
+    def test_an_empty_reply_says_why(self, probe, monkeypatch, capsys) -> None:
+        choice = {"finish_reason": "length", "message": {"content": "", "reasoning_content": "hmm"}}
+        monkeypatch.setattr(probe, "_request", lambda *a, **k: {"choices": [choice]})
+        assert probe.probe_chat(self._provider(), "k", self.MODEL) == (True, "HTTP 200")
+        assert "no text; finish=length, thinking=3 chars" in capsys.readouterr().out
 
 
 class TestAListingFailureDoesNotVetoTheAnswer:

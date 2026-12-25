@@ -1,0 +1,179 @@
+/**
+ * An old task that waits for a person must be visible (production, 2026-12-24).
+ *
+ * The board and Home read only the 200 newest tasks. A task from October in "Review" was
+ * counted ("Review 1, showing the newest 0 of 1") but had no card to approve, and Home
+ * said nothing needed the operator.
+ */
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+vi.mock('../api', () => ({
+  __esModule: true,
+  API: { get: vi.fn() },
+  approveTaskCheckpoint: vi.fn(),
+  approveTaskExecution: vi.fn(),
+  retryBlockedTasks: vi.fn(),
+  updateTask: vi.fn(),
+  getTask: vi.fn(() => new Promise(() => {})),
+  fetchSprints: vi.fn(() => Promise.resolve({ data: { data: [] } })),
+  fetchVelocity: vi.fn(() => Promise.resolve({ data: {} })),
+  fmtErr: (d) => String(d),
+}));
+
+import * as api from '../api';
+import { clearSafeDataCache } from '../v5/hooks/useSafeData';
+import { DashboardScreen } from '../v5/screens/DashboardScreen';
+import TaskBoardScreen from '../v5/screens/TaskBoardScreen';
+import { mergeTaskPages } from '../v5/taskPages';
+
+const task = (id, status, created_at, more = {}) => (
+  { task_id: id, title: `Task ${id}`, status, priority: 'medium', created_at, updated_at: created_at, ...more });
+
+/** A backend with more tasks than one page: the newest page holds only closed ones. */
+function serve(all, newest, { gated = [], fail = [], counts: extra = {} } = {}) {
+  const counts = {};
+  all.forEach((t) => { counts[t.status] = (counts[t.status] || 0) + 1; });
+  Object.assign(counts, extra);
+  api.API.get.mockImplementation((url) => {
+    if (fail.some((part) => url.includes(part))) return Promise.reject(new Error('boom'));
+    const { pathname, searchParams } = new URL(url, 'http://x');
+    if (pathname === '/api/tasks/counts') return Promise.resolve({ data: { counts, awaiting_approval: {} } });
+    if (pathname === '/api/tasks/awaiting-approval') return Promise.resolve({ data: { tasks: gated } });
+    if (pathname === '/api/health') return Promise.resolve({ data: { status: 'ok' } });
+    if (pathname !== '/api/tasks/') return Promise.resolve({ data: {} });
+    const status = searchParams.get('status');
+    return Promise.resolve({ data: { tasks: status ? all.filter((t) => t.status === status) : newest } });
+  });
+}
+
+const closed = [task('closed', 'wont_do', 900)];
+
+beforeEach(() => { vi.clearAllMocks(); clearSafeDataCache(); });
+
+test('the board shows an old task in review and approves it', async () => {
+  api.updateTask.mockResolvedValue({ data: {} });
+  serve([...closed, task('old', 'in_review', 1)], closed);
+  render(<TaskBoardScreen />);
+  fireEvent.click(await screen.findByText(/Approve & release/));
+  await waitFor(() => expect(api.updateTask).toHaveBeenCalledWith('old', { status: 'done' }));
+});
+
+test.each(['needs_clarification', 'blocked', 'todo', 'in_progress', 'done', 'failed'])('the board shows an old %s task', async (status) => {
+  serve([...closed, task('old', status, 1)], closed);
+  render(<TaskBoardScreen />);
+  expect(await screen.findByText('Task old')).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText(/Showing the newest 0 of/)).toBeNull());
+});
+
+test('Home names an old task that waits for the operator', async () => {
+  serve([...closed, task('old', 'in_review', 1)], closed);
+  render(<DashboardScreen />);
+  expect(await screen.findByText('Task old')).toBeTruthy();
+  expect(screen.queryByText(/You are all caught up/)).toBeNull();
+});
+
+test('Home counts everything that waits, also past the five it lists', async () => {
+  const waiting = [1, 2, 3, 4, 5, 6, 7].map((n) => task(`w${n}`, 'in_review', n));
+  serve([...closed, ...waiting], closed);
+  render(<DashboardScreen />);
+  expect(await screen.findByText('2 more on the board')).toBeTruthy();
+  expect(screen.getAllByText('Ready for review')).toHaveLength(5);
+});
+
+test('a task that moved between two reads appears once, in its latest status', () => {
+  const before = task('t', 'in_progress', 5, { updated_at: 10 });
+  const after = task('t', 'in_review', 5, { updated_at: 20 });
+  for (const pages of [[before, after], [after, before]]) {
+    const merged = mergeTaskPages(...pages.map((t) => ({ tasks: [t] })), null, {});
+    expect(merged.map((t) => t.status)).toEqual(['in_review']);
+  }
+});
+
+test('Home counts past the page limit, from the totals', async () => {
+  serve([...closed, task('w', 'in_review', 1)], closed, { counts: { in_review: 300 } });
+  render(<DashboardScreen />);
+  expect(await screen.findByText(/300 things need your decision/)).toBeTruthy();
+  expect(screen.getByText('299 more on the board')).toBeTruthy();
+});
+
+test.each(['status=in_review', 'awaiting-approval'])('Home does not say "all caught up" when %s cannot be read', async (part) => {
+  serve(closed, closed, { fail: [part] });
+  render(<DashboardScreen />);
+  expect(await screen.findByText(/Could not load what needs you/)).toBeTruthy();
+  expect(screen.queryByText(/all caught up|Nothing needs you/)).toBeNull();
+});
+
+test.each(['status=in_review', 'awaiting-approval'])('the board says so when %s cannot be read', async (part) => {
+  serve(closed, closed, { fail: [part] });
+  render(<TaskBoardScreen />);
+  expect(await screen.findByText(/Could not load tasks/)).toBeTruthy();
+});
+
+test('"Retry all blocked" counts every blocked task and reports a partial retry', async () => {
+  api.retryBlockedTasks.mockResolvedValue({ data: { retried: 5, scanned: 8 } });
+  serve([...closed, task('b', 'blocked', 1)], closed, { counts: { blocked: 8 } });
+  render(<TaskBoardScreen />);
+  fireEvent.click(await screen.findByText(/Retry all blocked \(8\)/));
+  expect(await screen.findByText(/Retried 5 of 8 blocked tasks/)).toBeTruthy();
+});
+
+test.each([
+  ['✓ Approve', { approve: true, reason: 'Approved via dashboard', guidance: 'only staging' }],
+  ['✕', { approve: false, reason: 'only staging' }],
+])('the note on an approval card goes with %s', async (button, body) => {
+  api.approveTaskExecution.mockResolvedValue({ data: {} });
+  serve(closed, closed, { gated: [task('g', 'todo', 1)] });
+  render(<TaskBoardScreen />);
+  fireEvent.change(await screen.findByPlaceholderText(/guidance/), { target: { value: ' only staging ' } });
+  fireEvent.click(screen.getByText(button));
+  await waitFor(() => expect(api.approveTaskExecution).toHaveBeenCalledWith('g', body));
+});
+
+test('an approval the server refuses as unknown is not silent', async () => {
+  api.updateTask.mockRejectedValue({ response: { status: 404 } });
+  serve([...closed, task('old', 'in_review', 1)], closed);
+  render(<TaskBoardScreen />);
+  fireEvent.click(await screen.findByText(/Approve & release/));
+  expect(await screen.findByText(/Not approved/)).toBeTruthy();
+});
+
+test('the board never asks for the big page of mixed tasks', async () => {
+  serve(closed, closed);
+  render(<TaskBoardScreen />);
+  await screen.findByText('Task closed');
+  const lists = api.API.get.mock.calls.map(([url]) => url).filter((url) => url.startsWith('/api/tasks/?'));
+  expect(lists.length).toBeGreaterThan(0);
+  expect(lists.filter((url) => !url.includes('status='))).toEqual([]);
+});
+
+test.each(['Urgent', 'Sprint'])('%s says how many closed tasks it covers', async (view) => {
+  serve(closed, closed, { counts: { wont_do: 568, done: 25 } });
+  render(<TaskBoardScreen />);
+  await screen.findByText('Task closed');
+  expect(screen.queryByText(/closed tasks/)).toBeNull(); // the plain board says it per column
+  fireEvent.click(screen.getByText(new RegExp(`^${view}$`, 'i')));
+  expect(await screen.findByText('Covers the newest 1 of 593 closed tasks.')).toBeTruthy();
+});
+
+test('a list that keeps failing does not leave "Loading tasks…" next to the error', async () => {
+  serve(closed, closed, { fail: ['status=failed'] });
+  api.API.get.mockImplementation(((real) => (url) => (
+    url.includes('status=done') ? new Promise(() => {}) : real(url)))(api.API.get.getMockImplementation()));
+  render(<TaskBoardScreen />);
+  expect(await screen.findByText(/Could not load tasks/)).toBeTruthy();
+  expect(screen.queryByText('Loading tasks…')).toBeNull();
+});
+
+test('a link with a task id opens that task', async () => {
+  serve(closed, closed);
+  window.history.pushState({}, '', '/v5/work?task=task_linked');
+  try {
+    render(<TaskBoardScreen />);
+    await waitFor(() => expect(api.getTask).toHaveBeenCalledWith('task_linked'));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(window.location.search).toBe(''); // closed stays closed
+  } finally {
+    window.history.pushState({}, '', '/');
+  }
+});

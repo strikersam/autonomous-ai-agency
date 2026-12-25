@@ -27,6 +27,7 @@ import time
 from typing import Any
 
 from agent.delegation import task_meta as delegation_task_meta
+from runtimes.adapters.delivery import blocked_output
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -46,8 +47,23 @@ from services.e2b_config import (
 from services.e2b_sandbox import E2BSandboxSession
 from runtimes.quarantine import is_e2b_account_refusal as _is_account_refusal
 from runtimes.quarantine import quarantine, quarantined
+from runtimes.sandbox_wait import waiting_result
+from services.sandbox_loss import SandboxLost, sandbox_required
 
 log = logging.getLogger("runtime.e2b")
+
+
+async def _brain() -> tuple[str, dict[str, str] | None]:
+    """The provider the built-in agent uses, as ``(base URL, headers)``."""
+    try:
+        from services.workflow_orchestrator import resolve_provider_for
+
+        base, headers, _ = await resolve_provider_for("internal_agent")
+        if base:
+            return base, {k: v for k, v in (headers or {}).items() if k != "Content-Type"} or None
+    except Exception:  # noqa: BLE001 - the runner's own provider chain still applies
+        log.warning("Could not resolve a provider for the sandbox runtime", exc_info=True)
+    return "http://localhost:11434", None
 
 
 class E2BAdapter(RuntimeAdapter):
@@ -177,6 +193,7 @@ class E2BAdapter(RuntimeAdapter):
         try:
             # The whole provider chain, not just its first provider (failover).
             session = E2BSandboxSession()
+            session.required = sandbox_required()
             await session.open()
         except Exception as exc:
             # Re-raise as RuntimeExecutionError so the coordinator can record
@@ -185,6 +202,9 @@ class E2BAdapter(RuntimeAdapter):
                 await session.close()
             if _is_account_refusal(exc):
                 quarantine(self.RUNTIME_ID, f"E2B account refused sandbox creation: {exc}")
+            if sandbox_required():
+                return await waiting_result(
+                    self.RUNTIME_ID, spec, SandboxLost(f"no sandbox could be opened: {exc}"))
             raise RuntimeExecutionError(
                 self.RUNTIME_ID,
                 f"E2B sandbox open failed: {exc}",
@@ -195,6 +215,8 @@ class E2BAdapter(RuntimeAdapter):
         # the coordinator's timeout cancelling us.
         try:
             return await self._execute_in_session(spec, session, config, started)
+        except SandboxLost as lost:
+            return await waiting_result(self.RUNTIME_ID, spec, lost)
         finally:
             await asyncio.shield(session.close())
 
@@ -241,7 +263,10 @@ class E2BAdapter(RuntimeAdapter):
                 spec.task_id,
             ) from exc
 
+        ollama_base, provider_headers = await _brain()
         runner = AgentRunner(
+            ollama_base=ollama_base,
+            provider_headers=provider_headers,
             # Host-side staging dir; never written when E2B is attached
             # (runner._mcp is the sandbox). Use tempfile.gettempdir() rather
             # than a hardcoded /tmp so the path resolves correctly on Windows
@@ -324,7 +349,9 @@ class E2BAdapter(RuntimeAdapter):
         # escape to host" — here the "diff" lands directly on the repo via
         # git push, not via a host-side write).
         pushed_branch: str | None = None
-        if repo_url and (spec.context or {}).get("github_token"):
+        judge = result.get("judge") or {}
+        blocked = str(judge.get("verdict") or "").upper() == "BLOCKED"  # nobody reviewed this change
+        if not blocked and repo_url and (spec.context or {}).get("github_token"):
             try:
                 # Create a feature branch for the changes.
                 branch_name = f"e2b-agent/{spec.task_id[:40]}"
@@ -381,11 +408,13 @@ class E2BAdapter(RuntimeAdapter):
         unique_files = sorted(set(changed_files))
 
         output_text = result.get("report") or result.get("summary") or ""
-        judge_verdict = str((result.get("judge") or {}).get("verdict") or "").upper()
         did_work = (
             bool(unique_files)
             or len(output_text.strip()) > 20
-        ) and judge_verdict != "BLOCKED"
+        ) and not blocked
+        if blocked and judge.get("notes"):
+            output_text = blocked_output(str(judge["notes"]), output_text)
+            metadata["agent_comment"] = output_text  # the task's discussion, which the next attempt reads
 
         return TaskResult(
             runtime_id=self.RUNTIME_ID,

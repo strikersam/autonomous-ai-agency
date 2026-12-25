@@ -15,12 +15,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import secrets
 import subprocess
 import threading
 import time
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,6 +41,9 @@ _MARKER_PATTERN = r"#[[:space:]]*(FIXME|TODO|HACK|XXX)[[:space:]]*[:(]"
 # packages and the checkouts agents work in, which can sit inside the repo root.
 _SCAN_EXCLUDED_DIRS = ("tests", ".venv", "venv", "site-packages", "node_modules",
                        "llm-task-*")
+_GREP_LINE = re.compile(r"(.+?):(\d+):(.*)")  # a folder name may hold a colon
+_MARKER_ID = "td_"    # start of the ids this scan gives to markers
+_UNTESTED_ID = "mt_"  # and to modules without a test
 _CRITICAL_CRON = "* * * * *"    # fires within 60 s — for test failures
 _LOW_CRON = "0 9 * * *"         # daily at 9 am — for low-priority issues
 
@@ -299,6 +304,7 @@ class ImprovementLoop:
 
     def _scan_cycle(self) -> list[DetectedIssue]:
         log.info("ImprovementLoop: starting scan cycle")
+        self._retire_solved_findings()
         issues: list[DetectedIssue] = []
         issues.extend(self._scan_test_failures())
         issues.extend(self._scan_todo_fixme())
@@ -431,35 +437,78 @@ class ImprovementLoop:
             )
             issues = []
             for line in result.stdout.splitlines()[:10]:
-                parts = line.split(":", 2)
-                if len(parts) < 3:
+                found = _GREP_LINE.match(line)
+                if not found:
                     continue
-                file_path, line_num, content = parts[0], parts[1], parts[2].strip()
+                file_path, line_num, content = found[1], found[2], found[3].strip()
                 issues.append(DetectedIssue(
-                    issue_id="td_" + secrets.token_hex(4),
+                    issue_id=_MARKER_ID + secrets.token_hex(4),
                     category=IssueCategory.TODO_FIXME,
                     severity=IssueSeverity.MEDIUM,
                     title=f"Code marker in {file_path}:{line_num}",
                     description=f"Unresolved marker: `{content[:200]}`",
                     file_path=file_path,
-                    line_number=int(line_num) if line_num.isdigit() else None,
+                    line_number=int(line_num),
                 ))
             return issues
         except Exception as exc:
             log.warning("ImprovementLoop: todo scan error: %s", exc)
         return []
 
+    def _retire_solved_findings(self) -> None:
+        """Resolve known markers and missing tests that a scan would not report now.
+
+        The CEO reads the active list every cycle, so a finding that is never
+        retired keeps producing new tasks about code that needs none.
+        """
+        tested = self._tested_modules()
+        for issue in self.get_status()["active_issues"]:
+            try:
+                # The id says who filed it: a person's report may carry any title.
+                source, path = str(issue.get("issue_id", ""))[:3], issue.get("file_path")
+                if not path:
+                    continue
+                if source == _MARKER_ID:
+                    stands = self._marker_stands(path, issue.get("line_number"))
+                elif source == _UNTESTED_ID:
+                    stands = (self._repo_root / path).exists() and Path(path).stem not in tested
+                else:
+                    continue
+                if not stands:
+                    self.mark_resolved(issue["issue_id"])
+            except Exception as exc:  # one odd record must not stop the scan
+                log.warning("ImprovementLoop: could not recheck a finding: %s", exc)
+
+    def _tested_modules(self) -> set[str]:
+        return {f.stem.replace("test_", "") for f in (self._repo_root / "tests").glob("test_*.py")}
+
+    def _marker_stands(self, file_path: str, line_number: int | None) -> bool:
+        """Whether the scan would still report a marker on this line."""
+        folders = Path(file_path).parts[:-1]
+        if any(fnmatch(part, skip) for part in folders for skip in _SCAN_EXCLUDED_DIRS):
+            return False
+        try:
+            # Not read_text(): it breaks lines at a lone CR, grep does not.
+            text = (self._repo_root / file_path).read_bytes().decode("utf-8", "replace")
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        lines = text.split("\n")
+        if line_number is None or line_number > len(lines):
+            return False
+        return bool(re.search(_MARKER_PATTERN.replace("[[:space:]]", r"\s"), lines[line_number - 1]))
+
     def _scan_missing_tests(self) -> list[DetectedIssue]:
         try:
-            test_dir = self._repo_root / "tests"
-            existing = {f.stem.replace("test_", "") for f in test_dir.glob("test_*.py")}
+            existing = self._tested_modules()
             issues = []
             for py_file in self._repo_root.glob("*.py"):
                 if py_file.stem.startswith("_") or py_file.stem in ("proxy", "conftest"):
                     continue
                 if py_file.stem not in existing:
                     issues.append(DetectedIssue(
-                        issue_id="mt_" + secrets.token_hex(4),
+                        issue_id=_UNTESTED_ID + secrets.token_hex(4),
                         category=IssueCategory.MISSING_TEST,
                         severity=IssueSeverity.LOW,
                         title=f"No test coverage: {py_file.name}",

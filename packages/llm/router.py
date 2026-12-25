@@ -62,6 +62,7 @@ from packages.llm.retry import RetryBudget, compute_delay, is_retryable
 from packages.llm.strategies import (
     Candidate,
     RoutingContext,
+    explicit_only_last,
     get_strategy,
     strategy_names,
 )
@@ -482,6 +483,7 @@ class LLMRouter:
             # Append the non-fitting models so a context-overflow retry still
             # has somewhere to go rather than failing outright.
             ordered = ordered + [c for c in pool if c not in fitting]
+        ordered = explicit_only_last(ordered, pinned.id if pinned else None)
 
         # local_first_free_cloud: every local endpoint before any cloud one, ahead of
         # the breadth limit, so a faster free cloud model never pre-empts Ollama. Readiness

@@ -103,6 +103,20 @@ async def cancel_tree(store: RunStore, run_id: str, *, reason: str, actor: str,
     return flagged
 
 
+async def stop_task(task_store: Any, task: Any, *, actor: str) -> None:
+    """Stop the run of a task a person closed, and its children. Best effort, never raises."""
+    run_id = getattr(task, "current_run_id", None)
+    if not run_id:
+        return
+    from packages.runs.task_binding import run_store_for
+
+    try:
+        await cancel_tree(run_store_for(task_store), run_id, reason="task closed as won't do",
+                          actor=actor, task_store=task_store)
+    except Exception:
+        log.warning("run tree: could not stop the run of task %s", task.task_id, exc_info=True)
+
+
 async def settle_descendants(store: RunStore, run_id: str, *, reason: str, actor: str,
                              task_store: Any = None) -> int:
     """Cancel and settle every non terminal descendant of *run_id*, running ones included.

@@ -75,7 +75,7 @@ async def test_a_fix_that_did_not_work_keeps_the_verdict_and_the_finished_steps(
 async def test_only_the_fix_itself_is_committed_and_a_lost_commit_is_no_approval(tmp_path, commits_work):
     runner, committed = _Reviewed(_repo(tmp_path / "a"), [NO, YES]), []
     runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
-    runner._commit_step = lambda text, files: committed.append(files) or ("abc" if commits_work else None)
+    runner._commit_step = lambda text, files, deleted=(): committed.append(files) or ("abc" if commits_work else None)
     steps = [{"step_id": n, "status": "applied", "description": "d", "changed_files": [f"f{n}.md"]} for n in (1, 2, 3)]
     commits = []
     judge, paused = await runner._judge_and_revise(
@@ -356,6 +356,7 @@ def test_two_long_answers_both_reach_the_judge_whole():
             {"tool": "finish", "result": f"START{n} " + "word " * 1000 + f"END{n}"}]}
 
     text, shown = findings([step(1), step(2)]), conclusions([step(1), step(2)])
+    assert "Step 1 (applied): d" in text and "Step 2 (applied): d" in text
     for mark in ("START1", "END1", "START2", "END2"):
         assert mark in text and mark in shown
     assert text.startswith("[earlier findings clipped") and len(text) < 20_000
@@ -368,3 +369,188 @@ def test_a_resumed_run_keeps_the_answer_and_marks_what_it_cut():
     saved = _slim({"observations": [{"tool": "finish", "result": "a" * 5000 + "END"},
                                     {"tool": "read_file", "result": "b" * 5000}]})["observations"]
     assert saved[0]["result"].endswith("END") and "[clipped, 5000 chars in total]" in saved[1]["result"]
+
+
+@pytest.mark.parametrize("commits_work", [True, False])
+async def test_an_earlier_file_changed_by_a_later_step_is_committed_before_the_review(tmp_path, commits_work):
+    """Approved and reported as verified, while the pull request held the older file."""
+    import subprocess  # nosec B404 - fixed git argv in a tmp repo
+
+    root = _git_folder(tmp_path / "a")
+    for name in ("[id].md", "i.md"):
+        (root / name).write_text("old", encoding="utf-8")
+    _git_folder(root, ["add", "-A"], ["commit", "-qm", "steps"])
+    (root / "[id].md").write_text("formatted by a command", encoding="utf-8")
+    (root / "i.md").write_text("not this run's file", encoding="utf-8")
+    runner = _Reviewed(root, [YES])
+    runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
+    if not commits_work:
+        runner._commit_step = lambda text, files, deleted=(): None
+    steps, commits = [{"step_id": 1, "status": "applied", "changed_files": ["[id].md"]}], ["base"]
+    judge, _ = await runner._judge_and_revise(
+        PLAN, steps, commits, None, resume=None, restored=0, auto_commit=True, user_id=None, memory_store=None)
+    left = subprocess.run(["git", "diff", "--name-only", "HEAD"],  # nosec B603 B607
+                          cwd=root, capture_output=True, text=True, check=True).stdout.split()
+    assert (judge["verdict"], len(commits), left) == (
+        ("APPROVED", 2, ["i.md"]) if commits_work else ("BLOCKED", 1, ["[id].md", "i.md"]))
+
+
+async def test_the_reviewer_is_told_which_new_files_the_pull_request_lacks(tmp_path):
+    """A command split f1.md in two: the pull request got "see part.md" without part.md, and it was approved."""
+    root = _git_folder(tmp_path / "a")
+    (root / "f1.md").write_text("see part.md", encoding="utf-8")
+    _git_folder(root, ["add", "-A"], ["commit", "-qm", "steps"])
+    runner = _Reviewed(root, [YES])
+    steps = [{"step_id": 1, "status": "applied", "changed_files": ["f1.md"]}]
+    assert "does NOT include" not in await runner._judge_brief(PLAN, steps, ["base"])
+    (root / "part.md").write_text("the content", encoding="utf-8")
+    assert "does NOT include: part.md." in await runner._judge_brief(PLAN, steps, ["base"])
+    assert "does NOT include" not in await runner._judge_brief(PLAN, steps, []), "nothing is committed without a PR"
+
+
+def test_tool_leftovers_and_local_settings_are_not_called_left_out(tmp_path):
+    from agent.pr_gate import left_out
+
+    root = _git_folder(tmp_path / "a")
+    for name in (".coverage", ".env", ".env.local", "run.log", ".coveragerc", ".env.example", ".env.api.sample"):
+        (root / name).write_text("x", encoding="utf-8")
+    assert sorted(left_out(root)) == [".coveragerc", ".env.api.sample", ".env.example"]
+
+
+@pytest.mark.parametrize("now,passes", [("X = 2\n", True), ("def broken(:\n", False)])
+async def test_a_late_edit_is_checked_again(tmp_path, now, passes):
+    """A command changed calc.py after its check: the pass on the old content must not stand for the new one."""
+    from agent.verification_evidence import _collect_checks, _final_fingerprints, _mark_stale
+
+    root = _git_folder(tmp_path / "a")
+    (root / "calc.py").write_text("X = 1\n", encoding="utf-8")
+    _git_folder(root, ["add", "-A"], ["commit", "-qm", "steps"])
+    runner = _Reviewed(root, [YES])
+    runner._applied_content = {"calc.py": "X = 1\n"}
+    assert await runner._empirical_verify_async(["calc.py"]) == []
+    first = {"step_id": 1, "status": "applied", "changed_files": ["calc.py"], **runner._step_evidence(["calc.py"])}
+    steps = [first, {"step_id": 2, "status": "applied", "changed_files": []}]
+    (root / "calc.py").write_text(now, encoding="utf-8")
+    assert await runner._commit_reviewed("late", [], steps)
+    checks, final = _collect_checks(steps), _final_fingerprints(steps)
+    _mark_stale(checks, final)
+    static = [c for c in checks if c.strategy == "static"]
+    assert static[0].status == "untrusted"
+    assert static[0].reason.startswith("superseded" if passes else "stale")
+    assert any(c.status == "passed" for c in static) == passes
+    brief = await runner._judge_brief(PLAN, steps, ["base"])
+    assert ("Checks FAIL on the final files" in brief) == (not passes)
+
+
+async def _late(tmp_path, before, after, **result):
+    """A run that checked *before*, then a command that made the files *after* (None: deleted)."""
+    from agent.verification_evidence import _collect_checks, _coverage, _final_fingerprints, _mark_stale
+
+    root = _git_folder(tmp_path / "a")
+    (root / "tests").mkdir()
+    for name, text in before.items():
+        (root / name).write_text(text, encoding="utf-8")
+    _git_folder(root, ["add", "-A"], ["commit", "-qm", "steps"])
+    runner = _Reviewed(root, [YES])
+    runner._applied_content = dict(before)
+    assert await runner._empirical_verify_async(list(before)) == []
+    steps = [{"step_id": 1, "status": "applied", "changed_files": list(before), **runner._step_evidence(list(before))}]
+    for name, text in after.items():
+        if text is None:
+            (root / name).unlink()
+        else:
+            (root / name).write_text(text, encoding="utf-8")
+    assert await runner._commit_reviewed("late", [], steps)
+    checks, final = _collect_checks(steps), _final_fingerprints(steps)
+    _mark_stale(checks, final)
+
+    class _Both:
+        def mandatory_strategies(self):
+            return ["static", "unit"]
+
+    return runner, steps, _coverage(_Both(), steps, checks, final)[0], [c for c in checks if c.reason.startswith("stale")]
+
+
+CALC, TEST = "X = 1\n", "import calc\n\n\ndef test_x():\n    assert calc.X\n"
+PATHS = "import sys\nsys.path.insert(0, '.')\n"
+
+
+async def test_a_file_deleted_on_purpose_does_not_block_the_rest(tmp_path):
+    files = {"calc.py": CALC, "tests/test_calc.py": PATHS + TEST, "old.py": "Y = 1\n"}
+    runner, steps, gaps, stale = await _late(tmp_path, files, {"old.py": None})
+    assert not gaps and not stale and not runner._late_issues
+    # a later revision carries every file of the run, the deleted one too
+    assert await runner._empirical_verify_async(list(files)) == []
+    assert runner._step_evidence(list(files))["file_fingerprints"]["old.py"] == "deleted"
+
+
+async def test_deleting_a_file_the_rest_needs_blocks_the_pull_request(tmp_path):
+    files = {"calc.py": CALC, "tests/test_calc.py": PATHS + TEST}
+    runner, steps, _, stale = await _late(tmp_path, files, {"calc.py": None})
+    assert stale and runner._late_issues
+    assert "Checks fail on the final files" in (await runner._pr_blockers(steps))[0]
+
+
+async def test_a_surviving_file_that_changed_unchecked_stays_stale(tmp_path, monkeypatch):
+    from agent import empirical_verify
+
+    real, runs = empirical_verify.enabled, []
+    monkeypatch.setattr(empirical_verify, "enabled", lambda: real() and not runs.append(1) and len(runs) < 3)
+    _, _, gaps, stale = await _late(tmp_path, {"calc.py": CALC, "tests/test_calc.py": PATHS + TEST},
+                                    {"calc.py": "X = 2\n"})
+    assert gaps and stale
+
+
+async def test_a_change_far_into_a_long_file_is_noticed_each_time(tmp_path):
+    long = "# " + "x" * 210_000 + "\n"
+    runner, steps, _, _ = await _late(tmp_path, {"calc.py": long + CALC}, {"calc.py": long + "X = 2\n"})
+    first = steps[-1]["file_fingerprints"]["calc.py"]
+    (tmp_path / "a" / "calc.py").write_text(long + "def broken(:\n", encoding="utf-8")
+    assert await runner._commit_reviewed("later still", [], steps)
+    assert runner._late_issues and steps[-1]["file_fingerprints"]["calc.py"] != first
+
+
+async def test_checks_that_rewrite_a_file_did_not_check_what_is_delivered(tmp_path):
+    rewrite = PATHS + "\n\ndef test_x():\n    open('calc.py', 'w').write('X = 3\\n')\n"
+    runner, steps, gaps, _ = await _late(tmp_path, {"calc.py": CALC, "tests/test_calc.py": PATHS + TEST},
+                                         {"tests/test_calc.py": rewrite})
+    assert "rewrites calc.py" in runner._late_issues[0] and gaps
+
+
+async def test_a_key_file_the_reviewer_names_is_never_committed(tmp_path):
+    """The notes only describe the file: naming it must not put it in the branch."""
+    import subprocess  # nosec B404 - fixed git argv in a tmp repo
+
+    root = _git_folder(tmp_path / "a")
+    for n in (1, 2, 3):
+        (root / f"f{n}.md").write_text("v", encoding="utf-8")
+    _git_folder(root, ["add", "-A"], ["commit", "-qm", "steps"])
+    (root / "credentials.json").write_text("{}", encoding="utf-8")
+    runner = _Reviewed(root, [{**NO, "notes": "credentials.json is left out; f1.md is wrong"}, YES])
+    runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
+    steps = [{"step_id": n, "status": "applied", "changed_files": [f"f{n}.md"]} for n in (1, 2, 3)]
+    judge, _ = await runner._judge_and_revise(
+        PLAN, steps, ["base"], None, resume=None, restored=0, auto_commit=True, user_id=None, memory_store=None)
+    names = subprocess.run(["git", "log", "--all", "--format=", "--name-only"],  # nosec B603 B607
+                           cwd=root, capture_output=True, text=True, check=True).stdout.split()
+    assert judge["verdict"] == "APPROVED" and "f1.md" in names and "credentials.json" not in names
+
+
+async def test_a_late_edit_to_one_of_a_steps_files_keeps_the_step_verified(tmp_path):
+    """Only the edited file was checked again, so a step that wrote code and its test stayed unverified."""
+    files = {"calc.py": CALC, "tests/test_calc.py": PATHS + TEST}
+    runner, _, gaps, stale = await _late(tmp_path, files, {"calc.py": "X = 2\n"})
+    assert not gaps and not stale and not runner._late_issues
+
+
+async def test_a_deleted_file_that_a_command_writes_again_is_delivered(tmp_path):
+    """It passed its checks on disk while the pull request lacked it."""
+    import subprocess  # nosec B404 - fixed git argv in a tmp repo
+
+    files = {"calc.py": CALC, "tests/test_calc.py": PATHS + TEST}
+    runner, steps, _, _ = await _late(tmp_path, files, {"calc.py": None})
+    (tmp_path / "a" / "calc.py").write_text("X = 5\n", encoding="utf-8")
+    assert await runner._commit_reviewed("back", [], steps)
+    held = subprocess.run(["git", "show", "HEAD:calc.py"], cwd=tmp_path / "a",  # nosec B603 B607
+                          capture_output=True, text=True, check=True).stdout
+    assert held == "X = 5\n" and not runner._late_issues and "calc.py" not in runner._deleted

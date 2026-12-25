@@ -81,8 +81,9 @@ jobs:
       - name: Install config dependencies
         # packages/llm/__init__ imports the router, which imports httpx, so
         # loading the provider config pulls it in even though the probe itself
-        # only uses urllib. httpx is also what probe_report.py uses.
-        run: python -m pip install --quiet pyyaml httpx
+        # only uses urllib. httpx is also what probe_report.py uses. pydantic is
+        # needed by packages/ai/brain_config, which the config loader imports.
+        run: python -m pip install --quiet pyyaml httpx pydantic
 
       - name: Probe (manual dispatch)
         if: github.event_name == 'workflow_dispatch'

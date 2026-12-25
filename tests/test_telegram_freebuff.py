@@ -203,12 +203,12 @@ def test_parse_callback_wfo_approve_reject():
 class _FakeWfoOrchestrator:
     """Minimal stand-in for WorkflowOrchestrator's approval-gate API."""
 
-    def __init__(self, *, approve_exc: Exception | None = None, cancel_result: bool = True):
+    def __init__(self, *, approve_exc: Exception | None = None, reject_exc: Exception | None = None):
         self.approve_calls: list[tuple[str, str]] = []
         self.approve_async_calls: list[tuple[str, str]] = []
-        self.cancel_calls: list[str] = []
+        self.reject_calls: list[tuple[str, str]] = []
         self._approve_exc = approve_exc
-        self._cancel_result = cancel_result
+        self._reject_exc = reject_exc
 
     def approve(self, run_id: str, approved_by: str = "human"):
         self.approve_calls.append((run_id, approved_by))
@@ -220,9 +220,11 @@ class _FakeWfoOrchestrator:
         self.approve_async_calls.append((run_id, approved_by))
         return SimpleNamespace(run_id=run_id, status="queued")
 
-    def cancel_run(self, run_id: str) -> bool:
-        self.cancel_calls.append(run_id)
-        return self._cancel_result
+    async def reject(self, run_id: str, rejected_by: str = "human"):
+        self.reject_calls.append((run_id, rejected_by))
+        if self._reject_exc is not None:
+            raise self._reject_exc
+        return SimpleNamespace(run_id=run_id, status="cancelled")
 
 
 def _wfo_callback(data: str) -> dict:
@@ -252,14 +254,14 @@ async def test_wfo_approve_resumes_run(captured, monkeypatch):
 
 
 async def test_wfo_reject_cancels_run(captured, monkeypatch):
-    fake = _FakeWfoOrchestrator(cancel_result=True)
+    fake = _FakeWfoOrchestrator()
     monkeypatch.setattr(
         "services.workflow_orchestrator.get_workflow_orchestrator", lambda: fake
     )
 
     await tb._process_callback("tok", _wfo_callback("wfo:reject:wfo_abc123"))
 
-    assert fake.cancel_calls == ["wfo_abc123"]
+    assert fake.reject_calls == [("wfo_abc123", "telegram:42")]
     assert any("Rejected" in a for a in captured["answers"])
     assert any("Rejected" in e[0] and "wfo_abc123" in e[0] for e in captured["edits"])
 
@@ -291,14 +293,14 @@ async def test_wfo_approve_already_resolved(captured, monkeypatch):
 
 
 async def test_wfo_reject_run_not_found(captured, monkeypatch):
-    fake = _FakeWfoOrchestrator(cancel_result=False)
+    fake = _FakeWfoOrchestrator(reject_exc=KeyError("WorkflowRun 'wfo_abc123' not found"))
     monkeypatch.setattr(
         "services.workflow_orchestrator.get_workflow_orchestrator", lambda: fake
     )
 
     await tb._process_callback("tok", _wfo_callback("wfo:reject:wfo_abc123"))
 
-    assert fake.cancel_calls == ["wfo_abc123"]
+    assert fake.reject_calls == [("wfo_abc123", "telegram:42")]
     assert any("not found" in a.lower() for a in captured["answers"])
     assert any("not found" in e[0].lower() for e in captured["edits"])
 

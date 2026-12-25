@@ -30,7 +30,7 @@ from packages.task_dirs import TaskDir, claim, release
 from runtimes.adapters.delivery import assess_delivery, clone_repo_workspace
 from runtimes.adapters.workspace_baseline import copy_ignore, git_baseline, only_vanished_files, remove_tree
 from runtimes.adapters.harness_sync import persist_spec, seed_spec
-from runtimes.adapters.kept_edits import edit_comments, start_point
+from runtimes.adapters.kept_edits import edit_comments, really_deleted, start_point
 from runtimes.base import (
     IntegrationMode,
     RuntimeAdapter,
@@ -42,6 +42,9 @@ from runtimes.base import (
     TaskResult,
     TaskSpec,
 )
+from runtimes.sandbox_wait import waiting_result
+from services.sandbox_extract import left_out, project_name, too_large
+from services.sandbox_loss import SandboxLost, sandbox_required
 
 # Nvidia NIM endpoint — OpenAI-compatible, free tier.
 # NOTE: do NOT include /v1 in the base URL; the downstream OpenAI-compatible
@@ -69,7 +72,7 @@ def _resolve_nvidia_default_model() -> str:
         return SAFE_DEFAULT_MODEL
     except Exception:
         # nemotron-3-super-120b-a12b retired 2026-10-30 (HTTP 404, issue #1813).
-        return "nvidia/nemotron-3-ultra-550b-a55b"
+        return "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 
 _NVIDIA_DEFAULT_MODEL = _resolve_nvidia_default_model()
@@ -380,6 +383,10 @@ class InternalAgentAdapter(RuntimeAdapter):
         removed: list[str] = []  # filled by whoever removes the folder: a retry may reuse its name
         try:
             return await self._execute_in(spec, base_workspace, worktree_path, worktree_tmp, removed)
+        except SandboxLost as lost:
+            if not removed:
+                await self._remove_for_sure(base_workspace, worktree_path, worktree_tmp)
+            return await waiting_result(self.RUNTIME_ID, spec, lost)
         except BaseException:
             if not removed:
                 await _finish_through_cancels(asyncio.to_thread(
@@ -480,8 +487,10 @@ class InternalAgentAdapter(RuntimeAdapter):
         _e2b_session = None
         try:
             from services.e2b_sandbox import maybe_attach_e2b
-            _e2b_session = await maybe_attach_e2b(runner, spec)
+            _e2b_session = await maybe_attach_e2b(runner, spec, required=sandbox_required())
         except Exception as _e2b_exc:  # pragma: no cover - defensive
+            if sandbox_required():
+                raise SandboxLost(f"no sandbox could be attached: {_e2b_exc}") from _e2b_exc
             self._log.debug("E2B attach failed; using local tools: %s", _e2b_exc)
             _e2b_session = None
 
@@ -494,7 +503,7 @@ class InternalAgentAdapter(RuntimeAdapter):
         # run starts; the sandbox and worktree are released either way.
         try:
             await self._seed_sandbox(_e2b_session, spec, worktree_path)
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, SandboxLost):
             await _finish_through_cancels(self._cleanup_failed_run(
                 _sync_harness, worktree_path, base_workspace, _harness_seeded,
                 _worktree_tmp, _e2b_session, removed,
@@ -548,6 +557,13 @@ class InternalAgentAdapter(RuntimeAdapter):
                 time_budget_s=_remaining_budget_s(spec.context),
                 delegation_context=delegation_task_meta(spec.context),
             )
+        except SandboxLost as lost:
+            lost.progress = runner.resume
+            await _finish_through_cancels(self._cleanup_failed_run(
+                _sync_harness, worktree_path, base_workspace, _harness_seeded,
+                _worktree_tmp, _e2b_session, removed,
+            ))
+            raise
         except asyncio.CancelledError:
             # The coordinator's execution timeout cancels this coroutine. Without
             # this branch the sandbox was never closed: its SDK client (aiohttp for
@@ -573,6 +589,18 @@ class InternalAgentAdapter(RuntimeAdapter):
         if _e2b_session is not None:
             try:
                 await self._extract_and_close(_e2b_session, worktree_path)
+            except SandboxLost as lost:
+                if (result.get("commits") or result.get("pr_url") or result.get("interrupted")
+                        or getattr(runner, "copied_back", False)):
+                    # The work is out, saved or copied already: only a last copy of it is missing.
+                    self._log.warning("Sandbox lost after the work was finished: %s", lost)
+                    await _e2b_session.close()
+                else:
+                    await _finish_through_cancels(self._cleanup_failed_run(
+                        _sync_harness, worktree_path, base_workspace, _harness_seeded,
+                        _worktree_tmp, _e2b_session, removed,
+                    ))
+                    raise
             except asyncio.CancelledError:
                 await _finish_through_cancels(self._cleanup_failed_run(
                     _sync_harness, worktree_path, base_workspace, _harness_seeded,
@@ -583,8 +611,11 @@ class InternalAgentAdapter(RuntimeAdapter):
         # Collect every file that was actually written to disk across all steps.
         changed_files: list[str] = []
         for step in result.get("steps", []):
-            changed_files.extend(step.get("changed_files", []))
-        unique_files = sorted(set(changed_files))
+            changed_files.extend([*step.get("changed_files", []), *(step.get("moved_files") or [])])
+            gone = set(step.get("deleted_files") or [])
+            changed_files = [f for f in changed_files if project_name(f) not in gone]
+        left = left_out(_e2b_session, changed_files)  # moved ones too: the old place is already gone
+        unique_files = sorted({f for f in changed_files if project_name(f) not in left})
 
         metadata = dict(spec.context)
         metadata["raw_result"] = result
@@ -632,7 +663,9 @@ class InternalAgentAdapter(RuntimeAdapter):
 
         # Clean up the isolated worktree once the agent is done.
         try:
-            if did_work and not auto_commit:
+            deleted = await asyncio.to_thread(really_deleted, worktree_path, _start, [
+                f for step in steps for f in step.get("deleted_files") or []])
+            if did_work and not (auto_commit and result.get("pr_url")):
                 metadata["edit_comments"] = await asyncio.to_thread(
                     edit_comments, worktree_path, _start, unique_files)
             if _sync_harness:
@@ -646,13 +679,16 @@ class InternalAgentAdapter(RuntimeAdapter):
             output=output_text,
             auto_commit=auto_commit,
             task_type=spec.task_type or "",
-            changed_files=unique_files,
+            changed_files=[*unique_files, *deleted],
             commits=list(result.get("commits") or []),
             pr_url=result.get("pr_url"),
             judge_verdict=judge_verdict,
+            judge_notes=str((result.get("judge") or {}).get("notes") or ""),
             pr_blockers=list(result.get("pr_blockers") or []),
         )
         did_work, output_text = delivery.success, delivery.output
+        if left:
+            did_work, output_text = False, f"Not delivered: {too_large(left)}\n\n{output_text}"
         if output_text.startswith("Not delivered"):
             # Posted as a task comment, so the next attempt sees what to fix.
             metadata["agent_comment"] = f"{metadata.get('agent_comment', '')}\n\n{output_text}".strip()

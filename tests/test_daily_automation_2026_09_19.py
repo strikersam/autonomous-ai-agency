@@ -81,8 +81,9 @@ class TestNvidiaNemotronEntries:
         # attempts on 2026-09-30/10-01, none succeeded).
         assert "mistralai/mistral-nemotron" not in _routing_candidates().get("nvidia", [])
 
-    def test_nemotron_ultra_in_nvidia_candidates(self):
-        assert "nvidia/nemotron-3-ultra-550b-a55b" in _routing_candidates().get("nvidia", [])
+    def test_nemotron_ultra_left_the_nvidia_candidates(self):
+        # 2026-12-24: superseded. HTTP 404 on every call (probe run 51574612699).
+        assert "nvidia/nemotron-3-ultra-550b-a55b" not in _routing_candidates().get("nvidia", [])
 
     def test_mistral_nemotron_has_no_catalog_entry(self):
         assert "mistralai/mistral-nemotron" not in _llm_catalog()

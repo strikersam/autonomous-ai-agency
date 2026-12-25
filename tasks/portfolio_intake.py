@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -97,6 +98,29 @@ _DEFINITION_OF_DONE = (
     "both changelogs carry the entry."
 )
 
+# An idea from a news feed or a paper may not fit this product at all. Told only to ship
+# a slice, agents wrote modules nothing uses and papers' contents from their titles alone.
+# tasks/review_autopilot.py reads the NOT USEFUL / USEFUL line.
+_EVALUATE_FIRST = (
+    "This idea comes from outside and may not fit this product. Evaluate it first; \"not useful\" is a good answer.\n"
+    "1. Plan only analyze steps and change no files. Open the link and find the code here that it would change.\n"
+    "2. If the link is missing or cannot be opened, say so. Never describe what a source says without reading it.\n"
+    "3. End your report with one line, either\n"
+    "   NOT USEFUL: <why, naming what this product does instead>\n"
+    "   or\n"
+    "   USEFUL: <the smallest change that existing code would really use, with its file paths>\n"
+    "4. Only if the task discussion already holds a USEFUL line from an earlier run, or a person "
+    "there asks to build it: build exactly that change, wired into the code that uses it, with tests in tests/test_<module>.py and the same entry under '## [Unreleased]' in "
+    "CHANGELOG.md and docs/changelog.md."
+)
+_OUTSIDE = "research"
+_PROMPT_MAX = 4000
+# Exactly what such a task was created with before; anything else was edited by someone.
+_OLD_IDEA = re.compile(
+    r"## Portfolio Initiative: [^\n]*\n\n\*\*Horizon:\*\* [^\n]*\n\*\*Source:\*\* research\n"
+    r"\*\*WSJF Score:\*\* [\d.]+\n\n\*\*Description:\*\*\n\n\n" + re.escape(_DEFINITION_OF_DONE))
+_LINK = re.compile(r"https?://[^\s<>\"]{1,480}")
+
 
 def map_initiative_to_task(initiative: Any) -> Task:
     """Build a Task from a portfolio Initiative dataclass."""
@@ -107,20 +131,27 @@ def map_initiative_to_task(initiative: Any) -> Task:
     source = getattr(initiative, "source", "manual") or "manual"
     wsjf = _wsjf(initiative)
 
-    prompt = (
+    link, ending = "", _DEFINITION_OF_DONE
+    if source == _OUTSIDE:
+        url = str(getattr(initiative, "source_url", "") or "")
+        link = f"**Link:** {url if _LINK.fullmatch(url) else 'not recorded'}\n"
+        ending = _EVALUATE_FIRST
+    head = (
         f"## Portfolio Initiative: {title}\n\n"
         f"**Horizon:** {horizon_val}\n"
-        f"**Source:** {source}\n"
+        f"**Source:** {source}\n{link}"
         f"**WSJF Score:** {wsjf:.2f}\n\n"
-        f"**Description:**\n{description[:3000]}\n\n"
-        f"{_DEFINITION_OF_DONE}"
+        "**Description:**\n"
     )
+    # The description gives way, never the instructions at the end.
+    room = max(0, min(3000, _PROMPT_MAX - len(head) - len(ending) - 2))
+    prompt = f"{head}{description[:room]}\n\n{ending}"
 
     return Task(
         owner_id="system",
         title=f"{_TITLE_PREFIX}{title[:_TITLE_MAX]}",
         description=f"Portfolio initiative: {title}",
-        prompt=prompt[:4000],
+        prompt=prompt[:_PROMPT_MAX],
         task_type="portfolio_initiative",
         priority=TaskPriority.HIGH if horizon_val == "now" else TaskPriority.MEDIUM,
         tags=["portfolio", horizon_val, source],
@@ -272,6 +303,43 @@ async def retire_human_decision_tasks(index: dict[str, list[Task]], store: Any) 
     return retired
 
 
+def _evaluate_instead(old_prompt: str) -> str:
+    """The generated *old_prompt* with the instructions to evaluate first; its link was never kept."""
+    head = old_prompt.removesuffix(_DEFINITION_OF_DONE)
+    return head.replace("\n**WSJF Score:**", "\n**Link:** not recorded\n**WSJF Score:**", 1) + _EVALUATE_FIRST
+
+
+async def refresh_waiting_ideas(portfolio: Any, index: dict[str, list[Task]], store: Any) -> int:
+    """Give outside ideas queued under the old instructions the new ones; returns how many.
+
+    Only tasks still waiting, and only when the old text is unedited. The news moves on, so
+    most waiting ideas are no longer on the board; those are updated without their link.
+    """
+    refreshed = 0
+    on_board = {initiative_key(i): i for i in getattr(portfolio, "_initiatives", {}).values()
+                if getattr(i, "source", "") == _OUTSIDE}
+    for key, group in index.items():
+        for task in group:
+            # The title may also match an item of our own, which is to be built as asked.
+            if task.status is not TaskStatus.TODO or _OUTSIDE not in task.tags:
+                continue
+            try:
+                full = await store.get(task.task_id)
+                if full is None or full.status is not TaskStatus.TODO:
+                    continue
+                if not _OLD_IDEA.fullmatch(full.prompt or ""):
+                    continue
+                idea = on_board.get(key)
+                full.prompt = map_initiative_to_task(idea).prompt if idea else _evaluate_instead(full.prompt)
+                await store.update(full)
+                refreshed += 1
+            except Exception:
+                log.exception("portfolio: could not refresh the instructions of %s", task.task_id)
+    if refreshed:
+        log.info("portfolio: %d waiting idea(s) will be evaluated before anything is built", refreshed)
+    return refreshed
+
+
 def sync_initiative_status(portfolio: Any, index: dict[str, list[Task]]) -> int:
     """Reflect task state onto initiatives so the board queue drains. Returns changes.
 
@@ -362,6 +430,7 @@ async def materialize_committed(
     live_keys = {initiative_key(i) for i in getattr(portfolio, "_initiatives", {}).values()}
     await retry_failed(index, store, max_retries=settings.portfolio_retry_max,
                        live_keys=live_keys)
+    await refresh_waiting_ideas(portfolio, index, store)
     sync_initiative_status(portfolio, index)
 
     try:

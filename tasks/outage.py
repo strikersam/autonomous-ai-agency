@@ -5,7 +5,8 @@ then its five automatic retries, after which self-heal retired it to FAILED for
 good. One evening with the home PC off and the free tiers rate-limited ended every
 task on the board that way. An outage says nothing about the task, so it now stays
 queued with a growing pause and runs again when a provider answers. It is parked as
-BLOCKED only after ``TASK_OUTAGE_WAIT_HOURS`` without one working run.
+BLOCKED only after ``TASK_OUTAGE_WAIT_HOURS`` without one working run. A lost sandbox
+(``services/sandbox_loss.py``) is waited out the same way, with shorter pauses.
 """
 from __future__ import annotations
 
@@ -19,17 +20,31 @@ from tasks.models import Task, TaskStatus
 log = logging.getLogger("qwen-proxy")
 
 EVENT = "brain_outage"
+SANDBOX_EVENT = "sandbox_outage"
+SANDBOX_BUSY = "sandbox_busy"
 CONTINUED = "run_continued"
 MAX_CONTINUATIONS = 20
 MAX_IDLE = 3  # continuations in a row that finished no further step
 _BASE_S = 120.0
 _MAX_S = 1800.0
+_SANDBOX_BASE_S = 30.0
+_BUSY_S = 60.0
+# A task ends only after this many losses as well: two drops far apart are no lasting outage.
+_MIN_LOSSES = 5
 # Events after which an earlier outage or continuation no longer counts.
 _RESETS = frozenset({"runtime_retry_reset", "execution_finished"})
 
 
 class BrainOutage(RuntimeError):
     """No brain provider answered; says nothing about the task itself."""
+
+
+class SandboxOutage(BrainOutage):
+    """No sandbox to work in: it would not open, was lost, or its disk is full."""
+
+    def __init__(self, message: str, steps_done: int = 0) -> None:
+        super().__init__(message)
+        self.steps_done = steps_done
 
 
 def is_outage(exc: BaseException) -> bool:
@@ -75,6 +90,8 @@ def defer(task: Task, exc: BaseException) -> bool:
     from packages.config import settings
     from tasks.store import _ts_to_float
 
+    if isinstance(exc, SandboxOutage):
+        return _defer_for_sandbox(task, exc)
     earlier = _entries(task, EVENT, _RESETS | {CONTINUED})
     if earlier:
         waited = time.time() - (_ts_to_float(earlier[0].timestamp) or time.time())
@@ -91,10 +108,44 @@ def defer(task: Task, exc: BaseException) -> bool:
     return True
 
 
+def _defer_for_sandbox(task: Task, exc: SandboxOutage) -> bool:
+    """Like :func:`defer`; a run that got further starts the wait anew, and a full house never ends it."""
+    from packages.config import settings
+    from services.sandbox_loss import BUSY
+    from tasks.store import _ts_to_float
+
+    if busy := BUSY in str(exc):
+        event, delay, why = SANDBOX_BUSY, _BUSY_S, "All sandboxes are busy"
+    else:
+        earlier, best = [], 0
+        # A run that got as far as asking a brain had a sandbox.
+        for entry in _entries(task, SANDBOX_EVENT, _RESETS | {CONTINUED, EVENT}):
+            done = int((entry.metadata or {}).get("done", 0))
+            earlier, best = ([entry], done) if done > best else ([*earlier, entry], best)
+        if exc.steps_done > best:
+            earlier = []
+        if len(earlier) >= _MIN_LOSSES:
+            waited = time.time() - (_ts_to_float(earlier[0].timestamp) or time.time())
+            if waited > settings.task_outage_wait_hours * 3600:
+                return False
+        event, why = SANDBOX_EVENT, "The sandbox is not available"
+        delay = min(_SANDBOX_BASE_S * 2 ** min(len(earlier), 10), _MAX_S)
+    _requeue(task, delay)
+    task.add_log(
+        f"{why}; trying again in {delay:.0f} s and going on from the last finished step "
+        f"(this does not use up a retry): {str(exc)[:300]}",
+        level="info" if busy else "warning", event_type=event, actor="system:coordinator",
+        task_status=task.status, metadata={"done": exc.steps_done},
+    )
+    log.warning("Task %s waits %.0fs for a sandbox: %s", task.task_id, delay, str(exc)[:200])
+    return True
+
+
 def is_continuation(doc: dict[str, Any]) -> bool:
     """True for a stored task whose last run ended with saved steps left to continue."""
     for entry in reversed(doc.get("execution_log") or []):
-        if entry.get("event_type") == CONTINUED:
+        if entry.get("event_type") == CONTINUED or (
+                entry.get("event_type") == SANDBOX_EVENT and (entry.get("metadata") or {}).get("done")):
             return True
         if entry.get("event_type") in ("execution_context", "runtime_retry_reset"):
             return False  # a newer run started; a deferral before it starts logs neither
