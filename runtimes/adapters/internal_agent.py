@@ -464,6 +464,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             owner=spec.context.get("user_email"),
         )
 
+        runner.one_repo = bool(spec.context.get("clone_required"))
         runner.resume = RunResume.from_context(spec.context, worktree_path)
 
         started = time.perf_counter()

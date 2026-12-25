@@ -89,7 +89,20 @@ async def test_an_ordinary_users_company_never_gets_the_platform_token(monkeypat
         return False
 
     monkeypatch.setattr("services.self_company._owner_is_platform", _not_platform)
+    monkeypatch.setattr("tasks.service._owner_may_ship_code", _not_platform)
     assert await cr.company_ship_context("c1", _Store(_company(owner="user-7"))) == {}
+
+
+async def test_an_admin_known_by_user_id_may_use_it(monkeypatch):
+    async def _no(owner_id):
+        return False
+
+    async def _admin(owner_id):
+        return owner_id == "id-of-an-admin"
+
+    monkeypatch.setattr("services.self_company._owner_is_platform", _no)
+    monkeypatch.setattr("tasks.service._owner_may_ship_code", _admin)
+    assert (await cr.company_ship_context("c1", _Store(_company(owner="id-of-an-admin"))))["auto_commit"]
 
 
 async def test_an_ordinary_users_task_gets_no_write_access():

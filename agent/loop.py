@@ -20,7 +20,7 @@ import asyncio
 import httpx
 
 from agent import code_mode_metrics as _cm_metrics
-from agent import changelog_pair, json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_effects, step_files, step_repair
+from agent import branch_guard, changelog_pair, json_replies, judge_brief, judge_repair, pr_gate, run_resume, step_effects, step_files, step_repair
 from agent.context_manager import ContextManager
 from agent.context_pruner import ContextPruner
 from agent.models import AgentPlan, ToolCall, VerificationResult
@@ -435,6 +435,7 @@ class AgentRunner:
         # does on GitHub: no commits/pushes to protected branches and no PR merges —
         # the agent proposes via PR and a human merges.
         self.github = GitHubTools(github_token, agent_initiated=True)
+        self.one_repo = False  # a company's run: its tools may write only to repo_url
         self.ctx = ContextManager(owner=f"run_{uuid.uuid4().hex}", mask_step=4)
         # 3-phase context-pruner middleware: runs before every LLM call to enforce
         # token budgets and wrap older context as historical memory.
@@ -2190,6 +2191,10 @@ class AgentRunner:
         user_id: str | None = None,
         memory_store: UserMemoryStore | None = None,
     ) -> Any:
+        refused = branch_guard.tool_refusal(
+            tool, args, repo_url=self.repo_url, base_branch=self.base_branch, one_repo=self.one_repo)
+        if refused:
+            return refused
         # ── A3: Capability Registry dynamic dispatch ─────────────────────────
         # Try the tool registry first for dynamically registered tools.
         # Falls back to the hardcoded if/elif chain for legacy tools.
@@ -3723,6 +3728,7 @@ class AgentRunner:
             self._gate_report = await asyncio.to_thread(
                 run_pr_gate, self.tools.root, changed,
                 goal=plan.goal if plan else "", planned_files=planned, base_ref=base, chosen_files=chosen,
+                project_rules=branch_guard.is_own_repo(self.repo_url),
             )
             self._gate_base = base
             left = left_out(self._mcp, changed)
@@ -3951,6 +3957,7 @@ class AgentRunner:
             owner=self.owner,
         )
         sub._depth = child_depth
+        sub.base_branch, sub.one_repo = self.base_branch, self.one_repo
         if getattr(self._mcp, "extract_changes_to_worktree", None) is not None:
             sub._mcp = self._mcp  # same files as this run, and its commands stay off the host
         # Apply per-role sub-agent config if available

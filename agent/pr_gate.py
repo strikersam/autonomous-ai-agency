@@ -47,6 +47,12 @@ PROTECTED_PATHS: tuple[str, ...] = (
     "wrangler.jsonc", "netlify.toml", "render.yaml", "Dockerfile*",
 )
 
+# The part of that list that holds in any repository: what runs in CI, steers agents or deploys.
+_PROTECTED_ANYWHERE: tuple[str, ...] = (
+    ".github/workflows/*", ".claude/hooks/*", ".claude/settings.json",
+    "wrangler.jsonc", "netlify.toml", "render.yaml", "Dockerfile*",
+)
+
 # Paths whose change does not need a changelog entry.
 _NO_CHANGELOG = ("docs/*", ".claude/state/*", "graphify-out/*", "*.md")
 # Paths a plan does not have to name.
@@ -92,6 +98,7 @@ class _Ctx:
     base_ref: str | None
     report: GateReport
     chosen: list[str] = field(default_factory=list)
+    project_rules: bool = True
 
 
 def _norm(path: str) -> str:
@@ -127,7 +134,8 @@ def _last_line(out: str) -> str:
 
 
 def _check_protected(ctx: _Ctx) -> None:
-    hit = [f for f in ctx.changed if _matches(f, PROTECTED_PATHS)]
+    paths = PROTECTED_PATHS if ctx.project_rules else _PROTECTED_ANYWHERE
+    hit = [f for f in ctx.changed if _matches(f, paths)]
     if hit:
         ctx.report.blockers.append(
             "Protected paths changed: " + ", ".join(hit) + ". An agent PR may not change "
@@ -317,6 +325,7 @@ def run_pr_gate(
     planned_files: list[str] | None = None,
     base_ref: str | None = None,
     chosen_files: list[str] | None = None,
+    project_rules: bool = True,
 ) -> GateReport:
     """Run every pre-PR check over ``changed_files`` and report blockers and evidence.
 
@@ -324,11 +333,13 @@ def run_pr_gate(
     callers that pass neither get the original file-level checks only.
     ``chosen_files`` were picked by the executor where the plan had a placeholder:
     they are in scope, but only the plan can authorise removing a file.
+    ``project_rules`` is False for another project's repository: this project's app files
+    and its two changelogs mean nothing there.
     """
     changed = sorted({_norm(f) for f in changed_files if f.strip()})
     planned = sorted({_norm(f) for f in planned_files if f.strip()}) if planned_files else None
     chosen = [_norm(f) for f in chosen_files or [] if f.strip()]
-    ctx = _Ctx(Path(root), changed, goal, planned, base_ref, GateReport(), chosen)
+    ctx = _Ctx(Path(root), changed, goal, planned, base_ref, GateReport(), chosen, project_rules)
     if not changed:
         return ctx.report
     _check_protected(ctx)
@@ -337,7 +348,8 @@ def run_pr_gate(
     _check_tests_not_weakened(ctx)
     if _check_python(ctx):
         _check_frontend(ctx)
-        _check_changelog(ctx)
+        if project_rules:
+            _check_changelog(ctx)
     if ctx.report.blockers:
         log.info("pr_gate: %d blocker(s) for %d changed file(s)", len(ctx.report.blockers), len(changed))
     return ctx.report

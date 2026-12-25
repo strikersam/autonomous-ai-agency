@@ -23,9 +23,12 @@ def company_id_of(task: Any) -> str | None:
 
 async def _may_use_platform_token(owner_id: str | None) -> bool:
     from services.self_company import _owner_is_platform
+    from tasks.service import _owner_may_ship_code
 
-    # That helper takes a missing owner for the platform; write access needs a known one.
-    return bool(owner_id) and await _owner_is_platform(owner_id)
+    if not owner_id:  # _owner_is_platform takes a missing owner for the platform; write access needs one
+        return False
+    # The second finds an admin by user id, which is what a company stores; the first only by email.
+    return await _owner_is_platform(owner_id) or await _owner_may_ship_code(owner_id)
 
 
 async def company_ship_context(company_id: str, store: Any = None) -> dict[str, Any]:

@@ -49,6 +49,7 @@ import os
 import time
 from typing import Any
 
+from agent.branch_guard import branch_refusal
 from agent.mcp_client import MCPFileNotFoundError, MCPUnavailableError
 from packages.security.git_dirs import is_gits_own
 from runtimes.adapters.workspace_baseline import is_protected
@@ -150,6 +151,7 @@ class E2BSandboxSession:
         # Used by extract_changes_to_worktree to decide whether extraction is safe.
         self._seeded = False
         self._clone_url = ""  # as given to clone_repo; may carry a login that git_push reuses
+        self._cloned_branches: set[str] = set()  # what the clones stand on; never pushed to
         self._base_sha: str | None = None  # commit the agent's work starts from (judge diff base)
 
     @property
@@ -486,6 +488,7 @@ class E2BSandboxSession:
         branch = str(args.get("branch", "main"))
         if not repo_url:
             raise MCPUnavailableError("clone_repo: repo_url is required")
+        self._cloned_branches.add(branch)
         token = (
             os.environ.get("GITHUB_TOKEN")
             or os.environ.get("GH_TOKEN")
@@ -596,7 +599,10 @@ class E2BSandboxSession:
         return _json.dumps({"committed": True, "message": message})
 
     async def _git_push(self, sb: Any, args: dict[str, Any]) -> str:
-        branch = args.get("branch")
+        branch = args.get("branch") or (await self._shell(
+            f"git -C {SANDBOX_WORKDIR} rev-parse --abbrev-ref HEAD", 10))["stdout"].strip()
+        if refused := branch_refusal(branch, *self._cloned_branches):
+            raise MCPUnavailableError(f"git push refused: {refused}")
         token = (
             os.environ.get("GITHUB_TOKEN")
             or os.environ.get("GH_TOKEN")
@@ -614,7 +620,10 @@ class E2BSandboxSession:
             remote_url = remote_url.decode(errors="replace")
         if split_credentials(self._clone_url)[0] == remote_url:
             remote_url = self._clone_url
-        target = f"push --set-upstream origin {branch}" if branch else "push"
+        elif self._clone_url:
+            raise MCPUnavailableError("git push refused: the remote is not the repository this task cloned")
+        # The full target: a push setting in the repository could send a bare name elsewhere.
+        target = f"push --set-upstream origin {branch}:refs/heads/{branch}"
         try:
             async with git_with_credentials(sb, remote_url, token) as git:
                 result = await sb.commands.run(f"{git} -C {SANDBOX_WORKDIR} {target}", timeout=60)
