@@ -370,6 +370,8 @@ The same view for Altare, which hosts the backend since 2026-12. Guide:
 | `AGENCY_ALTARE_APPS` | (empty) | Comma-separated app names or ids to watch. Empty means every app the token can see. |
 | `ALTARE_OPS_ENABLED` | `true` | Deploy monitor on/off. Live Platform control. Dormant without `AGENCY_ALTARE_TOKEN`. |
 | `ALTARE_OPS_INTERVAL_SECONDS` | `600` | Poll interval, floored at 60s. Live Platform control. |
+| `AGENCY_DEPLOY_HOOK_SECRET_URL` | (empty) | **Secret, env-only.** Altare deploy hook (Deployments → Deploy hooks), https only. The running build calls it when a merge is not live after ten minutes. |
+| `DEPLOY_CATCHUP_ENABLED` | `true` | Repeat dropped deploys on/off. Live Platform control. Dormant without `AGENCY_DEPLOY_HOOK_SECRET_URL`. |
 
 ## Browser automation for agents
 

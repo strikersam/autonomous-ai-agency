@@ -278,7 +278,8 @@ test fails, fix the code, not the test.
 is kept only for reference). Altare builds and restarts from `master` by itself, so a merge
 ships without a deploy step. Altare sometimes drops a push, so `deploy-backend.yml` checks
 after every merge that the commit is serving (`/api/health` reports `commit`) and asks once
-more through the `ALTARE_DEPLOY_HOOK_URL` repository secret.
+more through the `ALTARE_DEPLOY_HOOK_URL` repository secret. Altare refuses many GitHub
+runners, so the running backend asks too (`services/deploy_catchup.py`, `AGENCY_DEPLOY_HOOK_SECRET_URL`).
 Env vars live in the Altare console (server → Environment); operator tunables such as
 `PROVIDER_PRIVACY_MODE` are set in Settings → Platform controls, which persists across deploys.
 

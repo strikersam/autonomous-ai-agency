@@ -1987,6 +1987,17 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         requires=("AGENCY_ALTARE_TOKEN",),
     ),
     _toggle(
+        "DEPLOY_CATCHUP_ENABLED",
+        "Repeat dropped deploys",
+        "platform_ops",
+        "true",
+        "When a merge is not live after ten minutes, ask the host to deploy it again. "
+        "A rollback made in the host's console is left alone. Dormant without "
+        "AGENCY_DEPLOY_HOOK_SECRET_URL.",
+        live=True,
+        requires=("AGENCY_DEPLOY_HOOK_SECRET_URL",),
+    ),
+    _toggle(
         "DISK_GUARD_ENABLED",
         "Disk protection",
         "platform_ops",

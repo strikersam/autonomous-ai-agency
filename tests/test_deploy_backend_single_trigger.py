@@ -41,7 +41,7 @@ OLD, NEW, EARLIER = "a" * 40, "b" * 40, "c" * 40
 
 _CURL = """#!/bin/sh
 case "$*" in
-  *POST*) echo x >> "$STATE/fired"; [ "$HOOK_WORKS" = 1 ] && echo "$MASTER" > "$STATE/live"; printf 200 ;;
+  *POST*) echo x >> "$STATE/fired"; [ "$HOOK_WORKS" = 1 ] && echo "$MASTER" > "$STATE/live"; printf '%s' "$HOOK_CODE" ;;
   *)
     n=$(($(cat "$STATE/asked" 2>/dev/null || echo 0) + 1)); echo "$n" > "$STATE/asked"
     if [ "$n" -le "$ODD_ANSWERS" ]; then printf '%s' "$ODD_BODY"
@@ -58,7 +58,8 @@ printf "%s\\trefs/heads/master\\n" "$sha"
 
 
 def _run(tmp_path: Path, *, live: str, hook: str = "https://hook.test/secret-part", works: bool = True,
-         expected: str = NEW, odd: tuple[int, str] = (0, ""), moves_after: int = 0) -> tuple[subprocess.CompletedProcess, int]:
+         expected: str = NEW, odd: tuple[int, str] = (0, ""), moves_after: int = 0,
+         code: str = "200") -> tuple[subprocess.CompletedProcess, int]:
     """Run the workflow's own script with stand-ins for the network and the clock."""
     if os.name == "nt" or not all(map(shutil.which, ("bash", "jq", "timeout"))):
         pytest.skip("needs a Unix bash, jq and timeout")
@@ -74,7 +75,7 @@ def _run(tmp_path: Path, *, live: str, hook: str = "https://hook.test/secret-par
     (tmp_path / "live").write_text(live, encoding="utf-8")
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "STATE": str(tmp_path), "MASTER": NEW,
-        "HOOK_WORKS": "1" if works else "0", "EXPECTED_SHA": expected, "DEPLOY_HOOK": hook,
+        "HOOK_WORKS": "1" if works else "0", "HOOK_CODE": code, "EXPECTED_SHA": expected, "DEPLOY_HOOK": hook,
         "ODD_ANSWERS": str(odd[0]), "ODD_BODY": odd[1],
         "MOVES_AFTER": str(moves_after), "EXPECTED_FIRST": expected, "REPO_URL": "https://repo.test", "HEALTH_URL": "https://health.test",
     }
@@ -107,6 +108,14 @@ def test_a_dropped_deploy_is_asked_for_once_and_then_passes(tmp_path: Path) -> N
 def test_a_deploy_that_never_comes_fails_after_one_request(tmp_path: Path) -> None:
     done, fired = _run(tmp_path, live=OLD, works=False)
     assert (done.returncode, fired) == (1, 1), done.stdout
+
+
+@pytest.mark.parametrize(("code", "said"), [("200", "asked it again"), ("403", "refused this runner"), ("000", "refused this runner")])
+def test_the_run_says_whether_altare_took_the_request(tmp_path: Path, code: str, said: str) -> None:
+    done, fired = _run(tmp_path, live=OLD, works=False, code=code)
+    assert (done.returncode, fired) == (1, 1), done.stdout
+    assert said in done.stdout and f"(HTTP {code})" in done.stdout
+    assert ("asked it again" in done.stdout) == (code == "200")
 
 
 def test_without_the_hook_a_dropped_deploy_still_fails(tmp_path: Path) -> None:

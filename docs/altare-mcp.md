@@ -27,8 +27,7 @@ which is why the ones you set start with `AGENCY_`. `ALTARE_OPS_ENABLED` and
 Each finding opens an improvement issue and a verified heal, at most once every six
 hours per deploy. The loop is read-only: it never deploys, restarts or edits variables.
 
-Not covered: a push Altare never deployed (`deploy-backend.yml` checks that after every
-merge and twice a day), memory (Altare's MCP server has no metrics tool for apps), restarts, and
+Not covered: a push Altare never deployed (see below), memory (Altare's MCP server has no metrics tool for apps), restarts, and
 errors the running app logs (`agent/log_monitor.py` already heals those).
 
 Also available once the token is set:
@@ -37,6 +36,26 @@ Also available once the token is set:
 - `run_code` programs can call `mcp.altare.app_deploys(app=...)` and the other allowed tools.
 - Incident reports quote Altare's logs instead of Render's.
 - `GET /api/altare/health`, `/api/altare/ops/status`, `/api/altare/ops/scan` (admin only).
+
+## Dropped pushes
+
+Altare sometimes never deploys a push, and says nothing. Two things look for that:
+
+- `deploy-backend.yml` on GitHub checks after every merge and twice a day, calls the deploy
+  hook once after six minutes, and fails visibly when the commit stays away. Altare's bot
+  protection refuses many GitHub runners (HTTP 403), so this call often does not arrive.
+- `services/deploy_catchup.py` runs in the backend itself, where the call gets through. It
+  compares its own commit with master every two minutes and calls the hook when a merge is
+  not live after ten, up to three times if the call is refused.
+
+To turn the second one on, copy the deploy hook's URL (Deployments → Deploy hooks) into the
+app's environment as `AGENCY_DEPLOY_HOOK_SECRET_URL`. It needs no `AGENCY_ALTARE_TOKEN`. Anyone
+who has that URL can start a deploy, so treat it like a password. The switch is **Repeat dropped
+deploys** in Settings → Platform controls.
+
+It acts only on merges that arrived while the build was running. A build that started
+behind master may be a rollback and is left alone; the GitHub check still reports it, and
+its hook call, when it gets through, deploys master.
 
 ## Security
 

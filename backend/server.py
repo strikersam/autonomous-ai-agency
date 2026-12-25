@@ -2006,6 +2006,14 @@ async def lifespan(app_: "FastAPI"):
     except Exception as exc:  # pragma: no cover - defensive
         log.warning("Disk guard not started (non-fatal): %s", exc)
 
+    # The host sometimes drops a merge; the build still running then asks for it again.
+    try:
+        from services.deploy_catchup import deploy_catchup_loop
+
+        extra_tasks.append(asyncio.create_task(deploy_catchup_loop()))
+    except Exception as exc:  # pragma: no cover - defensive
+        log.warning("Deploy catch-up not started (non-fatal): %s", exc)
+
     # One-shot boot purge (PURGE_BACKLOG_ON_BOOT nonce) — background task so
     # draining a large Mongo backlog never blocks startup or the health check.
     # Kept in extra_tasks: create_task results are only weakly referenced by

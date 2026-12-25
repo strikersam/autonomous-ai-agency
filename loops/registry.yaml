@@ -310,6 +310,20 @@ loops:
     gate: none
     purpose: Keep task folders from filling the host's disk, which stops the site.
 
+  - id: deploy-catchup
+    name: Deploy Catch-up
+    summary: "Asks the host again when a finished change did not go live."
+    pattern: infra-heartbeat
+    level: L3
+    trigger: daemon
+    cadence: every 2 min
+    runs_per_day: 720
+    cost: low
+    source: services/deploy_catchup.py
+    self_heal: true
+    gate: none
+    purpose: Compare the running commit with master and call the deploy hook (AGENCY_DEPLOY_HOOK_SECRET_URL) for a merge the host dropped.
+
   - id: ephemeral-company-reaper
     name: Ephemeral Company Reaper
     summary: "Removes temporary guest companies once they expire."
