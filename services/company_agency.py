@@ -119,6 +119,7 @@ FAMILY_RUNTIME_MAP: dict[SpecialistFamily, list[str]] = {
 COMPANY_SCHEDULES = [
     {
         "name_suffix": "website-health-scan",
+        "reports_only": True,
         # Every 4 hours: at every 30 minutes one self-hosted brain fell behind
         # (74 tasks created in a day, 1 finished; 2026-12-14).
         "cron": "0 */4 * * *",
@@ -166,6 +167,7 @@ COMPANY_SCHEDULES = [
     },
     {
         "name_suffix": "security-audit",
+        "reports_only": True,
         "cron": "0 9 * * *",                   # Daily at 9 AM UTC
         "instruction": (
             "Run a comprehensive security audit for this company.\n\n"
@@ -178,7 +180,7 @@ COMPANY_SCHEDULES = [
             "Output:\n"
             "- Create GitHub issues for HIGH/CRITICAL findings with remediation steps.\n"
             "- For MEDIUM/LOW: add to a weekly digest comment on an existing 'security-audit' issue.\n"
-            "- Update Company Graph security_score field.\n\n"
+            "- End the report with a security score from 0 to 100 and what lowered it.\n\n"
             "Only report NEW findings not already tracked in open GitHub issues."
         ),
         "specialist_family": "security",
@@ -186,6 +188,7 @@ COMPANY_SCHEDULES = [
     },
     {
         "name_suffix": "stack-change-detection",
+        "reports_only": True,
         "cron": "0 6 * * *",                   # Daily at 6 AM UTC
         "instruction": (
             "Re-scan all company websites and repositories for technology stack changes.\n\n"
@@ -203,6 +206,7 @@ COMPANY_SCHEDULES = [
     },
     {
         "name_suffix": "code-quality-scan",
+        "reports_only": True,
         "cron": "0 12 * * *",                  # Daily at 12 PM UTC
         "instruction": (
             "Run a code quality analysis across all company repositories.\n\n"
@@ -215,13 +219,14 @@ COMPANY_SCHEDULES = [
             "Output:\n"
             "- Create a GitHub issue titled '[Quality] {date}' only if quality is declining.\n"
             "- If improving, comment on the existing quality issue with the metric update.\n"
-            "- Always update Company Graph quality_score (0.0–1.0 based on coverage + lint pass rate)."
+            "- End the report with a quality score from 0.0 to 1.0 (coverage and lint pass rate)."
         ),
         "specialist_family": "engineering",
         "priority": 6,
     },
     {
         "name_suffix": "trend-watch",
+        "reports_only": True,
         "cron": "0 */6 * * *",                 # Every 6 hours
         "instruction": (
             "Check for AI/tech trends that could create a competitive advantage for this company.\n\n"
@@ -241,6 +246,7 @@ COMPANY_SCHEDULES = [
     },
     {
         "name_suffix": "company-graph-sync",
+        "reports_only": True,
         "cron": "0 */4 * * *",                 # Every 4 hours (see website-health-scan)
         "instruction": (
             "Sync the Company Graph and verify platform health.\n\n"
@@ -273,6 +279,14 @@ RUNTIME_IDS: dict[str, str] = {
 }
 
 
+# Added to every schedule marked `reports_only`.
+_REPORT_ONLY = (
+    "This is a scan: change no files in the repository, commit nothing and open no pull request. "
+    "The result is your report. If something needed for a step does not exist, say so in the "
+    "report and go on; do not build it."
+)
+
+
 def schedule_instruction(company: Any, schedule_def: dict[str, Any]) -> str:
     """The instruction a company schedule runs: company context, its ranked
     priorities, then the task.
@@ -291,6 +305,8 @@ def schedule_instruction(company: Any, schedule_def: dict[str, Any]) -> str:
         lines.append("Put work that advances a higher-ranked priority first, and say "
                      "which priority each finding, issue or pull request serves.")
     lines.append(f"Task: {schedule_def['instruction']}")
+    if schedule_def.get("reports_only"):
+        lines.append(_REPORT_ONLY)
     return "\n".join(lines)
 
 
