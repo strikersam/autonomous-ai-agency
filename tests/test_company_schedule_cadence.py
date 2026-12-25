@@ -66,3 +66,54 @@ async def test_activation_replaces_a_job_whose_cadence_changed(tmp_path, monkeyp
         assert len([j for j in sched.list() if "company:co_cad" in (j.tags or [])]) == total
     finally:
         sched.shutdown()
+
+
+async def test_a_paused_schedule_stays_paused_when_its_text_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("AGENCY_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGENCY_SQLITE_DB_PATH", str(tmp_path / "agency.db"))
+    from models.company_graph import Company
+    from packages.scheduler.scheduler import AgentScheduler
+
+    sched = AgentScheduler()
+    svc = ca.CompanyAgencyService()
+    svc._scheduler = sched
+    company = Company(id="co_paused", name="Paused Co", domain="paused.test", owner_id="t",
+                      onboarding_status="complete")
+    analyst = SimpleNamespace(id="sp1", family="analytics", is_provisioned=True,
+                              status="active", name="Analyst", model_copy=lambda update: analyst)
+
+    class _Store:
+        async def get_company(self, cid):
+            return company
+
+        async def list_specialists(self, cid):
+            return [analyst]
+
+        async def update_specialist(self, s):
+            return s
+
+    import services.company_graph_store as cgs
+    monkeypatch.setattr(cgs, "get_company_graph_store", lambda: _Store())
+    old = [dict(d, instruction="old text") if d["name_suffix"] == "website-health-scan" else d
+           for d in ca.COMPANY_SCHEDULES]
+    new = list(ca.COMPANY_SCHEDULES)
+
+    def _scan_jobs():
+        return [j for j in sched.list()
+                if "company:co_paused" in (j.tags or []) and "website-health-scan" in (j.tags or [])]
+
+    try:
+        monkeypatch.setattr(ca, "COMPANY_SCHEDULES", old)
+        await svc.activate_company("co_paused", start_runtimes=False, create_schedules=True)
+        assert "old text" in _scan_jobs()[0].instruction
+        sched.toggle(_scan_jobs()[0].job_id, enabled=False)
+        others = [j.enabled for j in sched.list() if j not in _scan_jobs()]
+
+        monkeypatch.setattr(ca, "COMPANY_SCHEDULES", new)
+        status = await svc.activate_company("co_paused", start_runtimes=False, create_schedules=True)
+        assert [("old text" in j.instruction, j.enabled) for j in _scan_jobs()] == [(False, False)]
+        assert [j.enabled for j in sched.list() if j not in _scan_jobs()] == others and all(others)
+        assert [s["status"] for s in status["schedules_created"] if "website-health-scan" in s["name"]] == ["paused"]
+    finally:
+        sched.shutdown()

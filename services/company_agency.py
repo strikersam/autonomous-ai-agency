@@ -513,6 +513,8 @@ class CompanyAgencyService:
                         # Name taken by another company: keep ours distinct.
                         schedule_name = f"company:{_co_label}-{company_id[-6:]}:{schedule_def['name_suffix']}"
                     instruction = schedule_instruction(company, schedule_def)
+                    # Someone paused it: the replacement must not start running again.
+                    paused = bool(existing_jobs) and not any(j.enabled for j in existing_jobs)
                     if existing_jobs and (
                         existing_jobs[0].instruction != instruction
                         or existing_jobs[0].cron != schedule_def["cron"]
@@ -558,6 +560,8 @@ class CompanyAgencyService:
                             f"runtime-{runtime_id}",
                         ],
                     )
+                    if paused:
+                        job = self.scheduler.toggle(job.job_id, enabled=False)
                     result["schedules_created"].append({
                         "job_id": job.job_id,
                         "name": schedule_name,
