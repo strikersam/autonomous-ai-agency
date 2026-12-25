@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from agent import earlier_attempts
 from agent.delegation import task_meta as delegation_task_meta
 from agent.loop import AgentRunner
 from agent.run_resume import RunResume
@@ -546,7 +547,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             # execution paths.
             result = await runner.run(
                 instruction=spec.instruction,
-                history=list(spec.context.get("conversation", [])),
+                history=earlier_attempts.mark(spec.context.get("conversation") or []),
                 requested_model=model,
                 auto_commit=auto_commit,
                 max_steps=int(spec.context.get("max_steps") or os.environ.get("AGENT_MAX_STEPS", "30")),
