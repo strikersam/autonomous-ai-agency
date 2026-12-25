@@ -303,16 +303,23 @@ async def retire_human_decision_tasks(index: dict[str, list[Task]], store: Any) 
     return retired
 
 
+def _evaluate_instead(old_prompt: str) -> str:
+    """The generated *old_prompt* with the instructions to evaluate first; its link was never kept."""
+    head = old_prompt.removesuffix(_DEFINITION_OF_DONE)
+    return head.replace("\n**WSJF Score:**", "\n**Link:** not recorded\n**WSJF Score:**", 1) + _EVALUATE_FIRST
+
+
 async def refresh_waiting_ideas(portfolio: Any, index: dict[str, list[Task]], store: Any) -> int:
     """Give outside ideas queued under the old instructions the new ones; returns how many.
 
-    Only tasks still waiting, and only when the old text is unedited.
+    Only tasks still waiting, and only when the old text is unedited. The news moves on, so
+    most waiting ideas are no longer on the board; those are updated without their link.
     """
     refreshed = 0
-    for initiative in getattr(portfolio, "_initiatives", {}).values():
-        if getattr(initiative, "source", "") != _OUTSIDE:
-            continue
-        for task in index.get(initiative_key(initiative), []):
+    on_board = {initiative_key(i): i for i in getattr(portfolio, "_initiatives", {}).values()
+                if getattr(i, "source", "") == _OUTSIDE}
+    for key, group in index.items():
+        for task in group:
             # The title may also match an item of our own, which is to be built as asked.
             if task.status is not TaskStatus.TODO or _OUTSIDE not in task.tags:
                 continue
@@ -322,7 +329,8 @@ async def refresh_waiting_ideas(portfolio: Any, index: dict[str, list[Task]], st
                     continue
                 if not _OLD_IDEA.fullmatch(full.prompt or ""):
                     continue
-                full.prompt = map_initiative_to_task(initiative).prompt
+                idea = on_board.get(key)
+                full.prompt = map_initiative_to_task(idea).prompt if idea else _evaluate_instead(full.prompt)
                 await store.update(full)
                 refreshed += 1
             except Exception:
