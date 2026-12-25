@@ -1,17 +1,17 @@
 # Graph Report - qwen-server-prs  (2026-12-25)
 
 ## Corpus Check
-- 1422 files · ~1,601,619 words
+- 1422 files · ~1,601,620 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
 ## Summary
-- 29873 nodes · 58627 edges · 1357 communities (1150 shown, 207 thin omitted)
+- 29873 nodes · 58628 edges · 1356 communities (1149 shown, 207 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 3083 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `84efa74e`
+- Built from commit: `ec29b523`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -58,7 +58,6 @@
 - step_files.py
 - DurableLedger
 - AgileManager
-- sandbox_push.py
 - runs/api.py
 - RecoveryService
 - MongoDBStore
@@ -1317,22 +1316,22 @@
 10. `Glyph()` - 71 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `How I would make the smaller model behave like me` --references--> `AgentRunner`  [INFERRED]
-  audit/fable5/README.md → agent/loop.py
-- `Root causes (not symptoms)` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/agency-core-audit-2026-05-22.md → agent/loop.py
-- `Key findings (so we don't re-investigate)` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/agency-core-progress.md → agent/loop.py
-- `Phase 1 — Plan-PR → Implementation  *(highest leverage; closes the live gap)*` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/autonomous-sdlc-loop.md → agent/loop.py
-- `Running it yourself` --references--> `AgentRunner`  [INFERRED]
-  docs/verification.md → agent/loop.py
+- `Transport notes` --references--> `RenderMCPClient`  [INFERRED]
+  docs/render-mcp.md → packages/integrations/render_mcp.py
+- `2.1 Architecture in one picture` --references--> `TaskExecutionCoordinator`  [INFERRED]
+  docs/plans/2026-11-14-enterprise-reliability-durable-execution-plan.md → tasks/service.py
+- `Design` --references--> `RepoConnection`  [INFERRED]
+  docs/autonomy/IMPLEMENTATION_PLAN.md → models/company_graph.py
+- `Sequencing recommendation` --references--> `RepoConnection`  [INFERRED]
+  docs/autonomy/IMPLEMENTATION_PLAN.md → models/company_graph.py
+- `Scope: what was checked` --references--> `MCPClient`  [INFERRED]
+  docs/research/mcp-secret-audit-2026-12.md → agent/mcp_client.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
 - 3-file cycle: `tasks/__init__.py -> tasks/api.py -> tasks/service.py -> tasks/__init__.py`
 
-## Communities (1357 total, 207 thin omitted)
+## Communities (1356 total, 207 thin omitted)
 
 ### Community 0 - "typing"
 Cohesion: 0.01
@@ -1412,7 +1411,7 @@ Nodes (17): Modules, Changes, Not changed, needs evidence, Provider audit — 20
 
 ### Community 20 - "internal_agent.py"
 Cohesion: 0.03
-Nodes (46): _apply(), _digest(), _remove(), claim(), is_abandoned(), _lock(), release(), TaskDir (+38 more)
+Nodes (56): _apply(), _digest(), _remove(), claim(), is_abandoned(), _lock(), release(), TaskDir (+48 more)
 
 ### Community 21 - "composer.py"
 Cohesion: 0.04
@@ -1494,10 +1493,6 @@ Nodes (6): build_job(), Claimed, DurableLedger, one(), RecordOutcome, _tell_resu
 Cohesion: 0.09
 Nodes (10): AgileManager, InitiativeProgress, Capacity & roadmap, Context: Agentic Agile + Portfolio Management, Extension ideas (not yet built), Prioritisation model — WSJF (SAFe), Problem, The two layers (+2 more)
 
-### Community 42 - "sandbox_push.py"
-Cohesion: 0.05
-Nodes (26): _close_github_issue(), _fetch_github_quick_notes(), _gh_repo(), branch_refusal(), is_own_repo(), is_plain_branch(), repo_slug(), tool_refusal() (+18 more)
-
 ### Community 43 - "runs/api.py"
 Cohesion: 0.05
 Nodes (46): 4. Decisions, B1. Show run storage durability in the Doctor — DONE in PR #2146, 4. Migrations and compatibility, 1. What a run is, body_preview(), build_runs_router(), Caller, _caller() (+38 more)
@@ -1540,7 +1535,7 @@ Nodes (24): _get_workspace_lock(), get_workspace_manager(), _hash_component(), _
 
 ### Community 55 - "MCPUnavailableError"
 Cohesion: 0.02
-Nodes (56): MCPFileNotFoundError, MCPUnavailableError, ★5 — Sandboxed Agent Execution (E2B / Docker micro-VM) [P1] [CHM] ✅ Delivered 2026-07-04, is_gits_own(), _parts(), blocked_output(), _brain(), E2BAdapter (+48 more)
+Nodes (72): _close_github_issue(), _fetch_github_quick_notes(), _gh_repo(), branch_refusal(), is_own_repo(), is_plain_branch(), repo_slug(), tool_refusal() (+64 more)
 
 ### Community 56 - "agent_memory/service.py"
 Cohesion: 0.09
@@ -5943,16 +5938,16 @@ Nodes (3): 2. Ollama Connection Handling, PERF-003 [MEDIUM] — New httpx Client
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `probe_catalogues.py`, `company_api.py`, `portfolio_intelligence.py`, `NotificationDispatcher`, `KnowledgeScreen.jsx`, `telegram_bot.py`, `RepoConnection`, `TaskWorkflowService`, `verification.py`, `_env_int`, `._dispatch_tool`, `loop.py`, `MCPClient`, `seo_api.py`, `get_task_store`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+  _High betweenness centrality (0.030) - this node is a cross-community bridge._
 - **What connects `ADR-0008`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.01085631036529434 - nodes in this community are weakly interconnected._
 - **Why does `listCompanies()` connect `KnowledgeScreen.jsx` to `SkillsScreen.jsx`, `api.js`, `Glyph`, `ai/router.py`?**
-  _High betweenness centrality (0.016) - this node is a cross-community bridge._
+  _High betweenness centrality (0.023) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.01705374513618677 - nodes in this community are weakly interconnected._
-- **Why does `useSafeData()` connect `AgentsScreen.jsx` to `Glyph`, `AgentJobRequest`, `KnowledgeScreen.jsx`, `ProvidersScreen.jsx`, `TaskBoardScreen.jsx`, `DashboardScreen.jsx`?**
-  _High betweenness centrality (0.015) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `run_code`, `backend/server.py`, `typing`, `direct_chat.py`, `WorkflowOrchestrator`, `TaskSpec`, `proxy.py`, `RepoConnection`, `Agency Core — Progress & Resume Log`, `OperationLedger`, `ceo_dispatcher.py`, `TokenBudget`, `LessonStore`, `write_gate.py`, `WorkspaceTools`, `Security Analysis — local-llm-server`, `Competitor Analysis — Autonomous AI Agency`, `ContextPruner`, `step_files.py`, `coordinator.py`, `MCPUnavailableError`, `._dispatch_tool`, `resolve_provider_for`, `loop.py`, `Issue #656: Bugs`, `Intent: adopt the rest of the AI-native SDLC playbook`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `AgentJobRequest`, `CEODispatcher`, `empirical_verify.py`, `verification_strategies.py`, `Issue #1427: quick-note:https://github.com/bingreeky/JIT`, `Evidence-driven verification`, `._execute_in`, `AgentSessionStore`, `Section-by-Section Acceptance Criteria`, `Agent Governance Guide`, `Deploy: FreeBuff Telegram bot (24×7)`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Should `SeoAuditEngine` be split into smaller, more focused modules?**
   _Cohesion score 0.0797872340425532 - nodes in this community are weakly interconnected._

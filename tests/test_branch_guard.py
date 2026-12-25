@@ -27,7 +27,7 @@ def test_no_write_to_a_default_branch_or_an_unclear_one(branch):
     assert branch_refusal(branch, "develop")
 
 
-@pytest.mark.parametrize("branch", ["agent/task-1", "e2b-agent/t_1", "fix/a.b", "development"])
+@pytest.mark.parametrize("branch", ["agent/task-1", "e2b-agent/t_1", "fix/a.b", "development", "release/1.0+x", "fix#12"])
 def test_a_branch_of_its_own_is_fine(branch):
     assert branch_refusal(branch, "develop") is None
 

@@ -11,7 +11,7 @@ from typing import Any
 
 from agent.autonomy_gate import is_protected_branch
 
-_BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]*")
+_BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/+#@-]*")
 _GITHUB = re.compile(r"(?:https://(?:[^/@\s]+@)?github\.com/|git@github\.com:)?([^/\s]+/[^/\s?#]+?)(?:\.git)?/?", re.I)
 _BRANCH_ARG = {"git_push": "branch", "github_commit_changes": "branch_name"}
 _REPO_ARG = {

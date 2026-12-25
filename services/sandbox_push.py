@@ -12,7 +12,6 @@ import binascii
 import logging
 import os
 import re
-import tempfile
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote
@@ -21,6 +20,7 @@ from agent.branch_guard import repo_slug
 from agent.empirical_verify import check_env
 from agent.mcp_client import MCPUnavailableError
 from agent.pr_gate import deploy_files
+from packages.task_dirs import TaskDir
 from runtimes.tracking import spawn_process
 from services.sandbox_git_auth import split_credentials
 
@@ -121,7 +121,7 @@ async def push(session: Any, workdir: str, target: PushTarget, branch: str) -> N
         raise MCPUnavailableError("git push refused: the commit this work started from is unknown")
     base, data = target.base, await _bundle(session, workdir, target.base, branch)
     env, address, ref = _env(target.token), _address(target.slug), f"refs/heads/{branch}"
-    with tempfile.TemporaryDirectory(prefix="agency-push-", ignore_cleanup_errors=True) as root:
+    with TaskDir("llm-task-push-") as root:
         bundle = os.path.join(root, "work.bundle")
         await asyncio.to_thread(_write, bundle, data)
         await _git(root, env, "init", "-q", "--bare", "--template=", "repo.git")
