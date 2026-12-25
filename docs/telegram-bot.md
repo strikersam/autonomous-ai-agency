@@ -287,8 +287,9 @@ Plan:
 
 - **Approve** → the run resumes from where it paused (`approve_async`); the
   message is edited to confirm.
-- **Reject** → the run is cancelled (`cancel_run`); the message is edited to
-  confirm.
+- **Reject** → the run is cancelled (`WorkflowOrchestrator.reject`); the message
+  is edited to confirm. If the decision cannot be saved, the message says so and
+  keeps the buttons.
 - Only users in `TELEGRAM_ADMIN_USER_IDS` (or `TELEGRAM_CHAT_ID`, see
   [Step 3](#step-3--configure-env)) can press these buttons — everyone else
   gets "Not allowed."
