@@ -667,11 +667,12 @@ def _same_line(present: list[str], quote: str, line: str) -> bool:
 def _after_quotes(present: list[str], heading: int, before: list[str]) -> int | None:
     """The line where an addition goes that follows the quotes *before*, or ``None`` when that is not clear.
 
-    A quoted sub-heading leads to where it first stands in the section, and is passed over when the
-    section does not have it. Any other quote must stand right there.
+    A quoted sub-heading leads to where it first stands in the section. The last one is passed over when
+    the section does not have it; a missing section, such as a misspelt one below the title, is not.
+    Any other quote must stand right there.
     """
     outside, top = set(_outside_code(present)), heading + 1
-    for quote in before:
+    for number, quote in enumerate(before, 1):
         at = next((i for i in range(top, len(present)) if present[i]), None)
         if at is not None and (present[at] == quote.rstrip() or _line_meant(present, quote) == at):
             top = at + 1
@@ -685,6 +686,8 @@ def _after_quotes(present: list[str], heading: int, before: list[str]) -> int | 
         found = [i for i in range(top, next(ends, len(present))) if i in outside and present[i] == quote.rstrip()]
         if found:
             heading, top = found[0], found[0] + 1
+        elif level == 1 or any(_HEADING.match(later) for later in before[number:]):
+            return None
     return top
 
 

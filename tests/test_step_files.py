@@ -812,6 +812,10 @@ def test_an_entry_lands_in_the_section_the_answer_names(quoted, above):
 @pytest.mark.parametrize("quoted,text", [
     (["## Unreleased", "", "### Security"], _KEPT),               # misspelt: the next heading is in a released version
     (["## [1.1.0]", "## [Unreleased]"], _KEPT),                   # not in this order
+    (["# Changelog", "", "## Unreleased", "", "### Security"], _KEPT),  # the same with the title on top
+    (["# Changelog", "", "## [1.2.0]", "", "### Security"], _KEPT),
+    (["# Changelog", "", "## Unreleased"], _KEPT),
+    (["## [Unreleased]", "### Removed", "#### Old", "### Fixed"], _KEPT),
 ])
 def test_an_entry_is_refused_when_its_section_is_unclear(quoted, text):
     assert sf._apply_edits([([*quoted, "- x"], [*quoted, "- new", "- x"])], text, "CHANGELOG.md")[0] is None
