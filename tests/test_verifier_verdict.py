@@ -59,11 +59,23 @@ def test_pass_in_body_allows():
     (f"Verdict: PASS {OLD}\n```\nVerified-head: {HEAD}\n```", False),  # an example
     (f"Verdict: FAIL {HEAD}\nVerdict: PASS {OLD}", False),
     (f"Verified-head: {HEAD}\nVerified-head: {OLD}\nVerdict: PASS", False),
+    (f"Verified-head: {HEAD}\nVerdict: PASS {OLD}", False),            # the verdict line knows best
+    (f"Verified-head: {OLD}\nVerdict: PASS {HEAD}", True),
 ])
 def test_a_pass_counts_only_for_the_commit_it_names(text, ok):
     decision = vv.decide(_pr(), [_c(text)], "strikersam")
     assert decision.ok is ok
     assert ok or "commit" in decision.reason
+
+
+def test_automatic_merging_refuses_a_verdict_line_about_another_commit():
+    import autonomy_merge as am
+
+    def bound(line):
+        return am.bound_verdict([_c(f"Verified-head: {HEAD}\n{line}")], HEAD, {"strikersam"})
+
+    assert bound("Verdict: PASS") == bound(f"Verdict: PASS {HEAD}") == "PASS"
+    assert bound(f"Verdict: PASS {OLD}") is None
 
 
 def test_the_latest_verdict_decides_also_when_it_is_about_an_older_commit():

@@ -1863,6 +1863,8 @@ class TaskExecutionCoordinator:
             agent_comment = metadata.get("agent_comment")
             if agent_comment:
                 self.workflow.add_comment(task, author=actor, body=agent_comment)
+            for body in metadata.get("edit_comments") or []:
+                self.workflow.add_comment(task, author=actor, body=body, kind="edits")
             self.workflow.transition(
                 task,
                 TaskStatus.FAILED,

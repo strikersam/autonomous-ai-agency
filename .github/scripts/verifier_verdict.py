@@ -61,14 +61,14 @@ def last_verdict(text: str) -> str | None:
 def checked_commit(text: str) -> str | None:
     """The commit the last verdict in *text* is about, or None when it names none."""
     plain = _FENCE_RE.sub("", text or "")
-    heads = _HEAD_RE.findall(plain)
-    if heads:
-        return heads[-1]
     verdicts = list(VERDICT_RE.finditer(plain))
     if not verdicts:
         return None
     found = _SHA_RE.search(plain[verdicts[-1].end():].split("\n", 1)[0])
-    return found[0] if found else None
+    if found:
+        return found[0]
+    heads = _HEAD_RE.findall(plain)
+    return heads[-1] if heads else None
 
 
 def decide(pr: dict, comments: list[dict], owner: str) -> Decision:
