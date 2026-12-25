@@ -1502,7 +1502,6 @@ async def _reject_wfo_run(
     keyboard = None
     try:
         await orchestrator.reject(run_id, rejected_by=rejected_by)
-        answer, text = "Rejected.", f"❌ Rejected by {rejected_by}. Run `{run_id}` cancelled."
     except KeyError:
         answer = "Run not found."
         text = f"⚠️ Run `{run_id}` not found — it may have already been resolved."
@@ -1513,6 +1512,17 @@ async def _reject_wfo_run(
         text = (f"⚠️ Rejection of run `{run_id}` could not be saved, so the run is still "
                 f"awaiting approval. Try again shortly.")
         keyboard = _wfo_gate_keyboard(run_id)
+    else:
+        # Take the message over, so an earlier tap's late correction cannot hide the rejection.
+        state = _begin_wfo_attempt((chat_id, message_id), object())
+        try:
+            await _answer_callback(bot_token, callback_id, "Rejected.")
+            async with state.lock:
+                await _edit_message(bot_token, chat_id, message_id,
+                                    f"❌ Rejected by {rejected_by}. Run `{run_id}` cancelled.")
+        finally:
+            _end_wfo_attempt((chat_id, message_id), state)
+        return
     await _answer_callback(bot_token, callback_id, answer)
     await _edit_message(bot_token, chat_id, message_id, text, keyboard=keyboard)
 

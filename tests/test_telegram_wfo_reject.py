@@ -7,6 +7,8 @@ because its fake orchestrator had the method; these tests use the real one.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 import telegram_bot as tb
@@ -164,6 +166,53 @@ async def test_failed_save_does_not_undo_a_later_state(orchestrator):
         await orchestrator.reject(RUN_ID)
 
     assert run.status == "queued"
+
+
+async def test_late_correction_of_an_approval_does_not_hide_the_rejection(
+        captured, orchestrator, monkeypatch):
+    from services.workflow_run_guards import ApprovalNotPersisted
+
+    editing, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow_correction(token, chat_id, message_id, text, keyboard=None, parse_mode="Markdown"):
+        if "could not be saved" in text:
+            editing.set()
+            await finish.wait()
+        captured["edits"].append((text, keyboard))
+
+    async def unsaved(run_id, approved_by="human"):
+        run = orchestrator._runs[run_id]
+        run.approved, run.approved_by, run.approved_at = False, None, None
+        raise ApprovalNotPersisted("not saved")
+
+    monkeypatch.setattr(tb, "_edit_message", slow_correction)
+    monkeypatch.setattr(orchestrator, "approve_async", unsaved)
+    await tb._process_callback("tok", {
+        "id": "cb0", "from": {"id": 42}, "data": f"wfo:approve:{RUN_ID}",
+        "message": {"chat": {"id": 100}, "message_id": 7}})
+    await asyncio.wait_for(editing.wait(), 5)
+    reject = asyncio.create_task(_tap_reject())
+    for _ in range(10):
+        await asyncio.sleep(0)
+    finish.set()
+    await reject
+    await asyncio.gather(*list(tb._bg_tasks))
+
+    assert "Rejected" in captured["edits"][-1][0]
+    assert tb._wfo_messages == {}
+
+
+async def test_refused_resume_keeps_who_rejected_the_run(orchestrator, monkeypatch):
+    run = await orchestrator.reject(RUN_ID, rejected_by="telegram:42")
+    run._request = wo.ExecutionRequest(request="x")
+
+    async def refused(run):
+        return run
+
+    monkeypatch.setattr(orchestrator, "_enqueue_resume", refused)
+    result = await orchestrator.resume_failed(RUN_ID)
+
+    assert result.error == "Rejected by telegram:42"
 
 
 def test_run_ledger_follows_a_rejected_run():

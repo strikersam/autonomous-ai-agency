@@ -1,17 +1,17 @@
 # Graph Report - autonomous-ai-agency  (2026-12-25)
 
 ## Corpus Check
-- 1414 files · ~1,598,140 words
+- 1414 files · ~1,598,295 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 55 file(s) not represented in the graph (top: (none) 21, .bat 5, .toml 4)
+- Unclassified: 56 file(s) not represented in the graph (top: (none) 21, .bat 5, .toml 4)
 
 ## Summary
-- 29773 nodes · 58542 edges · 1359 communities (1152 shown, 207 thin omitted)
+- 29773 nodes · 58545 edges · 1359 communities (1152 shown, 207 thin omitted)
 - Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3393 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `6c6a2125`
+- Built from commit: `6e7c4527`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1302,16 +1302,16 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Part 0 — P0 production unblockers (issue #656) ✅ landed in this PR` --references--> `_resolve_brain_provider()`  [INFERRED]
-  docs/autonomy/IMPLEMENTATION_PLAN.md → services/workflow_orchestrator.py
 - `NEXT_ACTION - 2026-12-20 (Qwen4 durable agency burn-in + /drill)` --references--> `resolve_provider_for()`  [INFERRED]
   .claude/state/NEXT_ACTION.md → services/workflow_orchestrator.py
-- `To-dos (checklist)` --references--> `WorkflowOrchestrator`  [INFERRED]
-  docs/autonomy/IMPLEMENTATION_PLAN.md → services/workflow_orchestrator.py
-- `Background — why one process owns the poll` --references--> `WorkflowOrchestrator`  [INFERRED]
-  docs/runbooks/verify-task3-5-telegram-and-keepalive.md → services/workflow_orchestrator.py
 - `Open items` --references--> `parse_tool_call_from_chatml()`  [INFERRED]
   .claude/state/NEXT_ACTION.md → agent/hermes_prompt.py
+- `Open items` --references--> `cost_for_tokens()`  [INFERRED]
+  .claude/state/NEXT_ACTION.md → packages/ai/cost_tracker.py
+- `1. Task model extensions (`tasks/models.py`)` --references--> `TaskStatus`  [INFERRED]
+  docs/context/agile-ui.md → tasks/models.py
+- `TD-009 [LOW] — 50+ Env Vars with Inconsistent Defaults` --references--> `Settings`  [INFERRED]
+  audit/technical-debt.md → packages/config/settings.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -1877,7 +1877,7 @@ Nodes (15): _action(), _company(), _conflict(), _directives(), duplicate_reason(
 
 ### Community 145 - "telegram_bot.py"
 Cohesion: 0.07
-Nodes (33): _admin_headers(), _api_headers(), _backend_get(), _check_rate_limit(), cmd_autonomy(), cmd_control(), cmd_keylist(), cmd_loops() (+25 more)
+Nodes (34): _admin_headers(), _api_headers(), _backend_get(), _check_rate_limit(), cmd_autonomy(), cmd_control(), cmd_keylist(), cmd_loops() (+26 more)
 
 ### Community 146 - "rag_context.py"
 Cohesion: 0.08
@@ -3132,8 +3132,8 @@ Cohesion: 0.13
 Nodes (9): build_connectors_router(), list_connectors(), webhook_send(), _require_admin(), _connectors(), ConnectorSpec, get_connector(), list_connectors() (+1 more)
 
 ### Community 474 - "_process_callback"
-Cohesion: 0.07
-Nodes (18): _answer_callback(), _begin_wfo_attempt(), _edit_message(), _end_wfo_attempt(), get_webhook_info(), _is_allowed(), _parse_callback(), _process_callback() (+10 more)
+Cohesion: 0.08
+Nodes (17): _answer_callback(), _begin_wfo_attempt(), _edit_message(), _end_wfo_attempt(), get_webhook_info(), _is_allowed(), _parse_callback(), _process_callback() (+9 more)
 
 ### Community 475 - "probe_report.py"
 Cohesion: 0.15
@@ -5929,23 +5929,23 @@ Nodes (3): name, runs-on, image-scan
 
 ## Knowledge Gaps
 - **31 isolated node(s):** `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE`, `OPENAI_API_KEY`, `altr` (+26 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 14850 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 14849 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **207 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `AgentRunner` connect `AgentRunner` to `backend/server.py`, `MCPUnavailableError`, `runs/store.py`, `proxy.py`, `workflow_orchestrator.py`, `code_mode.py`, `WorkspaceTools`, `ContextManager`, `failover_client.py`, `TaskSpec`, `RepoConnection`, `step_files.py`, `pr_gate.py`, `enforcement.py`, `agent/code_mode_connectors.py`, `ceo_micromanager.py`, `empirical_verify.py`, `judge_brief.py`, `harness_spec.py`, `CEODispatcher`, `direct_chat.py`, `write_gate.py`, `AgentJobRequest`, `ContextPruner`, `prompts.py`, `TokenBudget`, `GitHubTools`, `AdminIdentity`, `Competitor Analysis — Autonomous AI Agency`, `Docker AI Governance Audit — Final Report`, `AgentSessionStore`, `FreeBuffAgent`, `_run_agent_loop`, `LocalWorkspace`, `Evidence-driven verification`, `verification_strategies.py`, `Autonomous SDLC Loop (Agency Core, repo-agnostic)`, `brain.py`, `Agent Governance Guide`, `ContextPruner`, `run_code`, `Section-by-Section Acceptance Criteria`, `._save_snippet`, `Architecture reference`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`?**
-  _High betweenness centrality (0.045) - this node is a cross-community bridge._
+- **Why does `services` connect `services` to `ollama`, `dashboard-backend`, `ngrok`, `cloudflared`, `goose`, `hermes`, `mcp-server`, `mongo`, `ollama`, `opencode`, `jcode`, `task-harness`?**
+  _High betweenness centrality (0.029) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.015264026402640265 - nodes in this community are weakly interconnected._
 - **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `Task`, `tasks/service.py`, `company_api.py`, `PortfolioManager`, `MCPClient`, `telegram_bot.py`, `probe_catalogues.py`, `prompts.py`, `get_task_store`, `cost_tracker.py`, `NotificationDispatcher`, `useSafeData`, `KnowledgeScreen.jsx`, `seo_api.py`, `Agent Governance Guide`, `_process_callback`, `get_webhook_info`, `Roadmap Items (from `docs/roadmap-killer-todos.md`)`, `_env_int`?**
-  _High betweenness centrality (0.028) - this node is a cross-community bridge._
+  _High betweenness centrality (0.022) - this node is a cross-community bridge._
 - **Should `Task` be split into smaller, more focused modules?**
   _Cohesion score 0.03302013422818792 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `useSafeData` to `ai/router.py`, `api.js`, `WorkspaceTools`, `Glyph`, `KnowledgeScreen.jsx`, `SkillsScreen.jsx`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `Roadmap` connect `AgentJobRequest` to `Platform Guide — the full tour`, `useSafeData`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.013296258847320526 - nodes in this community are weakly interconnected._

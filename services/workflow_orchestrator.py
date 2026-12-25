@@ -1174,8 +1174,8 @@ class WorkflowOrchestrator:
             raise ValueError(refusal)
         previous_error, run.error = run.error, None
         result = await self._enqueue_resume(run)
-        if result.status == "failed" and result.error is None:
-            result.error = previous_error  # the queue refused it: keep why it failed
+        if result.status in ("failed", "cancelled") and result.error is None:
+            result.error = previous_error  # the queue refused it: keep why it ended
         return result
 
     async def _enqueue_resume(self, run: WorkflowRun) -> WorkflowRun:
