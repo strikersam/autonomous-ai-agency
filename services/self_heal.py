@@ -288,6 +288,10 @@ async def _heal_stuck_tasks() -> dict[str, int]:
     for t in all_tasks:
         if t.status != TaskStatus.IN_PROGRESS:
             continue
+        if t.pending_agent_run:
+            # Waiting for its next run, not stuck: the dispatcher will pick it up, and
+            # touching it here would send it to the back of the queue.
+            continue
         started = t.started_at
         if not started:
             continue

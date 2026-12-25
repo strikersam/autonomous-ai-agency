@@ -59,3 +59,28 @@ async def test_task_without_a_live_lease_is_still_moved(monkeypatch):
     moved = await store.get(task.task_id)
     assert moved.status is TaskStatus.TODO
     assert moved.pending_agent_run is True
+
+
+@pytest.mark.asyncio
+async def test_a_task_waiting_for_its_next_run_keeps_its_place_in_the_queue(monkeypatch):
+    """Sent back for another run, it still carries the start time of the run before.
+
+    That made it look stuck, and moving it renewed ``updated_at``: the task that had waited
+    longest went behind every newer one, again and again (2026-12-25).
+    """
+    store = TaskStore()
+    waiting = await _stuck_task(store)
+    waiting.pending_agent_run = True
+    await store.update(waiting)
+    newer = Task(owner_id="user1", title="Newer work", status=TaskStatus.TODO, pending_agent_run=True)
+    await store.create(newer)
+
+    async def _dead(task_id: str) -> bool:
+        return False
+
+    monkeypatch.setattr(store, "_run_lease_live", _dead)
+    monkeypatch.setattr(ts, "get_task_store", lambda: store)
+
+    assert (await _heal_stuck_tasks())["moved"] == 0
+    assert (await store.get(waiting.task_id)).status is TaskStatus.IN_PROGRESS
+    assert [t.title for t in await store.list_pending()] == ["Long local run", "Newer work"]
