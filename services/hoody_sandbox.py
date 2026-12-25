@@ -57,9 +57,9 @@ exec "$@"
 """
 
 # The deadline is replaced with mv, so the container's main loop never reads a
-# half-written file. $1 = seconds from now.
+# half-written file; $$ keeps two refreshes at once apart. $1 = seconds from now.
 _DEADLINE = "/run/agency-deadline"
-_EXTEND = f'echo $(( $(date +%s) + $1 )) > {_DEADLINE}.new && mv {_DEADLINE}.new {_DEADLINE}'
+_EXTEND = f'echo $(( $(date +%s) + $1 )) > {_DEADLINE}.$$ && mv {_DEADLINE}.$$ {_DEADLINE}'
 _MAIN = (f'mkdir -p {_WORKDIR} && {_EXTEND} && '
          f'while [ "$(date +%s)" -lt "$(cat {_DEADLINE})" ]; do sleep 5; done')
 

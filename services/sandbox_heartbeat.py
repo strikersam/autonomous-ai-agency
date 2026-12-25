@@ -7,6 +7,7 @@ next tool call came later than that: the sandbox was gone and the run's work wit
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 import weakref
@@ -23,6 +24,13 @@ def start(session: Any) -> asyncio.Task[None]:
     """Refresh the lifetime of *session*'s sandbox until it is closed, dropped or long unused."""
     every = min(_EVERY_S, session._config.timeout_sec / 3)
     return asyncio.create_task(_beat(weakref.ref(session), every, time.monotonic()), name="sandbox-heartbeat")
+
+
+def stop(beat: asyncio.Task[None] | None) -> None:
+    """End the refreshes. Never raises: the sandbox must be closed even when its event loop is gone."""
+    if beat is not None:
+        with contextlib.suppress(RuntimeError):
+            beat.cancel()
 
 
 async def _beat(ref: weakref.ref[Any], every: float, opened: float) -> None:

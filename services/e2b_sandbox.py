@@ -192,8 +192,7 @@ class E2BSandboxSession:
         self._closed = True
         from services.sandbox_leak_trace import mark_closed
         mark_closed(self._leak_watch)
-        if self._heartbeat is not None:
-            self._heartbeat.cancel()
+        sandbox_heartbeat.stop(self._heartbeat)
         sb = self._sandbox
         self._sandbox = None
         if sb is None:

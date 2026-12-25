@@ -86,7 +86,8 @@ class InstaboxSandboxShim:
         self.files = _Files(client, machine_id)
 
     async def set_timeout(self, timeout_sec: int) -> None:
-        """No-op: exec counts as activity, which resets the idle pause."""
+        """A command counts as activity and resets the idle clock; the API has no call for it."""
+        await self.commands.run("true", timeout=10)
 
     async def get_host(self, port: int) -> str:
         """Publish *port* publicly and return its host (scheme stripped, as E2B returns)."""

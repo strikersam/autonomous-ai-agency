@@ -204,7 +204,8 @@ class FreestyleSandboxShim:
         self.files = _Files(api, self._path)
 
     async def set_timeout(self, timeout_sec: int) -> None:
-        """No-op: every tool call execs in the VM, which keeps it from idling."""
+        """A command counts as activity and resets the idle clock; the API has no call for it."""
+        await self.commands.run("true", timeout=10)
 
     async def get_host(self, port: int) -> str:
         """Route a free ``*.style.dev`` name to *port* and return that host."""

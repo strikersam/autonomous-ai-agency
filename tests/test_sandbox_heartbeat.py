@@ -101,3 +101,38 @@ async def test_a_short_lifetime_is_refreshed_in_time(monkeypatch):
     monkeypatch.setattr(sandbox_heartbeat.asyncio, "sleep", sleep)
     await task
     assert waits == [10]
+
+
+@pytest.mark.parametrize("module,name", [("freestyle_sandbox", "FreestyleSandboxShim"), ("instabox_sandbox", "InstaboxSandboxShim")])
+async def test_providers_that_count_commands_as_use_get_one(module, name):
+    """They have no call to extend the lifetime; an empty method let the idle clock run on."""
+    import importlib
+
+    ran = []
+
+    async def run(cmd, timeout=60, background=False):
+        ran.append(cmd)
+
+    sandbox = getattr(importlib.import_module(f"services.{module}"), name)(None, "vm-1")
+    sandbox.commands.run = run
+    await sandbox.set_timeout(660)
+    assert ran == ["true"]
+
+
+async def test_closing_kills_the_sandbox_even_when_the_heartbeat_cannot_be_stopped(box):
+    session = await _open()
+    session._heartbeat.cancel()
+
+    class _Dead:
+        def cancel(self):
+            raise RuntimeError("Event loop is closed")
+
+    session._heartbeat = _Dead()
+    await session.close()
+    assert box.killed == 1
+
+
+def test_two_refreshes_at_once_do_not_share_a_file():
+    from services import hoody_sandbox
+
+    assert hoody_sandbox._EXTEND.count(f"{hoody_sandbox._DEADLINE}.$$") == 2
