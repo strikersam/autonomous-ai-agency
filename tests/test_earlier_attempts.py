@@ -48,6 +48,34 @@ async def test_the_runner_gets_the_marked_conversation(tmp_path, monkeypatch):
     assert seen["history"] == earlier_attempts.mark(turns) and seen["history"] != turns
 
 
+async def test_no_copy_of_a_report_reaches_the_plan_without_the_note(tmp_path, monkeypatch):
+    """The task text repeats the last comments under "Task discussion", after the conversation."""
+    from runtimes.adapters import internal_agent
+    from tasks.models import Task, TaskComment
+    from tasks.service import TaskExecutionCoordinator
+
+    seen = {}
+
+    async def run(self, **kw):
+        seen.update(kw)
+        return {"steps": [], "summary": "ok", "report": "ok", "judge": {}, "commits": []}
+
+    monkeypatch.setattr(internal_agent.AgentRunner, "run", run)
+    report, second = _report(STEPS)["content"], _report(STEPS)["content"] + "\n  - and more"
+    said = [("agent:seo", report), ("agent:seo", second), ("agent:seo", report),
+            ("u1", "My own words:\n" + report), ("u1", "please retry")]
+    task = Task(owner_id="u1", title="Audit", comments=[TaskComment(author=a, body=b) for a, b in said])
+    coordinator = TaskExecutionCoordinator(store=None, runtime_manager=None, workspace_root=str(tmp_path))
+    spec = coordinator._build_spec(task, None)
+    spec.workspace_path = str(tmp_path)
+    await internal_agent.InternalAgentAdapter({}).execute(spec)
+    prompt = build_planning_prompt(seen["instruction"], seen["history"])[-1]["content"]
+    assert prompt.count("## Goal: Audit the site") == 8, "three reports and one quote, each twice"
+    assert prompt.count("[Report of an earlier attempt") == 6, "a person's own comment is left alone"
+    assert "whole task again" not in prompt, "a follow-up on finished work must not repeat it"
+    assert task.comments[0].body == report
+
+
 def test_everything_else_stays_as_it_is():
     turns = [_report(STEPS, "https://example.test/pull/1"),
              {"role": "user", "content": _report(STEPS)["content"]},

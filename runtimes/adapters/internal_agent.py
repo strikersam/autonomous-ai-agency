@@ -546,7 +546,7 @@ class InternalAgentAdapter(RuntimeAdapter):
             # by the CEO Agency cycle, both of which are autonomous, gate-aware
             # execution paths.
             result = await runner.run(
-                instruction=spec.instruction,
+                instruction=earlier_attempts.mark_text(spec.instruction, spec.context.get("conversation") or []),
                 history=earlier_attempts.mark(spec.context.get("conversation") or []),
                 requested_model=model,
                 auto_commit=auto_commit,
