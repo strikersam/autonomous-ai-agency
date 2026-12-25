@@ -769,3 +769,62 @@ def test_a_refused_edit_shows_what_really_follows_the_heading():
     assert _LONG[:60] in problem and "SEARCH only the line '## A'" in problem
     problem = sf._apply_edits([(["## A", "- x"], ["## A", _LONG, "- x"])], text, "CHANGELOG.md")[1]
     assert "already in the file" in problem and "ACTION: none" in problem
+
+
+_KEPT = """# Changelog
+
+All notable changes.
+
+## [Unreleased]
+
+### Added
+
+- a
+
+### Fixed
+
+- b
+
+## [1.1.0]
+
+### Fixed
+
+- c
+
+### Security
+
+- d
+"""
+
+
+@pytest.mark.parametrize("quoted,above", [
+    (["# Changelog", "", "## [Unreleased]"], "## [Unreleased]\n"),
+    (["# Changelog", "", "## [Unreleased]", "", "### Fixed", ""], "- a\n\n### Fixed\n\n"),
+    (["## [Unreleased]", "", "### Fixed"], "- a\n\n### Fixed\n"),
+    (["## [1.1.0]", "", "### Fixed"], "## [1.1.0]\n\n### Fixed\n"),
+    (["## [Unreleased]", "", "### Removed", ""], "## [Unreleased]\n\n"),  # stands nowhere in that section
+])
+def test_an_entry_lands_in_the_section_the_answer_names(quoted, above):
+    text, problem = sf._apply_edits([([*quoted, "- x"], [*quoted, "- new", "- x"])], _KEPT, "CHANGELOG.md")
+    assert problem == "" and f"{above}- new\n" in text and text.replace("- new\n", "") == _KEPT
+
+
+@pytest.mark.parametrize("quoted,text", [
+    (["## Unreleased", "", "### Security"], _KEPT),               # misspelt: the next heading is in a released version
+    (["## [1.1.0]", "## [Unreleased]"], _KEPT),                   # not in this order
+])
+def test_an_entry_is_refused_when_its_section_is_unclear(quoted, text):
+    assert sf._apply_edits([([*quoted, "- x"], [*quoted, "- new", "- x"])], text, "CHANGELOG.md")[0] is None
+
+
+def test_a_sub_heading_that_repeats_in_its_section_means_the_first():
+    """This repository's own changelog has 27 "### Fixed" below Unreleased."""
+    edit = (["## [Unreleased]", "", "### Fixed", "- x"], ["## [Unreleased]", "", "### Fixed", "- new", "- x"])
+    text = _KEPT.replace("### Added", "### Fixed")
+    assert sf._apply_edits([edit], text, "CHANGELOG.md") == (text.replace("### Fixed\n", "### Fixed\n- new\n", 1), "")
+
+
+def test_a_repeated_list_item_is_normal_outside_markdown():
+    edit = (["  - uses: a@v1", "  - wrong"], ["  - uses: a@v1", "- uses: b@v1", "  - wrong"])
+    problem = sf._apply_edits([edit], "- uses: b@v1\n  - uses: a@v1\n", "ci.yml")[1]
+    assert "Copy the lines exactly" in problem and "already in the file" not in problem
