@@ -161,7 +161,7 @@ async def test_route_plain_text_reports_unavailable_orchestrator(sent, monkeypat
 @pytest.mark.asyncio
 async def test_handle_redirect_non_admin_is_refused(sent, monkeypatch):
     """Non-admin senders get the admin-only notice and nothing else happens."""
-    monkeypatch.setattr(tb, "_is_admin", lambda user_id: False)
+    monkeypatch.setattr(tih, "_is_admin", lambda user_id: False)
 
     await tih.handle_redirect("tok", 42, 7, ["/redirect", "wfo_1", "do more"])
 
@@ -179,7 +179,6 @@ async def test_handle_redirect_missing_instruction_shows_usage(sent, monkeypatch
     would have no effect on the already-imported module.
     """
     monkeypatch.setattr(tih, "_is_admin", lambda user_id: True)
-    monkeypatch.setattr(tb, "_is_admin", lambda user_id: True)
 
     await tih.handle_redirect("tok", 42, 7, ["/redirect", "wfo_1"])
 
@@ -291,7 +290,7 @@ async def test_route_plain_text_execute_now_runs_orchestrator_in_tracked_task(se
 async def test_handle_paste_non_admin_is_refused(sent, monkeypatch):
     monkeypatch.setattr(tih, "_is_admin", lambda user_id: False)
 
-    await tih.handle_paste("tok", 42, 7, ["/paste", "/tmp/paste.txt"])
+    await tih.handle_paste("tok", 42, 7, ["/paste", "/pastes/paste.txt"])
 
     assert len(sent) == 1
     assert "/paste is admin-only" in sent[0][2]
