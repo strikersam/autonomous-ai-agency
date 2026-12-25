@@ -34,6 +34,8 @@ import httpx
 
 log = logging.getLogger("qwen-proxy")
 
+_REFRESH_LIMIT_S = 15.0  # a refresh that hangs must not hold up the tool call behind it
+
 _BG_AFTER_HEADER = "x-freestyle-background-after-secs"
 _BG_ID_HEADER = "x-freestyle-background-request-id"
 _BG_POLL_S = 2.0
@@ -205,7 +207,7 @@ class FreestyleSandboxShim:
 
     async def set_timeout(self, timeout_sec: int) -> None:
         """A command counts as activity and resets the idle clock; the API has no call for it."""
-        await self.commands.run("true", timeout=10)
+        await asyncio.wait_for(self.commands.run("true", timeout=10), _REFRESH_LIMIT_S)
 
     async def get_host(self, port: int) -> str:
         """Route a free ``*.style.dev`` name to *port* and return that host."""

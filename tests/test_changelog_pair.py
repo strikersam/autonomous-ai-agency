@@ -1,12 +1,11 @@
 """A run that changed one of two mirrored changelogs gets the same change in the other."""
 from __future__ import annotations
 
-import subprocess
 from types import SimpleNamespace
 
 import pytest
 
-from agent import changelog_pair, judge_repair
+from agent import changelog_pair, judge_repair, pr_gate
 from tests.test_judge_repair import NO, YES, _Reviewed
 from tests.test_task_resume_and_outage import PLAN, _repo, _store  # noqa: F401 - _store is a fixture
 
@@ -16,8 +15,8 @@ NEW = BODY.replace("- a\n", "- new\n- a\n")
 
 
 def _git(root, *args):
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", *args],
-                   cwd=root, check=True, capture_output=True)
+    return pr_gate._git_out(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", *args],
+                            root).strip()
 
 
 def _project(root, docs=BODY, parity=True):
@@ -136,14 +135,14 @@ async def test_the_edits_go_to_the_sandbox_and_a_failure_never_ends_the_run(tmp_
 
 async def test_the_review_and_the_commit_see_both_changelogs(tmp_path):
     root = _project(_repo(tmp_path / "a"))
-    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+    base = _git(root, "rev-parse", "HEAD")
     (root / DOCS).write_bytes(("# Mirror\n\n" + NEW).encode())
     _git(root, "commit", "-qam", "step")
     runner, committed = _Reviewed(root, [YES]), []
     runner._current_session_id, runner._run_started, runner._applied_content = None, 0.0, {}
     runner._commit_step = lambda text, files, deleted=(): committed.append(files) or "abc"
-    first = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
-    assert first != base
+    first = _git(root, "rev-parse", "HEAD")
+    assert base and first and first != base
     steps = [{**_step(DOCS), "description": "d"}]
     judge, _ = await runner._judge_and_revise(
         PLAN, steps, [first], None, resume=None, restored=0, auto_commit=True, user_id=None, memory_store=None)

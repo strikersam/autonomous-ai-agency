@@ -133,6 +133,8 @@ class E2BSandboxSession:
     lost: str | None = None
     left_behind: frozenset[str] = frozenset()  # changed files too large to copy to the host
 
+    _heartbeat: Any = None  # set by open()
+
     def __init__(self, config: E2BConfig | None = None) -> None:
         # An explicit config pins one provider; otherwise the configured chain.
         self._configs = [config] if config else resolve_sandbox_configs()
@@ -143,7 +145,6 @@ class E2BSandboxSession:
         self._closed = False
         self._leak_watch: Any = None  # see services.sandbox_leak_trace
         self._last_keepalive = 0.0
-        self._heartbeat: Any = None
         self._preview_hosts: dict[int, str] = {}
         # Track whether the working dir has been seeded (clone or seed_from_worktree).
         # Used by extract_changes_to_worktree to decide whether extraction is safe.

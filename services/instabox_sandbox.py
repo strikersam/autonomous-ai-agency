@@ -25,6 +25,7 @@ import shlex
 from typing import Any
 
 _MAX_EXEC_S = 600
+_REFRESH_LIMIT_S = 15.0  # a refresh that hangs must not hold up the tool call behind it
 _URL = re.compile(r"https://[^\s'\"<>]+")
 
 
@@ -87,7 +88,7 @@ class InstaboxSandboxShim:
 
     async def set_timeout(self, timeout_sec: int) -> None:
         """A command counts as activity and resets the idle clock; the API has no call for it."""
-        await self.commands.run("true", timeout=10)
+        await asyncio.wait_for(self.commands.run("true", timeout=10), _REFRESH_LIMIT_S)
 
     async def get_host(self, port: int) -> str:
         """Publish *port* publicly and return its host (scheme stripped, as E2B returns)."""

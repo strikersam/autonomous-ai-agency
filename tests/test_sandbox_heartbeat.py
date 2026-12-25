@@ -136,3 +136,19 @@ def test_two_refreshes_at_once_do_not_share_a_file():
     from services import hoody_sandbox
 
     assert hoody_sandbox._EXTEND.count(f"{hoody_sandbox._DEADLINE}.$$") == 2
+
+
+@pytest.mark.parametrize("module,name", [
+    ("freestyle_sandbox", "FreestyleSandboxShim"), ("instabox_sandbox", "InstaboxSandboxShim")])
+async def test_a_refresh_that_never_ends_does_not_hold_up_the_tool_call(module, name, monkeypatch):
+    import importlib
+
+    async def run(cmd, timeout=60, background=False):
+        await asyncio.sleep(3600)
+
+    shim = importlib.import_module(f"services.{module}")
+    monkeypatch.setattr(shim, "_REFRESH_LIMIT_S", 0.01)
+    sandbox = getattr(shim, name)(None, "vm-1")
+    sandbox.commands.run = run
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(sandbox.set_timeout(660), 2)
