@@ -32,6 +32,8 @@ from typing import Any
 
 import httpx
 
+from packages.ai.gemini_transport import gemini_client_options
+
 log = logging.getLogger("qwen-proxy")
 
 # Models tried per provider before moving on. A provider that 410s its default
@@ -685,7 +687,8 @@ async def _try_provider(
         call_start = time.perf_counter()
         try:
             async with httpx.AsyncClient(
-                timeout=httpx.Timeout(call_timeout, connect=_CONNECT_TIMEOUT_SEC)
+                timeout=httpx.Timeout(call_timeout, connect=_CONNECT_TIMEOUT_SEC),
+                **gemini_client_options(chat_url),
             ) as client:
                 resp = await client.post(chat_url, json=post_payload, headers=headers)
         except Exception as exc:  # noqa: BLE001 — network errors fail over
