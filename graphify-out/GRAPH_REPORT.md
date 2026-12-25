@@ -1,7 +1,7 @@
 # Graph Report - qwen-server-changelog  (2026-12-25)
 
 ## Corpus Check
-- 1412 files · ~1,595,249 words
+- 1412 files · ~1,595,278 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `30fc9e7f`
+- Built from commit: `e284cf3d`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -5952,17 +5952,17 @@ Nodes (3): name, runs-on, image-scan
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `AgentScheduler` connect `AgentScheduler` to `typing`, `backend/server.py`, `RuntimeManager`, `ScheduleStore`, `sys`, `proxy.py`, `model_retirement.py`, `.force_cleanup`, `._expire_run_once_orphan`, `AgentScheduler`, `services/background.py`?**
-  _High betweenness centrality (0.018) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `company_api.py`, `TaskStatus`, `portfolio_intelligence.py`, `ai/router.py`, `llm/router.py`, `KnowledgeScreen.jsx`, `telegram_bot.py`, `_env_int`, `TaskExecutionCoordinator`, `Glyph`, `tasks/service.py`, `get_task_store`, `probe_catalogues.py`, `PortfolioManager`, `delegate_seo_findings`, `_process_callback`, `write_gate.py`, `agent/code_mode_connectors.py`, `MCPClient`, `prompts.py`?**
+  _High betweenness centrality (0.023) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.011796795090351177 - nodes in this community are weakly interconnected._
-- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `backend/server.py`, `Universality: case-coverage matrix`, `Section-by-Section Acceptance Criteria`, `WorkflowOrchestrator`, `TaskSpec`, `GitHubTools`, `proxy.py`, `github_tools.py`, `ReactScratchpad`, `failover_client.py`, `RepoConnection`, `e2b_sandbox.py`, `AgentSessionStore`, `CEODispatcher`, `Competitor Analysis — Autonomous AI Agency`, `WorkspaceTools`, `AgentJobRequest`, `TokenBudget`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`, `policy.py`, `pr_gate.py`, `.delegate`, `Architecture reference`, `Security Analysis — local-llm-server`, `ceo_dispatcher.py`, `_get_store`, `Agent Governance Guide`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `write_gate.py`, `.__init__`, `1. Capability-by-capability`, `Evidence-driven verification`, `agent/code_mode_connectors.py`, `ContextManager`, `resolve_provider_for`, `race`, `judge_brief.py`?**
-  _High betweenness centrality (0.018) - this node is a cross-community bridge._
+- **Why does `CompanyGraphPanel()` connect `KnowledgeScreen.jsx` to `Glyph`, `WorkspaceTools`, `Completed Task Archive — October 2026`?**
+  _High betweenness centrality (0.014) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.02501723628484192 - nodes in this community are weakly interconnected._
-- **Why does `Langfuse Observability Guide` connect `Langfuse Observability Guide` to `README.md`?**
-  _High betweenness centrality (0.018) - this node is a cross-community bridge._
+- **Why does `BrainFailoverManager` connect `BrainFailoverManager` to `brain_failover.py`?**
+  _High betweenness centrality (0.013) - this node is a cross-community bridge._
 - **Should `MongoDBStore` be split into smaller, more focused modules?**
   _Cohesion score 0.04838278535151029 - nodes in this community are weakly interconnected._
