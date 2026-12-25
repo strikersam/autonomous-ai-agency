@@ -603,12 +603,7 @@ class E2BSandboxSession:
             f"git -C {SANDBOX_WORKDIR} rev-parse --abbrev-ref HEAD", 10))["stdout"].strip()
         if refused := branch_refusal(branch, *self._cloned_branches):
             raise MCPUnavailableError(f"git push refused: {refused}")
-        token = (
-            os.environ.get("GITHUB_TOKEN")
-            or os.environ.get("GH_TOKEN")
-            or args.get("github_token")
-            or ""
-        )
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or args.get("github_token") or ""
         try:
             remote_result = await sb.commands.run(
                 f"git -C {SANDBOX_WORKDIR} remote get-url origin", timeout=10
