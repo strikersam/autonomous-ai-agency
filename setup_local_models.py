@@ -233,15 +233,18 @@ class LocalLLMSetup:
             import time
             for i in range(20):
                 try:
-                    subprocess.run(
+                    result = subprocess.run(
                         ["curl", "-s", "http://127.0.0.1:8000/health"],
                         capture_output=True,
                         timeout=1
                     )
-                    print("✅ Proxy is ready!")
-                    return True
+                    # curl does not raise when it cannot connect; it returns 7.
+                    if result.returncode == 0:
+                        print("✅ Proxy is ready!")
+                        return True
                 except Exception:
-                    time.sleep(0.5)
+                    pass
+                time.sleep(0.5)
 
             print("⚠️  Proxy took too long to start. Check logs with: tail -f /tmp/proxy.log")
             return False
@@ -318,4 +321,4 @@ class LocalLLMSetup:
 
 if __name__ == "__main__":
     setup = LocalLLMSetup()
-    setup.r
+    setup.run()
