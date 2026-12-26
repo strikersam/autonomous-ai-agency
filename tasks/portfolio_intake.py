@@ -295,7 +295,9 @@ async def retire_human_decision_tasks(index: dict[str, list[Task]], store: Any) 
     retired = 0
     for group in index.values():
         for task in list(group):
-            text = f"{task.title}\n{task.description or ''}\n{task.prompt or ''}"
+            # The quoted lines are what a link says: outside text must not close its own task.
+            prompt = "\n".join(line for line in (task.prompt or "").splitlines() if not line.startswith("> "))
+            text = f"{task.title}\n{task.description or ''}\n{prompt}"
             if task.status not in _RETIRABLE or not _needs_human_decision(text):
                 continue
             try:
