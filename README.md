@@ -32,6 +32,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 
 | Date | Change |
 |------|--------|
+| 2026-12-26 | **Agents' GitHub branch and pull request tools work** — when an agent uses its GitHub tools to create a branch or open a pull request, the request now reaches GitHub; before, every such call failed. |
 | 2026-12-25 | **Reject in Telegram works for workflows** — tapping Reject on a workflow approval now cancels the run and confirms it; before, the button did nothing and the run kept waiting. |
 | 2026-12-19 | **Cloud deploys answer again** — the inference privacy mode now defaults to *Local first + free cloud*. The old *Local only* default refused every model call on a hosted backend with no local model, so tasks never finished. *Local only* is still one click away in Platform controls. |
 | 2026-12-18 | **Crash recovery you can finish by hand** — a run paused because a side effect may or may not have happened can now be resolved by an admin (`POST /api/runs/{run_id}/operations/{op_id}/resolve`); recovery waits for an operation's deadline before asking. Telegram messages and bounty GitHub writes sent inside a run are not repeated after a crash, a finished step's token use is still charged if the worker stops first, and the Doctor reports whether runs survive a restart. See [worker-recovery.md](docs/runbooks/worker-recovery.md). |
