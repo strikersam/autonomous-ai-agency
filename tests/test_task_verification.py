@@ -499,14 +499,30 @@ def test_a_scheduled_report_that_could_not_read_its_data_is_not_done():
     assert task.status is TaskStatus.DONE
 
 
-@pytest.mark.parametrize("unproven", [None, [], "none", [""], [None, 3]])
+@pytest.mark.parametrize("unproven", [None, [], "none", [""], [None, 3], ["None."], ["N/A"], "No claims found", {}])
 def test_no_usable_claim_changes_nothing(unproven):
     from tasks.verification import unproven_claims
 
     assert unproven_claims(_words(unproven)) == []
 
 
-def test_for_code_such_remarks_stay_notes():
+@pytest.mark.parametrize("unproven", ["the date is wrong", [{"claim": "the date is wrong"}], [["the date is wrong"]],
+                                      ["None of the sources give a date", "none"][:1]])
+def test_a_claim_counts_however_the_model_wrote_it(unproven):
+    from tasks.verification import unproven_claims
+
+    assert len(unproven_claims(_words(unproven))) == 1
+
+
+def test_deleting_an_old_document_does_not_switch_the_rule_off():
+    from tasks.verification import unproven_claims
+
+    raw = _words(["x is wrong"], ("docs/new.md",))
+    raw["steps"][0]["deleted_files"] = ["docs/old.md"]
+    assert unproven_claims(raw)
+
+
+def test_for_code_such_remarks_do_not_count():
     raw = {**RUN, "judge": {"verdict": "APPROVED", "unproven": ["the retry count is a guess"]}}
     assert verification_from_run(raw).passed
     moved = _words(["x"])

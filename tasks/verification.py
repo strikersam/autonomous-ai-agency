@@ -30,6 +30,7 @@ gate is the ``TASK_VERIFICATION_REQUIRED`` platform control, on by default.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any, Literal, Union
 
@@ -113,19 +114,30 @@ def _judge_verdict(judge: dict[str, Any]) -> Verdict | None:
     return None
 
 
+_NO_CLAIM = re.compile(r"\W*(none|n/?a|nil|null|nothing|no|empty)( found| identified| unproven| claims?)*\W*", re.IGNORECASE)
+
+
+def _claims(value: Any) -> list[str]:
+    """The reviewer's claims as text, however the model shaped them; "none" is no claim."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, (list, tuple)):
+        return [claim for item in value for claim in _claims(item)]
+    return [value] if isinstance(value, str) and value.strip() and not _NO_CLAIM.fullmatch(value) else []
+
+
 def unproven_claims(raw: dict[str, Any] | None) -> list[str]:
     """What the reviewer found unproven in a result that is only words: a report or documents.
 
-    Code is proven by its checks, so for a code change such remarks stay notes.
+    Code is proven by its checks, so for a code change such remarks do not count.
     """
     judge = (raw or {}).get("judge")
-    claims = judge.get("unproven") if isinstance(judge, dict) else None
-    if not isinstance(claims, list):
-        return []
+    claims = _claims(judge.get("unproven")) if isinstance(judge, dict) else []
     steps = (raw or {}).get("steps") or []
-    if any(not _docs_only(s) or s.get("moved_files") or s.get("deleted_files") for s in steps):
+    if any(not _docs_only(s) or not _docs_only(
+            {"changed_files": [*(s.get("moved_files") or []), *(s.get("deleted_files") or [])]}) for s in steps):
         return []
-    return _clip([c for c in claims if isinstance(c, str)])[:10]
+    return _clip(claims)[:10]
 
 
 def _step_lines(steps: list[dict[str, Any]]) -> tuple[list[str], list[str], list[str]]:
