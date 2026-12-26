@@ -75,7 +75,7 @@ class GitHub:
 
     async def call(self, method: str, path: str, *, raw: bool = False, **kwargs: Any) -> Any:
         """One request; ``/graphql`` is GitHub's other API, every other path belongs to the repository."""
-        if method != "GET" and not may_merge_now():
+        if method != "GET" and path != "/graphql" and not may_merge_now():  # /graphql only ever stops a merge
             raise ValueError("full autonomy was switched off")
         headers = {"Authorization": f"token {self._token}",
                    "Accept": "application/vnd.github.raw+json" if raw else "application/vnd.github+json"}
@@ -278,19 +278,35 @@ async def _ask_to_merge(gh: GitHub, number: int, passes: list[dict[str, Any]]) -
     return f"#{number}: asked for the merge again"
 
 
+async def _stop_merge(gh: GitHub, pr: dict[str, Any]) -> None:
+    await gh.call("POST", "/graphql", json={"query": _LEAVE_QUEUE, "variables": {"id": pr["node_id"]}})
+
+
 async def _leave_queue(gh: GitHub, pr: dict[str, Any]) -> None:
     """Take *pr* out of GitHub's merge queue; raises when it is still in it or was pushed to meanwhile."""
     path = f"/pulls/{pr['number']}"
     if pr.get("auto_merge"):
-        await gh.call("POST", "/graphql", json={"query": _LEAVE_QUEUE, "variables": {"id": pr["node_id"]}})
+        await _stop_merge(gh, pr)
     now = await gh.call("GET", path)
     if now.get("auto_merge") or now["state"] != "open" or now["head"]["sha"] != pr["head"]["sha"]:
         raise ValueError("still queued to merge, or changed meanwhile")
 
 
 async def _update(gh: GitHub, pr: dict[str, Any], files: list[dict[str, Any]], names: set[str]) -> str | None:
-    """Merge master into *pr*, outside the merge queue; None when they really conflict."""
+    """Merge master into *pr*, outside the merge queue; None when they really conflict.
+
+    The merge gate can queue the old commit between our look and the update, and GitHub would keep
+    the new one queued, so the queue is looked at again afterwards.
+    """
     await _leave_queue(gh, pr)
+    try:
+        return await _bring_up_to_date(gh, pr, files, names)
+    finally:
+        if (await gh.call("GET", f"/pulls/{pr['number']}")).get("auto_merge"):
+            await _stop_merge(gh, pr)
+
+
+async def _bring_up_to_date(gh: GitHub, pr: dict[str, Any], files: list[dict[str, Any]], names: set[str]) -> str | None:
     number, base = pr["number"], pr["base"]["ref"]
     if pr["mergeable_state"] == "dirty":
         if not await _merge_by_hand(gh, pr, files, names):

@@ -356,3 +356,62 @@ async def test_nothing_is_written_once_the_switch_is_off(switch):
     switch(False)
     with pytest.raises(ValueError, match="switched off"):
         await up.GitHub("acme/shop", "t").call("PATCH", "/git/refs/heads/x", json={})
+
+
+@pytest.mark.parametrize("state", ["behind", "dirty"])
+async def test_a_pull_request_queued_during_the_update_is_taken_out_at_once(agency, monkeypatch, switch, state):
+    """The next pass may come too late, or not at all when the switch is turned off."""
+    agency.gh.pr["mergeable_state"], call = state, agency.gh.call
+
+    async def gate_queues_meanwhile(method, path, **kwargs):
+        if method in ("PUT", "PATCH"):
+            agency.gh.pr = {**agency.gh.pr, "auto_merge": QUEUED}
+        return await call(method, path, **kwargs)
+
+    monkeypatch.setattr(agency.gh, "call", gate_queues_meanwhile)
+    assert "updated" in await agency()
+    assert agency.gh.sent[-1][1] == "/graphql" and agency.gh.pr["auto_merge"] is None
+
+
+async def test_leaving_the_queue_works_with_the_switch_off(switch, monkeypatch):
+    asked = []
+
+    class Client:
+        def __init__(self, **kwargs): ...
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): ...
+        async def request(self, method, url, **kwargs):
+            asked.append(url)
+            return httpx.Response(200, json={}, request=httpx.Request(method, url))
+
+    switch(False)
+    monkeypatch.setattr(up.httpx, "AsyncClient", Client)
+    await up._stop_merge(up.GitHub("acme/shop", "t"), {"node_id": "PR_7"})
+    assert asked == ["https://api.github.com/graphql"]
+
+
+async def test_a_push_meanwhile_stops_the_update(agency, monkeypatch):
+    call, looks = agency.gh.call, []
+
+    async def pushed(method, path, **kwargs):
+        if path == "/pulls/7":
+            looks.append(1)
+            if len(looks) == 2:
+                agency.gh.pr = {**agency.gh.pr, "head": {**agency.gh.pr["head"], "sha": NEW}}
+        return await call(method, path, **kwargs)
+
+    monkeypatch.setattr(agency.gh, "call", pushed)
+    assert await agency() is None and agency.gh.sent == []
+
+
+async def test_the_changelog_keeps_its_file_mode(agency, monkeypatch):
+    agency.gh.pr["mergeable_state"], call = "dirty", agency.gh.call
+
+    async def executable(method, path, **kwargs):
+        if path.startswith("/git/trees/"):
+            return {"tree": [{"path": "CHANGELOG.md", "mode": "100755"}]}
+        return await call(method, path, **kwargs)
+
+    monkeypatch.setattr(agency.gh, "call", executable)
+    await agency()
+    assert agency.gh.sent[0][2]["tree"][-1]["mode"] == "100755"
