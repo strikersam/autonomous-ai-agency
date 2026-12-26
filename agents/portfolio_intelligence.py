@@ -363,20 +363,24 @@ def _run_coro_sync(coro):
         pool.shutdown(wait=False, cancel_futures=True)
 
 
-def fetch_research_alerts(*, limit: int = 6, min_relevance: float = 0.35) -> List[Dict]:
-    """Best-effort fetch of trend alerts. Returns [] if offline or unavailable."""
+def fetch_research_alerts(*, limit: int = 30, min_relevance: float = 0.35) -> List[Dict]:
+    """Best-effort trend alerts of the last days. Returns [] if unavailable.
+
+    Not only the ones this fetch finds: the background poller may have found them first, and an
+    idea whose link could not be read is tried again later.
+    """
     try:
         from agent.trend_watcher import TrendWatcher
     except Exception as exc:
         log.info("portfolio: trend watcher unavailable: %s", exc)
         return []
+    watcher = TrendWatcher()
     try:
-        alerts = _run_coro_sync(TrendWatcher().fetch())
+        _run_coro_sync(watcher.fetch())
     except Exception as exc:
         log.warning("portfolio: trend fetch failed: %s", exc)
-        return []
     out: List[Dict] = []
-    for a in alerts:
+    for a in watcher.recent():
         score = float(getattr(a, "relevance_score", 0.0) or 0.0)
         if score < min_relevance:
             continue

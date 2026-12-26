@@ -204,6 +204,7 @@ class TrendAlert:
     relevance_score: float
     published: str
     tags: list[str] = field(default_factory=list)
+    found_at: float = 0.0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -214,6 +215,7 @@ class TrendAlert:
             "relevance_score": round(self.relevance_score, 3),
             "published": self.published,
             "tags": self.tags,
+            "found_at": self.found_at,
         }
 
 
@@ -260,14 +262,31 @@ class TrendWatcher:
         except Exception as exc:
             log.debug("TrendWatcher: cache load error: %s", exc)
 
+    def _saved_by_others(self) -> tuple[set[str], list[dict[str, Any]]]:
+        """What another watcher saved here since we loaded: the poller and the portfolio share the file."""
+        try:
+            data = json.loads(self._cache_path.read_text())
+            mine = {(a.source, a.title) for a in self._alerts}
+            return set(data.get("seen", [])), [a for a in data.get("alerts", []) if (a["source"], a["title"]) not in mine]
+        except Exception:  # noqa: BLE001 - no file yet, or not ours to read
+            return set(), []
+
+    def recent(self, days: float = 7) -> list[TrendAlert]:
+        """Alerts found in the last *days*, by any watcher, most relevant first."""
+        since = time.time() - days * 86400
+        found = {a.title: a for a in self._alerts if a.found_at >= since}
+        return sorted(found.values(), key=lambda a: a.relevance_score, reverse=True)
+
     def _save_cache(self) -> None:
         try:
             self._cache_path.parent.mkdir(parents=True, exist_ok=True)
+            seen, others = self._saved_by_others()
+            alerts = sorted([*others, *(a.as_dict() for a in self._alerts)], key=lambda a: a.get("found_at", 0.0))
             self._cache_path.write_text(json.dumps({
-                "seen":        list(self._seen),
+                "seen":        list(self._seen | seen),
                 "last_fetch":  self._last_fetch,
                 "fetch_count": self._fetch_count,
-                "alerts":      [a.as_dict() for a in self._alerts[-200:]],
+                "alerts":      alerts[-200:],
             }, indent=2))
         except Exception as exc:
             log.debug("TrendWatcher: cache save error: %s", exc)
@@ -876,6 +895,8 @@ class TrendWatcher:
             elif isinstance(r, Exception):
                 log.debug("TrendWatcher: a source raised: %s", r)
 
+        for alert in new_alerts:
+            alert.found_at = time.time()
         new_alerts.sort(key=lambda a: a.relevance_score, reverse=True)
         self._alerts.extend(new_alerts)
         self._last_fetch  = time.time()

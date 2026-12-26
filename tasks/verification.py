@@ -114,13 +114,15 @@ def _judge_verdict(judge: dict[str, Any]) -> Verdict | None:
     return None
 
 
-_NO_CLAIM = re.compile(r"\W*(none|n/?a|nil|null|nothing|no|empty)( found| identified| unproven| claims?)*\W*", re.IGNORECASE)
+_NO_CLAIM = re.compile(
+    r"\W*(?:(?:there (?:are|is) )?(?:none|n/?a|nil|null|nothing|no|false|empty)?(?: (?:found|identified|unproven|unsupported|claims?))*"
+    r"|all (?:the )?claims (?:are|were) (?:supported|proven|verified|backed))\W*", re.IGNORECASE)
 
 
 def _claims(value: Any) -> list[str]:
     """The reviewer's claims as text, however the model shaped them; "none" is no claim."""
     if isinstance(value, dict):
-        value = list(value.values())
+        value = value.get("claim") or list(value.values())
     if isinstance(value, (list, tuple)):
         return [claim for item in value for claim in _claims(item)]
     return [value] if isinstance(value, str) and value.strip() and not _NO_CLAIM.fullmatch(value) else []

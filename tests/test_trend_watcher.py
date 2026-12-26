@@ -696,3 +696,40 @@ async def test_the_platforms_own_company_gets_no_second_copy_of_a_trend(tmp_watc
     monkeypatch.setattr("services.self_company._repo_full_name", lambda company: "")
     await tmp_watcher.scope_trends_to_companies([TrendAlert("ollama", "t", "s", "u", 0.9, "2026-12-01")])
     assert asked == ["other"]
+
+
+async def test_an_idea_the_background_poller_found_still_reaches_the_portfolio(tmp_path, monkeypatch):
+    """Both share one list of what was seen: whoever came second never heard of the idea, so it got no task."""
+    from agents import portfolio_intelligence
+
+    path = tmp_path / "trend-cache.json"
+
+    def watcher(alerts):
+        w = TrendWatcher(cache_path=path)
+
+        async def arxiv(client):
+            new = [TrendAlert("arxiv", t, "s", f"https://x.example/{t}", 0.9, "") for t in alerts
+                   if w._sig("arxiv", t) not in w._seen]
+            w._seen.update(w._sig("arxiv", a.title) for a in new)
+            return new
+
+        async def nothing(*args):
+            return []
+
+        for name in [n for n in dir(w) if n.startswith("_fetch_") and callable(getattr(w, n))]:
+            monkeypatch.setattr(w, name, nothing)
+        monkeypatch.setattr(w, "_fetch_arxiv", arxiv)
+        monkeypatch.setattr(w, "scope_trends_to_companies", nothing)
+        monkeypatch.setattr(w, "_dispatch_to_improvement_loop", lambda alerts: None)
+        return w
+
+    poller = watcher(["A"])
+    await poller.fetch()
+    for _ in range(2):  # and it is still there after the board is rebuilt
+        with monkeypatch.context() as patch:
+            made = watcher(["A", "B"])
+            patch.setattr("agent.trend_watcher.TrendWatcher", lambda: made)
+            assert {a["title"] for a in portfolio_intelligence.fetch_research_alerts()} == {"A", "B"}
+    await poller.fetch()  # the poller does not wipe what the portfolio found
+    assert {a.title for a in TrendWatcher(cache_path=path).recent()} == {"A", "B"}
+    assert TrendWatcher(cache_path=path).recent(days=0) == []
