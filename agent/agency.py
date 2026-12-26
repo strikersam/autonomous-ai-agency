@@ -707,20 +707,6 @@ class Agency:
             ))
             parts.append(f"{len(security_issues)} security issue(s) → Security dispatched")
 
-        trend_issues = [i for i in active if "[Trend]" in i.get("title", "")]
-        if trend_issues and self._cycle_count % 3 == 0:
-            top = trend_issues[0]
-            directives.append(self._make_directive(
-                role=AgentRole.SCOUT, priority=5,
-                title=f"Evaluate trend: {top.get('title', '')[:60]}",
-                instruction=(
-                    top.get("description", "Evaluate if this AI trend is applicable.") +
-                    "\n\nIf actionable (e.g. new Ollama model), update router/registry.py "
-                    "and docs/changelog.md. Otherwise create a GitHub issue for tracking."
-                ),
-            ))
-            parts.append("Trend evaluation → Scout dispatched")
-
         if self._cycle_count % 4 == 0:
             directives.append(self._make_directive(
                 role=AgentRole.REVIEWER, priority=6,
@@ -1015,13 +1001,14 @@ Respond ONLY with a valid JSON array. Each directive:
 4 = Bug causing user-visible failures
 5 = Performance degradation or reliability gap
 6 = Code quality or tech debt that's growing
-7 = Trend/opportunity evaluation worth a spike
+7 = An opportunity worth a spike (never a listed trend)
 8 = Periodic review or release prep
 9–10 = Optimization when everything else is green
 
 ## Strategic context
 - This is a product used by real users — reliability > features
 - Every agent instruction MUST include: what files to read first, commands to run, how to verify success
+- Never create a directive for a listed trend or a "[Trend]" issue: the portfolio already queues one evaluation for each
 - Never create a directive for something already in-progress or recently resolved
 - If the system is healthy and no quick-note tasks exist, return [] — do not invent work
 - Quick-note GitHub issues (not exhausted) = high-priority user requests; always address before trend work

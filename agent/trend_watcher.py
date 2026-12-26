@@ -30,6 +30,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 import xml.etree.ElementTree as ET  # nosec B405
 from dataclasses import dataclass, field
@@ -171,6 +172,14 @@ _OLLAMA_CAPABILITY_KEYWORDS = (
 _OLLAMA_ADDITIVE_WORDS = ("support", "added", "adds ", "introduc", "new ", "now available")
 
 
+# "v0.40.22-rc2": a test version, replaced by the final one within days.
+_TEST_VERSION = re.compile(r"\bv?\d+(?:\.\d+)+-(?:rc|alpha|beta|pre)", re.IGNORECASE)
+
+
+def _is_test_version(name: str) -> bool:
+    return bool(_TEST_VERSION.search(name))
+
+
 def _ollama_notes_actionable(title: str, body: str) -> bool:
     """True when release notes signal new model/API support, not just fixes."""
     blob = f"{title}\n{body}".lower()
@@ -243,7 +252,9 @@ class TrendWatcher:
             self._fetch_count = int(data.get("fetch_count", 0))
             for a in data.get("alerts", []):
                 try:
-                    self._alerts.append(TrendAlert(**a))
+                    alert = TrendAlert(**a)
+                    if not (alert.source == "ollama" and _is_test_version(alert.title)):
+                        self._alerts.append(alert)
                 except Exception:
                     pass
         except Exception as exc:
@@ -331,7 +342,9 @@ class TrendWatcher:
             r = await client.get(_GH_OLLAMA, headers=_GH_HEADERS, timeout=10)
             if r.status_code != 200:
                 return alerts
-            for idx, rel in enumerate(r.json()[:5]):
+            final = [rel for rel in r.json()
+                     if not rel.get("prerelease") and not _is_test_version(rel.get("tag_name", ""))]
+            for idx, rel in enumerate(final[:5]):
                 tag   = rel.get("tag_name", "")
                 title = f"Ollama {tag} released"
                 sig   = self._sig("ollama", title)
@@ -934,8 +947,13 @@ class TrendWatcher:
             companies = await graph_store.list_companies(limit=200)
             if not companies:
                 return 0
+            from services.self_company import looks_like_self, self_domains
+
+            domains = self_domains("")
             pairs: list[tuple[Any, Any]] = []
             for company in companies:
+                if looks_like_self(company, domains):
+                    continue  # our own portfolio already evaluates the same trends
                 try:
                     graph = await graph_store.get_company_graph(company.id)
                 except Exception:  # noqa: BLE001 — one bad company must not abort the sweep

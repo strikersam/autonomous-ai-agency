@@ -13,6 +13,13 @@ from __future__ import annotations
 import json
 from typing import Any
 
+# tasks/verification.py sends a report back for rework when this list is not empty.
+UNPROVEN_KEY = (
+    "unproven (list of strings: each claim the conclusion rests on that is stated as fact but that what you were "
+    "shown contradicts or does not support, and each main question of the goal that stays unanswered, for example "
+    "because the data could not be read; an empty list when there is none, and no side remarks), "
+)
+
 CODE_JUDGE_SYSTEM = (
     "You are a code-review judge. Review the diff against the goal and the "
     "plan. REJECT when the diff does not accomplish the goal, removes or "
@@ -24,7 +31,7 @@ CODE_JUDGE_SYSTEM = (
     "change. Respond with ONLY a JSON object "
     "with keys: verdict (APPROVED, APPROVED_WITH_CONDITIONS, or REJECTED), "
     "security (PASS, WARN, or FAIL), correctness (PASS, WARN, or FAIL), "
-    "notes (string)."
+    + UNPROVEN_KEY + "notes (string)."
 )
 
 NO_CHANGE_JUDGE_SYSTEM = (
@@ -36,7 +43,7 @@ NO_CHANGE_JUDGE_SYSTEM = (
     "generic or off-topic, or when they rest on files or facts the findings do not "
     "show. Respond with ONLY a JSON object with keys: verdict (APPROVED, "
     "APPROVED_WITH_CONDITIONS, or REJECTED), security (PASS, WARN, or FAIL), "
-    "correctness (PASS, WARN, or FAIL), notes (string: state the recommendation "
+    "correctness (PASS, WARN, or FAIL), " + UNPROVEN_KEY + "notes (string: state the recommendation "
     "the findings support)."
 )
 
