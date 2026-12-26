@@ -1,12 +1,14 @@
 """A recurring schedule makes a new task per run, not one task for ever."""
 from __future__ import annotations
 
+import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
 
-from tasks.automation import TaskAutomationService
-from tasks.models import TaskStatus
+from tasks.automation import TaskAutomationService, other_run_of_same_schedule
+from tasks.models import Task, TaskStatus
 from tasks.store import TaskStore
 
 pytestmark = pytest.mark.asyncio
@@ -62,11 +64,59 @@ async def test_runs_do_not_pile_up_while_one_is_open(automation, still):
     assert await _stored(automation) == {first.task_id, other.task_id}  # another schedule is not held up
 
 
-async def test_two_processes_firing_the_same_run_make_one_task(automation):
+async def test_runs_that_start_together_make_one_task(automation, monkeypatch):
     first = await automation.handle_scheduled_job(_job("2026-12-26T06:00:00Z"))
     await _finish(automation, first)
-    await automation.handle_scheduled_job(_job("2026-12-26T06:00:01Z"))
-    assert await _stored(automation) == {first.task_id}
+    create, both = automation.workflow.create_task, asyncio.Event()
+    waiting = []
+
+    async def together(task, **kwargs):  # both have looked for open tasks before either saves
+        waiting.append(task)
+        if len(waiting) == 2:
+            both.set()
+        await both.wait()
+        return await create(task, **kwargs)
+
+    monkeypatch.setattr(automation.workflow, "create_task", together)
+    await asyncio.gather(automation.handle_scheduled_job(_job("2026-12-26T11:59:59Z")),
+                         automation.handle_scheduled_job(_job("2026-12-26T12:00:00Z")))
+    assert len(waiting) == 2 and len(await _stored(automation)) == 2
+
+
+async def test_other_work_does_not_hide_an_open_task(automation):
+    first = await automation.handle_scheduled_job(_job("2026-12-26T06:00:00Z"))
+    for n in range(1100):
+        await automation.store.create(Task(owner_id="system", title=f"Other work {n}"))
+    assert await automation.handle_scheduled_job(_job("2026-12-26T12:00:00Z")) is None
+    assert first.task_id in {t.task_id for t in await automation.store.list_of_schedule("job_1")}
+
+
+async def test_a_reopened_older_run_also_counts_as_open(automation):
+    first = await automation.handle_scheduled_job(_job("2026-12-26T06:00:00Z"))
+    await _finish(automation, first)
+    second = await automation.handle_scheduled_job(_job("2026-12-26T12:00:00Z"))
+    await _finish(automation, second)
+    await _finish(automation, first, TaskStatus.TODO)
+    assert await automation.handle_scheduled_job(_job("2026-12-26T18:00:00Z")) is None
+
+
+async def test_a_task_nobody_touched_for_a_week_does_not_stop_the_schedule(automation):
+    first = await automation.handle_scheduled_job(_job("2026-12-26T06:00:00Z"))
+    first.status, first.updated_at = TaskStatus.IN_REVIEW, time.time() - 8 * 24 * 3600
+    automation.store._mem[first.task_id] = first.model_dump(mode="json")  # update() would touch it
+    await automation.handle_scheduled_job(_job("2027-01-03T06:00:00Z"))
+    assert len(await _stored(automation)) == 2
+
+
+async def test_the_startup_clean_up_keeps_a_retried_run():
+    """An older run that is queued again shares its title with the newer, finished run."""
+    def run(job_id, source="scheduler"):
+        return Task(owner_id="system", title="trend-watch", source=source, source_run_id=job_id)
+
+    assert other_run_of_same_schedule(run("job_1"), run("job_1"))
+    assert not other_run_of_same_schedule(run("job_1"), run("job_2"))
+    assert not other_run_of_same_schedule(run(None), run(None))
+    assert not other_run_of_same_schedule(run("x", "ceo_direct"), run("x", "ceo_direct"))
 
 
 async def test_a_run_once_job_still_makes_one_task(automation):

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+import time
 
-from tasks.improvement_throttle import _MAX_PAGES, _OPEN, _PAGE
-from tasks.models import TaskStatus
+from tasks.improvement_throttle import _OPEN
+from tasks.models import TaskStatus, _coerce_ts
 from tasks.models import Task
 from tasks.service import TaskWorkflowService
 from tasks.store import TaskStore, get_task_store
@@ -13,16 +14,24 @@ from tasks.store import TaskStore, get_task_store
 
 log = logging.getLogger("qwen-proxy")
 
+_STALE_AFTER_SECONDS = 7 * 24 * 3600
 
-def _run_id(job) -> str:
-    """The id the task store deduplicates by: one per run, so a schedule is not limited to one task ever.
 
-    Cut to the minute, so two processes firing the same run still make one task.
+def _still_open(runs: list[Task]) -> str | None:
+    """Why this run waits: an earlier task of the schedule is not finished yet.
+
+    One that nobody touched for a week no longer holds the schedule up.
     """
-    last_run = getattr(job, "last_run", None)
-    if not last_run or "run-once" in (getattr(job, "tags", None) or []):
-        return job.job_id
-    return f"{job.job_id}@{last_run[:16]}"
+    for task in runs:
+        if task.status in _OPEN and time.time() - (_coerce_ts(task.updated_at) or 0) < _STALE_AFTER_SECONDS:
+            return f"its earlier task {task.task_id} is still {task.status.value}"
+    return None
+
+
+def other_run_of_same_schedule(task: Task, other: Task) -> bool:
+    """Two runs of one recurring schedule share their title and are still separate work."""
+    return bool(task.source == other.source == "scheduler"
+                and task.source_run_id and task.source_run_id == other.source_run_id)
 
 
 class TaskAutomationService:
@@ -46,11 +55,12 @@ class TaskAutomationService:
         job_tags = list(getattr(job, "tags", []) or [])
         if await self._discard_if_company_gone(job, job_tags):
             return None
+        runs = [] if "run-once" in job_tags else await self.store.list_of_schedule(job.job_id)
         from tasks.directive_dedupe import duplicate_reason
         from tasks.improvement_throttle import skip_reason
         reason = (await skip_reason(self.store, job.name, job_tags)
                   or await duplicate_reason(self.store, job.name, job_tags)
-                  or await self._still_open(job))
+                  or _still_open(runs))
         if reason:
             log.info("Scheduler: not creating a task for %s (%s): %s",
                      getattr(job, "job_id", "?"), job.name, reason)
@@ -69,25 +79,15 @@ class TaskAutomationService:
             tags=job_tags,
             status=getattr(job, "initial_status", None) or getattr(job, "status", None) or TaskStatus.TODO,
             source="scheduler",
-            source_id=_run_id(job),
+            # The store keeps one task per source_id. Naming the previous run lets the schedule
+            # go on, and two runs starting at the same moment still make one task.
+            source_id=f"{job.job_id}@{runs[0].task_id}" if runs else job.job_id,
             source_run_id=job.job_id,
             # The job's description is the why: for a CEO directive it is
             # "[role] directive title". Carried as the task's goal.
             goal=(getattr(job, "description", None) or None),
         )
         return await self.workflow.create_task(task, actor=f"scheduler:{job.job_id}")
-
-    async def _still_open(self, job) -> str | None:
-        """Why this run waits: the schedule's previous task is not finished yet."""
-        for status in _OPEN:
-            for page in range(_MAX_PAGES):
-                batch = await self.store.list_all(status=status, limit=_PAGE, offset=page * _PAGE, include_log=False)
-                for task in batch:
-                    if task.source == "scheduler" and task.source_run_id == job.job_id:
-                        return f"its previous task {task.task_id} is still {status.value}"
-                if len(batch) < _PAGE:
-                    break
-        return None
 
     @staticmethod
     async def _discard_if_company_gone(job, job_tags: list[str]) -> bool:
