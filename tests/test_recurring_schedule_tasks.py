@@ -96,6 +96,9 @@ async def test_a_reopened_older_run_also_counts_as_open(automation):
     await _finish(automation, first)
     second = await automation.handle_scheduled_job(_job("2026-12-26T12:00:00Z"))
     await _finish(automation, second)
+    for n in range(60):  # however many runs came after it
+        await automation.store.create(Task(owner_id="system", title="watch", source="scheduler",
+                                           source_id=f"later-{n}", source_run_id="job_1", status=TaskStatus.FAILED))
     await _finish(automation, first, TaskStatus.TODO)
     assert await automation.handle_scheduled_job(_job("2026-12-26T18:00:00Z")) is None
 

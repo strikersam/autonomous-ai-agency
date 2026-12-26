@@ -11,7 +11,7 @@ import inspect
 import logging
 import os
 import time
-from typing import Any
+from typing import Any, Iterable
 
 from pydantic import ValidationError
 
@@ -301,14 +301,21 @@ class TaskStore:
             )
         return Task.model_validate(doc) if doc else None
 
-    async def list_of_schedule(self, job_id: str, *, limit: int = 50) -> list[Task]:
+    async def list_of_schedule(
+        self, job_id: str, *, statuses: Iterable[TaskStatus] | None = None, limit: int = 50,
+    ) -> list[Task]:
         """The newest tasks a recurring schedule made, newest first, without their logs."""
-        query = {"source": "scheduler", "source_run_id": job_id}
+        query: dict[str, Any] = {"source": "scheduler", "source_run_id": job_id}
+        wanted = [s.value for s in statuses or ()]
+        if wanted:
+            query["status"] = {"$in": wanted}
         if self._mode == "mongo":
             cursor = self._collection.find(query, _LIGHT_LIST_PROJECTION).sort("created_at", -1).limit(limit)
             docs = await cursor.to_list(length=limit)
         else:
-            docs = [d for d in self._mem.values() if all(d.get(k) == v for k, v in query.items())]
+            docs = [d for d in self._mem.values()
+                    if d.get("source") == "scheduler" and d.get("source_run_id") == job_id
+                    and (not wanted or d.get("status") in wanted)]
             docs.sort(key=lambda d: _ts_to_float(d.get("created_at", 0)), reverse=True)
             docs = [_strip_heavy_fields(d) for d in docs[:limit]]
         return await _validate_tasks(docs)
