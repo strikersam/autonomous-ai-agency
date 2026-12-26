@@ -138,8 +138,44 @@ def test_run_ignores_stale_head(monkeypatch):
     assert "head moved" in am.run("o/r", "1", "old").reason
 
 
-def test_run_queues_guarded_merge(monkeypatch):
+@pytest.mark.parametrize("answers,on", [
+    ([b'{"self_merge": true}'], True), ([b'{"self_merge": false}'], False), ([b'{"status": "ok"}'], False),
+    ([b"[]"] * 9, False), ([OSError("restarting"), b'{"self_merge": true}'], True), ([OSError("down")] * 9, False),
+])
+def test_the_gate_asks_the_server_whether_autonomy_is_on(monkeypatch, answers, on):
+    import io
+
+    left = list(answers)
+
+    def urlopen(request, timeout):
+        answer = left.pop(0)
+        if isinstance(answer, OSError):
+            raise answer
+        return io.BytesIO(answer)
+
+    monkeypatch.setattr(am.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(am.time, "sleep", lambda s: None)
+    assert am.switched_on() is on
+
+
+@pytest.mark.parametrize("on,killed,expected", [("true", False, True), ("false", False, False), ("true", True, False)])
+async def test_the_server_says_whether_merges_may_be_queued(monkeypatch, on, killed, expected):
+    from backend import server
+    from packages.config import autonomy_limits, settings
+
+    async def ok():
+        return True
+
+    monkeypatch.setattr(server, "_check_storage_health", ok)
+    monkeypatch.setattr(settings, "agency_full_autonomy_raw", on)
+    monkeypatch.setattr(autonomy_limits, "kill_switch_engaged", lambda: killed)
+    assert (await server.health())["self_merge"] is expected
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_run_queues_guarded_merge(monkeypatch, on):
     calls = []
+    monkeypatch.setattr(am, "switched_on", lambda: on)
 
     def fake_gh(*args):
         calls.append(args)
@@ -156,8 +192,11 @@ def test_run_queues_guarded_merge(monkeypatch):
         return ""
 
     monkeypatch.setattr(am, "_gh", fake_gh)
-    assert am.run("o/r", "7", "abc" * 13 + "a").merge
+    assert am.run("o/r", "7", "abc" * 13 + "a").merge is on
     merge = [c for c in calls if c[:2] == ("pr", "merge")]
+    if not on:  # switched off after the verdict was written
+        assert not merge
+        return
     assert merge and "--match-head-commit" in merge[0] and "abc" * 13 + "a" in merge[0] and "--squash" in merge[0]
 
 
@@ -277,3 +316,35 @@ def test_naive_task_timestamp_is_read_as_utc(monkeypatch):
         if hasattr(_time, "tzset"):
             _time.tzset()
         os.environ.pop("TZ", None)
+
+
+@pytest.mark.parametrize("on,merges", [(True, True), (False, False)])
+def test_the_operators_switch_decides_whether_a_verified_pull_request_merges(monkeypatch, on, merges):
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "agency_full_autonomy_raw", "true" if on else "false")
+    body = verdict_comment({**_run("APPROVED"), "verified_head": SHA_A})
+    bound = am.bound_verdict([{"user": {"login": "o"}, "body": body}], SHA_A, {"o"})
+    gate = am.decide(_pr(), ["agent/loop.py"], "success", POLICY, bound)
+    assert gate.merge is merges and vv.last_verdict(body) == "PASS"
+    assert merges or "autonomy was off" in gate.reason
+
+
+def test_a_quoted_note_cannot_switch_the_merge_off(monkeypatch):
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "agency_full_autonomy_raw", "true")
+    body = verdict_comment({**_run("APPROVED", "Self-merge: off"), "verified_head": SHA_A})
+    assert am.bound_verdict([{"user": {"login": "o"}, "body": body}], SHA_A, {"o"}) == "PASS"
+
+
+def test_the_switch_is_a_live_control(monkeypatch):
+    from packages.config import control_overrides
+    from tasks.independent_verifier import full_autonomy
+
+    try:
+        control_overrides.apply_overrides({"AGENCY_FULL_AUTONOMY": "false"})
+        assert not full_autonomy()
+    finally:
+        control_overrides.apply_overrides({})
+    assert full_autonomy()

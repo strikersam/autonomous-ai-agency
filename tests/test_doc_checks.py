@@ -150,6 +150,9 @@ async def test_a_checked_and_approved_document_is_done(repo, monkeypatch):
     ({"graphify-out/GRAPH_REPORT.md": "Read by nobody.\n"}, "APPROVED"),
 ])
 async def test_these_are_not_done(repo, monkeypatch, files, verdict):
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "agency_full_autonomy_raw", "false")  # on, a failed one goes back to the agent
     saved, _ = await _reviewed(monkeypatch, repo(files), verdict)
     assert saved.status is TaskStatus.FAILED
 

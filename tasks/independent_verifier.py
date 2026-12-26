@@ -9,7 +9,8 @@ can only wait for a person. This module is the independent verifier for them:
    metadata);
 2. check that PR out in a fresh E2B sandbox, byte-compile the changed Python
    files and run their matching tests there (agent/empirical_verify.py), or,
-   when it changes only documents, check those (agent/doc_checks.py);
+   when it changes only documents, check those (agent/doc_checks.py), and web pages and
+   crawler files by agent/web_checks.py;
 3. serve changed web pages from the sandbox and screenshot them in the
    Browserbase browser (agent/ui_evidence.py);
 4. ask a reviewer model, through the shared failover client, to judge the diff
@@ -96,7 +97,7 @@ def _token_for(repo_url: str) -> str | None:
 
 async def _exercise(pr: tuple[str, int]) -> dict[str, Any]:
     """Check the PR out in a sandbox; run its tests; screenshot its pages."""
-    from agent import doc_checks, empirical_verify, ui_evidence
+    from agent import doc_checks, empirical_verify, ui_evidence, web_checks
     from services.e2b_config import resolve_e2b_config
     from services.e2b_sandbox import E2BSandboxSession
 
@@ -111,11 +112,20 @@ async def _exercise(pr: tuple[str, int]) -> dict[str, Any]:
         if doc_checks.docs_only(touched):
             checks, text = await doc_checks.check_documents(session, touched, change["base"])
             return {"files": touched, "diff": text, "checks": checks, "head_sha": change.get("head_sha", "")}
-        py = [f for f in files if f.endswith(".py")]
+        diff, py = change["diff"], [f for f in files if f.endswith(".py")]
         checks = await empirical_verify.verify_in_sandbox(session, py) if py else empirical_verify.CheckOutcome()
+        if web_checks.web_files(touched):
+            web, text = await web_checks.check_change(session, touched, change["base"])
+            web_checks.add(checks, web)
+            if any(r["status"] != "passed" for r in web.results):
+                # Tests of the Python files say nothing about a page nobody could check.
+                checks.checks.clear()
+                checks.results[:] = [r for r in checks.results if r["status"] != "passed"]
+            if web_checks.web_only(touched):
+                diff, files = text, touched
         steps = [{"status": "applied", "changed_files": files}]
         shots = await ui_evidence.capture(session, steps)
-        return {"files": files, "diff": change["diff"], "checks": checks, "ui": shots,
+        return {"files": files, "diff": diff, "checks": checks, "ui": shots,
                 "head_sha": change.get("head_sha", "")}
     except Exception as exc:  # noqa: BLE001 - a broken sandbox is a gap, not a verdict
         log.warning("Independent verifier could not exercise %s#%s: %s", pr[0], pr[1], exc)
@@ -237,6 +247,13 @@ async def _verify(task: Any, result: Any) -> dict[str, Any] | None:
 _VERDICT_LINE = {"APPROVED": "PASS", "APPROVED_WITH_CONDITIONS": "PASS+NOTES"}
 
 
+def full_autonomy() -> bool:
+    """Read the live ``AGENCY_FULL_AUTONOMY`` control; unreadable counts as off."""
+    from packages.config import settings
+
+    return getattr(settings, "agency_full_autonomy", False) is True
+
+
 def verdict_comment(run: dict[str, Any]) -> str:
     """PR comment carrying the rule 49 verdict line the merge gate reads."""
     from tasks.verification import unproven_claims
@@ -248,6 +265,9 @@ def verdict_comment(run: dict[str, Any]) -> str:
         # The change was never run; a reviewer's reading alone is not a pass.
         verdict = "FAIL"
     checks = run["steps"][0]["executed_checks"] if run.get("steps") else []
+    unchecked = not checks and verdict != "FAIL"
+    if unchecked:
+        verdict = "FAIL"  # rule 49: reading a change is not proof that it works
     # The gate reads the LAST verdict line, so model-written notes are quoted
     # ("> " lines never match) and the real verdict goes last.
     notes = str(judge.get("notes", ""))[:1500].splitlines() or [""]
@@ -259,8 +279,12 @@ def verdict_comment(run: dict[str, Any]) -> str:
         *(f"> {line}" for line in notes),
     ]
     lines += [f"> Not proven: {' '.join(c.split())}" for c in claims]
+    if unchecked:
+        lines.append("> Gap: no check ran on this change, so nothing shows that it works. A person has to decide.")
     if run.get("verifier_gap"):
         lines.append(f"> Gap: {run['verifier_gap']}")
+    if not full_autonomy():
+        lines += ["", "Self-merge: off"]  # .github/scripts/autonomy_merge.py leaves the merge to a person
     # The merge gate accepts a verdict only for the commit it names: a push
     # after verification needs a fresh verdict. No commit (gap) means FAIL anyway.
     lines += ["", f"Verified-head: {run.get('verified_head') or 'none'}", f"Verdict: {verdict}"]

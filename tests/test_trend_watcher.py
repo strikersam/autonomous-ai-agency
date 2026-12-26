@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import time
+
 import pytest
 
 
@@ -733,3 +735,20 @@ async def test_an_idea_the_background_poller_found_still_reaches_the_portfolio(t
     await poller.fetch()  # the poller does not wipe what the portfolio found
     assert {a.title for a in TrendWatcher(cache_path=path).recent()} == {"A", "B"}
     assert TrendWatcher(cache_path=path).recent(days=0) == []
+
+
+def test_watchers_saving_at_once_lose_nothing(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "trend-cache.json"
+
+    def save(n):
+        watcher = TrendWatcher(cache_path=path)
+        watcher._alerts.append(TrendAlert("hn", f"T{n}", "", "u", 0.9, "", found_at=time.time()))
+        watcher._seen.add(str(n))
+        watcher._save_cache()
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(save, range(40)))
+    after = TrendWatcher(cache_path=path)
+    assert len(after.recent()) == 40 and after._seen == {str(n) for n in range(40)}
