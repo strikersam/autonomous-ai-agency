@@ -479,3 +479,18 @@ async def test_a_waiting_idea_that_left_the_news_gets_the_new_instructions(store
     assert refreshed.split("**Link:**")[1].split("\n", 1)[0] == " not recorded"
     assert refreshed.split("**Description:**")[1] == expected.split("**Description:**")[1]
     assert await refresh_waiting_ideas(empty_board, await portfolio_task_index(store), store) == 0
+
+
+async def test_work_without_a_task_does_not_block_the_roadmap(store):
+    """Open pull requests and a brief a person works on used up the room, so no idea was ever queued."""
+    running = {"status": InitiativeStatus.IN_PROGRESS, "job_size": 8}
+    others = [_init(f"{n} pull request", source="pr", **running) for n in ("First", "Second", "Third")]
+    board = _portfolio(*others, _init("Operator brief", source="sprint", **running), _init("NeMo Guardrails", job_size=13))
+    created = await pi.materialize_committed(board, store=store, cap=5)
+    assert [t.title for t in created] == ["[portfolio] NeMo Guardrails"]
+
+
+async def test_running_portfolio_tasks_still_take_up_room(store):
+    await store.create(_ptask("Big job", TaskStatus.IN_PROGRESS, created=1.0, source_id="portfolio:big"))
+    board = _portfolio(_init("Big job", job_size=13), _init("NeMo Guardrails", job_size=13))
+    assert await pi.materialize_committed(board, store=store, cap=5) == []

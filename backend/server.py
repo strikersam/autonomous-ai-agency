@@ -9509,12 +9509,11 @@ async def health():
     # Build identity, so a deploy can be verified instead of assumed. Both are
     # public facts (the version is in the repo, the SHA is a public commit) —
     # nothing here is a secret, which is what keeps /api/health unauthenticated.
-    from packages.config.autonomy_limits import kill_switch_engaged
-    from tasks.independent_verifier import full_autonomy
+    from tasks.pr_upkeep import may_merge_now
     from version import __version__ as _app_version, deployed_commit
     return {
         # .github/scripts/autonomy_merge.py asks this right before it queues a merge.
-        "self_merge": full_autonomy() and not kill_switch_engaged(),
+        "self_merge": may_merge_now(),
         "status": "ok" if storage_ok else "degraded",
         "storage": storage_ok,
         "backend": backend,

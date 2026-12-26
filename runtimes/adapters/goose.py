@@ -1,6 +1,6 @@
 """runtimes/adapters/goose.py — Goose adapter (TIER 2).
 
-Goose (https://github.com/block/goose) is a general-purpose local
+Goose (https://github.com/aaif-goose/goose) is a general-purpose local
 runtime with extensible tool integrations.  Runs as a managed subprocess.
 
 Integration mode: SIDECAR
@@ -54,7 +54,7 @@ class GooseAdapter(RuntimeAdapter):
     )
     TIER            = RuntimeTier.TIER_2
     INTEGRATION_MODE = IntegrationMode.SIDECAR
-    DOCS_URL        = "https://github.com/block/goose"
+    DOCS_URL        = "https://github.com/aaif-goose/goose"
     CAPABILITIES    = frozenset({
         RuntimeCapability.CODE_GENERATION,
         RuntimeCapability.CODE_REVIEW,

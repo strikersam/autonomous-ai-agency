@@ -270,6 +270,8 @@ def _send_back(workflow: TaskWorkflowService, verdict: Any) -> Apply:
         task.verification = verdict
         status, _, message = rework_or_park(task, ACTOR)
         again = status is TaskStatus.IN_PROGRESS
+        if task.status is TaskStatus.DONE and not again:  # finished work is reopened before it can fail
+            workflow.transition(task, TaskStatus.IN_PROGRESS, actor=ACTOR, message="Reopened: no longer passes")
         workflow.transition(task, status, actor=ACTOR, message=message, **({"pending_agent_run": True} if again else {}))
     return apply
 
@@ -416,6 +418,12 @@ async def _review_pass(store: TaskStore, workflow: TaskWorkflowService, result: 
             log.exception("Review autopilot: review decision failed for %s", task.task_id)
 
 
+async def _upkeep_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
+    from tasks.pr_upkeep import keep_mergeable
+
+    await keep_mergeable(store, workflow)
+
+
 async def run_review_autopilot(store: TaskStore | None = None) -> AutopilotResult:
     """One pass over both queues. Never raises."""
     result = AutopilotResult()
@@ -423,7 +431,7 @@ async def run_review_autopilot(store: TaskStore | None = None) -> AutopilotResul
         return result
     store = store or get_task_store()
     workflow = TaskWorkflowService(store=store)
-    for step in (_gate_pass, _review_pass):
+    for step in (_gate_pass, _review_pass, _upkeep_pass):
         try:
             await step(store, workflow, result)
         except Exception:

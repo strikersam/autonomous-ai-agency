@@ -158,10 +158,15 @@ def test_the_gate_asks_the_server_whether_autonomy_is_on(monkeypatch, answers, o
     assert am.switched_on() is on
 
 
-@pytest.mark.parametrize("on,killed,expected", [("true", False, True), ("false", False, False), ("true", True, False)])
-async def test_the_server_says_whether_merges_may_be_queued(monkeypatch, on, killed, expected):
+@pytest.mark.parametrize("on,killed,read,expected", [
+    ("true", False, True, True), ("false", False, True, False), ("true", True, True, False),
+    ("true", False, False, False),  # just restarted: the operator may have stored "off"
+])
+async def test_the_server_says_whether_merges_may_be_queued(monkeypatch, on, killed, read, expected):
     from backend import server
-    from packages.config import autonomy_limits, settings
+    from packages.config import autonomy_limits, control_overrides, settings
+
+    monkeypatch.setattr(control_overrides, "_loaded_once", read)
 
     async def ok():
         return True
