@@ -46,7 +46,7 @@ def test_repository_names():
 ])
 def test_a_companys_run_writes_only_to_its_repository(tool, arg):
     def refusal(repo, one_repo=True):
-        args = {arg: repo, "branch_name": "agent/x"}
+        args = {arg: repo, "branch_name": "agent/x", "head": "agent/x"}
         return tool_refusal(tool, args, repo_url=SHOP, base_branch="develop", one_repo=one_repo)
 
     assert refusal("acme/shop") is None and refusal("agency/own", one_repo=False) is None

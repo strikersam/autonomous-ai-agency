@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 - **Telegram webhook mode turns itself off when no public URL is set** (2026-12-26). With `TELEGRAM_WEBHOOK_ENABLED` on but neither `RENDER_EXTERNAL_URL` nor `SELF_BOOTSTRAP_URL` set, the server already fell back to polling, but the self-heal check still treated the bot as being in webhook mode. Both now use the same check, and one warning per process gives the reason.
+- **Agents can create a branch and open a pull request with their GitHub tools** (2026-12-26). The agent's `github_create_branch` and `github_open_pull_request` tools passed the repository as one `owner/name` value to methods that want the two parts apart, so every call failed with a `TypeError` before GitHub was asked. They now use the `owner/name` versions that already existed. The limits of the commit tool now cover both: they refuse `main`, `master` and the branch the run started from, and a company's run writes only to its own repository. A branch name containing `..` is refused.
 
 ## [6.0.0]
 
