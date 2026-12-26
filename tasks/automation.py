@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from tasks.improvement_throttle import _MAX_PAGES, _OPEN, _PAGE
 from tasks.models import TaskStatus
 from tasks.models import Task
 from tasks.service import TaskWorkflowService
@@ -11,6 +12,17 @@ from tasks.store import TaskStore, get_task_store
 
 
 log = logging.getLogger("qwen-proxy")
+
+
+def _run_id(job) -> str:
+    """The id the task store deduplicates by: one per run, so a schedule is not limited to one task ever.
+
+    Cut to the minute, so two processes firing the same run still make one task.
+    """
+    last_run = getattr(job, "last_run", None)
+    if not last_run or "run-once" in (getattr(job, "tags", None) or []):
+        return job.job_id
+    return f"{job.job_id}@{last_run[:16]}"
 
 
 class TaskAutomationService:
@@ -37,7 +49,8 @@ class TaskAutomationService:
         from tasks.directive_dedupe import duplicate_reason
         from tasks.improvement_throttle import skip_reason
         reason = (await skip_reason(self.store, job.name, job_tags)
-                  or await duplicate_reason(self.store, job.name, job_tags))
+                  or await duplicate_reason(self.store, job.name, job_tags)
+                  or await self._still_open(job))
         if reason:
             log.info("Scheduler: not creating a task for %s (%s): %s",
                      getattr(job, "job_id", "?"), job.name, reason)
@@ -56,13 +69,25 @@ class TaskAutomationService:
             tags=job_tags,
             status=getattr(job, "initial_status", None) or getattr(job, "status", None) or TaskStatus.TODO,
             source="scheduler",
-            source_id=job.job_id,
+            source_id=_run_id(job),
             source_run_id=job.job_id,
             # The job's description is the why: for a CEO directive it is
             # "[role] directive title". Carried as the task's goal.
             goal=(getattr(job, "description", None) or None),
         )
         return await self.workflow.create_task(task, actor=f"scheduler:{job.job_id}")
+
+    async def _still_open(self, job) -> str | None:
+        """Why this run waits: the schedule's previous task is not finished yet."""
+        for status in _OPEN:
+            for page in range(_MAX_PAGES):
+                batch = await self.store.list_all(status=status, limit=_PAGE, offset=page * _PAGE, include_log=False)
+                for task in batch:
+                    if task.source == "scheduler" and task.source_run_id == job.job_id:
+                        return f"its previous task {task.task_id} is still {status.value}"
+                if len(batch) < _PAGE:
+                    break
+        return None
 
     @staticmethod
     async def _discard_if_company_gone(job, job_tags: list[str]) -> bool:
