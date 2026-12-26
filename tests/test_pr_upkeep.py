@@ -28,7 +28,7 @@ class FakeGitHub:
 
     def __init__(self) -> None:
         repo = {"full_name": self.repo}
-        self.pr = {"number": 7, "state": "open", "draft": False, "mergeable_state": "behind",
+        self.pr = {"number": 7, "node_id": "PR_7", "auto_merge": None, "state": "open", "draft": False, "mergeable_state": "behind",
                    "created_at": "2099-01-01T00:00:00Z",
                    "head": {"ref": "agent/task-1", "sha": H, "repo": repo}, "base": {"ref": "master", "repo": repo}}
         self.comments = [_verdict()]
@@ -39,6 +39,8 @@ class FakeGitHub:
         self.checks = [{"id": 1, "name": "Test", "status": "completed", "conclusion": "success"}]
         self.texts = {OLD: LOG, H: LOG.replace("- old", "- mine\n- old"), M: LOG.replace("- old", "- theirs\n- old")}
         self.behind_by = 0
+        self.made = "2099-01-01T00:00:00Z"
+        self.queue_stays = False
         self.sent: list[tuple[str, str, dict]] = []
 
     async def pages(self, path, **params):
@@ -49,18 +51,21 @@ class FakeGitHub:
     async def call(self, method, path, *, raw=False, params=None, json=None):
         if method != "GET":
             self.sent.append((method, path, json))
+            if path == "/graphql" and not self.queue_stays:
+                self.pr = {**self.pr, "auto_merge": None}
             return {"sha": NEW}
         if path.startswith("/contents/"):
             return self.texts[params["ref"]]
         if path.startswith("/compare/"):
             return {"merge_base_commit": {"sha": OLD}, "behind_by": self.behind_by,
-                    "files": [{"filename": n} for n in self.on_master]}
+                    "files": [n if isinstance(n, dict) else {"filename": n} for n in self.on_master]}
         if path.endswith("/check-runs"):
             return {"check_runs": self.checks}
         return {"/pulls/7": self.pr,
                 "/branches/master": {"protection": {"required_status_checks": {"contexts": ["Test"]}}},
                 "/commits/master": {"sha": M, "commit": {"tree": {"sha": "tree-m"}}},
-                f"/commits/{self.pr['head']['sha']}": {"parents": [{"sha": p} for p in self.parents]},
+                f"/commits/{self.pr['head']['sha']}": {
+                    "parents": [{"sha": p} for p in self.parents], "commit": {"committer": {"date": self.made}}},
                 f"/git/trees/{H}": {"tree": [{"path": "app.py", "mode": "100755"}]}}[path]
 
 
@@ -72,7 +77,6 @@ def switch(monkeypatch):
         monkeypatch.setattr(settings, "agency_full_autonomy_raw", "true" if on else "false")
     use(True)
     monkeypatch.setattr(up, "_checked", {})
-    monkeypatch.setattr(up, "_nudged", set())
     monkeypatch.setattr("packages.config.control_overrides._loaded_once", True)
     return use
 
@@ -89,7 +93,7 @@ async def agency(switch):
 
     async def now():
         return await store.get(task.task_id)
-    run.gh, run.now = gh, now
+    run.gh, run.now, run.store = gh, now, store
     return run
 
 
@@ -226,6 +230,7 @@ async def test_a_ready_pull_request_nobody_merged_is_asked_for_once(agency):
     agency.gh.pr["mergeable_state"] = "clean"
     assert "asked" in await agency()
     assert agency.gh.sent == [("POST", "/issues/7/comments", {"body": _verdict()["body"]})]
+    agency.gh.comments.append(_verdict())  # counted on the pull request, so a restart does not ask again
     assert await agency() is None and len(agency.gh.sent) == 1
 
 
@@ -239,3 +244,115 @@ async def test_a_merge_is_not_asked_for_too_early(agency, monkeypatch, change):
     change(agency.gh, monkeypatch)
     await agency()
     assert agency.gh.sent == []
+
+
+QUEUED = {"merge_method": "squash"}
+
+
+@pytest.mark.parametrize("state,behind", [("behind", 0), ("blocked", 2), ("dirty", 0)])
+async def test_a_queued_pull_request_leaves_the_queue_before_it_is_updated(agency, state, behind):
+    """GitHub would merge the updated commit once its checks are green, verified or not."""
+    agency.gh.pr.update(auto_merge=QUEUED, mergeable_state=state)
+    agency.gh.behind_by = behind
+    assert "updated" in await agency()
+    method, path, body = agency.gh.sent[0]
+    assert path == "/graphql" and "disablePullRequestAutoMerge" in body["query"] and body["variables"] == {"id": "PR_7"}
+    assert len(agency.gh.sent) > 1
+
+
+@pytest.mark.parametrize("state", ["behind", "dirty"])
+async def test_it_is_not_updated_while_it_cannot_leave_the_queue(agency, state):
+    agency.gh.pr.update(auto_merge=QUEUED, mergeable_state=state)
+    agency.gh.queue_stays = True
+    assert await agency() is None
+    assert [path for _, path, _ in agency.gh.sent] == ["/graphql"]
+    assert (await agency.now()).status is TaskStatus.DONE
+
+
+async def test_an_updated_commit_that_got_queued_is_taken_out_first(agency, monkeypatch):
+    agency.gh.pr.update(auto_merge=QUEUED)
+    agency.gh.pr["head"]["sha"], agency.gh.parents = NEW, [H, M]
+    queued = []
+
+    async def verify(task, result):
+        queued.append(agency.gh.pr["auto_merge"])
+
+    monkeypatch.setattr("tasks.independent_verifier.verify", verify)
+    await agency()
+    assert queued == [None]
+
+
+async def test_work_that_failed_twice_before_ends_as_failed(agency):
+    from tasks.verification import MAX_AUTO_REWORK
+
+    task = await agency.now()
+    for _ in range(MAX_AUTO_REWORK):
+        task.add_log("failed", event_type="verification_failed", actor="system:review_autopilot", task_status=task.status)
+    await agency.store.update(task)
+    agency.gh.pr["mergeable_state"], agency.gh.on_master = "dirty", ["app.py"]
+    await agency()
+    assert (await agency.now()).status is TaskStatus.FAILED
+
+
+@pytest.mark.parametrize("ours,theirs", [
+    ({"filename": "foo", "status": "added", "sha": "x"}, {"filename": "foo/bar.py"}),
+    ({"filename": "foo/bar.py", "status": "added", "sha": "x"}, {"filename": "foo"}),
+    ({"filename": "old/new.py", "status": "added", "sha": "x"}, {"filename": "new/a.py", "previous_filename": "old/a.py"}),
+], ids=["file and folder", "folder and file", "renamed folder"])
+async def test_colliding_paths_are_left_to_the_agent(agency, ours, theirs):
+    agency.gh.pr["mergeable_state"] = "dirty"
+    agency.gh.files.append(ours)
+    agency.gh.on_master = [theirs]
+    assert "sent back" in await agency() and agency.gh.sent == []
+
+
+def test_an_entry_is_carried_over_whole():
+    entry = "- mine\n  - with tests\n\n  ```\n  run\n  ```\n"
+    master = LOG.replace("- old", "- theirs\n  - with tests\n  ```\n- old")
+    assert up.add_entry(LOG, LOG.replace("- old", entry + "- old"), master) == master.replace("- theirs", entry + "- theirs")
+
+
+def test_an_entry_that_is_already_on_master_is_not_doubled():
+    ours = LOG.replace("- old", "- mine\n- old")
+    assert up.add_entry(LOG, ours, ours) == ours
+    longer = LOG.replace("- old", "- mine\n  but longer\n- old")
+    assert up.add_entry(LOG, ours, longer) == longer.replace("- mine\n  but", "- mine\n- mine\n  but")
+
+
+@pytest.mark.parametrize("added", ["### Fixed\n- mine\n", "\n## [2.0]\n- mine\n", "loose text\n", "- mine\n### Fixed\n"])
+def test_a_heading_would_take_in_the_entries_of_others(added):
+    assert up.add_entry(LOG, LOG.replace("- old", added + "- old"), LOG) is None
+
+
+def test_line_ends_stay_as_they_are():
+    ours, master = LOG.replace("- old", "- mine\n- old"), LOG.replace("- old", "- theirs\n- old")
+    merged = up.add_entry(*(t.replace("\n", "\r\n") for t in (LOG, ours, master)))
+    assert merged == LOG.replace("- old", "- mine\n- theirs\n- old").replace("\n", "\r\n")
+
+
+async def test_a_check_that_hangs_does_not_hold_up_the_others(agency):
+    agency.gh.pr["mergeable_state"], agency.gh.made = "blocked", "2026-01-01T00:00:00Z"
+    agency.gh.checks[0].update(status="in_progress", conclusion=None)
+    assert await agency() is None
+
+
+async def test_a_pull_request_that_never_gets_through_is_left_to_a_person(agency):
+    agency.gh.comments = [*(_verdict(f"{n:040x}") for n in range(up._MAX_ROUNDS)), _verdict()]
+    assert await agency() is None and agency.gh.sent == []
+
+
+async def test_the_task_that_opened_it_is_used_not_one_that_mentions_it(agency):
+    real = await agency.now()
+    agency.gh.pr["head"]["ref"] = f"agent/task-{real.task_id}"
+    await agency.store.create(Task(owner_id="o@x.com", title="Report", agent_id="dev", status=TaskStatus.DONE,
+                                   result="Looked at https://github.com/acme/shop/pull/7"))
+    agency.gh.pr["mergeable_state"], agency.gh.on_master = "dirty", ["app.py"]
+    await agency()
+    assert (await agency.now()).status is TaskStatus.IN_PROGRESS
+
+
+async def test_nothing_is_written_once_the_switch_is_off(switch):
+    """A pass can still be running when the operator turns it off."""
+    switch(False)
+    with pytest.raises(ValueError, match="switched off"):
+        await up.GitHub("acme/shop", "t").call("PATCH", "/git/refs/heads/x", json={})

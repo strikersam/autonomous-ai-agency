@@ -270,6 +270,8 @@ def _send_back(workflow: TaskWorkflowService, verdict: Any) -> Apply:
         task.verification = verdict
         status, _, message = rework_or_park(task, ACTOR)
         again = status is TaskStatus.IN_PROGRESS
+        if task.status is TaskStatus.DONE and not again:  # finished work is reopened before it can fail
+            workflow.transition(task, TaskStatus.IN_PROGRESS, actor=ACTOR, message="Reopened: no longer passes")
         workflow.transition(task, status, actor=ACTOR, message=message, **({"pending_agent_run": True} if again else {}))
     return apply
 

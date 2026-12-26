@@ -12,6 +12,11 @@ takes one step for the oldest pull request that needs one:
   verdict once more, which starts the gate again;
 * updated by us: verify the new commit again, because a verdict counts for one commit only.
 
+A pull request that already waits in GitHub's merge queue is taken out before it is updated:
+GitHub would merge the new commit as soon as its checks are green, with nobody having verified it.
+How often a pull request was verified is counted from its own comments, so a restart does not
+start over, and after ``_MAX_ROUNDS`` it is left to a person.
+
 It never merges anything. That stays with .github/scripts/autonomy_merge.py, which wants a
 passing verdict for the newest commit, green checks and no protected file.
 """
@@ -21,6 +26,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +49,9 @@ _MAX_CHECKS = 3
 _FILES_LIMIT = 300  # GitHub lists no more in a comparison
 _checked: dict[str, int] = {}
 _WAIT_FOR_MERGE_S = 900.0
-_nudged: set[str] = set()
+_WAIT_FOR_CHECKS_S = 3600.0  # after that a check that hangs no longer holds up the others
+_MAX_ROUNDS = 10
+_LEAVE_QUEUE = ("mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}")
 
 
 def may_merge_now() -> bool:
@@ -66,11 +74,14 @@ class GitHub:
         self.repo, self._token = repo, token
 
     async def call(self, method: str, path: str, *, raw: bool = False, **kwargs: Any) -> Any:
+        """One request; ``/graphql`` is GitHub's other API, every other path belongs to the repository."""
+        if method != "GET" and not may_merge_now():
+            raise ValueError("full autonomy was switched off")
         headers = {"Authorization": f"token {self._token}",
                    "Accept": "application/vnd.github.raw+json" if raw else "application/vnd.github+json"}
         async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.request(method, f"https://api.github.com/repos/{self.repo}{path}",
-                                        headers=headers, **kwargs)
+            base = "" if path == "/graphql" else f"/repos/{self.repo}"
+            resp = await client.request(method, f"https://api.github.com{base}{path}", headers=headers, **kwargs)
         resp.raise_for_status()
         return resp.text if raw else resp.json()
 
@@ -84,15 +95,22 @@ class GitHub:
         raise ValueError(f"too many entries at {path}")
 
 
-def passing_verdict(comments: list[dict[str, Any]], owner: str) -> tuple[str, dict[str, Any]] | None:
-    """(commit, comment) our verifier passed, if that is the latest verdict and the merge was not held back."""
-    for comment in reversed(comments):
+def passing_verdicts(comments: list[dict[str, Any]], owner: str) -> list[tuple[str, dict[str, Any]]]:
+    """(commit, comment) for each pass of our verifier, oldest first.
+
+    Empty when the latest verdict is not a pass, or says that a person has to merge.
+    """
+    found: list[tuple[str, dict[str, Any]]] = []
+    latest = False
+    for comment in comments:
         body = str(comment.get("body") or "").replace("\r\n", "\n")
         if str((comment.get("user") or {}).get("login") or "").lower() != owner.lower() or not _VERDICT.search(body):
             continue
         match = _PASSED.search(body)
-        return (match[1], comment) if match and "\nSelf-merge: off\n" not in body else None
-    return None
+        latest = bool(match) and "\nSelf-merge: off\n" not in body
+        if match:
+            found.append((match[1], comment))
+    return found if latest else []
 
 
 def protected(files: set[str]) -> bool:
@@ -105,8 +123,33 @@ def protected(files: set[str]) -> bool:
     return False
 
 
+def _entries(lines: list[str]) -> list[list[str]] | None:
+    """*lines* as whole changelog entries ("- " and what belongs to it); None when there is anything else."""
+    found: list[list[str]] = []
+    for line in lines:
+        if line.startswith("- "):
+            found.append([line])
+        elif line.startswith("#") or (line.strip() and not found):
+            return None  # a heading would take in the entries of others that follow it
+        elif found:
+            found[-1].append(line)
+    for entry in found:
+        while not entry[-1].strip():
+            entry.pop()
+    return found
+
+
+def _stands_in(entry: list[str], lines: list[str]) -> bool:
+    """Whether the whole *entry*, and nothing more, is already among *lines*."""
+    for at in range(len(lines) - len(entry) + 1):
+        after = lines[at + len(entry):][:1]
+        if lines[at:at + len(entry)] == entry and (not after or not after[0].strip() or after[0][0] in "-#"):
+            return True
+    return False
+
+
 def add_entry(old: str, ours: str, master: str) -> str | None:
-    """*master* with the lines *ours* added to *old* on top of Unreleased; None when it did more than add."""
+    """*master* with the entries *ours* added to *old* on top of Unreleased; None when it did more than add."""
     before, after, now = old.splitlines(), ours.splitlines(), master.splitlines()
     start = 0
     while start < min(len(before), len(after)) and before[start] == after[start]:
@@ -118,10 +161,25 @@ def add_entry(old: str, ours: str, master: str) -> str | None:
         return None
     if any(line.startswith("## ") for line in after[after.index(_HEADING) + 1:start]):
         return None  # added to an old release
-    known = set(now)
-    new = [line for line in after[start:len(after) - end] if line.strip() and line not in known]
+    entries = _entries(after[start:len(after) - end])
+    if not entries:
+        return None
+    new = [line for entry in entries if not _stands_in(entry, now) for line in entry]
     at = now.index(_HEADING) + 1
-    return "\n".join([*now[:at], *new, *now[at:]]) + "\n" if new else None
+    newline = "\r\n" if "\r\n" in master else "\n"
+    return newline.join([*now[:at], *new, *now[at:]]) + newline
+
+
+def _overlaps(ours: set[str], theirs: list[dict[str, Any]], added: set[str]) -> bool:
+    """Whether both sides changed a file, one made a folder of the other's file, or master moved a folder we add to."""
+    changed = {n for f in theirs for n in (f["filename"], f.get("previous_filename")) if n}
+    special = {*CHANGELOGS, _REPORT}
+    if (ours & changed) - special:
+        return True
+    if any(a.startswith(b + "/") or b.startswith(a + "/") for a in ours for b in changed):
+        return True
+    left = {f["previous_filename"].rpartition("/")[0] for f in theirs if f.get("previous_filename")} - {""}
+    return any(name.startswith(folder + "/") for name in added for folder in left)
 
 
 async def _merge_by_hand(gh: GitHub, pr: dict[str, Any], files: list[dict[str, Any]], names: set[str]) -> bool:
@@ -132,10 +190,9 @@ async def _merge_by_hand(gh: GitHub, pr: dict[str, Any], files: list[dict[str, A
     theirs = (await gh.call("GET", f"/compare/{old}...{master['sha']}")).get("files") or []
     if len(theirs) >= _FILES_LIMIT:
         return False
-    changed = {n for f in theirs for n in (f["filename"], f.get("previous_filename")) if n}
-    special = {*CHANGELOGS, _REPORT}
-    if (names & changed) - special:
+    if _overlaps(names, theirs, {f["filename"] for f in files if f["status"] != "modified"}):
         return False
+    changed, special = {f["filename"] for f in theirs}, {*CHANGELOGS, _REPORT}
     tree = await gh.call("GET", f"/git/trees/{head}", params={"recursive": "1"})
     if tree.get("truncated"):
         return False
@@ -156,7 +213,7 @@ async def _merge_by_hand(gh: GitHub, pr: dict[str, Any], files: list[dict[str, A
             text = add_entry(*texts)
             if text is None:
                 return False
-            entries.append({"path": name, "mode": "100644", "type": "blob", "content": text})
+            entries.append({"path": name, "mode": modes.get(name, "100644"), "type": "blob", "content": text})
     made = await gh.call("POST", "/git/trees", json={"base_tree": master["commit"]["tree"]["sha"], "tree": entries})
     commit = await gh.call("POST", "/git/commits", json={
         "message": f"Merge {base} into {pr['head']['ref']}", "tree": made["sha"], "parents": [head, master["sha"]]})
@@ -208,26 +265,54 @@ async def _verify_again(store: Any, workflow: Any, task: Task, number: int, head
     return f"#{number}: no longer passes after the update, sent back"
 
 
-async def _ask_to_merge(gh: GitHub, number: int, head: str, comment: dict[str, Any]) -> str | None:
-    """Post the same verdict again, once: a new comment starts the merge gate, which decides as before."""
+async def _ask_to_merge(gh: GitHub, number: int, passes: list[dict[str, Any]]) -> str | None:
+    """Post the same verdict again, once per commit: a new comment starts the merge gate, which decides as before."""
     from tasks.store import _ts_to_float
 
-    if head in _nudged or not may_merge_now():
+    if len(passes) > 1:
         return None
+    comment = passes[0]
     if time.time() - _ts_to_float(comment.get("created_at")) < _WAIT_FOR_MERGE_S:
         return f"#{number}: waiting for the merge"
-    _nudged.add(head)
     await gh.call("POST", f"/issues/{number}/comments", json={"body": comment["body"]})
     return f"#{number}: asked for the merge again"
+
+
+async def _leave_queue(gh: GitHub, pr: dict[str, Any]) -> None:
+    """Take *pr* out of GitHub's merge queue; raises when it is still in it or was pushed to meanwhile."""
+    path = f"/pulls/{pr['number']}"
+    if pr.get("auto_merge"):
+        await gh.call("POST", "/graphql", json={"query": _LEAVE_QUEUE, "variables": {"id": pr["node_id"]}})
+    now = await gh.call("GET", path)
+    if now.get("auto_merge") or now["state"] != "open" or now["head"]["sha"] != pr["head"]["sha"]:
+        raise ValueError("still queued to merge, or changed meanwhile")
+
+
+async def _update(gh: GitHub, pr: dict[str, Any], files: list[dict[str, Any]], names: set[str]) -> str | None:
+    """Merge master into *pr*, outside the merge queue; None when they really conflict."""
+    await _leave_queue(gh, pr)
+    number, base = pr["number"], pr["base"]["ref"]
+    if pr["mergeable_state"] == "dirty":
+        if not await _merge_by_hand(gh, pr, files, names):
+            return None
+        return f"#{number}: updated with {base}, both changelog entries kept"
+    await gh.call("PUT", f"/pulls/{number}/update-branch", json={"expected_head_sha": pr["head"]["sha"]})
+    return f"#{number}: updated with {base}"
+
+
+async def _hanging(gh: GitHub, head: str) -> bool:
+    """Whether the checks of *head* had more than enough time."""
+    made = (await gh.call("GET", f"/commits/{head}"))["commit"]["committer"]["date"]
+    return time.time() - datetime.fromisoformat(made.replace("Z", "+00:00")).timestamp() > _WAIT_FOR_CHECKS_S
 
 
 async def _step(gh: GitHub, store: Any, workflow: Any, task: Task, number: int, owner: str) -> str | None:
     """What was done for pull request *number*; None when the next one may be looked at."""
     pr = await gh.call("GET", f"/pulls/{number}")
-    verdict, head = passing_verdict(await gh.pages(f"/issues/{number}/comments"), owner), pr["head"]["sha"]
-    if not verdict or pr["state"] != "open":
+    verdicts, head = passing_verdicts(await gh.pages(f"/issues/{number}/comments"), owner), pr["head"]["sha"]
+    if not verdicts or pr["state"] != "open" or len({sha for sha, _ in verdicts}) > _MAX_ROUNDS:
         return None
-    passed, comment = verdict
+    passed = verdicts[-1][0]
     files = await gh.pages(f"/pulls/{number}/files")
     names = {n for f in files for n in (f["filename"], f.get("previous_filename")) if n}
     if protected(names):
@@ -235,6 +320,8 @@ async def _step(gh: GitHub, store: Any, workflow: Any, task: Task, number: int, 
     if passed != head:
         parents = [p["sha"] for p in (await gh.call("GET", f"/commits/{head}"))["parents"]]
         if len(parents) == 2 and parents[0] == passed:
+            if pr.get("auto_merge"):  # queued in the moment we updated it
+                await _leave_queue(gh, pr)
             return await _verify_again(store, workflow, task, number, head)
         return None
     state = pr.get("mergeable_state")
@@ -244,39 +331,46 @@ async def _step(gh: GitHub, store: Any, workflow: Any, task: Task, number: int, 
     if state == "blocked":  # for more than one reason, perhaps
         compared = await gh.call("GET", f"/compare/{pr['base']['ref']}...{head}")
         state = "behind" if compared.get("behind_by") else state
-    if state == "behind":
-        await gh.call("PUT", f"/pulls/{number}/update-branch", json={"expected_head_sha": head})
-        return f"#{number}: updated with {pr['base']['ref']}"
-    if state == "dirty":
-        if await _merge_by_hand(gh, pr, files, names):
-            return f"#{number}: updated with {pr['base']['ref']}, both changelog entries kept"
+    if state in ("behind", "dirty"):
+        if done := await _update(gh, pr, files, names):
+            return done
         await _send_back(store, workflow, task, "The pull request conflicts with newer changes on master. "
                          "Do the change again on the current code.")
         return f"#{number}: conflicts with master, sent back"
     if state in ("clean", "unstable") and checks == "passed" and not pr.get("auto_merge"):
-        return await _ask_to_merge(gh, number, head, comment)
+        return await _ask_to_merge(gh, number, [comment for sha, comment in verdicts if sha == head])
     # Updating another one now would only be undone by this one's merge.
-    return f"#{number}: waiting for its checks" if checks == "running" or state in (None, "unknown") else None
+    waiting = (checks == "running" or state in (None, "unknown")) and not await _hanging(gh, head)
+    return f"#{number}: waiting for its checks" if waiting else None
 
 
-async def _finished_with_pr(store: Any, repo: str) -> dict[int, Task]:
-    """Done tasks by the pull request of *repo* they delivered."""
+async def _finished_with_pr(store: Any, repo: str) -> dict[int, list[Task]]:
+    """Done tasks by the pull request of *repo* that their report names."""
     from tasks.independent_verifier import find_pull_request
     from tasks.review_autopilot import _RecordedRun
 
-    found: dict[int, Task] = {}
+    found: dict[int, list[Task]] = {}
     for task in await store.list_all(status=TaskStatus.DONE, limit=_DONE_SCAN):
         pr = find_pull_request(_RecordedRun(task))
         if pr and pr[0].lower() == f"https://github.com/{repo}".lower():
-            found.setdefault(pr[1], task)
+            found.setdefault(pr[1], []).append(task)
     return found
+
+
+def _task_of(pr: dict[str, Any], named_by: list[Task]) -> Task | None:
+    """The task that opened *pr*: the one its branch is named after, for a report can also just mention it."""
+    from tasks.independent_verifier import pr_is_from_task
+
+    may_be = [task for task in named_by if pr_is_from_task(pr, task)]
+    branch = str(pr["head"]["ref"])
+    if branch.startswith("agent/task-task_"):  # packages/runs/side_effects.py::task_branch_name
+        may_be = [task for task in may_be if branch.startswith(f"agent/task-{task.task_id}")]
+    return may_be[0] if may_be else None
 
 
 async def keep_mergeable(store: Any, workflow: Any, gh: GitHub | None = None) -> str | None:
     """Take the next step for the agency's own verified pull requests; says what was done."""
-    from tasks.independent_verifier import full_autonomy, pr_is_from_task
-
-    if not full_autonomy():
+    if not may_merge_now():
         return None
     if gh is None:
         from agent.agency import _gh_repo, _gh_token
@@ -291,8 +385,8 @@ async def keep_mergeable(store: Any, workflow: Any, gh: GitHub | None = None) ->
         return None
     tasks = await _finished_with_pr(store, gh.repo)
     for pr in opened:
-        task = tasks.get(pr["number"])
-        if task is None or not pr_is_from_task(pr, task):
+        task = _task_of(pr, tasks.get(pr["number"], []))
+        if task is None:
             continue
         try:
             done = await _step(gh, store, workflow, task, pr["number"], gh.repo.split("/")[0])
