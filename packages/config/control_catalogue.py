@@ -815,8 +815,9 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         "green, an outside idea judged useful is built, work the verifier fails goes back to the "
         "agent with the findings, and an agency idea the reviewer rejects is closed as Won't Do. "
         "Off: those wait for you. Either way, changes to protected files (access, secrets, "
-        "deployment, spending, the verifier itself; see config/autonomy.yaml) and tasks that "
-        "spend money, touch secrets or delete data wait for you. A pull request already queued "
+        "deployment, spending, the verifier itself; see config/autonomy.yaml) wait "
+        "for you, and tasks that look like they spend money, touch secrets or delete data are "
+        "held first. A pull request already queued "
         "to merge when you turn this off still merges. To stop everything, use the kill switch.",
         live=True,
         risk=RISK_HIGH,
@@ -896,7 +897,8 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         "Every few minutes the CEO approves parked tasks that don't need you, "
         "rejects parked duplicates, and turns error alerts on the bell into fix "
         "tasks. Tasks you gated on purpose (deploys, auth/secrets) are never "
-        "touched, and code still reaches master only through a merge you approve.",
+        "touched, and code reaches master only through a pull request that passed "
+        "the verifier and every check (see Full autonomy).",
         live=True,
         risk=RISK_MEDIUM,
     ),
@@ -907,8 +909,8 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         "true",
         "Trend-scanner tasks that propose a code change are created waiting for "
         "approval. With this on, CEO triage approves them so an agent drafts the "
-        "PR; the PR itself still waits for your merge. Trend text comes from "
-        "outside sources, so review those PRs with that in mind.",
+        "PR; whether that PR merges itself is decided by Full autonomy. Trend text "
+        "comes from outside sources, so turn this off if you want to see those first.",
         live=True,
         risk=RISK_HIGH,
     ),
@@ -930,7 +932,8 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         "true",
         "Park deploy, release, runtime-change and external-write tasks for your "
         "Approve/Reject before the agent runs. Code-change tasks are not parked: "
-        "agents cannot merge, so your merge approval is their gate.",
+        "their pull request merges only after the verifier and every check passed "
+        "(see Full autonomy).",
         live=True,
         risk=RISK_HIGH,
     ),
