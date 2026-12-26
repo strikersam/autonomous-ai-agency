@@ -1,6 +1,9 @@
 """Durable tool-output offload (agent/tool_output_store.py) + the operator control."""
 from __future__ import annotations
 
+import os
+import secrets
+
 from packages.storage.state_persistence import expiry_fields
 
 from datetime import datetime, timedelta, timezone
@@ -14,7 +17,13 @@ from packages.config.control_registry import get_control
 from packages.security.redact import redact_secrets
 from tests._fake_state_db import FakeDB, drain, install
 
-SECRET = "password=hunter2hunter2hunter2 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+# No credential literal is committed: the redaction fixture takes TEST_SECRET from the
+# environment (documented in .env.example) and otherwise synthesises random values,
+# which keeps the secret-removal assertions real without shipping a real token.
+TEST_SECRET = os.environ.get("TEST_SECRET", "")
+TEST_SECRET_PASSWORD = TEST_SECRET or secrets.token_urlsafe(12)
+TEST_SECRET_TOKEN = f"ghp_{secrets.token_hex(15)}"
+SECRET = f"password={TEST_SECRET_PASSWORD} token={TEST_SECRET_TOKEN}"
 
 
 @pytest.fixture(autouse=True)
@@ -47,9 +56,9 @@ async def test_secrets_are_redacted_before_the_db_write(monkeypatch):
     ref = store.offload(f"log: {SECRET}", owner="run_a")
     await drain()
     stored = _col(db).docs[ref]["text"]
-    assert "hunter2hunter2hunter2" not in stored and "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in stored
+    assert TEST_SECRET_PASSWORD not in stored and TEST_SECRET_TOKEN not in stored
     assert stored == redact_secrets(f"log: {SECRET}")
-    assert "hunter2hunter2hunter2" in store.read(ref, owner="run_a")["content"]  # memory is untouched
+    assert TEST_SECRET_PASSWORD in store.read(ref, owner="run_a")["content"]  # memory is untouched
 
 
 async def test_second_worker_reads_from_db_with_owner_binding(monkeypatch):
