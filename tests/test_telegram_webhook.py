@@ -116,6 +116,45 @@ def test_webhook_mode_treats_whitespace_url_as_missing(monkeypatch):
     assert tb.webhook_mode_enabled() is True
 
 
+def test_webhook_config_degrades_safely_and_warns_once(monkeypatch, caplog):
+    """llm-wiki webhook config: TELEGRAM_WEBHOOK_ENABLED set with no public base
+    URL must degrade (webhook off, no exception) and warn EXACTLY ONCE across
+    repeated settings loads; both vars present still enables the webhook.
+
+    Follows the ENGINEERING_STANDARDS.md log-capture convention: caplog scoped to
+    the module logger (``tb.log``), never the root logger.
+    """
+    import logging
+
+    import telegram_bot as tb
+
+    monkeypatch.setattr(tb, "_WEBHOOK_FALLBACK_WARNED", False)
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", SECRET)
+
+    def _warns() -> list:
+        return [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    with caplog.at_level(logging.WARNING, logger=tb.log.name):
+        monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+        monkeypatch.delenv("PUBLIC_URL", raising=False)
+
+        # (a) missing URL -> degraded, no raise
+        assert tb.webhook_mode_enabled() is False
+
+        # (b) repeated config loads must NOT duplicate the warning
+        for _ in range(3):
+            assert tb.webhook_mode_enabled() is False
+        assert len(_warns()) == 1, [r.getMessage() for r in _warns()]
+        assert "RENDER_EXTERNAL_URL" in _warns()[0].getMessage()
+
+        # (c) both variables present -> webhook enabled, no extra warning
+        monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://x.onrender.com/")
+        for _ in range(3):
+            assert tb.webhook_mode_enabled() is True
+        assert len(_warns()) == 1, [r.getMessage() for r in _warns()]
+
+
 def test_webhook_secret_rejects_invalid(monkeypatch):
     import telegram_bot as tb
 
