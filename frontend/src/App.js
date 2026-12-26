@@ -1,5 +1,5 @@
 import React, { Suspense } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './AuthContext';
 import LoginPage from './pages/LoginPage';
 import AuthCallback from './pages/AuthCallback';
@@ -25,6 +25,12 @@ function ProtectedRoute({ children }) {
   return children;
 }
 
+// Links from before v6 (bookmarks, Telegram messages) keep their screen and ?task=.
+function OldAddress() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate to={{ pathname: pathname.replace(/^\/v5/, '/v6'), search, hash }} replace />;
+}
+
 function AppRoutes() {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen message="Initializing" />;
@@ -38,9 +44,10 @@ function AppRoutes() {
 
       {/* The Agency — the only authenticated UI. The legacy v4 dashboard that
           used to live at /legacy/* was removed after the v5 IA consolidation;
-          old /v5/<screen> deep links are aliased inside V5App. */}
+          old /<screen> deep links are aliased inside V5App. */}
+      <Route path="/v5/*" element={<OldAddress />} />
       <Route
-        path="/v5/*"
+        path="/v6/*"
         element={
           <ProtectedRoute>
             <Suspense fallback={<LoadingScreen message="Loading the Agency" />}>
@@ -53,7 +60,7 @@ function AppRoutes() {
       {/* Default: redirect authenticated users into the Agency */}
       <Route
         path="/*"
-        element={user ? <Navigate to="/v5" replace /> : <Navigate to="/login" replace />}
+        element={user ? <Navigate to="/v6" replace /> : <Navigate to="/login" replace />}
       />
     </Routes>
   );

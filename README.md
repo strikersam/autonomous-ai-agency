@@ -12,7 +12,7 @@ Verified work merges itself; spending, secrets and deletions wait for you.**
 
 Self-hosted · MIT · Your servers, your models, your data
 
-[![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](https://github.com/strikersam/autonomous-ai-agency/releases/tag/v5.0.0)
+[![Version](https://img.shields.io/badge/version-6.0.0-blue.svg)](https://github.com/strikersam/autonomous-ai-agency/releases/tag/v6.0.0)
 [![CI](https://github.com/strikersam/autonomous-ai-agency/actions/workflows/ci.yml/badge.svg)](https://github.com/strikersam/autonomous-ai-agency/actions/workflows/ci.yml)
 [![Deploy](https://github.com/strikersam/autonomous-ai-agency/actions/workflows/deploy-cloudflare.yml/badge.svg)](https://github.com/strikersam/autonomous-ai-agency/actions/workflows/deploy-cloudflare.yml)
 [![Python](https://img.shields.io/badge/python-3.13-blue)](https://www.python.org/)
@@ -32,6 +32,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 
 | Date | Change |
 |------|--------|
+| 2026-12-26 | **v6.0.0** — the agency works on its own: verified pull requests merge themselves, useful ideas get built, and one switch turns it off. The dashboard moved to `/v6` (old links redirect). See the [release notes](docs/releases/v6.0.0.md). |
 | 2026-12-25 | **Reject in Telegram works for workflows** — tapping Reject on a workflow approval now cancels the run and confirms it; before, the button did nothing and the run kept waiting. |
 | 2026-12-19 | **Cloud deploys answer again** — the inference privacy mode now defaults to *Local first + free cloud*. The old *Local only* default refused every model call on a hosted backend with no local model, so tasks never finished. *Local only* is still one click away in Platform controls. |
 | 2026-12-18 | **Crash recovery you can finish by hand** — a run paused because a side effect may or may not have happened can now be resolved by an admin (`POST /api/runs/{run_id}/operations/{op_id}/resolve`); recovery waits for an operation's deadline before asking. Telegram messages and bounty GitHub writes sent inside a run are not repeated after a crash, a finished step's token use is still charged if the worker stops first, and the Doctor reports whether runs survive a restart. See [worker-recovery.md](docs/runbooks/worker-recovery.md). |
@@ -58,7 +59,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 | 🛠 **It ships, and checks its own work** | Every change goes through plan → execute → verify. It byte-compiles and runs the tests before accepting a step. An LLM grading its own diff doesn't count. |
 | 🧯 **It fixes itself, and learns** | Errors on the dashboard become fix tasks automatically. Failures turn into lessons the planner reads next time. Every hour it mines its own sessions for failures that keep repeating and files them as improvements. The CEO stops repeating directives that keep failing. |
 | 🏠 **It thinks locally and survives crashes** | Model calls stay on your machine by default (Ollama, LM Studio, vLLM); free cloud tiers and paid providers are explicit choices. Long workflows keep their progress in the database, wait for approvals or models without holding a worker, and continue on another worker after a crash without repeating a side effect. |
-| 🛡 **It stays on a leash** | Approval gates, a kill switch, per-agent daily spend caps, a canary credential, a policy engine and an audit trail. No agent PR merges itself without green CI and an independent verifier's pass. |
+| 🛡 **It stays on a leash** | Approval gates, a kill switch, per-agent daily spend caps, a canary credential, a policy engine and an audit trail. No agent PR merges itself without green CI and an independent verifier's pass, and one switch (`AGENCY_FULL_AUTONOMY`) turns self-merging off. |
 | 🤪 **It has a face** | **SAM**, a googly-eyed little creature, floats in the corner of every screen. Tell it what to do and it runs the agency. |
 
 ---

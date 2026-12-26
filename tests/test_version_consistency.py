@@ -8,6 +8,7 @@ import json
 import re
 from pathlib import Path
 
+from scripts.bump_version import _STATIC
 from version import __version__
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -39,3 +40,10 @@ def test_index_html_has_no_stale_version() -> None:
     # The old brand/version must be gone.
     assert "LLM Relay v4.1" not in text
     assert "Agency Core v" not in text
+
+
+def test_the_other_files_the_bump_script_knows_match() -> None:
+    for name, (pattern, _, wanted) in _STATIC.items():
+        text = (_ROOT / name).read_text(encoding="utf-8")
+        found = [re.search(r"\d+\.\d+\.\d+$", m.group(0)).group(0) for m in re.finditer(pattern, text)]
+        assert found[:wanted] == [__version__] * wanted, name

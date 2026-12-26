@@ -12,7 +12,7 @@
  */
 import React from 'react';
 import { render, screen, waitFor, act } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 vi.mock('../AuthContext', () => ({
   AuthProvider: ({ children }) => <>{children}</>,
@@ -41,8 +41,8 @@ vi.mock('../pages/SetupWizardPage', () => ({ default: () => <div>setup</div> }))
 
 import App from '../App';
 
-test('/v5/* shows the fallback while the chunk loads, then the shell', async () => {
-  render(<MemoryRouter initialEntries={['/v5/work']}><App /></MemoryRouter>);
+test('/v6/* shows the fallback while the chunk loads, then the shell', async () => {
+  render(<MemoryRouter initialEntries={['/v6/work']}><App /></MemoryRouter>);
 
   // Proves the boundary exists: without it, a suspending child throws here.
   expect(await screen.findByText('Loading the Agency')).toBeInTheDocument();
@@ -57,4 +57,20 @@ test('an authenticated user landing at the root is sent into the Agency', async 
   render(<MemoryRouter initialEntries={['/']}><App /></MemoryRouter>);
 
   await waitFor(() => expect(screen.getByText('V5 SHELL')).toBeInTheDocument());
+});
+
+function Where() {
+  const { pathname, search, hash } = useLocation();
+  return <output>{pathname + search + hash}</output>;
+}
+
+test.each([
+  ['/v5/work?task=task_1#log', '/v6/work?task=task_1#log'],
+  ['/v5', '/v6'],
+])('the old address %s opens %s', async (from, to) => {
+  mockGate.open();
+  render(<MemoryRouter initialEntries={[from]}><App /><Where /></MemoryRouter>);
+
+  await waitFor(() => expect(screen.getByText('V5 SHELL')).toBeInTheDocument());
+  expect(screen.getByText(to)).toBeInTheDocument();
 });

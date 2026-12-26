@@ -388,7 +388,7 @@ Autonomous AI Agency runs entirely on hardware you control. There is no cloud re
 
 ---
 
-## The V5 Control Plane — every screen
+## The V6 Control Plane — every screen
 
 The dashboard has 18 fully-wired screens, all backed by live API endpoints:
 
@@ -433,7 +433,7 @@ Both are fail-open: neither can break a run.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│  React V5 SPA (GitHub Pages)        Remote Admin (Vercel)            │
+│  React V6 SPA (GitHub Pages)        Remote Admin (Vercel)            │
 └──────────────────────┬───────────────────────────────────────────────┘
                        │ HTTPS / JWT Bearer
 ┌──────────────────────▼───────────────────────────────────────────────┐

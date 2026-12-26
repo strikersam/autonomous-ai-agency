@@ -336,7 +336,7 @@ export default function McpCard() {
       )}
 
       <Link
-        to="/v5/controls"
+        to="/v6/controls"
         style={{
           marginTop: 14, display: 'inline-block', fontSize:13,
           color: 'var(--accent)', textDecoration: 'none',

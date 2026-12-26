@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-__version__ = "5.0.0"
+__version__ = "6.0.0"
 
 APP_NAME = "Autonomous AI Agency"
 APP_TAGLINE = "Your AI-powered workforce"

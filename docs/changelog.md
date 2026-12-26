@@ -3,6 +3,15 @@
      move the gate to root. -->
 
 ## [Unreleased]
+
+## [6.0.0]
+
+— 2026-12-26
+
+Summary: `docs/releases/v6.0.0.md`.
+
+- **The dashboard's address is now `/v6`** (2026-12-26). Links to `/v5`, also those in older Telegram messages, redirect and keep the screen, the task and the position they point to.
+- **`scripts/bump_version.py` updates every file that names the version** (2026-12-26). It missed the lock file, the public pages and the Helm chart, and stopped with an error over a description that no longer exists.
 - **A pull request that is queued to merge while it is being updated is taken out again at once** (2026-12-26). The merge gate could queue it in the seconds between the check and the update; if full autonomy was then turned off, or the next pass came late, the updated commit could merge without being verified. This also works with the switch off, because it only stops a merge.
 - **Verified pull requests of the agency no longer get stuck behind each other** (2026-12-26). master takes only branches that are up to date, so each merge left the other open pull requests behind, and their changelog lines collided. With "Full autonomy" on, the review autopilot now updates the oldest one, keeps both changelog entries, and verifies the new commit before it can merge (new `tasks/pr_upkeep.py`). A pull request that already waits in GitHub's merge queue is taken out before the update, because GitHub would merge the new commit unverified. Any other conflict goes back to the agent, and one that still is not through after ten rounds is left to a person. Pull requests that touch protected files, or that a person opened, are left alone. One that is ready but was not merged, because the server was restarting when the merge gate asked, is asked for once more. After a restart nothing merges until the stored switches have been read.
 - **Open pull requests no longer keep the roadmap waiting** (2026-12-26). The portfolio plans a limited amount of work at a time, and open pull requests and work a person does took up that room although they never become tasks: with two pull requests open, no idea was queued. Only the agency's own tasks count now.

@@ -3,7 +3,7 @@ name: local-llm-server
 description: Self-hosted OpenAI-compatible AI proxy and multi-agent platform
 type: application
 version: 0.1.0
-appVersion: "5.0.0"
+appVersion: "6.0.0"
 keywords:
   - llm
   - ollama

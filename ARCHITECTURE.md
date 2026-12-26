@@ -35,7 +35,7 @@ autonomous-ai-agency/
 │   │   ├── src/
 │   │   │   ├── api/                # All HTTP calls (currently frontend/src/api.js)
 │   │   │   ├── auth/               # AuthContext, login, callback
-│   │   │   ├── screens/            # V5 screens
+│   │   │   ├── screens/            # Dashboard screens
 │   │   │   ├── hooks/              # Shared hooks
 │   │   │   └── components/         # Shared components
 │   │   └── package.json

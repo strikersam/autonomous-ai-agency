@@ -378,7 +378,7 @@ that is what a policy that says no does.
 
 1. **Deploy in observe.** Only baseline denies block.
 2. **Watch for a full workload cycle.** Open **Governance** in the dashboard
-   (`/v5/governance`, admin only): it shows the live would-block count, the
+   (`/v6/governance`, admin only): it shows the live would-block count, the
    decisions behind it with the rule that fired, pending approvals, and which
    sandbox backend is actually in force. Or, from a terminal:
    ```bash

@@ -167,7 +167,7 @@ test('a list that keeps failing does not leave "Loading tasks…" next to the er
 
 test('a link with a task id opens that task', async () => {
   serve(closed, closed);
-  window.history.pushState({}, '', '/v5/work?task=task_linked');
+  window.history.pushState({}, '', '/v6/work?task=task_linked');
   try {
     render(<TaskBoardScreen />);
     await waitFor(() => expect(api.getTask).toHaveBeenCalledWith('task_linked'));

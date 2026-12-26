@@ -1,7 +1,7 @@
 """E2E UI smoke test: every v5 screen renders without errors.
 
 This is the assertion form of the README screenshot-capture flow
-(`scripts/capture_screens.py`): it logs in, visits each `/v5/<screen>` route, and
+(`scripts/capture_screens.py`): it logs in, visits each `/v6/<screen>` route, and
 asserts the screen renders the app shell with **no page errors, no HTTP 5xx, and
 no console errors** (other than the cosmetic Google-Fonts cert failure seen in
 sandboxes that MITM HTTPS).
@@ -88,7 +88,7 @@ def test_every_v5_screen_renders_without_errors():
 
         for screen in V5_SCREENS:
             errs.clear()
-            page.goto(f"{BASE}/v5/{screen}", wait_until="domcontentloaded", timeout=20000)
+            page.goto(f"{BASE}/v6/{screen}", wait_until="domcontentloaded", timeout=20000)
             page.wait_for_timeout(2000)
             body = page.inner_text("body")
             real = [e for e in errs if not any(ig in e for ig in _IGNORABLE)]

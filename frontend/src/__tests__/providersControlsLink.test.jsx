@@ -5,7 +5,7 @@
  *
  * Pinned because the target is exactly the kind of thing that silently rots:
  * the same link was previously written as `/controls`, which React Router
- * resolves against the site root, and the catch-all redirected it to /v5 — so
+ * resolves against the site root, and the catch-all redirected it to /v6 — so
  * it pointed at nothing while still looking like a working link.
  */
 import React from 'react';
@@ -47,7 +47,7 @@ test('the cross-link points at the v5 Controls route, not the site root', async 
 
   const link = await waitFor(() => screen.getByText(/Controls → Brain & Model Routing/));
 
-  expect(link.closest('a')).toHaveAttribute('href', '/v5/controls');
+  expect(link.closest('a')).toHaveAttribute('href', '/v6/controls');
 });
 
 test('brain and runtime cards have their own tab and do not load on the Providers tab', async () => {
