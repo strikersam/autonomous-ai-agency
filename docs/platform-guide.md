@@ -107,7 +107,7 @@ With Autonomous AI Agency:
 4. **Specialists are auto-provisioned.** A fleet of agents is assembled from 35 specialist families — exactly the ones your business needs, with the right runtimes and skills bound.
 5. **Schedules activate.** Health scans, security audits, code quality checks, SEO monitoring, graph sync — all running on their own cadence without manual setup.
 6. **You talk to the CEO in plain English.** "Fix the memory leak in issue #142." "Write the Q3 launch post." "Plan next sprint." The CEO decomposes the job, delegates to the right specialist, and returns a result with evidence — PR link, test output, diff, reasoning trace.
-7. **You approve what matters.** Agent pull requests merge themselves only when CI is green and an independent verifier passed their latest commit; PRs touching protected paths (`config/autonomy.yaml`) wait for you. Deploys and external messages ask first by default, and spending, secrets, access and deletions are held first, for you or the review autopilot (`AGENCY_REVIEW_AUTOPILOT`, on by default) to decide. Low-risk tasks (formatting docs) can be auto-approved. High-stakes decisions (production deployments) pause for you by default.
+7. **Risky work is held first.** Agent pull requests merge themselves only when CI is green and an independent verifier passed their latest commit; PRs touching protected paths (`config/autonomy.yaml`) wait for you. Deploys and external messages ask first by default, and spending, secrets, access and deletions are held first, for you or the review autopilot (`AGENCY_REVIEW_AUTOPILOT`, on by default) to decide. Low-risk tasks (formatting docs) can be auto-approved. High-stakes decisions (production deployments) pause for you by default.
 
 ---
 
@@ -358,9 +358,9 @@ gh workflow run bulk-issue-context.yml \
 
 ## Privacy, security, and cost
 
-### Your data stays on your server when you choose local only
+### Model calls stay on your machines when you choose local only
 
-The agency runs on a server you control, and its tasks and company graph live in your own database. Prompts, including code, go to your local models first. With the default setting (`PROVIDER_PRIVACY_MODE=local_first_free_cloud`) they go to a free cloud provider when no local model is available and you added that provider's key. Set `PROVIDER_PRIVACY_MODE=local_only` to keep every model call on your own machines. Services you connect yourself, such as GitHub or a cloud sandbox, receive what they need to work.
+The agency runs on a server you control, and its tasks and company graph live in your own database. Prompts, including code, go to your local models first. With the default setting (`PROVIDER_PRIVACY_MODE=local_first_free_cloud`) they go to a free cloud provider when no local model can answer and you added that provider's key. Set `PROVIDER_PRIVACY_MODE=local_only` to keep every language model call on your own machines. SAM's spoken replies are separate: without an offline voice (install `pyttsx3` and set `TTS_BACKEND=pyttsx3`) their text goes to an online speech service, by default Google's. Services you connect yourself, such as GitHub or a cloud sandbox, receive what they need to work.
 
 ### What it costs to run
 

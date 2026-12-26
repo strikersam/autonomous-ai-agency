@@ -16,7 +16,7 @@ function warmFailure(model, status) {
 }
 
 export const MODES = [
-  { id: 'local_only', title: 'Local only', text: 'Only models on this machine or your private network. Nothing leaves it.' },
+  { id: 'local_only', title: 'Local only', text: 'Only models on this machine or your private network. Prompts do not leave it.' },
   { id: 'local_first_free_cloud', title: 'Local first, then free cloud', text: 'Free cloud tiers when no local model can answer. Free tiers may log or train on prompts.' },
   { id: 'explicit_paid', title: 'Explicit paid', text: 'Every provider, including paid ones, which still also need "Paid allowed" in the paid access switch. Can cost money.' },
 ];

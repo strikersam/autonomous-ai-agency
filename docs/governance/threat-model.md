@@ -126,7 +126,7 @@ or `autonomy_gate.py` to widen its own permissions.
 |---|---|
 | Before | No control. Agents have write access to the repo. |
 | Now | The `coding` group denies writes to `.github/workflows/**` and `render.yaml`. There is **no HTTP endpoint that edits policy**. Policy changes go through git review like code. |
-| Residual | **`config/agent_policy.yaml` itself is not in the coding group's deny-list.** Deliberate and debatable: adding it protects the policy from the agent, but a self-improving platform legitimately proposes policy changes via PR. The control is that a PR needs human review, not that the file is unwritable. Operators wanting the stronger stance should add `config/agent_policy.yaml` to `groups.coding.filesystem.deny`. |
+| Residual | **`config/agent_policy.yaml` itself is not in the coding group's deny-list.** Deliberate and debatable: adding it protects the policy from the agent, but a self-improving platform legitimately proposes policy changes via PR. The control is that a PR needs green CI and an independent verifier's pass, not that the file is unwritable. With full autonomy on (the default), such a PR can merge without a person: the file is not in `protected_paths` of `config/autonomy.yaml`; add it there to require one. Operators wanting the stronger stance should add `config/agent_policy.yaml` to `groups.coding.filesystem.deny`. |
 
 ### T8 — Audit trail leaks the secrets it records
 **Severity: High.** Tool arguments carry tokens: `clone_repo` takes a

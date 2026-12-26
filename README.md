@@ -22,7 +22,7 @@ Self-hosted · MIT · Your servers, your models, your data
 
 <a href="artifacts/brag/brag.mp4"><img src="artifacts/brag/preview.gif" alt="Autonomous AI Agency feature tour preview: paste a URL, get a CTO-grade audit, and run a specialist fleet 24×7 on your own hardware." width="760" /></a>
 
-_▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a URL → stack scan → audit → specialist fleet → plan, execute, verify → spec approval → 24×7 → failover → lessons → meet SAM → autonomy on a leash → what's next._
+_▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a URL → stack scan → audit → specialist fleet → plan, execute, verify → spec approval → 24×7 → failover → lessons → meet SAM → autonomy on a leash → what's next. Recorded before v6: verified work now merges itself._
 
 </div>
 
@@ -58,7 +58,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 | 🏢 **It staffs itself** | It provisions the specialist agents that business needs, coordinated by a CEO agent with a C-suite advisory board (CFO, CSO, COO, CMO, CPO, Counsel). |
 | 🛠 **It ships, and checks its own work** | Every change goes through plan → execute → verify. It byte-compiles and runs the tests before accepting a step. An LLM grading its own diff doesn't count. |
 | 🧯 **It fixes itself, and learns** | Errors on the dashboard become fix tasks automatically. Failures turn into lessons the planner reads next time. Every hour it mines its own sessions for failures that keep repeating and files them as improvements. The CEO stops repeating directives that keep failing. |
-| 🏠 **It thinks locally and survives crashes** | Your own models come first (Ollama, LM Studio, vLLM); free cloud providers whose keys you added step in when they are not available, and paid providers stay off unless you choose them. Set `PROVIDER_PRIVACY_MODE=local_only` to keep every model call on your machine. Long workflows keep their progress in the database, wait for approvals or models without holding a worker, and, with `RUNS_RECOVERY_ENABLED` on, continue on another worker after a crash without repeating a side effect. |
+| 🏠 **It thinks locally and survives crashes** | Your own models come first (Ollama, LM Studio, vLLM); free cloud providers whose keys you added step in when they cannot answer, and paid providers stay off unless you choose them. Set `PROVIDER_PRIVACY_MODE=local_only` to keep every language model call on your machine. Long workflows keep their progress in the database, wait for approvals or models without holding a worker, and, with `RUNS_RECOVERY_ENABLED` on, continue on another worker after a crash without repeating a side effect. |
 | 🛡 **It stays on a leash** | Approval gates, a kill switch, per-agent daily spend caps, a canary credential, a policy engine and an audit trail. No agent PR merges itself without green CI and an independent verifier's pass, and one switch (`AGENCY_FULL_AUTONOMY`) turns self-merging off. |
 | 🤪 **It has a face** | **SAM**, a googly-eyed little creature, floats in the corner of every screen. Tell it what to do and it runs the agency. |
 

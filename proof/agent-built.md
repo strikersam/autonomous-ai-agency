@@ -14,7 +14,7 @@ As of 2026-11-01:
 
 **536 of 1281 merged PRs (42%) were opened by AI agent sessions**, identifiable by their head branch prefix alone. The true share of agent-written code is higher — many commits land from agent sessions pushing to shared branches — but this table only claims what a branch-name query proves.
 
-Every one of these PRs went through the same gates as a human PR: full pytest suite, frontend Jest + build, Bandit SAST, CodeQL, loop-registry audit, changelog parity, and human review before merge. Agents propose; CI verifies; a human approves. That is exactly the HITL model the platform ships.
+Every one of these PRs went through the same gates as a human PR: full pytest suite, frontend Jest + build, Bandit SAST, CodeQL, loop-registry audit, changelog parity, and human review before merge. At that time agents proposed, CI verified and a human approved. Since v6, a pull request merges itself once CI is green and an independent verifier passed it; you can switch that off (`AGENCY_FULL_AUTONOMY`).
 
 ## A sample of what the agents shipped (all merged, all real)
 
@@ -34,4 +34,4 @@ Browse the full list with the search links in the table above — titles, diffs,
 
 ## Why this matters if you're evaluating the platform
 
-When the README says agents can "open PRs, pass CI, and wait for your approval," that claim is not aspirational — it describes how this repository has been built for months. The same loop, pointed at your codebase and your business systems, is what a deployment of this platform is.
+When the README says agents open pull requests that must pass CI, that claim is not aspirational: it describes how this repository has been built for months. The same loop, pointed at your codebase and your business systems, is what a deployment of this platform is.

@@ -133,8 +133,9 @@ Editing still happens in-product, the safe way — *propose, don't write*. The
 The change then reaches production exactly like any other: review, CI, merge.
 "Who changed the rules" stays answerable — the proposer is written to the audit
 trail (`action=governance.policy.propose`) and the merge is a reviewed commit —
-and a compromised admin session can only open a PR a human must still merge, not
-disable a control silently. Proposing requires a GitHub credential (`GH_PAT`);
+and a compromised admin session can only open a PR, which needs green CI and an
+independent verifier's pass, not disable a control silently. To require a person for
+it, add `config/agent_policy.yaml` to `protected_paths` in `config/autonomy.yaml`. Proposing requires a GitHub credential (`GH_PAT`);
 without one the propose route says so rather than pretending to queue a change.
 
 **The baseline can be tightened from the dashboard but never loosened.** A

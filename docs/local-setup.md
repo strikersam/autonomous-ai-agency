@@ -1,7 +1,7 @@
 # Run the agency locally
 
-Two supported paths. Both run entirely on your machine — **no data leaves your
-server**, no cloud account, no per-seat metering.
+Two supported paths. Both run on your machine, with no cloud account and no
+per-seat metering. Model calls stay there too with `PROVIDER_PRIVACY_MODE=local_only`.
 
 - [**One command** (recommended)](#one-command-recommended) — a single script that
   configures, installs, builds, and launches the full single-process agency.
@@ -75,7 +75,7 @@ local model is tried first, then verified free cloud tiers; nothing paid. Pick o
   `PROVIDER_PRIVACY_MODE=local_only` if nothing may leave this machine.
 
 Then restart the script. Paid providers are used only with
-`PROVIDER_PRIVACY_MODE=explicit_paid` and paid access switched on
+`PROVIDER_PRIVACY_MODE=explicit_paid`
 ([local-first-autonomy.md](local-first-autonomy.md)).
 
 Any of these providers works the same way (add its key to `.env`): NVIDIA NIM,
