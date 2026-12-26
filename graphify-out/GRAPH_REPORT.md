@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `f819a660`
+- Built from commit: `1775b27b`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1283,16 +1283,16 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Open items` --references--> `cost_for_tokens()`  [INFERRED]
-  .claude/state/NEXT_ACTION.md → packages/ai/cost_tracker.py
-- `Open items (need the operator)` --references--> `persist_approval()`  [INFERRED]
-  .claude/state/NEXT_ACTION.md → services/workflow_run_guards.py
 - `9. Which runtime adapters run without paid third-party services?` --references--> `RuntimeCapability`  [INFERRED]
   docs/research/local-first-durable-agency-audit.md → runtimes/base.py
 - `Prime Agent runtime — opt-in external executor` --references--> `RuntimeManager`  [INFERRED]
   docs/configuration-reference.md → runtimes/manager.py
 - `2.1 Architecture in one picture` --references--> `TaskExecutionCoordinator`  [INFERRED]
   docs/plans/2026-11-14-enterprise-reliability-durable-execution-plan.md → tasks/service.py
+- `Tests` --references--> `NotificationDispatcher`  [INFERRED]
+  docs/autonomy/IMPLEMENTATION_PLAN.md → telegram_service.py
+- `3e. Phase 4 — reliability spine ✅  (size: M)` --references--> `NotificationDispatcher`  [INFERRED]
+  docs/plans/autonomy-uplift-roadmap.md → telegram_service.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5828,17 +5828,17 @@ Nodes (3): browserslist, development, production
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `SteeringInjector` connect `SteeringInjector` to `typing`, `loop.py`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `seo_api.py`, `tasks/service.py`, `WorkspaceTools`, `get_task_store`, `write_gate.py`, `Glyph`, `verification.py`, `PortfolioManager`, `portfolio_intelligence.py`, `MCPClient`, `telegram_bot.py`, `cost_tracker.py`, `probe_catalogues.py`, `_process_callback`, `KnowledgeScreen.jsx`, `get_webhook_info`, `Active Task Tracker`, `_env_int`?**
+  _High betweenness centrality (0.030) - this node is a cross-community bridge._
 - **What connects `ADR-0008`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.01238728750923873 - nodes in this community are weakly interconnected._
-- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `seo_api.py`, `tasks/service.py`, `WorkspaceTools`, `get_task_store`, `write_gate.py`, `Glyph`, `verification.py`, `PortfolioManager`, `portfolio_intelligence.py`, `MCPClient`, `telegram_bot.py`, `cost_tracker.py`, `probe_catalogues.py`, `_process_callback`, `KnowledgeScreen.jsx`, `get_webhook_info`, `Active Task Tracker`, `_env_int`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `listCompanies()` connect `Glyph` to `api.js`, `WorkspaceTools`, `ai/router.py`, `KnowledgeScreen.jsx`, `SkillsScreen.jsx`?**
+  _High betweenness centrality (0.029) - this node is a cross-community bridge._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.011610052471692903 - nodes in this community are weakly interconnected._
-- **Why does `AgentRunner` connect `AgentRunner` to `TaskSpec`, `backend/server.py`, `proxy.py`, `WorkspaceTools`, `failover_client.py`, `loop.py`, `write_gate.py`, `step_files.py`, `direct_chat.py`, `call_llm`, `record_event`, `CEODispatcher`, `policy.py`, `agent/code_mode_connectors.py`, `pr_gate.py`, `ceo_dispatcher.py`, `empirical_verify.py`, `WorkflowOrchestrator`, `RepoConnection`, `sandbox_extract.py`, `FreeBuffAgent`, `MCPUnavailableError`, `._chat_text`, `TokenBudget`, `AgentJobRequest`, `ContextManager`, `GitHubTools`, `workflow_orchestrator.py`, `resolve_provider_for`, `LocalWorkspace`, `judge_brief.py`, `Universality: case-coverage matrix`, `.__init__`, `Agent Governance Guide`, `race`, `Section-by-Section Acceptance Criteria`, `Any`, `Agency Core — Progress & Resume Log`, `Evidence-driven verification`, `Competitor Analysis — Autonomous AI Agency`, `Issue #656: Bugs`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `Architecture reference`?**
-  _High betweenness centrality (0.015) - this node is a cross-community bridge._
+- **Why does `B. Make runtime activation non-blocking (`runtimes/control.py`,` connect `runtimes/api.py` to `company_api.py`, `OnboardingScreen.jsx`?**
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.014116440921906113 - nodes in this community are weakly interconnected._
