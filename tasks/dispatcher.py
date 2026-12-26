@@ -191,11 +191,12 @@ class TaskDispatcher:
             return
         self._controls_refreshed_at = now
         try:
-            from packages.config.control_overrides import apply_overrides, read_overrides
+            from packages.config import control_overrides
 
             # read_overrides propagates a failed read: applying {} instead would
             # revert every override this process holds to the boot environment.
-            apply_overrides(await read_overrides())
+            control_overrides.apply_overrides(await control_overrides.read_overrides())
+            control_overrides._loaded_once = True  # tasks/pr_upkeep.py::may_merge_now waits for it
         except Exception as exc:  # noqa: BLE001 — a refresh must never stop dispatch
             log.warning("TaskDispatcher: control override refresh failed: %s", exc)
 

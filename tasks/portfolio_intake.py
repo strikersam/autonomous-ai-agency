@@ -431,9 +431,11 @@ def _outside(idea: Any) -> bool:
 
 
 def _cannot_start(idea: Any, index: dict[str, list[Task]]) -> bool:
-    """Whether nothing can be done for *idea* now: no readable link, or its tasks failed for good."""
+    """Whether nothing can be done for *idea* now: no readable link, no task of ours, or its tasks failed."""
     if group := index.get(initiative_key(idea)):
         return {t.status for t in group} == {TaskStatus.FAILED}
+    if _status_value(idea.status) == "in_progress":
+        return True  # an open pull request, or work a person does: it never gets a task
     return _outside(idea) and (not _LINK.fullmatch(_link(idea)) or _link(idea) in _unreadable)
 
 
