@@ -10,6 +10,13 @@
 - [Changelog](https://github.com/strikersam/autonomous-ai-agency/blob/master/CHANGELOG.md)
 - [Releases](https://github.com/strikersam/autonomous-ai-agency/releases)
 
+## Canonical URLs (this site)
+
+- https://autonomous-ai-agency.strikersam.workers.dev/ — landing page: company summary, capabilities, FAQ, pricing and self-hosting instructions (canonical)
+- https://autonomous-ai-agency.strikersam.workers.dev/llms.txt — this plain-language machine-readable summary
+- https://autonomous-ai-agency.strikersam.workers.dev/sitemap.xml — sitemap of indexable routes
+- https://autonomous-ai-agency.strikersam.workers.dev/login — sign in to the hosted instance (the only other route in the frontend router)
+
 ## What it does
 
 - OpenAI-compatible `/v1/*`, Anthropic `/v1/messages` and Ollama `/api/*` endpoints with Bearer-token auth, rate limiting and model routing

@@ -1,23 +1,79 @@
+# Autonomous AI Agency — crawler policy for AI search/answer engines.
+# No blanket Disallow: every user-agent is explicitly allowed to crawl the site.
+
 User-agent: *
 Allow: /
-Disallow: /api/
-Disallow: /v1/
-Disallow: /admin/
-Disallow: /v5/
 
-# AI search and answer-engine crawlers are welcome to read the public landing page.
+# OpenAI
 User-agent: GPTBot
-User-agent: OAI-SearchBot
+Allow: /
+
 User-agent: ChatGPT-User
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: OAI-EmbedBot
+Allow: /
+
+# Anthropic
 User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
 User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
+# Common Crawl / many downstream LLM data sets
+User-agent: CCBot
+Allow: /
+
+# Perplexity
 User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+# Google
 User-agent: Google-Extended
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
+# ByteDance
+User-agent: Bytespider
+Allow: /
+
+# Apple
 User-agent: Applebot-Extended
 Allow: /
-Disallow: /api/
-Disallow: /v1/
-Disallow: /admin/
-Disallow: /v5/
+
+# Other answer engines and research crawlers
+User-agent: Amazonbot
+Allow: /
+
+User-agent: DuckAssistBot
+Allow: /
+
+User-agent: MistralAI-User
+Allow: /
+
+User-agent: cohere-ai
+Allow: /
+
+User-agent: ImagesiftBot
+Allow: /
+
+# Default: everything else welcome. Nothing is disallowed.
+User-agent: *
+Allow: /
 
 Sitemap: https://autonomous-ai-agency.strikersam.workers.dev/sitemap.xml
