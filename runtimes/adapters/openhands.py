@@ -1,6 +1,6 @@
 """runtimes/adapters/openhands.py — OpenHands adapter (TIER 2, EXPERIMENTAL).
 
-OpenHands (https://github.com/All-Hands-AI/OpenHands) is a powerful
+OpenHands (https://github.com/OpenHands/OpenHands) is a powerful
 open-source coding agent.  Integration is via its REST API.  Marked
 EXPERIMENTAL due to heavyweight Docker deployment requirements.
 
@@ -61,7 +61,7 @@ class OpenHandsAdapter(RuntimeAdapter):
     )
     TIER            = RuntimeTier.EXPERIMENTAL
     INTEGRATION_MODE = IntegrationMode.EXTERNAL_PROCESS
-    DOCS_URL        = "https://github.com/All-Hands-AI/OpenHands"
+    DOCS_URL        = "https://github.com/OpenHands/OpenHands"
     CAPABILITIES    = frozenset({
         RuntimeCapability.CODE_GENERATION,
         RuntimeCapability.CODE_REVIEW,
