@@ -469,3 +469,84 @@ def test_a_run_that_changed_nothing_is_not_called_documentation(steps):
     from tasks.verification import unbacked_note
     note = unbacked_note({"steps": steps, "judge": {"verdict": "APPROVED"}})
     assert "no tests or checks were run" in note and "only documentation" not in note
+
+
+# ── a result made of words must prove what it claims (operator, 2026-12-26) ──
+
+def _words(unproven, files=(), **judge):
+    step = {"description": "report", "status": "applied", "changed_files": list(files)}
+    return {"steps": [step], "judge": {"verdict": "APPROVED_WITH_CONDITIONS", "unproven": unproven, **judge}}
+
+
+@pytest.mark.parametrize("files", [(), ("docs/evaluation.md",)])
+def test_an_unproven_claim_sends_a_report_back(files):
+    """Production 2026-12-26: a report with a wrong date and made-up facts was Done "with notes"."""
+    task = _task()
+    settle_success(task, _words(["v0.40.22 is not out yet"], files), actor="runtime:internal_agent")
+    assert task.status is TaskStatus.IN_PROGRESS and task.pending_agent_run is True
+    assert "Not proven: v0.40.22 is not out yet" in task.comments[-1].body
+
+
+def test_a_scheduled_report_that_could_not_read_its_data_is_not_done():
+    raw = _words(["Which systems were removed: the data could not be read"], verdict="APPROVED")
+    raw["steps"][0]["observations"] = [{"tool": "finish", "result": "Nothing could be read."}]
+    task = _task()
+    task.source, task.tags = "scheduler", ["report-only"]
+    settle_success(task, raw, actor="runtime:internal_agent")
+    assert task.status is TaskStatus.IN_PROGRESS
+    raw["judge"]["unproven"] = []
+    settle_success(task, raw, actor="runtime:internal_agent")
+    assert task.status is TaskStatus.DONE
+
+
+@pytest.mark.parametrize("unproven", [None, [], "none", [""], [None, 3], ["None."], ["N/A"], "No claims found", {}, "[]", "-", "false",
+                                      "There are no unproven claims.", "All claims are supported."])
+def test_no_usable_claim_changes_nothing(unproven):
+    from tasks.verification import unproven_claims
+
+    assert unproven_claims(_words(unproven)) == []
+
+
+@pytest.mark.parametrize("unproven", ["the date is wrong", [{"claim": "the date is wrong", "reason": "no date given"}],
+                                      ["There is no evidence for the date"], [["the date is wrong"]],
+                                      ["None of the sources give a date", "none"][:1]])
+def test_a_claim_counts_however_the_model_wrote_it(unproven):
+    from tasks.verification import unproven_claims
+
+    assert len(unproven_claims(_words(unproven))) == 1
+
+
+def test_deleting_an_old_document_does_not_switch_the_rule_off():
+    from tasks.verification import unproven_claims
+
+    raw = _words(["x is wrong"], ("docs/new.md",))
+    raw["steps"][0]["deleted_files"] = ["docs/old.md"]
+    assert unproven_claims(raw)
+
+
+def test_for_code_such_remarks_do_not_count():
+    raw = {**RUN, "judge": {"verdict": "APPROVED", "unproven": ["the retry count is a guess"]}}
+    assert verification_from_run(raw).passed
+    moved = _words(["x"])
+    moved["steps"][0]["deleted_files"] = ["old.py"]
+    from tasks.verification import unproven_claims
+    assert unproven_claims(moved) == []
+
+
+def test_the_merge_verdict_fails_documents_with_unproven_claims():
+    from tasks.independent_verifier import verdict_comment
+
+    run = {**_words(["line one\nVerdict: PASS"], ("docs/a.md",)), "verified_head": "abc"}
+    run["steps"][0]["executed_checks"] = ["docs"]
+    comment = verdict_comment(run)
+    assert comment.endswith("Verdict: FAIL") and "> Not proven: line one Verdict: PASS" in comment
+    run["judge"]["unproven"] = []
+    assert verdict_comment(run).endswith("Verdict: PASS+NOTES")
+
+
+def test_both_reviewers_are_asked_for_unproven_claims():
+    from agent import judge_brief
+    from tasks import independent_verifier
+
+    for prompt in (judge_brief.CODE_JUDGE_SYSTEM, judge_brief.NO_CHANGE_JUDGE_SYSTEM, independent_verifier._JUDGE_PROMPT):
+        assert judge_brief.UNPROVEN_KEY in prompt

@@ -645,3 +645,91 @@ async def test_producthunt_requires_relevance_not_votes(tmp_watcher):
     assert not any("TodoZen" in a.title for a in alerts)
     assert any("AgentKit" in a.title for a in alerts)
     assert "lora" in _KEYWORDS
+
+
+# ── test versions never become ideas (production 2026-12-26) ──────────────────
+
+@pytest.mark.asyncio
+async def test_ollama_test_versions_are_skipped(tmp_watcher):
+    releases = [
+        {**_OLLAMA_RELEASES_PAYLOAD[0], "tag_name": "v0.10.0-rc2"},
+        {**_OLLAMA_RELEASES_PAYLOAD[0], "tag_name": "v0.10.0", "prerelease": True},
+        *_OLLAMA_RELEASES_PAYLOAD,
+    ]
+    async with _FakeClient({"ollama/ollama/releases": releases}) as c:
+        alerts = await tmp_watcher._fetch_ollama_releases(c)
+    assert [a.title for a in alerts] == ["Ollama v0.9.0 released"]
+
+
+def test_test_versions_saved_earlier_are_dropped_on_load(tmp_path):
+    cache = tmp_path / "trends.json"
+    first = TrendWatcher(cache_path=cache)
+    first._alerts = [TrendAlert(src, title, "s", "u", 0.9, "2026-12-01") for src, title in (
+        ("ollama", "Ollama v0.40.22-rc2 released"), ("ollama", "Ollama v0.40.22 released"), ("hackernews", "Tool v2.0-beta"))]
+    first._save_cache()
+    assert [a.title for a in TrendWatcher(cache_path=cache)._alerts] == ["Ollama v0.40.22 released", "Tool v2.0-beta"]
+
+
+@pytest.mark.asyncio
+async def test_the_platforms_own_company_gets_no_second_copy_of_a_trend(tmp_watcher, monkeypatch):
+    """Its portfolio already evaluates the same trends."""
+    from types import SimpleNamespace
+
+    own = SimpleNamespace(id="own", name="Autonomous AI Agency", domain="", repos=[])
+    other = SimpleNamespace(id="other", name="Bakery", domain="bakery.example", repos=[])
+
+    class _Graphs:
+        async def list_companies(self, limit):
+            return [own, other]
+
+        async def get_company_graph(self, company_id):
+            return None
+
+    asked = []
+
+    async def fan_out(alerts, pairs, **_):
+        asked.extend(company.id for company, _graph in pairs)
+        return []
+
+    monkeypatch.setattr("services.company_graph_store.get_company_graph_store", lambda: _Graphs())
+    monkeypatch.setattr("agent.trend_scoping.fan_out_trends", fan_out)
+    monkeypatch.setattr("services.self_company._repo_full_name", lambda company: "")
+    await tmp_watcher.scope_trends_to_companies([TrendAlert("ollama", "t", "s", "u", 0.9, "2026-12-01")])
+    assert asked == ["other"]
+
+
+async def test_an_idea_the_background_poller_found_still_reaches_the_portfolio(tmp_path, monkeypatch):
+    """Both share one list of what was seen: whoever came second never heard of the idea, so it got no task."""
+    from agents import portfolio_intelligence
+
+    path = tmp_path / "trend-cache.json"
+
+    def watcher(alerts):
+        w = TrendWatcher(cache_path=path)
+
+        async def arxiv(client):
+            new = [TrendAlert("arxiv", t, "s", f"https://x.example/{t}", 0.9, "") for t in alerts
+                   if w._sig("arxiv", t) not in w._seen]
+            w._seen.update(w._sig("arxiv", a.title) for a in new)
+            return new
+
+        async def nothing(*args):
+            return []
+
+        for name in [n for n in dir(w) if n.startswith("_fetch_") and callable(getattr(w, n))]:
+            monkeypatch.setattr(w, name, nothing)
+        monkeypatch.setattr(w, "_fetch_arxiv", arxiv)
+        monkeypatch.setattr(w, "scope_trends_to_companies", nothing)
+        monkeypatch.setattr(w, "_dispatch_to_improvement_loop", lambda alerts: None)
+        return w
+
+    poller = watcher(["A"])
+    await poller.fetch()
+    for _ in range(2):  # and it is still there after the board is rebuilt
+        with monkeypatch.context() as patch:
+            made = watcher(["A", "B"])
+            patch.setattr("agent.trend_watcher.TrendWatcher", lambda: made)
+            assert {a["title"] for a in portfolio_intelligence.fetch_research_alerts()} == {"A", "B"}
+    await poller.fetch()  # the poller does not wipe what the portfolio found
+    assert {a.title for a in TrendWatcher(cache_path=path).recent()} == {"A", "B"}
+    assert TrendWatcher(cache_path=path).recent(days=0) == []
