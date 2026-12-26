@@ -54,7 +54,22 @@
         "@id": "https://autonomous-ai-agency.strikersam.workers.dev/#website",
         "url": "https://autonomous-ai-agency.strikersam.workers.dev/",
         "name": "Autonomous AI Agency",
-        "inLanguage": "en"
+        "inLanguage": "en",
+        "publisher": { "@id": "https://autonomous-ai-agency.strikersam.workers.dev/#org" },
+        "about": { "@id": "https://autonomous-ai-agency.strikersam.workers.dev/#app" }
+      },
+      {
+        "@type": "WebPage",
+        "@id": "https://autonomous-ai-agency.strikersam.workers.dev/#webpage",
+        "url": "https://autonomous-ai-agency.strikersam.workers.dev/",
+        "name": "Autonomous AI Agency: Self-Hosted AI Team That Ships PRs",
+        "description": "Open-source, self-hosted AI agents that audit your site, then plan, build, test and open pull requests that merge only once verified. MIT licensed.",
+        "isPartOf": { "@id": "https://autonomous-ai-agency.strikersam.workers.dev/#website" },
+        "about": { "@id": "https://autonomous-ai-agency.strikersam.workers.dev/#app" },
+        "primaryImageOfPage": "https://autonomous-ai-agency.strikersam.workers.dev/og.jpg",
+        "publisher": { "@id": "https://autonomous-ai-agency.strikersam.workers.dev/#org" },
+        "breadcrumb": { "@id": "https://autonomous-ai-agency.strikersam.workers.dev/#breadcrumb" },
+        "mainEntity": { "@id": "https://autonomous-ai-agency.strikersam.workers.dev/#faq" }
       },
       {
         "@type": "Organization",
@@ -66,12 +81,15 @@
       },
       {
         "@type": "BreadcrumbList",
+        "@id": "https://autonomous-ai-agency.strikersam.workers.dev/#breadcrumb",
         "itemListElement": [
-          { "@type": "ListItem", "position": 1, "name": "Autonomous AI Agency", "item": "https://autonomous-ai-agency.strikersam.workers.dev/" }
+          { "@type": "ListItem", "position": 1, "name": "Autonomous AI Agency", "item": "https://autonomous-ai-agency.strikersam.workers.dev/" },
+          { "@type": "ListItem", "position": 2, "name": "Frequently asked questions", "item": "https://autonomous-ai-agency.strikersam.workers.dev/#faq" }
         ]
       },
       {
         "@type": "FAQPage",
+        "@id": "https://autonomous-ai-agency.strikersam.workers.dev/#faq",
         "mainEntity": [
       { "@type": "Question", "name": "What is Autonomous AI Agency?", "acceptedAnswer": { "@type": "Answer", "text": "A self-hosted, MIT-licensed, OpenAI-compatible AI proxy and multi-agent platform. A CEO agent coordinates specialist agents that plan, build, test and open pull requests, which merge only once verified." } },
       { "@type": "Question", "name": "Does it merge or deploy code on its own?", "acceptedAnswer": { "@type": "Answer", "text": "Only verified work. A pull request merges itself when CI is green and an independent verifier passed its latest commit; changes to protected paths are labelled for a human instead. Deploys and external messages ask first by default, and spending, secrets, access and deletions always do." } },
