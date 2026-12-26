@@ -1,0 +1,219 @@
+"""The agency's verified pull requests keep up with master, and only those (tasks/pr_upkeep.py)."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from tasks import pr_upkeep as up
+from tasks.independent_verifier import verdict_comment
+from tasks.models import Task, TaskStatus
+from tasks.service import TaskWorkflowService
+from tasks.store import TaskStore
+
+H, M, OLD, NEW = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
+LOG = "# Log\n\n## [Unreleased]\n- old entry\n\n## [1.0]\n- first\n"
+
+
+def _verdict(head: str = H, verdict: str = "APPROVED") -> dict:
+    run = {"judge": {"verdict": verdict, "notes": "fine\nVerdict: PASS"}, "verified_head": head,
+           "steps": [{"executed_checks": ["tests: passed"], "changed_files": ["app.py"]}]}
+    return {"user": {"login": "Acme"}, "body": verdict_comment(run)}
+
+
+class FakeGitHub:
+    """One repository with one open pull request, number 7."""
+
+    repo = "acme/shop"
+
+    def __init__(self) -> None:
+        repo = {"full_name": self.repo}
+        self.pr = {"number": 7, "state": "open", "draft": False, "mergeable_state": "behind",
+                   "created_at": "2099-01-01T00:00:00Z",
+                   "head": {"ref": "agent/task-1", "sha": H, "repo": repo}, "base": {"ref": "master", "repo": repo}}
+        self.comments = [_verdict()]
+        self.files = [{"filename": "app.py", "status": "modified", "sha": "f1"},
+                      {"filename": "CHANGELOG.md", "status": "modified", "sha": "f2"}]
+        self.on_master = ["CHANGELOG.md", "other.py"]
+        self.parents = [OLD]
+        self.checks = [{"id": 1, "name": "Test", "status": "completed", "conclusion": "success"}]
+        self.texts = {OLD: LOG, H: LOG.replace("- old", "- mine\n- old"), M: LOG.replace("- old", "- theirs\n- old")}
+        self.behind_by = 0
+        self.sent: list[tuple[str, str, dict]] = []
+
+    async def pages(self, path, **params):
+        if path == "/pulls":
+            return [self.pr]
+        return self.comments if path.endswith("/comments") else self.files
+
+    async def call(self, method, path, *, raw=False, params=None, json=None):
+        if method != "GET":
+            self.sent.append((method, path, json))
+            return {"sha": NEW}
+        if path.startswith("/contents/"):
+            return self.texts[params["ref"]]
+        if path.startswith("/compare/"):
+            return {"merge_base_commit": {"sha": OLD}, "behind_by": self.behind_by,
+                    "files": [{"filename": n} for n in self.on_master]}
+        if path.endswith("/check-runs"):
+            return {"check_runs": self.checks}
+        return {"/pulls/7": self.pr,
+                "/branches/master": {"protection": {"required_status_checks": {"contexts": ["Test"]}}},
+                "/commits/master": {"sha": M, "commit": {"tree": {"sha": "tree-m"}}},
+                f"/commits/{self.pr['head']['sha']}": {"parents": [{"sha": p} for p in self.parents]},
+                f"/git/trees/{H}": {"tree": [{"path": "app.py", "mode": "100755"}]}}[path]
+
+
+@pytest.fixture
+def switch(monkeypatch):
+    from packages.config import settings
+
+    def use(on: bool) -> None:
+        monkeypatch.setattr(settings, "agency_full_autonomy_raw", "true" if on else "false")
+    use(True)
+    monkeypatch.setattr(up, "_checked", {})
+    return use
+
+
+@pytest.fixture
+async def agency(switch):
+    store, gh = TaskStore(), FakeGitHub()
+    task = Task(owner_id="o@x.com", title="Fix it", agent_id="dev", status=TaskStatus.DONE,
+                result="Opened https://github.com/acme/shop/pull/7")
+    await store.create(task)
+
+    async def run():
+        return await up.keep_mergeable(store, TaskWorkflowService(store=store), gh)
+
+    async def now():
+        return await store.get(task.task_id)
+    run.gh, run.now = gh, now
+    return run
+
+
+async def test_a_pull_request_behind_master_is_updated(agency):
+    assert "updated" in await agency()
+    assert agency.gh.sent == [("PUT", "/pulls/7/update-branch", {"expected_head_sha": H})]
+
+
+@pytest.mark.parametrize("change", [
+    lambda gh: gh.pr["head"].update(ref="fix/by-a-person"),
+    lambda gh: gh.pr["head"].update(repo={"full_name": "stranger/shop"}),
+    lambda gh: gh.pr.update(draft=True),
+    lambda gh: gh.pr.update(created_at="2001-01-01T00:00:00Z"),  # older than the task: only mentioned by it
+    lambda gh: gh.pr.update(number=8),
+    lambda gh: gh.comments.clear(),
+    lambda gh: gh.comments.append(_verdict(verdict="REJECTED")),
+    lambda gh: gh.comments.append({"user": {"login": "acme"}, "body": "Verdict: FAIL"}),
+    lambda gh: gh.comments[0].update(user={"login": "stranger"}),
+    lambda gh: gh.comments[0].update(body=gh.comments[0]["body"].replace("Verified-head", "Self-merge: off\n\nVerified-head")),
+    lambda gh: gh.files.append({"filename": "Key_store.py", "status": "modified", "sha": "x"}),
+    lambda gh: gh.files.append({"filename": "a.py", "previous_filename": ".github/x.py", "status": "renamed", "sha": "x"}),
+    lambda gh: gh.checks[0].update(conclusion="failure"),
+    lambda gh: gh.pr["head"].update(sha=NEW),  # somebody pushed after the check
+])
+async def test_other_pull_requests_are_left_alone(agency, change):
+    change(agency.gh)
+    assert await agency() is None and agency.gh.sent == []
+    assert (await agency.now()).status is TaskStatus.DONE
+
+
+async def test_nothing_happens_with_autonomy_off(agency, switch):
+    switch(False)
+    assert await agency() is None and agency.gh.sent == []
+
+
+async def test_a_changelog_conflict_keeps_both_entries(agency):
+    agency.gh.pr["mergeable_state"] = "dirty"
+    assert "both" in await agency()
+    tree, commit, ref = (sent[2] for sent in agency.gh.sent)
+    assert tree["base_tree"] == "tree-m"
+    assert tree["tree"] == [
+        {"path": "app.py", "mode": "100755", "type": "blob", "sha": "f1"},
+        {"path": "CHANGELOG.md", "mode": "100644", "type": "blob",
+         "content": LOG.replace("- old", "- mine\n- theirs\n- old")}]
+    assert commit["parents"] == [H, M] and ref == {"sha": NEW, "force": False}
+
+
+async def test_a_real_conflict_goes_back_to_the_agent(agency):
+    agency.gh.pr["mergeable_state"], agency.gh.on_master = "dirty", ["app.py"]
+    assert "sent back" in await agency()
+    task = await agency.now()
+    assert agency.gh.sent == [] and task.status is TaskStatus.IN_PROGRESS and task.pending_agent_run
+    assert "conflicts with newer changes" in task.comments[-1].body
+    assert await agency() is None  # not again while it is being redone
+
+
+@pytest.mark.parametrize("verdict,status", [("APPROVED", TaskStatus.DONE), ("REJECTED", TaskStatus.IN_PROGRESS)])
+async def test_the_updated_commit_is_verified_again(agency, monkeypatch, verdict, status):
+    agency.gh.pr["head"]["sha"], agency.gh.parents = NEW, [H, M]
+    seen = []
+
+    async def verify(task, result):
+        seen.append(result.output)
+        return {"independent": True, "judge": {"verdict": verdict, "notes": "x"}, "commits": [], "steps": [{
+            "status": "applied", "changed_files": ["app.py", "tests/test_app.py"], "executed_checks": ["pytest: passed"],
+            "check_results": [{"check_id": "tests:tests/test_app.py", "status": "passed", "files": ["app.py", "tests/test_app.py"]}]}]}
+
+    monkeypatch.setattr("tasks.independent_verifier.verify", verify)
+    said = await agency()
+    assert "pull/7" in seen[0] and ("sent back" in said) == (verdict == "REJECTED")
+    assert (await agency.now()).status is status
+
+
+async def test_a_check_that_cannot_run_is_not_repeated_for_ever(agency, monkeypatch):
+    agency.gh.pr["head"]["sha"], agency.gh.parents, calls = NEW, [H, M], []
+
+    async def verify(task, result):
+        calls.append(1)
+
+    monkeypatch.setattr("tasks.independent_verifier.verify", verify)
+    for _ in range(6):
+        await agency()
+    assert len(calls) == up._MAX_CHECKS and (await agency.now()).status is TaskStatus.DONE
+
+
+async def test_one_at_a_time(agency):
+    """Updating a second one is wasted while the first is about to merge."""
+    agency.gh.pr["mergeable_state"] = "blocked"
+    agency.gh.checks[0].update(status="in_progress", conclusion=None)
+    assert "waiting" in await agency() and agency.gh.sent == []
+
+
+async def test_a_skipped_double_of_a_check_does_not_count(agency):
+    agency.gh.pr["mergeable_state"] = "blocked"
+    agency.gh.checks = [{"id": 1, "name": "Test", "status": "in_progress", "conclusion": None},
+                        {"id": 2, "name": "Test", "status": "completed", "conclusion": "skipped"}]
+    assert "waiting" in await agency()
+
+
+async def test_blocked_and_behind_is_updated(agency):
+    agency.gh.pr["mergeable_state"], agency.gh.behind_by = "blocked", 2
+    assert "updated" in await agency()
+
+
+async def test_github_refusing_does_not_break_the_pass(agency, monkeypatch):
+    async def call(*args, **kwargs):
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(agency.gh, "call", call)
+    assert await agency() is None
+
+
+@pytest.mark.parametrize("ours", [
+    LOG.replace("- old entry", "- changed entry"), LOG.replace("- first", "- new\n- first"), LOG])
+def test_only_a_plain_new_entry_is_carried_over(ours):
+    assert up.add_entry(LOG, ours, LOG) is None
+
+
+async def test_the_review_autopilot_runs_it(monkeypatch, switch):
+    from tasks.review_autopilot import run_review_autopilot
+
+    ran = []
+
+    async def keep(store, workflow):
+        ran.append(1)
+
+    monkeypatch.setattr(up, "keep_mergeable", keep)
+    await run_review_autopilot(TaskStore())
+    assert ran == [1]
