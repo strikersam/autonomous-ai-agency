@@ -3,14 +3,35 @@
 from __future__ import annotations
 
 import logging
+import time
 
-from tasks.models import TaskStatus
+from tasks.improvement_throttle import _OPEN
+from tasks.models import TaskStatus, _coerce_ts
 from tasks.models import Task
 from tasks.service import TaskWorkflowService
 from tasks.store import TaskStore, get_task_store
 
 
 log = logging.getLogger("qwen-proxy")
+
+_STALE_AFTER_SECONDS = 7 * 24 * 3600
+
+
+def _still_open(open_tasks: list[Task]) -> str | None:
+    """Why this run waits: an earlier task of the schedule is not finished yet.
+
+    One that nobody touched for a week no longer holds the schedule up.
+    """
+    for task in open_tasks:
+        if time.time() - (_coerce_ts(task.updated_at) or 0) < _STALE_AFTER_SECONDS:
+            return f"its earlier task {task.task_id} is still {task.status.value}"
+    return None
+
+
+def other_run_of_same_schedule(task: Task, other: Task) -> bool:
+    """Two runs of one recurring schedule share their title and are still separate work."""
+    return bool(task.source == other.source == "scheduler"
+                and task.source_run_id and task.source_run_id == other.source_run_id)
 
 
 class TaskAutomationService:
@@ -34,10 +55,15 @@ class TaskAutomationService:
         job_tags = list(getattr(job, "tags", []) or [])
         if await self._discard_if_company_gone(job, job_tags):
             return None
+        last, still_open = [], []
+        if "run-once" not in job_tags:
+            last = await self.store.list_of_schedule(job.job_id, limit=1)
+            still_open = await self.store.list_of_schedule(job.job_id, statuses=_OPEN)
         from tasks.directive_dedupe import duplicate_reason
         from tasks.improvement_throttle import skip_reason
         reason = (await skip_reason(self.store, job.name, job_tags)
-                  or await duplicate_reason(self.store, job.name, job_tags))
+                  or await duplicate_reason(self.store, job.name, job_tags)
+                  or _still_open(still_open))
         if reason:
             log.info("Scheduler: not creating a task for %s (%s): %s",
                      getattr(job, "job_id", "?"), job.name, reason)
@@ -56,7 +82,9 @@ class TaskAutomationService:
             tags=job_tags,
             status=getattr(job, "initial_status", None) or getattr(job, "status", None) or TaskStatus.TODO,
             source="scheduler",
-            source_id=job.job_id,
+            # The store keeps one task per source_id. Naming the previous run lets the schedule
+            # go on, and two runs starting at the same moment still make one task.
+            source_id=f"{job.job_id}@{last[0].task_id}" if last else job.job_id,
             source_run_id=job.job_id,
             # The job's description is the why: for a CEO directive it is
             # "[role] directive title". Carried as the task's goal.

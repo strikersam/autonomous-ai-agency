@@ -10,6 +10,7 @@
 
 Summary: `docs/releases/v6.0.0.md`.
 
+- **Recurring schedules make a new task for every run** (2026-12-26). The task store keeps one task per source id, and every run of a schedule used the schedule's own id, so each schedule (trend watch, SEO audit, scans, health checks) made one task ever and later runs silently got that finished task back. Each run now makes its own task; a run is skipped, with a log line, while an earlier task of the schedule is open and was touched in the last week. The clean-up at startup keeps an older run that was queued again.
 - **The dashboard's address is now `/v6`** (2026-12-26). Links to `/v5`, also those in older Telegram messages, redirect and keep the screen, the task and the position they point to.
 - **`scripts/bump_version.py` updates every file that names the version** (2026-12-26). It missed the lock file, the public pages and the Helm chart, and stopped with an error over a description that no longer exists.
 - **A pull request that is queued to merge while it is being updated is taken out again at once** (2026-12-26). The merge gate could queue it in the seconds between the check and the update; if full autonomy was then turned off, or the next pass came late, the updated commit could merge without being verified. This also works with the switch off, because it only stops a merge.

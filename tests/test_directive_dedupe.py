@@ -108,7 +108,10 @@ async def test_a_periodic_job_is_never_skipped_even_with_the_same_title():
     store = TaskStore()
     title = "agency: Health: Autonomous AI Agency (self)"
     for _ in range(2):
-        assert await _run(store, title, ("agency", "scout", "company:self")) is not None
+        task = await _run(store, title, ("agency", "scout", "company:self"))
+        assert task is not None
+        task.status = TaskStatus.DONE  # while it is open, the schedule waits for it
+        await store.update(task)
 
 
 def _llm(*titles):
