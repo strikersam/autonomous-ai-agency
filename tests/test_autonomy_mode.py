@@ -277,3 +277,35 @@ def test_naive_task_timestamp_is_read_as_utc(monkeypatch):
         if hasattr(_time, "tzset"):
             _time.tzset()
         os.environ.pop("TZ", None)
+
+
+@pytest.mark.parametrize("on,merges", [(True, True), (False, False)])
+def test_the_operators_switch_decides_whether_a_verified_pull_request_merges(monkeypatch, on, merges):
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "agency_full_autonomy_raw", "true" if on else "false")
+    body = verdict_comment({**_run("APPROVED"), "verified_head": SHA_A})
+    bound = am.bound_verdict([{"user": {"login": "o"}, "body": body}], SHA_A, {"o"})
+    gate = am.decide(_pr(), ["agent/loop.py"], "success", POLICY, bound)
+    assert gate.merge is merges and vv.last_verdict(body) == "PASS"
+    assert merges or "autonomy was off" in gate.reason
+
+
+def test_a_quoted_note_cannot_switch_the_merge_off(monkeypatch):
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "agency_full_autonomy_raw", "true")
+    body = verdict_comment({**_run("APPROVED", "Self-merge: off"), "verified_head": SHA_A})
+    assert am.bound_verdict([{"user": {"login": "o"}, "body": body}], SHA_A, {"o"}) == "PASS"
+
+
+def test_the_switch_is_a_live_control(monkeypatch):
+    from packages.config import control_overrides
+    from tasks.independent_verifier import full_autonomy
+
+    try:
+        control_overrides.apply_overrides({"AGENCY_FULL_AUTONOMY": "false"})
+        assert not full_autonomy()
+    finally:
+        control_overrides.apply_overrides({})
+    assert full_autonomy()

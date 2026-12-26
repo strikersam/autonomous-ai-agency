@@ -243,6 +243,13 @@ async def _verify(task: Any, result: Any) -> dict[str, Any] | None:
 _VERDICT_LINE = {"APPROVED": "PASS", "APPROVED_WITH_CONDITIONS": "PASS+NOTES"}
 
 
+def full_autonomy() -> bool:
+    """Read the live ``AGENCY_FULL_AUTONOMY`` control; unreadable counts as off."""
+    from packages.config import settings
+
+    return getattr(settings, "agency_full_autonomy", False) is True
+
+
 def verdict_comment(run: dict[str, Any]) -> str:
     """PR comment carrying the rule 49 verdict line the merge gate reads."""
     from tasks.verification import unproven_claims
@@ -272,6 +279,8 @@ def verdict_comment(run: dict[str, Any]) -> str:
         lines.append("> Gap: no check ran on this change, so nothing shows that it works. A person has to decide.")
     if run.get("verifier_gap"):
         lines.append(f"> Gap: {run['verifier_gap']}")
+    if not full_autonomy():
+        lines += ["", "Self-merge: off"]  # .github/scripts/autonomy_merge.py leaves the merge to a person
     # The merge gate accepts a verdict only for the commit it names: a push
     # after verification needs a fresh verdict. No commit (gap) means FAIL anyway.
     lines += ["", f"Verified-head: {run.get('verified_head') or 'none'}", f"Verdict: {verdict}"]

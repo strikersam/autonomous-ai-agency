@@ -33,6 +33,9 @@ log = logging.getLogger("qwen-proxy")
 
 ROOT = Path(__file__).resolve().parents[2]
 VERDICT_CONTEXT = "Verifier verdict"
+# Written by the agency's verifier while the operator has full autonomy switched off.
+_HOLD_RE = re.compile(r"^Self-merge:\s*off\s*$", re.MULTILINE | re.IGNORECASE)
+HELD = "HELD"
 _HEAD_RE = re.compile(r"^Verified-head:\s*([0-9a-f]{40})\s*$", re.MULTILINE)
 
 
@@ -77,6 +80,8 @@ def bound_verdict(comments: list[dict], head_sha: str, trusted: set[str]) -> str
         verdict = last_verdict(body)
         if not verdict or not login or login not in trusted:
             continue
+        if _HOLD_RE.search(_FENCE_RE.sub("", body)):
+            return HELD
         heads = _HEAD_RE.findall(_FENCE_RE.sub("", body))
         return verdict if heads and heads[-1] == checked_commit(body) == head_sha else None
     return None
@@ -106,6 +111,8 @@ def decide(pr: dict, files: list[str], verdict_state: str | None, policy: dict,
         return Gate(False, "touches protected paths: " + ", ".join(hits[:5]), needs_human=True)
     if verdict_state != "success":
         return Gate(False, f"verifier verdict is {verdict_state or 'missing'}")
+    if bound == HELD:
+        return Gate(False, "full autonomy was off when this was verified; a person merges it")
     if bound not in ("PASS", "PASS+NOTES"):
         return Gate(False, "no passing verifier comment names the current head commit")
     return Gate(True, "CI and independent verifier passed; no protected paths")

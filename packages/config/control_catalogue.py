@@ -807,6 +807,21 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         risk=RISK_HIGH,
     ),
     _toggle(
+        "AGENCY_FULL_AUTONOMY",
+        "Full autonomy — work and merge without asking me",
+        "autonomy",
+        "true",
+        "On: a pull request the independent verifier passed merges itself once every check is "
+        "green, an outside idea judged useful is built, work the verifier fails goes back to the "
+        "agent with the findings, and an agency idea the reviewer rejects is closed as Won't Do. "
+        "Off: those wait for you. Either way, changes to protected files (access, secrets, "
+        "deployment, spending, the verifier itself; see config/autonomy.yaml) and tasks that "
+        "spend money, touch secrets or delete data wait for you. A pull request already queued "
+        "to merge when you turn this off still merges. To stop everything, use the kill switch.",
+        live=True,
+        risk=RISK_HIGH,
+    ),
+    _toggle(
         "CEO_PLAYBOOK_ENFORCE",
         "CEO drops its own repeat-failing directives",
         "autonomy",

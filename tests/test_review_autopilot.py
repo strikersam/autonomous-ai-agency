@@ -346,3 +346,82 @@ async def test_the_newest_pull_request_is_the_one_that_is_checked(store, monkeyp
     task.comments.append(TaskComment(author="dev", body=f"**PR:** {PR}"))
     await _after_pass(store, task)
     assert seen == [PR]
+
+
+# ── full autonomy: one switch (operator, 2026-12-26) ─────────────────────────
+
+@pytest.fixture
+def autonomy(monkeypatch):
+    from packages.config import settings
+
+    def switch(on: bool) -> None:
+        monkeypatch.setattr(settings, "agency_full_autonomy_raw", "true" if on else "false")
+    return switch
+
+
+async def test_a_useful_idea_is_sent_on_with_what_to_build(store, autonomy):
+    autonomy(True)
+    saved = await _after_pass(store, _evaluated("USEFUL: add a retry in agent/loop.py"))
+    assert saved.status is TaskStatus.IN_PROGRESS and saved.pending_agent_run
+    assert "Build it now" in saved.comments[-1].body and "USEFUL: add a retry in agent/loop.py" in saved.comments[-1].body
+
+
+async def test_a_useful_idea_is_built_even_after_an_earlier_fresh_run_but_only_once(store, autonomy):
+    autonomy(True)
+    task = _evaluated("USEFUL: add a retry")
+    task.execution_log.insert(0, task.execution_log[0].model_copy(update={"event_type": ra.REQUEUED}))
+    assert (await _after_pass(store, task)).status is TaskStatus.IN_PROGRESS
+    again = _evaluated("USEFUL: add a retry")
+    for event in (ra.BUILD, ra.REQUEUED):
+        again.execution_log.insert(0, again.execution_log[-1].model_copy(update={"event_type": event}))
+    assert (await _after_pass(store, again)).status is TaskStatus.FAILED
+
+
+async def test_with_autonomy_off_a_useful_idea_waits_for_a_person(store, autonomy):
+    autonomy(False)
+    saved = await _after_pass(store, _evaluated("USEFUL: add a retry"))
+    assert saved.status is TaskStatus.IN_REVIEW and not saved.pending_agent_run
+    assert (await _after_pass(store, _evaluated("NOT USEFUL: no"))).status is TaskStatus.WONT_DO
+
+
+async def test_a_pull_request_the_verifier_fails_goes_back_twice_then_fails(store, autonomy, monkeypatch):
+    autonomy(True)
+    _verifier(monkeypatch, "REJECTED")
+    task = _in_review(result=f"Opened {PR}")
+    await store.create(task)
+    seen = []
+    for _ in range(3):
+        await ra.run_review_autopilot(store)
+        now = await store.get(task.task_id)
+        seen.append(now.status)
+        if now.status is TaskStatus.IN_PROGRESS:
+            assert now.pending_agent_run and now.verification is None
+            assert "Independent verification failed" in now.comments[-1].body
+            now.status = TaskStatus.IN_REVIEW
+            await store.update(now)
+    assert seen == [TaskStatus.IN_PROGRESS, TaskStatus.IN_PROGRESS, TaskStatus.FAILED]
+
+
+async def test_with_autonomy_off_a_failed_pull_request_fails_as_before(store, autonomy, monkeypatch):
+    autonomy(False)
+    _verifier(monkeypatch, "REJECTED")
+    saved = await _after_pass(store, _in_review(result=f"Opened {PR}"))
+    assert saved.status is TaskStatus.FAILED
+
+
+@pytest.mark.parametrize("on,source,verdict,expected", [
+    (True, "portfolio", "REJECTED", TaskStatus.WONT_DO), (True, "trend", "REJECTED", TaskStatus.WONT_DO),
+    (True, "manual", "REJECTED", None), (False, "portfolio", "REJECTED", None), (True, "portfolio", "unsure", None),
+])
+async def test_only_the_agencys_own_rejected_ideas_are_closed(store, autonomy, monkeypatch, on, source, verdict, expected):
+    autonomy(on)
+
+    async def judge(task):
+        return {"verdict": verdict, "notes": "too vague"}
+
+    monkeypatch.setattr(ra, "_judge_plan", judge)
+    task = Task(owner_id="o@x.com", title="Do something", agent_id="dev", source=source, requires_approval=True)
+    before = task.status
+    await store.create(task)
+    await ra.run_review_autopilot(store)
+    assert (await store.get(task.task_id)).status is (expected or before)
