@@ -475,14 +475,20 @@ async def _with_sources(eligible: list[Any], cap: int) -> AsyncIterator[tuple[An
         room -= len(own)
         if room <= 0:
             return
-        texts = await asyncio.gather(*(read_source(_link(i), i.title) for i in outside))
-        for idea, text in zip(outside, texts):
-            if not text:
-                _unreadable[_link(idea)] = time.monotonic()
-                log.info("portfolio_intake: no task for '%s': its link could not be read", idea.title[:60])
-            elif room > 0:
-                yield idea, text
-                room -= 1
+        reads = [asyncio.ensure_future(read_source(_link(i), i.title)) for i in outside]
+        try:
+            for idea, read in zip(outside, reads):
+                if text := await read:
+                    yield idea, text
+                    room -= 1
+                    if room <= 0:
+                        return  # a slower link further down is not waited for
+                else:
+                    _unreadable[_link(idea)] = time.monotonic()
+                    log.info("portfolio_intake: no task for '%s': its link could not be read", idea.title[:60])
+        finally:
+            for read in reads:
+                read.cancel()
 
 
 async def materialize_committed(
