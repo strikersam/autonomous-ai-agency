@@ -113,8 +113,8 @@ _EVALUATE_FIRST = (
     "   NOT USEFUL: <why, naming what this product does instead>\n"
     "   or\n"
     "   USEFUL: <the smallest change that existing code would really use, with its file paths>\n"
-    "4. Only if the task discussion already holds a USEFUL line from an earlier run and no failed "
-    "verification after it, or a person there asks to build it: build exactly that change, wired into the code that uses it, with tests in tests/test_<module>.py and the same entry under '## [Unreleased]' in "
+    "4. A USEFUL line alone is not permission to build. Only if a later comment in the task discussion says \"The "
+    "evaluation is approved. Build it now\", or a person there asks to build it: build exactly that change, wired into the code that uses it, with tests in tests/test_<module>.py and the same entry under '## [Unreleased]' in "
     "CHANGELOG.md and docs/changelog.md."
 )
 _OUTSIDE = "research"
@@ -445,10 +445,12 @@ def _committed(portfolio: Any, index: dict[str, list[Task]]) -> list[Any]:
     for url in [u for u, at in _unreadable.items() if now - at > _READ_AGAIN_SEC]:
         del _unreadable[url]
     ideas = list(getattr(portfolio, "_initiatives", {}).values())
+    known = {t.source_id for group in index.values() for t in group}
     try:
         board = PortfolioManager()
         for idea in ideas:
-            if not _cannot_start(idea, index):
+            renamed = initiative_key(idea) not in index and portfolio_source_id(idea) in known  # it has its task
+            if not renamed and not _cannot_start(idea, index):
                 board.register(idea)
         return board.allocate_capacity(capacity=20).committed
     except Exception:

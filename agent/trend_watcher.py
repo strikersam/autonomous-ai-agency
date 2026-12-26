@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import xml.etree.ElementTree as ET  # nosec B405
 from dataclasses import dataclass, field
@@ -195,6 +196,9 @@ def _ollama_notes_actionable(title: str, body: str) -> bool:
 _REDDIT_HEADERS = {"User-Agent": "local-llm-server/4.1 (trend-watcher; +https://github.com/strikersam/local-llm-server)"}
 
 
+_CACHE_LOCK = threading.Lock()
+
+
 @dataclass
 class TrendAlert:
     source: str
@@ -245,6 +249,10 @@ class TrendWatcher:
     # ── Cache ──────────────────────────────────────────────────────────────────
 
     def _load_cache(self) -> None:
+        with _CACHE_LOCK:
+            self._read_cache()
+
+    def _read_cache(self) -> None:
         if not self._cache_path.exists():
             return
         try:
@@ -278,16 +286,22 @@ class TrendWatcher:
         return sorted(found.values(), key=lambda a: a.relevance_score, reverse=True)
 
     def _save_cache(self) -> None:
+        with _CACHE_LOCK:  # two watchers saving at once lost each other's alerts
+            self._write_cache()
+
+    def _write_cache(self) -> None:
         try:
             self._cache_path.parent.mkdir(parents=True, exist_ok=True)
             seen, others = self._saved_by_others()
             alerts = sorted([*others, *(a.as_dict() for a in self._alerts)], key=lambda a: a.get("found_at", 0.0))
-            self._cache_path.write_text(json.dumps({
+            fresh = self._cache_path.with_suffix(".new")
+            fresh.write_text(json.dumps({
                 "seen":        list(self._seen | seen),
                 "last_fetch":  self._last_fetch,
                 "fetch_count": self._fetch_count,
                 "alerts":      alerts[-200:],
             }, indent=2))
+            os.replace(fresh, self._cache_path)
         except Exception as exc:
             log.debug("TrendWatcher: cache save error: %s", exc)
 

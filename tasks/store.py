@@ -301,6 +301,31 @@ class TaskStore:
             )
         return Task.model_validate(doc) if doc else None
 
+    async def get_with_version(self, task_id: str) -> tuple[Task | None, Any]:
+        """The task and its stored ``updated_at``, for :meth:`update_if`."""
+        if self._mode == "mongo":
+            doc = await self._collection.find_one({"task_id": task_id}, {"_id": 0})
+        else:
+            doc = self._mem.get(task_id)
+        return (Task.model_validate(doc), doc.get("updated_at")) if doc else (None, None)
+
+    async def update_if(self, task: Task, version: Any) -> bool:
+        """Save *task* unless someone saved it after *version* was read; says whether it was saved."""
+        task.touch()
+        doc = task.model_dump(mode="json")
+        if self._mode == "mongo":
+            done = await self._collection.replace_one(
+                {"task_id": task.task_id, "updated_at": version}, {**doc, "_id": task.task_id})
+            saved = done.matched_count == 1
+        else:
+            now = self._mem.get(task.task_id)
+            saved = now is not None and now.get("updated_at") == version
+            if saved:
+                self._mem[task.task_id] = doc
+        if saved:
+            await self._after_save(task)
+        return saved
+
     async def update(self, task: Task) -> Task:
         task.touch()
         doc = task.model_dump(mode="json")
@@ -312,13 +337,17 @@ class TaskStore:
             )
         else:
             self._mem[task.task_id] = doc
+        await self._after_save(task)
+        return task
+
+    @staticmethod
+    async def _after_save(task: Task) -> None:
         if task.status is TaskStatus.DONE:
             # Every path to DONE (agent run, verifier, review autopilot, manual
             # verify) ends in a save here, so this is the one place that sees them all.
             from tasks.knowledge_capture import record_task_knowledge
 
             await record_task_knowledge(task)
-        return task
 
     async def delete(self, task_id: str, owner_id: str | None = None) -> bool:
         if self._mode == "mongo":

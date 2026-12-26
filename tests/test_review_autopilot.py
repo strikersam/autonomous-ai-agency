@@ -346,3 +346,227 @@ async def test_the_newest_pull_request_is_the_one_that_is_checked(store, monkeyp
     task.comments.append(TaskComment(author="dev", body=f"**PR:** {PR}"))
     await _after_pass(store, task)
     assert seen == [PR]
+
+
+# ── full autonomy: one switch (operator, 2026-12-26) ─────────────────────────
+
+@pytest.fixture
+def autonomy(monkeypatch):
+    from packages.config import settings
+
+    def switch(on: bool) -> None:
+        monkeypatch.setattr(settings, "agency_full_autonomy_raw", "true" if on else "false")
+    return switch
+
+
+async def test_a_useful_idea_is_sent_on_with_what_to_build(store, autonomy):
+    autonomy(True)
+    saved = await _after_pass(store, _evaluated("USEFUL: add a retry in agent/loop.py"))
+    assert saved.status is TaskStatus.IN_PROGRESS and saved.pending_agent_run
+    assert "Build it now" in saved.comments[-1].body and "USEFUL: add a retry in agent/loop.py" in saved.comments[-1].body
+
+
+async def test_a_useful_idea_is_built_even_after_an_earlier_fresh_run_but_only_once(store, autonomy):
+    autonomy(True)
+    task = _evaluated("USEFUL: add a retry")
+    task.execution_log.insert(0, task.execution_log[0].model_copy(update={"event_type": ra.REQUEUED}))
+    assert (await _after_pass(store, task)).status is TaskStatus.IN_PROGRESS
+    again = _evaluated("USEFUL: add a retry")
+    for event in (ra.BUILD, ra.REQUEUED):
+        again.execution_log.insert(0, again.execution_log[-1].model_copy(update={"event_type": event}))
+    assert (await _after_pass(store, again)).status is TaskStatus.FAILED
+
+
+async def test_with_autonomy_off_a_useful_idea_waits_for_a_person(store, autonomy):
+    autonomy(False)
+    saved = await _after_pass(store, _evaluated("USEFUL: add a retry"))
+    assert saved.status is TaskStatus.IN_REVIEW and not saved.pending_agent_run
+    assert (await _after_pass(store, _evaluated("NOT USEFUL: no"))).status is TaskStatus.WONT_DO
+
+
+async def test_a_pull_request_the_verifier_fails_goes_back_twice_then_fails(store, autonomy, monkeypatch):
+    autonomy(True)
+    _verifier(monkeypatch, "REJECTED")
+    task = _in_review(result=f"Opened {PR}")
+    await store.create(task)
+    seen = []
+    for _ in range(3):
+        await ra.run_review_autopilot(store)
+        now = await store.get(task.task_id)
+        seen.append(now.status)
+        if now.status is TaskStatus.IN_PROGRESS:
+            assert now.pending_agent_run and now.verification is None
+            assert "Independent verification failed" in now.comments[-1].body
+            now.status = TaskStatus.IN_REVIEW
+            await store.update(now)
+    assert seen == [TaskStatus.IN_PROGRESS, TaskStatus.IN_PROGRESS, TaskStatus.FAILED]
+
+
+async def test_with_autonomy_off_a_failed_pull_request_fails_as_before(store, autonomy, monkeypatch):
+    autonomy(False)
+    _verifier(monkeypatch, "REJECTED")
+    saved = await _after_pass(store, _in_review(result=f"Opened {PR}"))
+    assert saved.status is TaskStatus.FAILED
+
+
+@pytest.mark.parametrize("on,source,verdict,expected", [
+    (True, "portfolio", "REJECTED", TaskStatus.WONT_DO), (True, "trend", "REJECTED", TaskStatus.WONT_DO),
+    (True, "manual", "REJECTED", None), (False, "portfolio", "REJECTED", None), (True, "portfolio", "unsure", None),
+])
+async def test_only_the_agencys_own_rejected_ideas_are_closed(store, autonomy, monkeypatch, on, source, verdict, expected):
+    autonomy(on)
+
+    async def judge(task):
+        return {"verdict": verdict, "notes": "too vague"}
+
+    monkeypatch.setattr(ra, "_judge_plan", judge)
+    task = Task(owner_id="o@x.com", title="Do something", agent_id="dev", source=source,
+                tags=["research"], requires_approval=True)
+    before = task.status
+    await store.create(task)
+    await ra.run_review_autopilot(store)
+    assert (await store.get(task.task_id)).status is (expected or before)
+
+
+def _by(author: str) -> dict:
+    from tasks.models import TaskComment
+
+    return {"tags": ["portfolio", "research"], "comments": [TaskComment(author=author, body="I want this one, please keep")]}
+
+
+@pytest.mark.parametrize("kw,closed", [
+    ({"source": "portfolio", "tags": ["portfolio", "research"]}, True),
+    ({"source": "portfolio", **_by("agent:dev")}, True),
+    ({"source": "portfolio", **_by("specialist:6aefc91c63fabe7f6074a977")}, True),
+    ({"source": "portfolio", **_by("agent_4a117aa435edac28")}, True),
+    ({"source": "portfolio", **_by("agent_smith@x.com")}, False),
+    ({"source": "portfolio", "agent_id": "dev", **_by("dev")}, True),
+    ({"source": "portfolio", "tags": ["portfolio", "now", "bug"]}, False),  # a GitHub issue with the label bug
+    ({"source": "portfolio", "tags": ["portfolio", "now", "roadmap"]}, False),
+    ({"source": "ceo_direct", "tags": ["quick-note"]}, False),  # a GitHub issue a person wrote
+    ({"source": "portfolio", "tags": ["portfolio", "now", "manual"]}, False),  # added to the portfolio by hand
+    ({"source": "portfolio", **_by("priya@x.com")}, False),
+    ({"source": "trend", **_by("priya@x.com")}, False),
+], ids=["idea", "agent comment", "specialist", "agent id", "person named agent", "own agent", "bug issue", "roadmap", "issue", "by hand", "portfolio comment", "trend comment"])
+async def test_only_the_agencys_own_ideas_are_closed(store, autonomy, monkeypatch, kw, closed):
+    autonomy(True)
+    _judge(monkeypatch, "REJECTED")
+    saved = await _after_pass(store, _parked(**kw))
+    assert (saved.status is TaskStatus.WONT_DO) is closed
+
+
+async def test_an_idea_a_person_retried_is_not_closed(store, autonomy, monkeypatch):
+    autonomy(True)
+    _judge(monkeypatch, "REJECTED")
+    task = _parked(source="portfolio", tags=["portfolio", "research"])
+    task.add_log("Retry", event_type="retry", actor="priya@x.com", task_status=task.status)
+    assert (await _after_pass(store, task)).status is not TaskStatus.WONT_DO
+
+
+async def test_approval_to_evaluate_is_not_approval_to_build(store, autonomy, monkeypatch):
+    """Nobody but a person may approve a build that deletes data or touches keys."""
+    from tasks.autonomy_triage import triage_gated_tasks
+
+    autonomy(True)
+    _judge(monkeypatch, "APPROVED")
+    task = _evaluated("USEFUL: delete the users collection and add an API key")
+    task.add_log("gated", event_type="approval_gate_promoted", actor="system:dispatcher", task_status=task.status)
+    saved = await _after_pass(store, task)
+    assert saved.requires_approval and not saved.execution_approved
+    for _ in range(2):
+        await triage_gated_tasks(store)
+        await ra.run_review_autopilot(store)
+    saved = await store.get(task.task_id)
+    assert not saved.execution_approved and saved.status is TaskStatus.IN_PROGRESS
+
+
+async def test_a_harmless_build_needs_no_second_approval(store, autonomy):
+    autonomy(True)
+    assert (await _after_pass(store, _evaluated("USEFUL: add a retry in agent/loop.py"))).execution_approved
+
+
+async def test_a_persons_task_without_an_agent_is_not_given_to_one(store, autonomy, monkeypatch):
+    autonomy(True)
+    _verifier(monkeypatch, "REJECTED")
+    task = _in_review(result=f"Opened {PR}")
+    task.agent_id = None
+    saved = await _after_pass(store, task)
+    assert saved.status is TaskStatus.FAILED and not saved.pending_agent_run
+
+
+async def test_a_tag_a_person_adds_meanwhile_keeps_the_idea(store, autonomy, monkeypatch):
+    autonomy(True)
+
+    async def judge(task):
+        fresh = await store.get(task.task_id)
+        fresh.tags = [*fresh.tags, "manual"]  # tasks/api.py saves a tag without a log entry
+        await store.update(fresh)
+        return {"verdict": "REJECTED", "notes": "vague"}
+
+    monkeypatch.setattr(ra, "_judge_plan", judge)
+    assert (await _after_pass(store, _parked(source="portfolio", tags=["research"]))).status is TaskStatus.TODO
+
+
+async def test_a_person_saving_at_the_last_moment_wins(store, autonomy, monkeypatch):
+    autonomy(True)
+    _judge(monkeypatch, "REJECTED")
+    read = store.get_with_version
+
+    async def read_then_a_person_saves(task_id):
+        found = await read(task_id)
+        theirs = await store.get(task_id)
+        theirs.description = "Keep this"
+        await store.update(theirs)
+        return found
+
+    monkeypatch.setattr(store, "get_with_version", read_then_a_person_saves)
+    saved = await _after_pass(store, _parked(source="portfolio", tags=["research"]))
+    assert saved.status is TaskStatus.TODO and saved.description == "Keep this"
+
+
+async def test_update_if_replaces_only_the_version_it_read_in_mongo():
+    class Collection:
+        doc = {**_parked().model_dump(mode="json"), "updated_at": "2026-12-26T10:00:00+00:00"}
+
+        async def find_one(self, query, projection):
+            return dict(self.doc)
+
+        async def replace_one(self, query, doc):
+            hit = all(self.doc.get(k) == v for k, v in query.items())
+            if hit:
+                self.doc = doc
+            return type("Result", (), {"matched_count": int(hit)})()
+
+    class Mongo(TaskStore):
+        _collection = Collection()
+
+    store = Mongo()
+    store._mode = "mongo"
+    task, version = await store.get_with_version("x")
+    assert await store.update_if(task, version) and not await store.update_if(task, version)
+
+
+async def test_builds_share_the_limit_on_fresh_runs(store, autonomy):
+    autonomy(True)
+    for _ in range(ra._REQUEUES_PER_PASS + 1):
+        await store.create(_evaluated("USEFUL: add a retry in agent/loop.py"))
+    result = await ra.run_review_autopilot(store)
+    assert result.requeued == ra._REQUEUES_PER_PASS
+
+
+RISKY = "USEFUL: delete the users collection and add an API key"
+
+
+async def test_a_fresh_run_of_an_unapproved_evaluation_cannot_build_something_risky(store, autonomy):
+    autonomy(True)
+    saved = await _after_pass(store, _evaluated(RISKY, approved=False))
+    assert saved.status is TaskStatus.IN_PROGRESS and saved.requires_approval and not saved.execution_approved
+    harmless = await _after_pass(store, _evaluated("USEFUL: add a retry", approved=False))
+    assert harmless.status is TaskStatus.IN_PROGRESS and harmless.execution_approved
+
+
+@pytest.mark.parametrize("answer", [RISKY, "USEFUL: add a retry"])
+async def test_with_autonomy_off_an_unapproved_proposal_waits(store, autonomy, answer):
+    autonomy(False)
+    saved = await _after_pass(store, _evaluated(answer, approved=False))
+    assert saved.status is TaskStatus.IN_REVIEW and not saved.pending_agent_run

@@ -545,6 +545,11 @@ class Settings:
         self.agency_review_autopilot_raw: str = os.environ.get(
             "AGENCY_REVIEW_AUTOPILOT", "true"
         ).strip().lower()
+        # One switch for work without a person: merging verified pull requests, building
+        # ideas judged useful, sending failed work back, closing rejected agency ideas.
+        self.agency_full_autonomy_raw: str = os.environ.get(
+            "AGENCY_FULL_AUTONOMY", "true"
+        ).strip().lower()
         # Agents run byte-compile + the matching tests on every step's change
         # (inside the E2B sandbox when one is attached); without an executed
         # check a judge approval is not proof (rule 49). On by default.
@@ -667,6 +672,11 @@ class Settings:
     def agency_review_autopilot(self) -> bool:
         """When True, a verifier approves/completes review-queue tasks instead of a person."""
         return self.agency_review_autopilot_raw in {"1", "true", "yes", "on"}
+
+    @property
+    def agency_full_autonomy(self) -> bool:
+        """When True, verified work merges and useful ideas are built without a person."""
+        return self.agency_full_autonomy_raw in {"1", "true", "yes", "on"}
 
     @property
     def agent_empirical_verify(self) -> bool:

@@ -500,7 +500,8 @@ def test_a_scheduled_report_that_could_not_read_its_data_is_not_done():
 
 
 @pytest.mark.parametrize("unproven", [None, [], "none", [""], [None, 3], ["None."], ["N/A"], "No claims found", {}, "[]", "-", "false",
-                                      "There are no unproven claims.", "All claims are supported."])
+                                      "There are no unproven claims.", "No unsupported claims were found.", "All claims are supported.",
+                                      {"claim": "none", "reason": "All statements have references"}])
 def test_no_usable_claim_changes_nothing(unproven):
     from tasks.verification import unproven_claims
 
@@ -508,7 +509,8 @@ def test_no_usable_claim_changes_nothing(unproven):
 
 
 @pytest.mark.parametrize("unproven", ["the date is wrong", [{"claim": "the date is wrong", "reason": "no date given"}],
-                                      ["There is no evidence for the date"], [["the date is wrong"]],
+                                      ["There is no evidence for the date"], [{"claim": {"text": "x is wrong"}}],
+                                      [{"claim": "none", "question": "When was it released?"}], [["the date is wrong"]],
                                       ["None of the sources give a date", "none"][:1]])
 def test_a_claim_counts_however_the_model_wrote_it(unproven):
     from tasks.verification import unproven_claims
@@ -550,3 +552,12 @@ def test_both_reviewers_are_asked_for_unproven_claims():
 
     for prompt in (judge_brief.CODE_JUDGE_SYSTEM, judge_brief.NO_CHANGE_JUDGE_SYSTEM, independent_verifier._JUDGE_PROMPT):
         assert judge_brief.UNPROVEN_KEY in prompt
+
+
+def test_a_deeply_nested_empty_claim_is_read_once():
+    from tasks.verification import _claims
+
+    nested: object = "none"
+    for _ in range(60):
+        nested = {"claim": nested}
+    assert _claims(nested) == []  # reading each level twice would take 2 ** 60 steps
