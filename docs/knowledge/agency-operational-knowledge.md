@@ -19,7 +19,7 @@ Everything below was verified against the running Cloudflare deployment, not inf
 ## Pros of linking the GitHub repo (vs running unlinked)
 
 1. **Durability.** GitHub is the only store that survives restarts: issues are the backlog, PRs are the work, comments are the audit trail. Unlinked, agent output lives in an ephemeral workspace and dies with the container.
-2. **Real HITL.** Approval moves to the merge button — agents propose, CI verifies, a human merges. Unlinked, "approval" gates an action whose result nobody can review.
+2. **Real HITL.** Approval moves to the pull request: agents propose, CI and an independent verifier check, and a verified PR merges itself, or a human merges it when full autonomy is off. Unlinked, "approval" gates an action whose result nobody can review.
 3. **Self-improvement loop.** Quick Notes → auto-filed issues (#511, #513) → context PRs (#512, #514) → implementation PRs. The pipeline's every stage is repo-native.
 4. **Evidence.** "34 specialists" or "autonomy KPIs" become checkable claims only when each maps to commits, PRs, and CI runs.
 Label convention: tag issues whose value depends on the repo link as `repo-linked` so unlinked deployments know which features degrade.

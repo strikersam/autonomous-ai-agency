@@ -1,7 +1,7 @@
 # Brag Plan: Autonomous AI Agency (feature tour, v2)
 
 ## What is this app?
-A self-hosted platform that turns one website URL into a working AI operations team — it scans your stack, audits it, provisions the specialist agents your business needs, and runs them 24×7 on your own hardware with human approval gates on anything that ships.
+A self-hosted platform that turns one website URL into a working AI operations team — it scans your stack, audits it, provisions the specialist agents your business needs, and runs them 24×7 on your own hardware with an independent check before anything merges and approval gates on risky work.
 
 ## The angle
 Show the product, not vanity metrics. A ~44s feature tour that walks the real flow and capabilities end to end: paste a URL → stack scan → CTO-grade audit → the specialist fleet → the plan/execute/verify loop → the approval gate → 24×7 schedules → multi-provider failover on your own infra. Every scene is a real capability pulled from the README and docs/platform-guide.md.

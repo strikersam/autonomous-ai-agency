@@ -8,7 +8,9 @@ Updates (the single set of files that may legitimately carry the version):
   - version.py                      (canonical Python source)
   - frontend/src/version.js         (canonical frontend source — CRA can't import package.json)
   - frontend/package.json           ("version")
-  - frontend/index.html             (title + description, static)
+  - frontend/package-lock.json      (its own "version", twice)
+  - frontend/index.html             (title, static)
+  - frontend/public/home.html, index.html, deploy/helm/Chart.yaml
   - README.md                       (version badge + release tag link)
 
 Run tests/test_version_consistency.py afterwards (or just `pytest -k version`) to confirm.
@@ -26,12 +28,22 @@ _ROOT = Path(__file__).resolve().parent.parent
 _SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 
 
+# file -> (pattern, replacement, how often it occurs)
+_STATIC = {
+    "frontend/package-lock.json": (
+        r'("name": "[^"]+",\s+"version": ")\d+\.\d+\.\d+', r"\g<1>{new}", 2),
+    "frontend/public/home.html": (r'("softwareVersion": ")\d+\.\d+\.\d+', r"\g<1>{new}", 1),
+    "index.html": (r'("softwareVersion": "|>v)\d+\.\d+\.\d+', r"\g<1>{new}", 2),
+    "deploy/helm/Chart.yaml": (r'(appVersion: ")\d+\.\d+\.\d+', r"\g<1>{new}", 1),
+}
+
+
 def _replace(path: Path, pattern: str, repl: str, *, count: int = 0) -> int:
     """Regex-replace ``pattern`` with ``repl`` in ``path``; return the match count."""
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     new, n = re.subn(pattern, repl, text, count=count)
     if n:
-        path.write_text(new)
+        path.write_text(new, encoding="utf-8")
     return n
 
 
@@ -61,21 +73,23 @@ def main() -> int:
 
     # package.json — parse/dump to avoid touching other fields.
     pkg_path = _ROOT / "frontend/package.json"
-    pkg = json.loads(pkg_path.read_text())
+    pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
     pkg["version"] = new
-    pkg_path.write_text(json.dumps(pkg, indent=2) + "\n")
+    pkg_path.write_text(json.dumps(pkg, indent=2) + "\n", encoding="utf-8")
     print(f"updated: {pkg_path.relative_to(_ROOT)}")
 
-    # index.html — update both <title> and <meta name="description"> independently.
+    for name, (pat, repl, wanted) in _STATIC.items():
+        n = _replace(_ROOT / name, pat, repl.format(new=new), count=wanted)
+        print(f"{'updated' if n == wanted else 'NO MATCH'}: {name} ({n} refs)")
+        if n != wanted:
+            missing.append(name)
+
+    # index.html — the dashboard's title.
     html_path = _ROOT / "frontend/index.html"
     n_title = _replace(html_path, r"(<title>Autonomous AI Agency v)\d+\.\d+", f"\\g<1>{minor}", count=1)
-    n_meta  = _replace(html_path, r'(content="Autonomous AI Agency v)\d+\.\d+', f'\\g<1>{minor}', count=1)
     print(f"{'updated' if n_title else 'NO MATCH'}: frontend/index.html <title> ({n_title} refs)")
-    print(f"{'updated' if n_meta  else 'NO MATCH'}: frontend/index.html <meta description> ({n_meta} refs)")
     if not n_title:
         missing.append("frontend/index.html (<title>)")
-    if not n_meta:
-        missing.append("frontend/index.html (<meta description>)")
 
     # README badge + release tag link — both patterns must match independently.
     readme = _ROOT / "README.md"

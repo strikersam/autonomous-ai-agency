@@ -69,7 +69,7 @@ export default function V5App() {
   const location = useLocation();
   const navigate = useNavigate();
   // {screen, sub}: sub is the tab/section a hub should open on. It is only
-  // set by navigation (aliases like /v5/controls), never synthesised, so a
+  // set by navigation (aliases like /v6/controls), never synthesised, so a
   // plain visit to a hub keeps the hub's own default.
   const [current, setCurrent] = React.useState(() => resolveTarget(segFromPath(location.pathname) || 'home'));
   const { user } = useAuth();
@@ -81,11 +81,11 @@ export default function V5App() {
   const go = React.useCallback((id) => {
     const t = resolveTarget(id);
     setCurrent(t);
-    navigate(`/v5/${t.screen === 'home' ? '' : t.screen}`, { replace: false });
+    navigate(`/v6/${t.screen === 'home' ? '' : t.screen}`, { replace: false });
   }, [navigate]);
 
   // Back/forward and external URL changes keep the screen in sync. Old ids
-  // (/v5/chat, /v5/controls, …) are canonicalised to their new destination so
+  // (/v6/chat, /v6/controls, …) are canonicalised to their new destination so
   // state and URL never disagree.
   React.useEffect(() => {
     const seg = segFromPath(location.pathname);
@@ -95,7 +95,7 @@ export default function V5App() {
     } else {
       const t = resolveTarget(seg);
       setCurrent(t);
-      navigate(`/v5/${t.screen === 'home' ? '' : t.screen}`, { replace: true });
+      navigate(`/v6/${t.screen === 'home' ? '' : t.screen}`, { replace: true });
     }
   }, [location.pathname, navigate]);
 
@@ -118,7 +118,7 @@ export default function V5App() {
         <AppShell activeScreen={current.screen} onNavigate={go} agentRunning={agentRunning} isAdmin={isAdmin}
           headerActions={<><QuickNotesFAB visible={true} /><AlertsBell onNavigate={go} /></>}>
           <React.Suspense fallback={<ScreenLoading />}>
-            {/* keyed on the sub-target so /v5/schedules → Work opens the
+            {/* keyed on the sub-target so /v6/schedules → Work opens the
                 right tab even when Work is already mounted */}
             <div key={`${current.screen}:${current.sub || ''}`} className="v5-screen">
               <div className="v5-screen-guard">

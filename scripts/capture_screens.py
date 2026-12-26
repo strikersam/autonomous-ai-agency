@@ -37,29 +37,29 @@ CHROME = os.environ.get("SHOT_CHROME", "/opt/pw-browsers/chromium-1194/chrome-li
 OUT = pathlib.Path(os.environ.get("SHOT_OUT", "docs/screenshots/v5"))
 
 # (filename-stem, route) — every authenticated v5 screen. v5 is URL-addressable
-# at /v5/<id> (see frontend/src/v5/V5App.jsx::screenFromPath); /v5 == chat.
+# at /v6/<id> (see frontend/src/v5/V5App.jsx::screenFromPath); /v6 == chat.
 DESKTOP = [
-    ("chat", "/v5/chat"),
-    ("dashboard", "/v5/dashboard"),
-    ("tasks", "/v5/tasks"),
-    ("agents", "/v5/agents"),
-    ("schedules", "/v5/schedules"),
-    ("skills", "/v5/skills"),
-    ("portfolio", "/v5/portfolio"),
-    ("intelligence", "/v5/intelligence"),
-    ("knowledge", "/v5/knowledge"),
-    ("providers", "/v5/providers"),
-    ("github", "/v5/github"),
-    ("logs", "/v5/logs"),
-    ("company", "/v5/company"),
-    ("onboarding", "/v5/onboarding"),
-    ("doctor", "/v5/doctor"),
-    ("admin", "/v5/admin"),
+    ("chat", "/v6/chat"),
+    ("dashboard", "/v6/dashboard"),
+    ("tasks", "/v6/tasks"),
+    ("agents", "/v6/agents"),
+    ("schedules", "/v6/schedules"),
+    ("skills", "/v6/skills"),
+    ("portfolio", "/v6/portfolio"),
+    ("intelligence", "/v6/intelligence"),
+    ("knowledge", "/v6/knowledge"),
+    ("providers", "/v6/providers"),
+    ("github", "/v6/github"),
+    ("logs", "/v6/logs"),
+    ("company", "/v6/company"),
+    ("onboarding", "/v6/onboarding"),
+    ("doctor", "/v6/doctor"),
+    ("admin", "/v6/admin"),
 ]
 MOBILE = [
-    ("dashboard", "/v5/dashboard"),
-    ("tasks", "/v5/tasks"),
-    ("agents", "/v5/agents"),
+    ("dashboard", "/v6/dashboard"),
+    ("tasks", "/v6/tasks"),
+    ("agents", "/v6/agents"),
 ]
 
 

@@ -17,7 +17,7 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 PUBLIC = REPO / "frontend" / "public"
 CANONICAL = "https://autonomous-ai-agency.strikersam.workers.dev/"
-SPA_ROUTES = {"/login", "/v5", "/auth/callback", "/bootstrap"}
+SPA_ROUTES = {"/login", "/v6", "/auth/callback", "/bootstrap"}
 ALLOWED_HOSTS = ("https://github.com/strikersam/autonomous-ai-agency", "https://github.com/strikersam",
                  "https://autonomous-ai-agency.strikersam.workers.dev/", "https://opensource.org/licenses/MIT",
                  "https://schema.org")
@@ -135,7 +135,7 @@ def test_hosts_serve_the_landing_page_at_root_and_hide_the_app_shell():
 def test_crawler_files_point_at_the_landing_page():
     robots = (PUBLIC / "robots.txt").read_text(encoding="utf-8")
     assert f"Sitemap: {CANONICAL}sitemap.xml" in robots
-    assert "Disallow: /v5/" in robots and "Disallow: /api/" in robots
+    assert "Disallow: /v5/" in robots and "Disallow: /v6/" in robots and "Disallow: /api/" in robots
     sitemap = (PUBLIC / "sitemap.xml").read_text(encoding="utf-8")
     assert f"<loc>{CANONICAL}</loc>" in sitemap
     assert CANONICAL in (PUBLIC / "llms.txt").read_text(encoding="utf-8")

@@ -116,7 +116,7 @@ class _SlowLoginPage:
 
     def wait_for_url(self, predicate, **_: object) -> None:
         if self.submitted and self.status == 200:
-            self.url = "http://localhost:8001/v5"
+            self.url = "http://localhost:8001/v6"
         if not predicate(self.url):
             raise self.timeout_error("still on /login")
 
@@ -131,7 +131,7 @@ class TestBrowserLogin:
     def test_waits_for_the_redirect_instead_of_a_fixed_sleep(self, reg) -> None:
         page = _SlowLoginPage(reg.PlaywrightTimeoutError)
         assert reg.browser_login(page) is True, reg.Report.errors
-        assert page.url.endswith("/v5")
+        assert page.url.endswith("/v6")
 
     def test_bad_credentials_are_reported_as_such(self, reg) -> None:
         page = _SlowLoginPage(reg.PlaywrightTimeoutError, status=401)
@@ -168,7 +168,7 @@ class TestTelegramApprovalE2E:
         assert tg.ADMIN_JWT_LOCALSTORAGE_KEY == read_key == "access_token"
 
     def test_task_board_path_is_a_real_v5_screen(self, tg) -> None:
-        assert tg.TASK_BOARD_PATH == "/v5/work"
+        assert tg.TASK_BOARD_PATH == "/v6/work"
         v5 = (REPO / "frontend/src/v5/V5App.jsx").read_text(encoding="utf-8")
         assert re.search(r"\bwork:\s*<WorkHub\b", v5)
         hub = (REPO / "frontend/src/v5/screens/WorkHub.jsx").read_text(encoding="utf-8")

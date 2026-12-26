@@ -72,7 +72,7 @@ ADMIN_JWT_LOCALSTORAGE_KEY = os.environ.get(
     "access_token").strip()
 # The task board that lists awaiting-approval tasks (v5 Work hub, "Happening
 # now" tab). The former /admin/tasks route no longer exists.
-TASK_BOARD_PATH = "/v5/work"
+TASK_BOARD_PATH = "/v6/work"
 
 # Tunables — kept generous so a busy cloudflare worker won't flake.
 APPROVAL_DEADLINE_SECONDS = 8.0
