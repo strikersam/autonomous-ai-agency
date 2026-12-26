@@ -33,7 +33,9 @@ _WEB_FILE = re.compile(r"(^|/)([^/]+\.html?|sitemap[^/]*\.xml|robots\.txt|llms(-
 
 # Runs inside the sandbox, in the pull request's checkout; standard library only.
 _SCRIPT = r'''
-import json, os, re, subprocess, sys
+import json, os, posixpath, re, subprocess, sys
+from collections import Counter
+from datetime import datetime
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from urllib.parse import unquote, urlsplit
@@ -53,7 +55,7 @@ class Page(HTMLParser):
         if tag in HIDES: self.depth[tag] += 1
         self.quote |= any(c in k for k in a for c in "\"'<")
         if tag in ("html", "body") and ("hidden" in a or UNSEEN.search(a.get("style", ""))): self.blank = True
-        if tag == "base" or "srcdoc" in a or (tag == "meta" and a.get("http-equiv", "").strip().lower() == "refresh"):
+        if tag in ("base", "iframe", "frame", "embed", "object") or (tag == "meta" and a.get("http-equiv", "").strip().lower() == "refresh"):
             self.code.append(tag + json.dumps(sorted(a.items())))
         self.code += [k + "=" + v for k, v in a.items() if k.startswith("on") or v.strip().lower().startswith("javascript:")]
         if a.get("id"): self.ids.append(a["id"])
@@ -85,7 +87,7 @@ def page_of(text):
     p.close()
     return p
 def doubles(items):
-    return sorted({i for i in items if items.count(i) > 1})
+    return sorted(i for i, n in Counter(items).items() if n > 1)
 def check_html(text):
     p, out = page_of(text), []
     if p.open: out.append("<" + p.open + "> is never closed, so it swallows the rest of the page")
@@ -111,6 +113,15 @@ def check_html(text):
 def web_address(url):
     parts = urlsplit(url)
     return parts.scheme in ("http", "https") and bool(parts.netloc) and not re.search(r"\s", url)
+def real_date(text):
+    """A W3C date: 2026, 2026-12, 2026-12-01 or with a time and zone."""
+    if re.fullmatch(r"\d{4}(-(0[1-9]|1[0-2]))?", text): return True
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\d)(?:T(\d\d:\d\d(?::\d\d)?)(?:\.\d+)?(?:Z|[+-]([01]\d|2[0-3]):[0-5]\d))?", text)
+    if not m: return False
+    try:
+        return bool(datetime.fromisoformat(m[1] + "T" + (m[2] or "00:00")))
+    except ValueError:
+        return False
 def check_sitemap(text):
     if "<!DOCTYPE" in text or "<!ENTITY" in text: return ["a sitemap may not declare a DOCTYPE or entities"]
     try:
@@ -126,7 +137,7 @@ def check_sitemap(text):
     out += ["it lists " + l + " more than once" for l in doubles(locs)]
     if len({urlsplit(l).netloc for l in locs if web_address(l)}) > 1: out.append("it mixes addresses of different sites")
     for d in root.iter(ns + "lastmod"):
-        if not re.fullmatch(r"\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01])(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d))?)?)?", (d.text or "").strip()):
+        if not real_date((d.text or "").strip()):
             out.append("its lastmod " + str(d.text) + " is not a date")
     return out
 def robots_rules(text):
@@ -156,18 +167,25 @@ def check_robots(text):
     rules, out = robots_rules(text)
     if any(a == "*" and f == "disallow" and re.fullmatch(r"/?\**", v) for a, f, v in rules): out.append("it blocks the whole site for every crawler")
     return out
-def check_llms(text, here):
+def in_commit(commit):
+    """Tells whether a path exists in *commit*."""
+    names = set()
+    for name in git("ls-tree", "-r", "--name-only", "-z", commit)[1].decode("utf-8", "replace").split("\0"):
+        while name and name not in names:
+            names.add(name); name = posixpath.dirname(name)
+    return lambda path: posixpath.normpath(path) in names or posixpath.normpath(path) == "."
+def check_llms(text, here, exists):
     out = [] if re.match(r"\ufeff?\s*# \S", text) else ["it does not start with a title (# Name)"]
     for link in re.findall(r"\]\(\s*<?([^)\s>]+)", text):
         if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//|#|/", link): continue
-        if not os.path.exists(os.path.join(here, unquote(re.split(r"[?#]", link)[0]))): out.append("it links to " + link + ", which does not exist")
+        if not exists(posixpath.join(here, unquote(re.split(r"[?#]", link)[0]))): out.append("it links to " + link + ", which does not exist")
     return out
-def check(name, text):
+def check(name, text, exists=os.path.exists):
     if not text.strip(): return ["it is empty"]
     base = os.path.basename(name).lower()
     if base.endswith((".html", ".htm")): return check_html(text)
     if base.endswith(".xml"): return check_sitemap(text)
-    return check_robots(text) if base == "robots.txt" else check_llms(text, os.path.dirname(name))
+    return check_robots(text) if base == "robots.txt" else check_llms(text, os.path.dirname(name), exists)
 limit, base, files = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
 problems, notes, unread, texts = [], [], [], []
 for f in files:
@@ -189,7 +207,7 @@ for f in files:
     html = f.lower().endswith((".html", ".htm"))
     if html and re.search(r"\{\{|\{%|<%|<\?php", text):
         unread.append(f + " is a template"); continue
-    earlier = check(f, old) if old.strip() else []
+    earlier = check(f, old, in_commit(base)) if old.strip() else []
     for p in check(f, text):
         (notes if p in earlier else problems).append(f + ": " + p + (" (before this change too)" if p in earlier else ""))
     if html:
@@ -282,6 +300,6 @@ async def check_change(session: Any, files: list[str], base: str) -> tuple[Check
         total.notes.append(f"{len(tests)} tests name these files; only the first {MAX_TESTS} were run")
     if tests and not total.issues:
         add(total, await empirical_verify.verify_in_sandbox(session, tests[:MAX_TESTS]))
-    if not web_only(files) or any(r["status"] == "not_run" for r in total.results):
+    if not web_only(files) or any(r["status"] != "passed" for r in total.results):
         total.checks.clear()
     return total, text

@@ -117,7 +117,7 @@ async def _exercise(pr: tuple[str, int]) -> dict[str, Any]:
         if web_checks.web_files(touched):
             web, text = await web_checks.check_change(session, touched, change["base"])
             web_checks.add(checks, web)
-            if any(r["status"] == "not_run" for r in web.results):
+            if any(r["status"] != "passed" for r in web.results):
                 # Tests of the Python files say nothing about a page nobody could check.
                 checks.checks.clear()
                 checks.results[:] = [r for r in checks.results if r["status"] != "passed"]

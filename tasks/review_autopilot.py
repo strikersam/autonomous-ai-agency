@@ -53,6 +53,7 @@ DECLINED = "review_autopilot_declined"
 REQUEUED = "review_autopilot_requeued"
 BUILD = "review_autopilot_build"
 HELD = "review_autopilot_held"
+APPROVED_TO_BUILD = "The evaluation is approved. Build it now"  # tasks/portfolio_intake.py waits for it
 # Tasks the agency made up itself. Not "ceo_direct": those come from GitHub issues, which people write.
 _AGENCY_SOURCES = frozenset({"portfolio", "trend", "automated_scan"})
 _AGENT_ID = re.compile(r"specialist:[0-9a-f]+|agent_[0-9a-f]+")  # as agents sign their comments
@@ -105,8 +106,11 @@ def _logged(task: Task, event_type: str) -> bool:
 
 def _own_idea(task: Task) -> bool:
     """An idea the agency had itself and no person added, commented on or acted on."""
-    if task.source not in _AGENCY_SOURCES or "manual" in (task.tags or []):
+    tags = task.tags or []
+    if task.source not in _AGENCY_SOURCES or "manual" in tags:
         return False
+    if task.source == "portfolio" and "research" not in tags:
+        return False  # from a bug issue, the roadmap or the sprint: somebody asked for it
     who = {*(c.author for c in task.comments), *(e.actor for e in task.execution_log)} - {task.agent_id}
     return not any(is_human_actor(w) and not _AGENT_ID.fullmatch(w) for w in who)
 
@@ -156,21 +160,25 @@ async def _judge_plan(task: Task) -> dict[str, Any] | None:
 Apply = Callable[[Task], None]
 
 
+def _inputs(task: Task) -> tuple[Any, ...]:
+    """What a decision about *task* was based on."""
+    return (task.status, task.execution_approved, len(task.execution_log), len(task.comments), task.title,
+            task.description, task.prompt, task.source, task.agent_id, sorted(task.tags or []))
+
+
 async def _save_if_unchanged(store: TaskStore, seen: Task, apply: Apply) -> bool:
     """Apply a decision to the stored task only if nobody touched it meanwhile.
 
     Judging and verifying take minutes; a person may approve, reject or edit
     the task in that time. Their change wins: the decision is dropped.
     """
-    fresh = await store.get(seen.task_id)
-    if fresh is None or (fresh.status, fresh.execution_approved, len(fresh.execution_log)) != (
-        seen.status, seen.execution_approved, len(seen.execution_log)
-    ):
-        log.info("Review autopilot: %s changed while it was being checked; left as it is", seen.task_id)
-        return False
-    apply(fresh)
-    await store.update(fresh)
-    return True
+    fresh, version = await store.get_with_version(seen.task_id)
+    if fresh is not None and _inputs(fresh) == _inputs(seen):
+        apply(fresh)
+        if await store.update_if(fresh, version):
+            return True
+    log.info("Review autopilot: %s changed while it was being checked; left as it is", seen.task_id)
+    return False
 
 
 def _decline(why: str, prefix: str) -> Apply:
@@ -290,12 +298,20 @@ def _failed_verdict_reason(task: Task) -> str:
 
 
 def _requeue(workflow: TaskWorkflowService) -> Apply:
-    """One fresh run, verified by the agent loop's judge."""
+    """One fresh run, verified by the agent loop's judge.
+
+    An approval to evaluate an idea is not one to build it. When the report names something to build
+    that may spend money, touch secrets or delete data, the task waits for a person only (``HELD``).
+    """
     def apply(task: Task) -> None:
         task.add_log("Review autopilot sent this back for one fresh, verified run", event_type=REQUEUED,
                      actor=ACTOR, task_status=task.status)
         workflow.transition(task, TaskStatus.IN_PROGRESS, actor=ACTOR,
                             message="Re-run requested by the review autopilot", pending_agent_run=True)
+        if _proposal(task) and _is_hard_limit(task):
+            task.requires_approval, task.execution_approved = True, False
+            task.add_log("Building this may spend money, touch secrets or delete data: a person has to approve it",
+                         event_type=HELD, actor=ACTOR, task_status=task.status)
     return apply
 
 
@@ -314,6 +330,12 @@ def _evaluation(task: Task) -> str:
     return said[0].body.partition("### Findings")[2] if said else ""
 
 
+def _proposal(task: Task) -> bool:
+    """Whether the latest run is an evaluation that names something to build, approved or not."""
+    lines = (_ANSWER.fullmatch(line[1:].strip()) for line in _evaluation(task).splitlines() if line.startswith(">"))
+    return any(m and m[1] == "USEFUL" for m in lines)
+
+
 def _answer(task: Task) -> tuple[str, str]:
     """("NOT USEFUL", why) or ("USEFUL", what to build) when the approved report ends with it, else blanks."""
     if not _times(task, "verification_unbacked"):
@@ -325,20 +347,12 @@ def _answer(task: Task) -> tuple[str, str]:
 
 
 def _build(workflow: TaskWorkflowService, what: str) -> Apply:
-    """The idea is worth it: the next run builds what the evaluation named.
-
-    An approval to evaluate an idea is not one to build it. When building may spend money, touch
-    secrets or delete data, the task waits at the approval gate, for a person only (``HELD``).
-    """
+    """The idea is worth it: the next run builds what the evaluation named."""
     def apply(task: Task) -> None:
+        _requeue(workflow)(task)  # reads the report, so before the comment below
         task.comments.append(TaskComment(author=ACTOR, body=(
-            f"The evaluation is approved. Build it now, exactly this and nothing more, with tests:\nUSEFUL: {what}")))
+            f"{APPROVED_TO_BUILD}, exactly this and nothing more, with tests:\nUSEFUL: {what}")))
         task.add_log("Judged useful; sent on to be built", event_type=BUILD, actor=ACTOR, task_status=task.status)
-        _requeue(workflow)(task)
-        if _is_hard_limit(task):
-            task.requires_approval, task.execution_approved = True, False
-            task.add_log("Building this may spend money, touch secrets or delete data: a person has to approve it",
-                         event_type=HELD, actor=ACTOR, task_status=task.status)
     return apply
 
 
@@ -367,7 +381,12 @@ async def _review_one(task: Task, workflow: TaskWorkflowService,
     if answer == "NOT USEFUL":
         return "not_useful", _close(workflow, f"Evaluated, not useful for us: {text}")
     if answer and not _logged(task, BUILD):
-        return ("requeued", _build(workflow, text)) if full_autonomy() else None
+        if not full_autonomy() or budget["requeues"] <= 0:
+            return None
+        budget["requeues"] -= 1
+        return "requeued", _build(workflow, text)
+    if _proposal(task) and not _logged(task, BUILD) and not full_autonomy():
+        return None  # a fresh run could build it; a person decides
     if _pull_request_linked(task) and not _evaluation(task):
         if budget["runs"] <= 0:
             return None

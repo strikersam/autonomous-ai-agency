@@ -119,10 +119,19 @@ _NO_CLAIM = re.compile(
     r"|all (?:the )?claims (?:are|were) (?:supported|proven|verified|backed))\W*", re.IGNORECASE)
 
 
+_REMARKS = frozenset({"reason", "reasoning", "why", "explanation", "note", "notes", "evidence", "severity", "comment"})
+
+
 def _claims(value: Any) -> list[str]:
     """The reviewer's claims as text, however the model shaped them; "none" is no claim."""
     if isinstance(value, dict):
-        value = _claims(value.get("claim")) or list(value.values())
+        claim = _claims(value.get("claim"))
+        if claim:
+            return claim
+        rest = {k: v for k, v in value.items() if k != "claim"}
+        # Why there is no claim is not one; an object with nothing but such remarks still counts.
+        said = [v for k, v in rest.items() if str(k).lower() not in _REMARKS]
+        value = said if said or "claim" in value else list(rest.values())
     if isinstance(value, (list, tuple)):
         return [claim for item in value for claim in _claims(item)]
     return [value] if isinstance(value, str) and value.strip() and not _NO_CLAIM.fullmatch(value) else []

@@ -115,6 +115,11 @@ def ran(monkeypatch):
     ("sitemap.xml", MAP.replace("</url>", ""), "not well-formed"),
     ("sitemap.xml", MAP.replace("https://a.example/", "/shop"), "not a full web address"),
     ("sitemap.xml", MAP.replace("2026-12-01", "yesterday"), "is not a date"),
+    ("sitemap.xml", MAP.replace("2026-12-01", "2026-02-31"), "is not a date"),
+    ("sitemap.xml", MAP.replace("2026-12-01", "2026-12-01T99:99:99+99:99"), "is not a date"),
+    ("sitemap.xml", MAP.replace("2026-12-01", "2026-12-01T10:00+99:00"), "is not a date"),
+    ("sitemap.xml", MAP.replace("2026-12-01", "2026-12"), None),
+    ("sitemap.xml", MAP.replace("2026-12-01", "2026-12-01T10:00:00.12Z"), None),
     ("sitemap.xml", MAP.replace("<urlset", "<!DOCTYPE x><urlset"), "DOCTYPE"),
     ("robots.txt", ROBOTS.replace("/api/", "/private/"), None),
     ("robots.txt", ROBOTS.replace("/api/", "/"), "blocks the whole site"),
@@ -154,6 +159,7 @@ async def test_a_problem_from_before_is_a_note(repo, ran):
     ({"home.html": PAGE.replace("<p ", "<p onclick='run()' ")}, "script code"),
     ({"home.html": PAGE.replace("Hi", "{{ name }}")}, "template"),
     ({"home.html": PAGE.replace("<p ", "<iframe srcdoc='<script>run()</script>'></iframe><p ")}, "embedded page"),
+    ({"home.html": PAGE.replace("<p ", "<iframe src='https://b.example/'></iframe><p ")}, "embedded page"),
     ({"home.html": PAGE.replace("<head>", "<head><base href='https://b.example/'>")}, "redirect"),
     ({"home.html": PAGE.replace("<head>", "<head><meta http-equiv='Refresh' content='0;url=https://b.example/'>")}, "redirect"),
     ({"robots.txt": None}, "deleted"),
@@ -268,3 +274,23 @@ async def test_no_check_means_no_passing_verdict(repo, ran, monkeypatch):
     run = await _verified(monkeypatch, repo({"app.js": "2\n"}), posted)
     assert verification_from_run(run) is None
     assert "Checks run: none" in posted[1] and "no check ran" in posted[1] and posted[1].endswith("Verdict: FAIL")
+
+
+async def test_a_link_this_change_breaks_is_not_an_old_problem(repo, ran):
+    base = {"llms.txt": "# Shop\n\n[guide](docs/guide.md) [old](gone.md)\n", "docs/guide.md": "x\n"}
+    files = {"llms.txt": base["llms.txt"].replace("# Shop", "# Our shop"), "docs/guide.md": None}
+    outcome, _ = await web_checks.check_change(repo(files, base), list(files), "HEAD~1")
+    assert len(outcome.issues) == 1 and "docs/guide.md, which does not exist" in outcome.issues[0]
+    assert "gone.md" in " ".join(outcome.notes)
+
+
+async def test_a_named_test_that_could_not_run_is_no_pass(repo, monkeypatch):
+    async def verify(session, files):
+        out = empirical_verify.CheckOutcome()
+        out.record("unit:pytest", "unit", "unavailable", files=files, reason="import error")
+        return out
+
+    monkeypatch.setattr(empirical_verify, "verify_in_sandbox", verify)
+    session = repo({"home.html": PAGE + "\n"}, {"tests/test_landing.py": "P = 'home.html'\n"})
+    outcome, _ = await web_checks.check_change(session, ["home.html"], "HEAD~1")
+    assert not outcome.checks and not outcome.issues
