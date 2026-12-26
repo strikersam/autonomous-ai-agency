@@ -8,7 +8,9 @@ would be dangerous to get wrong:
   * the secret-token header is the endpoint's authentication — a missing or
     mismatched secret is a flat 403, so the endpoint can never be an
     unauthenticated trigger for the admin actions the callback handlers perform;
-  * webhook mode requires BOTH the flag and a valid secret (fail closed);
+  * webhook mode requires the flag AND a valid secret AND a public base URL,
+    degrading to long-polling (never aborting startup) with exactly ONE
+    WARNING per process when it cannot work;
   * register_webhook asks Telegram for exactly the updates the bot acts on;
   * process_webhook_update routes callback_query vs message like the poller.
 """
@@ -53,15 +55,65 @@ SECRET = "s3cret_ABC-123"
 def test_webhook_mode_requires_flag_and_secret(monkeypatch):
     import telegram_bot as tb
 
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
     monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
     monkeypatch.delenv("TELEGRAM_WEBHOOK_SECRET", raising=False)
     assert tb.webhook_mode_enabled() is False  # flag on, no secret → off
 
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", SECRET)
+    assert tb.webhook_mode_enabled() is False  # secret but no public URL → off
+
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://x.onrender.com")
     assert tb.webhook_mode_enabled() is True
 
     monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "false")
     assert tb.webhook_mode_enabled() is False  # secret set, flag off → off
+
+
+def test_webhook_mode_degrades_when_external_url_missing(monkeypatch, caplog):
+    """Flag on + secret but no public base URL → mode off, ONE warning naming
+    the reason. This is the case that used to abort startup."""
+    import logging
+
+    import telegram_bot as tb
+
+    monkeypatch.setattr(tb, "_WEBHOOK_FALLBACK_WARNED", False)
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", SECRET)
+
+    with caplog.at_level(logging.WARNING, logger=tb.log.name):
+        for _ in range(5):
+            assert tb.webhook_mode_enabled() is False
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1  # once per process, not per call
+    assert "TELEGRAM_WEBHOOK_ENABLED is set but the webhook is DISABLED" in warnings[0].getMessage()
+    assert "RENDER_EXTERNAL_URL" in warnings[0].getMessage()
+
+    # Flag back on with a URL → unchanged behaviour, and no further warning.
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://x.onrender.com/")
+    assert tb.webhook_mode_enabled() is True
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+
+
+def test_webhook_mode_treats_whitespace_url_as_missing(monkeypatch):
+    """``RENDER_EXTERNAL_URL``/``PUBLIC_URL`` that is only whitespace must not
+    count as configured — Telegram cannot POST to it."""
+    import telegram_bot as tb
+
+    monkeypatch.setattr(tb, "_WEBHOOK_FALLBACK_WARNED", False)
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "   ")
+    monkeypatch.setenv("PUBLIC_URL", "\t")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", SECRET)
+    assert tb.webhook_mode_enabled() is False
+
+    # PUBLIC_URL is the hand-set equivalent on non-Render platforms.
+    monkeypatch.setenv("PUBLIC_URL", " https://x.example.com/ ")
+    assert tb.webhook_mode_enabled() is True
 
 
 def test_webhook_secret_rejects_invalid(monkeypatch):
@@ -244,6 +296,7 @@ def client(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456789:ABCdefGHIjklMNO")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", SECRET)
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://x.onrender.com")
     from fastapi.testclient import TestClient
 
     from backend.server import app
