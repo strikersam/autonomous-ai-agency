@@ -56,7 +56,7 @@ def test_webhook_mode_requires_flag_and_secret(monkeypatch):
     import telegram_bot as tb
 
     monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
-    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.delenv("SELF_BOOTSTRAP_URL", raising=False)
     monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
     monkeypatch.delenv("TELEGRAM_WEBHOOK_SECRET", raising=False)
     assert tb.webhook_mode_enabled() is False  # flag on, no secret → off
@@ -73,14 +73,14 @@ def test_webhook_mode_requires_flag_and_secret(monkeypatch):
 
 def test_webhook_mode_degrades_when_external_url_missing(monkeypatch, caplog):
     """Flag on + secret but no public base URL → mode off, ONE warning naming
-    the reason. This is the case that used to abort startup."""
+    the reason."""
     import logging
 
     import telegram_bot as tb
 
     monkeypatch.setattr(tb, "_WEBHOOK_FALLBACK_WARNED", False)
     monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
-    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.delenv("SELF_BOOTSTRAP_URL", raising=False)
     monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", SECRET)
 
@@ -100,20 +100,33 @@ def test_webhook_mode_degrades_when_external_url_missing(monkeypatch, caplog):
 
 
 def test_webhook_mode_treats_whitespace_url_as_missing(monkeypatch):
-    """``RENDER_EXTERNAL_URL``/``PUBLIC_URL`` that is only whitespace must not
+    """``RENDER_EXTERNAL_URL``/``SELF_BOOTSTRAP_URL`` that is only whitespace must not
     count as configured — Telegram cannot POST to it."""
     import telegram_bot as tb
 
     monkeypatch.setattr(tb, "_WEBHOOK_FALLBACK_WARNED", False)
     monkeypatch.setenv("RENDER_EXTERNAL_URL", "   ")
-    monkeypatch.setenv("PUBLIC_URL", "\t")
+    monkeypatch.setenv("SELF_BOOTSTRAP_URL", "\t")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", SECRET)
     assert tb.webhook_mode_enabled() is False
 
-    # PUBLIC_URL is the hand-set equivalent on non-Render platforms.
-    monkeypatch.setenv("PUBLIC_URL", " https://x.example.com/ ")
+    # SELF_BOOTSTRAP_URL is what the server registers with off Render (Altare).
+    monkeypatch.setenv("SELF_BOOTSTRAP_URL", " https://x.example.com/ ")
     assert tb.webhook_mode_enabled() is True
+
+
+def test_dashboard_url_alone_does_not_enable_webhook_mode(monkeypatch):
+    """PUBLIC_URL is the dashboard link; the server never registers a webhook
+    with it, so it must not switch the poller's self-heal off."""
+    import telegram_bot as tb
+
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    monkeypatch.delenv("SELF_BOOTSTRAP_URL", raising=False)
+    monkeypatch.setenv("PUBLIC_URL", "https://dashboard.example.com")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", SECRET)
+    assert tb.webhook_mode_enabled() is False
 
 
 def test_webhook_config_degrades_safely_and_warns_once(monkeypatch, caplog):
@@ -137,7 +150,7 @@ def test_webhook_config_degrades_safely_and_warns_once(monkeypatch, caplog):
 
     with caplog.at_level(logging.WARNING, logger=tb.log.name):
         monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
-        monkeypatch.delenv("PUBLIC_URL", raising=False)
+        monkeypatch.delenv("SELF_BOOTSTRAP_URL", raising=False)
 
         # (a) missing URL -> degraded, no raise
         assert tb.webhook_mode_enabled() is False

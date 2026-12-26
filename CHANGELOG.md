@@ -4,7 +4,7 @@
 
 ## [Unreleased]
 
-- **Telegram webhook config degrades safely when `RENDER_EXTERNAL_URL` is missing** (llm-wiki). Setting `TELEGRAM_WEBHOOK_ENABLED` without an external URL no longer raises at settings load: the webhook is disabled and a single de-duplicated warning (once per process) records the resolved reason. Covered by `tests/test_telegram_webhook.py`.
+- **Telegram webhook mode turns itself off when no public URL is set** (2026-12-26). With `TELEGRAM_WEBHOOK_ENABLED` on but neither `RENDER_EXTERNAL_URL` nor `SELF_BOOTSTRAP_URL` set, the server already fell back to polling, but the self-heal check still treated the bot as being in webhook mode. Both now use the same check, and one warning per process gives the reason.
 
 ## [6.0.0]
 

@@ -301,6 +301,9 @@ async def test_telegram_webhook_mode_is_not_cleared(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "s3cret_ABC-123")
+    # Off Render (Altare) this is the URL the server registers the webhook with.
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    monkeypatch.setenv("SELF_BOOTSTRAP_URL", "https://agency.example.com")
 
     def _boom(*a, **k):  # any Telegram HTTP call here would be the bug
         raise AssertionError("self_heal must not call Telegram in webhook mode")

@@ -284,16 +284,16 @@ def _poller_disabled() -> bool:
 _WEBHOOK_FALLBACK_WARNED: bool = False
 
 
-def _webhook_public_base_url() -> str:
+def webhook_public_base_url() -> str:
     """The externally reachable base URL Telegram must POST updates to.
 
-    Render injects ``RENDER_EXTERNAL_URL`` for web services; ``PUBLIC_URL`` is
-    the hand-set equivalent (and what local/other platforms use). Empty/whitespace
-    means there is no way to hand Telegram a URL, so webhook mode must not run.
+    The startup wiring in backend/server.py registers the webhook at this URL, so
+    the mode check and the registration cannot disagree. Empty/whitespace means
+    there is no URL to hand Telegram, so webhook mode must not run.
     """
     return (
         os.environ.get("RENDER_EXTERNAL_URL", "").strip()
-        or os.environ.get("PUBLIC_URL", "").strip()
+        or os.environ.get("SELF_BOOTSTRAP_URL", "").strip()
     ).rstrip("/")
 
 
@@ -305,8 +305,7 @@ def _warn_webhook_degraded_once(reason: str) -> None:
     _WEBHOOK_FALLBACK_WARNED = True
     log.warning(
         "TELEGRAM_WEBHOOK_ENABLED is set but the webhook is DISABLED — %s. "
-        "Falling back to long-polling (getUpdates); set RENDER_EXTERNAL_URL "
-        "(Render) or PUBLIC_URL to a public HTTPS base URL to enable webhook mode.",
+        "Falling back to long-polling (getUpdates).",
         reason,
     )
 
@@ -314,7 +313,7 @@ def _warn_webhook_degraded_once(reason: str) -> None:
 def webhook_mode_enabled() -> bool:
     """True when TELEGRAM_WEBHOOK_ENABLED is truthy AND it can actually work.
 
-    Degrades safely instead of aborting: two conditions must hold for webhook
+    Degrades safely: two conditions must hold for webhook
     mode — a shared secret (the webhook endpoint triggers admin actions
     approve/merge, so without one it would be an unauthenticated trigger) and a
     public base URL for Telegram to POST to. Either missing => mode off, the
@@ -326,8 +325,8 @@ def webhook_mode_enabled() -> bool:
     if not webhook_secret():
         _warn_webhook_degraded_once("TELEGRAM_WEBHOOK_SECRET is unset or invalid")
         return False
-    if not _webhook_public_base_url():
-        _warn_webhook_degraded_once("RENDER_EXTERNAL_URL is empty/whitespace")
+    if not webhook_public_base_url():
+        _warn_webhook_degraded_once("neither RENDER_EXTERNAL_URL nor SELF_BOOTSTRAP_URL is set")
         return False
     return True
 
