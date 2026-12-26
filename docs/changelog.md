@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **Telegram webhook config degrades safely when `RENDER_EXTERNAL_URL` is missing** (llm-wiki). Setting `TELEGRAM_WEBHOOK_ENABLED` without an external URL no longer raises at settings load: the webhook is disabled and a single de-duplicated warning (once per process) records the resolved reason. Covered by `tests/test_telegram_webhook.py`.
+
 ## [6.0.0]
 
 — 2026-12-26
