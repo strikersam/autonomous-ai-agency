@@ -23,13 +23,13 @@ seed_repos:
   - crewAIInc/crewAI
   - microsoft/autogen
   - langchain-ai/langgraph
-  - All-Hands-AI/OpenHands
+  - OpenHands/OpenHands
   - FoundationAgents/MetaGPT
   - agno-agi/agno
   - huggingface/smolagents
   - openai/openai-agents-python
   - letta-ai/letta
-  - block/goose
+  - aaif-goose/goose
   - Aider-AI/aider
   - browser-use/browser-use
   - n8n-io/n8n
