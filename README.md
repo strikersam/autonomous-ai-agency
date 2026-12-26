@@ -8,7 +8,7 @@
 
 **Paste a website URL and get a CTO-grade audit in minutes. Then a CEO agent and a fleet of
 specialists get to work: they plan, write code, test it, and open PRs, around the clock.
-Verified work merges itself; spending, secrets and deletions wait for you.**
+Verified work merges itself; spending, secrets and deletions are held for approval first.**
 
 Self-hosted · MIT · Your servers, your models, your data
 
@@ -58,7 +58,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 | 🏢 **It staffs itself** | It provisions the specialist agents that business needs, coordinated by a CEO agent with a C-suite advisory board (CFO, CSO, COO, CMO, CPO, Counsel). |
 | 🛠 **It ships, and checks its own work** | Every change goes through plan → execute → verify. It byte-compiles and runs the tests before accepting a step. An LLM grading its own diff doesn't count. |
 | 🧯 **It fixes itself, and learns** | Errors on the dashboard become fix tasks automatically. Failures turn into lessons the planner reads next time. Every hour it mines its own sessions for failures that keep repeating and files them as improvements. The CEO stops repeating directives that keep failing. |
-| 🏠 **It thinks locally and survives crashes** | Model calls stay on your machine by default (Ollama, LM Studio, vLLM); free cloud tiers and paid providers are explicit choices. Long workflows keep their progress in the database, wait for approvals or models without holding a worker, and continue on another worker after a crash without repeating a side effect. |
+| 🏠 **It thinks locally and survives crashes** | Model calls stay on your machine by default (Ollama, LM Studio, vLLM); free cloud tiers and paid providers are explicit choices. Long workflows keep their progress in the database, wait for approvals or models without holding a worker, and, with `RUNS_RECOVERY_ENABLED` on, continue on another worker after a crash without repeating a side effect. |
 | 🛡 **It stays on a leash** | Approval gates, a kill switch, per-agent daily spend caps, a canary credential, a policy engine and an audit trail. No agent PR merges itself without green CI and an independent verifier's pass, and one switch (`AGENCY_FULL_AUTONOMY`) turns self-merging off. |
 | 🤪 **It has a face** | **SAM**, a googly-eyed little creature, floats in the corner of every screen. Tell it what to do and it runs the agency. |
 
@@ -128,8 +128,8 @@ flowchart LR
 2. **The CEO decides**, grounded in live state, its own past decisions, and C-suite advice for business questions. It drops directives that keep failing.
 3. **Specialists execute** through the plan → execute → verify loop, on whichever of a dozen runtimes fits (internal agent, Hermes, goose, aider, OpenHands, OpenCode, Claude Code, E2B, Docker, and more).
 4. **Every LLM call** goes through one router. It tries local models first and fails over only to the providers your privacy mode allows: local first then free cloud tiers (default), local only, or explicit paid. When nothing allowed is reachable, durable work waits instead of reaching for a paid model.
-5. **Long work is durable.** Every unit of work is a run record in SQLite or MongoDB. Multi-step workflows run under a lease with a fencing token, side effects are recorded in an operation ledger, and when a worker dies another one takes the run over, reusing finished steps. An outcome it cannot confirm is parked for you, never guessed, and you resolve it from the API once you have checked. Messages and GitHub writes made inside a run are recorded too, so a recovered run does not send them twice. See [long-running agents](docs/architecture/long-running-agents.md).
-6. **Verified work merges itself.** A PR merges when CI is green and the independent verifier passed its latest commit; PRs touching protected paths (`config/autonomy.yaml`) are labelled `needs-human`. Deploys ask first by default, and work that spends money, touches secrets or access, or deletes data always waits for your approval before it runs.
+5. **Long work is durable.** Every unit of work is a run record in SQLite or MongoDB. Multi-step workflows run under a lease with a fencing token, side effects are recorded in an operation ledger, and when a worker dies another one can take the run over, reusing finished steps (off by default: `RUNS_RECOVERY_ENABLED`). An outcome it cannot confirm is parked for you, never guessed, and you resolve it from the API once you have checked. Messages and GitHub writes made inside a run are recorded too, so a recovered run does not send them twice. See [long-running agents](docs/architecture/long-running-agents.md).
+6. **Verified work merges itself.** A PR merges when CI is green and the independent verifier passed its latest commit; PRs touching protected paths (`config/autonomy.yaml`) are labelled `needs-human`. Deploys ask first by default, and work that spends money, touches secrets or access, or deletes data is held before it runs. While the review autopilot is on (the default), its reviewing model may approve held work; turn it off (`AGENCY_REVIEW_AUTOPILOT`) to decide yourself.
 
 The full change history is in [docs/changelog.md](docs/changelog.md).
 
@@ -189,7 +189,7 @@ PYTHONPATH=. python scripts/run_seo_audit.py --website-url https://yourcompany.c
 
 ## Autonomy with a leash
 
-No agent PR merges itself without green CI and an independent verifier's pass on its latest commit, PRs touching protected paths wait for a human, deploys and external messages ask first by default, and spending, secrets, access and deletions always do. On top of that:
+No agent PR merges itself without green CI and an independent verifier's pass on its latest commit, PRs touching protected paths wait for a human, deploys and external messages ask first by default, and spending, secrets, access and deletions are held first, for you or the review autopilot to decide. On top of that:
 
 | Guardrail | Where |
 |---|---|

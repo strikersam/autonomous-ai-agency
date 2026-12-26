@@ -40,10 +40,10 @@ _STATIC = {
 
 def _replace(path: Path, pattern: str, repl: str, *, count: int = 0) -> int:
     """Regex-replace ``pattern`` with ``repl`` in ``path``; return the match count."""
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     new, n = re.subn(pattern, repl, text, count=count)
     if n:
-        path.write_text(new)
+        path.write_text(new, encoding="utf-8")
     return n
 
 
@@ -73,9 +73,9 @@ def main() -> int:
 
     # package.json — parse/dump to avoid touching other fields.
     pkg_path = _ROOT / "frontend/package.json"
-    pkg = json.loads(pkg_path.read_text())
+    pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
     pkg["version"] = new
-    pkg_path.write_text(json.dumps(pkg, indent=2) + "\n")
+    pkg_path.write_text(json.dumps(pkg, indent=2) + "\n", encoding="utf-8")
     print(f"updated: {pkg_path.relative_to(_ROOT)}")
 
     for name, (pat, repl, wanted) in _STATIC.items():
