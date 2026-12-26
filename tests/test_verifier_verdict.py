@@ -120,7 +120,8 @@ def test_empty_login_is_never_trusted():
 def test_the_agency_verifier_names_the_commit_in_the_form_the_gate_reads():
     from tasks.independent_verifier import verdict_comment
 
-    comment = verdict_comment({"judge": {"verdict": "APPROVED"}, "verified_head": HEAD})
+    comment = verdict_comment({"judge": {"verdict": "APPROVED"}, "verified_head": HEAD,
+                               "steps": [{"executed_checks": ["pytest -x"]}]})
     assert vv.decide(_pr(), [_c(comment)], "strikersam").ok
     assert not vv.decide({**_pr(), "head": {"sha": OLD}}, [_c(comment)], "strikersam").ok
 

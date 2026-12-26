@@ -108,7 +108,7 @@ print(json.dumps({"problems": problems[:20], "notes": list(dict.fromkeys(notes))
 '''
 
 
-_GENERATED = "graphify-out/GRAPH_REPORT.md"  # rewritten by a program with almost every change; also in _SCRIPT
+GENERATED = "graphify-out/GRAPH_REPORT.md"  # rewritten by a program with almost every change; also in _SCRIPT
 
 # Documents that tell an agent what to do: a change to one changes behaviour, so a reading is not enough.
 _INSTRUCTIONS = re.compile(
@@ -116,10 +116,15 @@ _INSTRUCTIONS = re.compile(
     r"(^|/)(claude|agents|gemini|skill|review)\.md$", re.IGNORECASE)
 
 
+def instructs_agents(path: str) -> bool:
+    """True for a file that tells an agent what to do."""
+    return bool(_INSTRUCTIONS.search(path))
+
+
 def docs_only(files: list[str]) -> bool:
     """True when *files* are all documents that instruct no agent, and there is at least one."""
-    written = [str(f) for f in files if f != _GENERATED]
-    return bool(written) and all(f.lower().endswith(DOC_SUFFIXES) and not _INSTRUCTIONS.search(f) for f in written)
+    written = [str(f) for f in files if f != GENERATED]
+    return bool(written) and all(f.lower().endswith(DOC_SUFFIXES) and not instructs_agents(f) for f in written)
 
 
 async def check_documents(session: Any, files: list[str], base: str) -> tuple[CheckOutcome, str]:
