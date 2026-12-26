@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **Agents can create a branch and open a pull request with their GitHub tools** (2026-12-26). The agent's `github_create_branch` and `github_open_pull_request` tools passed the repository as one `owner/name` value to methods that want the two parts apart, so every call failed with a `TypeError` before GitHub was asked. They now use the `owner/name` versions that already existed. The limits of the commit tool now cover both: they refuse `main`, `master` and the branch the run started from, and a company's run writes only to its own repository. A branch name containing `..` is refused.
+
 ## [6.0.0]
 
 — 2026-12-26

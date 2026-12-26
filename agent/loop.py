@@ -2312,7 +2312,7 @@ class AgentRunner:
                 branch=str(args.get("branch", "main"))
             )
         if tool == "github_create_branch":
-            return await self.github.create_branch(
+            return await self.github.create_branch_compat(
                 repo_name=str(args.get("repo_name", "")),
                 branch_name=str(args.get("branch_name", "")),
                 base_branch=str(args.get("base_branch", "main"))
@@ -2326,7 +2326,7 @@ class AgentRunner:
                 content=str(args.get("content", ""))
             )
         if tool == "github_open_pull_request":
-            return await self.github.open_pull_request(
+            return await self.github.open_pull_request_compat(
                 repo_name=str(args.get("repo_name", "")),
                 title=str(args.get("title", "Pull Request from AI Agent")),
                 head=str(args.get("head", "")),

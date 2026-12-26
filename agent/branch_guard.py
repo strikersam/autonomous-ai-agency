@@ -13,7 +13,10 @@ from agent.autonomy_gate import is_protected_branch
 
 _BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/+#@-]*")
 _GITHUB = re.compile(r"(?:https://(?:[^/@\s]+@)?github\.com/|git@github\.com:)?([^/\s]+/[^/\s?#]+?)(?:\.git)?/?", re.I)
-_BRANCH_ARG = {"git_push": "branch", "github_commit_changes": "branch_name"}
+_BRANCH_ARG = {
+    "git_push": "branch", "github_commit_changes": "branch_name", "github_create_branch": "branch_name",
+    "github_open_pull_request": "head",
+}
 _REPO_ARG = {
     "clone_repo": "repo_url", "github_commit_changes": "repo_name", "github_create_branch": "repo_name",
     "github_open_pull_request": "repo_name", "github_comment_on_issue": "repo_name", "github_close_issue": "repo_name",

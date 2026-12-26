@@ -69,7 +69,7 @@ class GitHubTools:
             raise ValueError(f"Invalid GitHub owner name: {owner}")
         if not re.match(r"^[a-zA-Z0-9._-]+$", repo):
             raise ValueError(f"Invalid GitHub repository name: {repo}")
-        if branch and not re.match(r"^[a-zA-Z0-9._/\-]+$", branch):
+        if branch and (".." in branch or not re.match(r"^[a-zA-Z0-9._/\-]+$", branch)):
             raise ValueError(f"Invalid branch name: {branch}")
         if path and (".." in path or not re.match(r"^[a-zA-Z0-9._/\-]*$", path)):
             raise ValueError(f"Invalid file path: {path}")

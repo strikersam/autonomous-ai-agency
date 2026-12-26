@@ -32,6 +32,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 
 | Date | Change |
 |------|--------|
+| 2026-12-26 | **Agents' GitHub branch and pull request tools work** — when an agent uses its GitHub tools to create a branch or open a pull request, the request now reaches GitHub; before, every such call failed. |
 | 2026-12-26 | **v6.0.0** — the agency works on its own: verified pull requests merge themselves, useful ideas get built, and one switch turns it off. The dashboard moved to `/v6` (old links redirect). See the [release notes](docs/releases/v6.0.0.md). |
 | 2026-12-25 | **Reject in Telegram works for workflows** — tapping Reject on a workflow approval now cancels the run and confirms it; before, the button did nothing and the run kept waiting. |
 | 2026-12-19 | **Cloud deploys answer again** — the inference privacy mode now defaults to *Local first + free cloud*. The old *Local only* default refused every model call on a hosted backend with no local model, so tasks never finished. *Local only* is still one click away in Platform controls. |
