@@ -4,7 +4,7 @@
 // literal is the canonical frontend value. Keep it in sync with the root
 // version.py and package.json via `python scripts/bump_version.py X.Y.Z`
 // (tests/test_version_consistency.py guards against drift).
-export const APP_VERSION = '5.0.0';
+export const APP_VERSION = '6.0.0';
 export const APP_NAME = 'Autonomous AI Agency';
 export const APP_TAGLINE = 'Your AI-powered workforce';
 

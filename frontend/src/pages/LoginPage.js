@@ -149,7 +149,7 @@ export default function LoginPage() {
             </li>
             <li>
               <CheckCircle size={20} aria-hidden="true" />
-              <span><strong>Stay in charge.</strong> Anything that matters waits for your approval. You see every step they take.</span>
+              <span><strong>Stay in charge.</strong> Risky work is held first, for you or the automatic reviewer to decide. You see every step they take.</span>
             </li>
             <li>
               <Database size={20} aria-hidden="true" />

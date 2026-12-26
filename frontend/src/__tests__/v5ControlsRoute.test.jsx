@@ -2,8 +2,8 @@
  * Platform Controls has to be reachable from the shell users actually land in.
  *
  * After the 20→6 IA consolidation, Controls is no longer a top-level nav item —
- * it is a section inside the Settings hub, reached at /v5/settings or via the
- * back-compat alias /v5/controls. These pin the two things that keep it
+ * it is a section inside the Settings hub, reached at /v6/settings or via the
+ * back-compat alias /v6/controls. These pin the two things that keep it
  * reachable: the old deep link must still resolve to the Settings hub (which
  * renders the Controls section), and the nav must offer a way in.
  */
@@ -27,15 +27,15 @@ vi.mock('../v5/screens/DashboardScreen', () => ({ default: () => <div>HOME</div>
 
 import V5App from '../v5/V5App';
 
-test('/v5/controls aliases into the Settings hub on the controls section', async () => {
-  render(<MemoryRouter initialEntries={['/v5/controls']}><V5App /></MemoryRouter>);
+test('/v6/controls aliases into the Settings hub on the controls section', async () => {
+  render(<MemoryRouter initialEntries={['/v6/controls']}><V5App /></MemoryRouter>);
 
   // The hub is code-split, so it arrives after its chunk resolves.
   await waitFor(() => expect(screen.getByText('SETTINGS HUB: controls')).toBeInTheDocument());
 });
 
 test('an unknown deep link falls back to Home rather than a blank shell', async () => {
-  render(<MemoryRouter initialEntries={['/v5/nope']}><V5App /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/v6/nope']}><V5App /></MemoryRouter>);
 
   await waitFor(() => expect(screen.getByText('HOME')).toBeInTheDocument());
 });

@@ -133,8 +133,10 @@ Editing still happens in-product, the safe way — *propose, don't write*. The
 The change then reaches production exactly like any other: review, CI, merge.
 "Who changed the rules" stays answerable — the proposer is written to the audit
 trail (`action=governance.policy.propose`) and the merge is a reviewed commit —
-and a compromised admin session can only open a PR a human must still merge, not
-disable a control silently. Proposing requires a GitHub credential (`GH_PAT`);
+and a compromised admin session can only open a PR, not disable a control
+silently. That PR needs green CI and an independent verifier's pass to merge itself;
+a person can merge it with green CI alone unless `Verifier verdict` is a required
+status check. To always require a person, add `config/agent_policy.yaml` to `protected_paths` in `config/autonomy.yaml`. Proposing requires a GitHub credential (`GH_PAT`);
 without one the propose route says so rather than pretending to queue a change.
 
 **The baseline can be tightened from the dashboard but never loosened.** A
@@ -378,7 +380,7 @@ that is what a policy that says no does.
 
 1. **Deploy in observe.** Only baseline denies block.
 2. **Watch for a full workload cycle.** Open **Governance** in the dashboard
-   (`/v5/governance`, admin only): it shows the live would-block count, the
+   (`/v6/governance`, admin only): it shows the live would-block count, the
    decisions behind it with the rule that fired, pending approvals, and which
    sandbox backend is actually in force. Or, from a terminal:
    ```bash

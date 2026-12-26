@@ -71,7 +71,7 @@ describe('landing page at "/"', () => {
 
   test('app routes still get the SPA shell', async () => {
     const env = { ASSETS: assets({ '/home': 'LANDING', '/': 'APP_SHELL' }) };
-    for (const path of ['/login', '/v5', '/v5/tasks', '/auth/callback']) {
+    for (const path of ['/login', '/v6', '/v6/tasks', '/v5/tasks', '/auth/callback']) {
       const res = await call(path, env);
       expect(await res.text()).toBe('APP_SHELL');
     }

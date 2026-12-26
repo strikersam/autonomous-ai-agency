@@ -822,7 +822,7 @@ function ProvidersScreen() {
           <ProviderHealthToggleCard />
           <p style={{ fontSize:13, lineHeight: 1.6, color: 'var(--text-tertiary)' }}>
             Global brain policy (preferred brain, local fallback) lives in{' '}
-            <Link to="/v5/controls" style={{ color: 'var(--accent)' }}>Controls → Brain &amp; Model Routing</Link>.
+            <Link to="/v6/controls" style={{ color: 'var(--accent)' }}>Controls → Brain &amp; Model Routing</Link>.
           </p>
         </div>
       )}

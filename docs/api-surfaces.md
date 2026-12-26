@@ -157,7 +157,7 @@ The `backend/` app powers the separate React control plane and includes routes f
 
 Read and operate the governance layer. Every route requires an authenticated
 admin. Policy authoring is propose-only — the live policy file is never written
-over HTTP; a proposed change opens a pull request that a human reviews and merges.
+over HTTP; a proposed change opens a pull request, which needs green CI and an independent verifier's pass to merge itself (a person can merge with green CI alone unless `Verifier verdict` is a required status check).
 
 - `GET  /api/governance/status` — mode, policy source/version, sandbox posture
 - `GET  /api/governance/policy` — the effective (compiled) policy document

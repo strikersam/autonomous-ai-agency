@@ -4,6 +4,7 @@ Disallow: /api/
 Disallow: /v1/
 Disallow: /admin/
 Disallow: /v5/
+Disallow: /v6/
 
 # AI search and answer-engine crawlers are welcome to read the public landing page.
 User-agent: GPTBot
@@ -19,5 +20,6 @@ Disallow: /api/
 Disallow: /v1/
 Disallow: /admin/
 Disallow: /v5/
+Disallow: /v6/
 
 Sitemap: https://autonomous-ai-agency.strikersam.workers.dev/sitemap.xml
