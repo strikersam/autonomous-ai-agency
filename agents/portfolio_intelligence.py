@@ -363,11 +363,12 @@ def _run_coro_sync(coro):
         pool.shutdown(wait=False, cancel_futures=True)
 
 
-def fetch_research_alerts(*, limit: int = 30, min_relevance: float = 0.35) -> List[Dict]:
+def fetch_research_alerts(*, min_relevance: float = 0.35) -> List[Dict]:
     """Best-effort trend alerts of the last days. Returns [] if unavailable.
 
     Not only the ones this fetch finds: the background poller may have found them first, and an
-    idea whose link could not be read is tried again later.
+    idea whose link could not be read is tried again later. No limit here: the best ones keep their
+    place after they got a task, so a limit would hide the rest until they expire.
     """
     try:
         from agent.trend_watcher import TrendWatcher
@@ -390,7 +391,7 @@ def fetch_research_alerts(*, limit: int = 30, min_relevance: float = 0.35) -> Li
             "relevance_score": score,
             "url": getattr(a, "url", ""),
         })
-    return out[:limit]
+    return out
 
 
 # ── Orchestrator ─────────────────────────────────────────────────────────────

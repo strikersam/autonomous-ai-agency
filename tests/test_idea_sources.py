@@ -353,3 +353,34 @@ async def test_a_crafted_page_cannot_hold_up_the_server(web, url, page):
 
 def test_comments_are_removed():
     assert idea_sources._without_comments("a<!-- x\n-->b<!---->c<!-- open") == "abc<!-- open"
+
+
+async def test_a_slow_spare_link_is_not_waited_for(sources, monkeypatch):
+    import asyncio
+
+    async def read(url: str, title: str = "") -> str:
+        if url.endswith("/3"):
+            await asyncio.sleep(30)
+        return "" if url.endswith("/1") else "Real text."
+
+    monkeypatch.setattr(idea_sources, "read_source", read)
+    board = _board(*((f"Idea {n}", f"https://a.example/{n}") for n in (1, 2, 3)))
+    created = await asyncio.wait_for(pi.materialize_committed(board, store=TaskStore(), cap=1), 5)
+    assert [t.title for t in created] == ["[portfolio] Evaluate: Idea 2"]
+    assert list(pi._unreadable) == ["https://a.example/1"]
+
+
+def test_a_lower_ranked_idea_is_not_hidden_by_many_better_ones(monkeypatch):
+    from agent.trend_watcher import TrendAlert
+    from agents import portfolio_intelligence
+
+    class Watcher:
+        async def fetch(self):
+            return []
+
+        def recent(self):
+            return [TrendAlert("hn", f"T{n}", "", f"https://a.example/{n}", 0.9, "") for n in range(60)] + [
+                TrendAlert("hn", "Last", "", "https://a.example/last", 0.4, "")]
+
+    monkeypatch.setattr("agent.trend_watcher.TrendWatcher", Watcher)
+    assert portfolio_intelligence.fetch_research_alerts()[-1]["title"] == "Last"
