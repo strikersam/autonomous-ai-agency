@@ -99,3 +99,20 @@ async def test_a_failed_settings_read_does_not_revert_applied_overrides(monkeypa
     d = TaskDispatcher(workspace_root=".", store=TaskStore())
     await d._refresh_controls()  # logs, never raises
     assert applied == []
+
+
+@pytest.mark.anyio
+async def test_the_first_good_read_is_recorded(monkeypatch):
+    """Until then /api/health does not let verified pull requests merge themselves."""
+    from packages.config import control_overrides
+    from tasks.dispatcher import TaskDispatcher
+    from tasks.store import TaskStore
+
+    async def read():
+        return {}
+
+    monkeypatch.setattr(control_overrides, "_loaded_once", False)
+    monkeypatch.setattr(control_overrides, "read_overrides", read)
+    monkeypatch.setattr(control_overrides, "apply_overrides", lambda o: [])
+    await TaskDispatcher(workspace_root=".", store=TaskStore())._refresh_controls()
+    assert control_overrides._loaded_once is True

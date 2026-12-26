@@ -21,6 +21,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +38,8 @@ VERDICT_CONTEXT = "Verifier verdict"
 # Written by the agency's verifier while the operator has full autonomy switched off.
 _HOLD_RE = re.compile(r"^Self-merge:\s*off\s*$", re.MULTILINE | re.IGNORECASE)
 HELD = "HELD"
+HEALTH_URL = "https://autonomous-ai-agency.go.altare.global/api/health"
+_ASK_TIMES, _ASK_PAUSE_S = 6, 30  # a restart after a deploy takes a minute or two
 _HEAD_RE = re.compile(r"^Verified-head:\s*([0-9a-f]{40})\s*$", re.MULTILINE)
 
 
@@ -139,6 +143,23 @@ def _changed_files(repo: str, number: str) -> list[str]:
     return [line for line in out.splitlines() if line]
 
 
+def switched_on() -> bool:
+    """Whether full autonomy is on right now; a server that does not say so counts as off.
+
+    A verdict records the switch when it was written. The operator may have turned it off since.
+    """
+    request = urllib.request.Request(HEALTH_URL, headers={"User-Agent": "agency-check"})
+    for attempt in range(_ASK_TIMES):
+        if attempt:
+            time.sleep(_ASK_PAUSE_S)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as answer:  # nosec B310 - fixed https address
+                return json.loads(answer.read()).get("self_merge") is True
+        except (OSError, ValueError, AttributeError) as exc:
+            log.warning("The server did not answer: %s", type(exc).__name__)
+    return False
+
+
 def run(repo: str, number: str, sha: str | None) -> Gate:
     """Evaluate one PR and act on the decision."""
     pr = json.loads(_gh("api", f"repos/{repo}/pulls/{number}"))
@@ -151,6 +172,8 @@ def run(repo: str, number: str, sha: str | None) -> Gate:
     trusted = {repo.split("/")[0].lower(), "github-actions[bot]"}
     gate = decide(pr, _changed_files(repo, number), _verdict_state(repo, head_sha), policy,
                   bound_verdict(comments, head_sha, trusted))
+    if gate.merge and not switched_on():
+        gate = Gate(False, "full autonomy is off, or the server could not be asked; a person merges it")
     if gate.needs_human:
         label = policy.get("needs_human_label", "needs-human")
         _gh("pr", "edit", number, "--repo", repo, "--add-label", label)

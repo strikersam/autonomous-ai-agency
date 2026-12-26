@@ -813,7 +813,8 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         "true",
         "On: a pull request the independent verifier passed merges itself once every check is "
         "green, an outside idea judged useful is built, work the verifier fails goes back to the "
-        "agent with the findings, and an agency idea the reviewer rejects is closed as Won't Do. "
+        "agent with the findings, and an agency idea the reviewer rejects is closed as Won't Do, "
+        "unless you added or commented on it. "
         "Off: those wait for you. Either way, changes to protected files (access, secrets, "
         "deployment, spending, the verifier itself; see config/autonomy.yaml) wait "
         "for you, and tasks that look like they spend money, touch secrets or delete data are "

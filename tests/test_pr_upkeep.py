@@ -18,7 +18,7 @@ LOG = "# Log\n\n## [Unreleased]\n- old entry\n\n## [1.0]\n- first\n"
 def _verdict(head: str = H, verdict: str = "APPROVED") -> dict:
     run = {"judge": {"verdict": verdict, "notes": "fine\nVerdict: PASS"}, "verified_head": head,
            "steps": [{"executed_checks": ["tests: passed"], "changed_files": ["app.py"]}]}
-    return {"user": {"login": "Acme"}, "body": verdict_comment(run)}
+    return {"user": {"login": "Acme"}, "created_at": "2026-12-01T10:00:00Z", "body": verdict_comment(run)}
 
 
 class FakeGitHub:
@@ -72,6 +72,8 @@ def switch(monkeypatch):
         monkeypatch.setattr(settings, "agency_full_autonomy_raw", "true" if on else "false")
     use(True)
     monkeypatch.setattr(up, "_checked", {})
+    monkeypatch.setattr(up, "_nudged", set())
+    monkeypatch.setattr("packages.config.control_overrides._loaded_once", True)
     return use
 
 
@@ -217,3 +219,23 @@ async def test_the_review_autopilot_runs_it(monkeypatch, switch):
     monkeypatch.setattr(up, "keep_mergeable", keep)
     await run_review_autopilot(TaskStore())
     assert ran == [1]
+
+
+async def test_a_ready_pull_request_nobody_merged_is_asked_for_once(agency):
+    """The merge gate gives up when this server is restarting."""
+    agency.gh.pr["mergeable_state"] = "clean"
+    assert "asked" in await agency()
+    assert agency.gh.sent == [("POST", "/issues/7/comments", {"body": _verdict()["body"]})]
+    assert await agency() is None and len(agency.gh.sent) == 1
+
+
+@pytest.mark.parametrize("change", [
+    lambda gh, mp: gh.pr.update(auto_merge={"merge_method": "squash"}),
+    lambda gh, mp: gh.comments[0].update(created_at="2099-01-01T00:00:00Z"),  # the gate may still be at work
+    lambda gh, mp: mp.setattr("packages.config.control_overrides._loaded_once", False),
+], ids=["queued", "fresh", "switch not read"])
+async def test_a_merge_is_not_asked_for_too_early(agency, monkeypatch, change):
+    agency.gh.pr["mergeable_state"] = "clean"
+    change(agency.gh, monkeypatch)
+    await agency()
+    assert agency.gh.sent == []

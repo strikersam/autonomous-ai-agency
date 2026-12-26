@@ -8,6 +8,8 @@ takes one step for the oldest pull request that needs one:
 * behind: merge master into its branch;
 * in conflict only over the changelogs or the graph report: the same, keeping both entries;
 * any other conflict: the task goes back to the agent (at most twice);
+* ready, but not merged for a while (the merge gate could not reach this server): post the
+  verdict once more, which starts the gate again;
 * updated by us: verify the new commit again, because a verdict counts for one commit only.
 
 It never merges anything. That stays with .github/scripts/autonomy_merge.py, which wants a
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +42,21 @@ _DONE_SCAN = 500
 _MAX_CHECKS = 3
 _FILES_LIMIT = 300  # GitHub lists no more in a comparison
 _checked: dict[str, int] = {}
+_WAIT_FOR_MERGE_S = 900.0
+_nudged: set[str] = set()
+
+
+def may_merge_now() -> bool:
+    """Whether verified pull requests may merge themselves at this moment (``/api/health`` says it).
+
+    Off until this process has read the operator's stored switches: the default is on, and after a
+    restart it would stand in for an "off" that could not be read yet.
+    """
+    from packages.config import control_overrides
+    from packages.config.autonomy_limits import kill_switch_engaged
+    from tasks.independent_verifier import full_autonomy
+
+    return control_overrides._loaded_once and full_autonomy() and not kill_switch_engaged()
 
 
 class GitHub:
@@ -66,14 +84,14 @@ class GitHub:
         raise ValueError(f"too many entries at {path}")
 
 
-def passed_commit(comments: list[dict[str, Any]], owner: str) -> str | None:
-    """The commit our verifier passed, if that is the latest verdict and the merge was not held back."""
+def passing_verdict(comments: list[dict[str, Any]], owner: str) -> tuple[str, dict[str, Any]] | None:
+    """(commit, comment) our verifier passed, if that is the latest verdict and the merge was not held back."""
     for comment in reversed(comments):
         body = str(comment.get("body") or "").replace("\r\n", "\n")
         if str((comment.get("user") or {}).get("login") or "").lower() != owner.lower() or not _VERDICT.search(body):
             continue
         match = _PASSED.search(body)
-        return match[1] if match and "\nSelf-merge: off\n" not in body else None
+        return (match[1], comment) if match and "\nSelf-merge: off\n" not in body else None
     return None
 
 
@@ -190,12 +208,26 @@ async def _verify_again(store: Any, workflow: Any, task: Task, number: int, head
     return f"#{number}: no longer passes after the update, sent back"
 
 
+async def _ask_to_merge(gh: GitHub, number: int, head: str, comment: dict[str, Any]) -> str | None:
+    """Post the same verdict again, once: a new comment starts the merge gate, which decides as before."""
+    from tasks.store import _ts_to_float
+
+    if head in _nudged or not may_merge_now():
+        return None
+    if time.time() - _ts_to_float(comment.get("created_at")) < _WAIT_FOR_MERGE_S:
+        return f"#{number}: waiting for the merge"
+    _nudged.add(head)
+    await gh.call("POST", f"/issues/{number}/comments", json={"body": comment["body"]})
+    return f"#{number}: asked for the merge again"
+
+
 async def _step(gh: GitHub, store: Any, workflow: Any, task: Task, number: int, owner: str) -> str | None:
     """What was done for pull request *number*; None when the next one may be looked at."""
     pr = await gh.call("GET", f"/pulls/{number}")
-    passed, head = passed_commit(await gh.pages(f"/issues/{number}/comments"), owner), pr["head"]["sha"]
-    if not passed or pr["state"] != "open":
+    verdict, head = passing_verdict(await gh.pages(f"/issues/{number}/comments"), owner), pr["head"]["sha"]
+    if not verdict or pr["state"] != "open":
         return None
+    passed, comment = verdict
     files = await gh.pages(f"/pulls/{number}/files")
     names = {n for f in files for n in (f["filename"], f.get("previous_filename")) if n}
     if protected(names):
@@ -221,6 +253,8 @@ async def _step(gh: GitHub, store: Any, workflow: Any, task: Task, number: int, 
         await _send_back(store, workflow, task, "The pull request conflicts with newer changes on master. "
                          "Do the change again on the current code.")
         return f"#{number}: conflicts with master, sent back"
+    if state in ("clean", "unstable") and checks == "passed" and not pr.get("auto_merge"):
+        return await _ask_to_merge(gh, number, head, comment)
     # Updating another one now would only be undone by this one's merge.
     return f"#{number}: waiting for its checks" if checks == "running" or state in (None, "unknown") else None
 

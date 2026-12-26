@@ -66,7 +66,9 @@ def _is_trend_code_change(task: Task) -> bool:
 
 def _triage_may_decide(task: Task) -> bool:
     """Whether this parked task is triage's to decide (else it waits for a human)."""
-    if _is_outward_facing(task):
+    from tasks.review_autopilot import HELD
+
+    if _is_outward_facing(task) or any(e.event_type == HELD for e in task.execution_log):
         return False
     if _was_auto_promoted(task):
         return True

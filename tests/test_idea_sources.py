@@ -316,7 +316,10 @@ async def test_ideas_that_cannot_start_leave_their_room_to_others(sources, monke
 
 
 def test_a_rejected_evaluation_does_not_allow_building():
-    assert "no failed verification after it" in pi._EVALUATE_FIRST
+    assert "A USEFUL line alone is not permission" in pi._EVALUATE_FIRST
+    from tasks.review_autopilot import APPROVED_TO_BUILD
+
+    assert APPROVED_TO_BUILD in pi._EVALUATE_FIRST, "the two texts have to match"
 
 
 def test_the_connection_is_the_pinned_one(site, monkeypatch):

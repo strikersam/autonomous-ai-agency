@@ -103,6 +103,10 @@ The `backend/` app powers the separate React control plane and includes routes f
   per provider `provider_id`, `type`, `priority`, `reachable` and `latency_ms`, with no base URLs
   or keys. It runs none of the storage, GitHub or agency checks of `/api/doctor`.
 
+### Health (`backend/server.py`, public)
+
+- `GET /api/health`: public; also says in `self_merge` whether verified pull requests may merge themselves right now (`AGENCY_FULL_AUTONOMY` on and the kill switch off).
+
 ### Altare platform view (`/api/altare/*`, `backend/altare_router.py`, admin, read-only)
 
 - `GET /api/altare/health`: whether the agency can reach Altare over MCP, and how many tools it may use.
