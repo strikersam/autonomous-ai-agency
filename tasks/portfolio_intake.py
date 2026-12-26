@@ -445,10 +445,12 @@ def _committed(portfolio: Any, index: dict[str, list[Task]]) -> list[Any]:
     for url in [u for u, at in _unreadable.items() if now - at > _READ_AGAIN_SEC]:
         del _unreadable[url]
     ideas = list(getattr(portfolio, "_initiatives", {}).values())
+    known = {t.source_id for group in index.values() for t in group}
     try:
         board = PortfolioManager()
         for idea in ideas:
-            if not _cannot_start(idea, index):
+            renamed = initiative_key(idea) not in index and portfolio_source_id(idea) in known  # it has its task
+            if not renamed and not _cannot_start(idea, index):
                 board.register(idea)
         return board.allocate_capacity(capacity=20).committed
     except Exception:

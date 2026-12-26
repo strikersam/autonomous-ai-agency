@@ -358,16 +358,38 @@ def test_comments_are_removed():
 async def test_a_slow_spare_link_is_not_waited_for(sources, monkeypatch):
     import asyncio
 
+    stopped = []
+
     async def read(url: str, title: str = "") -> str:
         if url.endswith("/3"):
-            await asyncio.sleep(30)
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                stopped.append(url)
+                raise
+        await asyncio.sleep(0)
         return "" if url.endswith("/1") else "Real text."
 
     monkeypatch.setattr(idea_sources, "read_source", read)
     board = _board(*((f"Idea {n}", f"https://a.example/{n}") for n in (1, 2, 3)))
+    for idea in board._initiatives.values():
+        idea.job_size = 5  # all three fit the board
     created = await asyncio.wait_for(pi.materialize_committed(board, store=TaskStore(), cap=1), 5)
+    await asyncio.sleep(0.01)
     assert [t.title for t in created] == ["[portfolio] Evaluate: Idea 2"]
-    assert list(pi._unreadable) == ["https://a.example/1"]
+    assert list(pi._unreadable) == ["https://a.example/1"] and stopped == ["https://a.example/3"]
+
+
+async def test_an_idea_whose_task_was_renamed_leaves_its_place(sources):
+    links = [(f"Idea {n}", f"https://a.example/{n}") for n in range(4)]
+    sources.says.update({url: "Real text." for _, url in links})
+    store = TaskStore()
+    for idea in list(_board(*links[:3])._initiatives.values()):
+        task = pi.map_initiative_to_task(idea, "Real text.")
+        task.title = f"Renamed {task.title[-1]}"
+        await store.create(task)
+    assert [t.title for t in await pi.materialize_committed(_board(*links), store=store, cap=3)] == [
+        "[portfolio] Evaluate: Idea 3"]
 
 
 def test_a_lower_ranked_idea_is_not_hidden_by_many_better_ones(monkeypatch):
