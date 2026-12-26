@@ -68,6 +68,7 @@ test.each([
   ['/v5/work?task=task_1#log', '/v6/work?task=task_1#log'],
   ['/v5', '/v6'],
   ['/V5/work', '/v6/work'],
+  ['/v%35/work?task=a#log', '/v6/work?task=a#log'],
 ])('the old address %s opens %s', async (from, to) => {
   mockGate.open();
   render(<MemoryRouter initialEntries={[from]}><App /><Where /></MemoryRouter>);

@@ -26,9 +26,10 @@ function ProtectedRoute({ children }) {
 }
 
 // Links from before v6 (bookmarks, Telegram messages) keep their screen and ?task=.
+// The whole first segment goes: the router also matches /V5 and /v%35.
 function OldAddress() {
   const { pathname, search, hash } = useLocation();
-  return <Navigate to={{ pathname: pathname.replace(/^\/v5/i, '/v6'), search, hash }} replace />;
+  return <Navigate to={{ pathname: pathname.replace(/^\/[^/]+/, '/v6'), search, hash }} replace />;
 }
 
 function AppRoutes() {

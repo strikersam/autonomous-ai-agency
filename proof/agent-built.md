@@ -14,7 +14,7 @@ As of 2026-11-01:
 
 **536 of 1281 merged PRs (42%) were opened by AI agent sessions**, identifiable by their head branch prefix alone. The true share of agent-written code is higher — many commits land from agent sessions pushing to shared branches — but this table only claims what a branch-name query proves.
 
-Every one of these PRs went through the same gates as a human PR: full pytest suite, frontend Jest + build, Bandit SAST, CodeQL, loop-registry audit, changelog parity, and human review before merge. At that time agents proposed, CI verified and a human approved. Since v6, a pull request merges itself once CI is green and an independent verifier passed it; you can switch that off (`AGENCY_FULL_AUTONOMY`).
+Every one of these PRs went through the same gates as a human PR: full pytest suite, frontend Jest + build, Bandit SAST, CodeQL, loop-registry audit, changelog parity, and human review before merge. At that time agents proposed, CI verified and a human approved. Since v6, a pull request merges itself once CI is green and an independent verifier passed it, unless it touches a protected path; you can switch that off (`AGENCY_FULL_AUTONOMY`).
 
 ## A sample of what the agents shipped (all merged, all real)
 

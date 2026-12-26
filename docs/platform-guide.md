@@ -107,7 +107,7 @@ With Autonomous AI Agency:
 4. **Specialists are auto-provisioned.** A fleet of agents is assembled from 35 specialist families — exactly the ones your business needs, with the right runtimes and skills bound.
 5. **Schedules activate.** Health scans, security audits, code quality checks, SEO monitoring, graph sync — all running on their own cadence without manual setup.
 6. **You talk to the CEO in plain English.** "Fix the memory leak in issue #142." "Write the Q3 launch post." "Plan next sprint." The CEO decomposes the job, delegates to the right specialist, and returns a result with evidence — PR link, test output, diff, reasoning trace.
-7. **Risky work is held first.** Agent pull requests merge themselves only when CI is green and an independent verifier passed their latest commit; PRs touching protected paths (`config/autonomy.yaml`) wait for you. Deploys and external messages ask first by default, and spending, secrets, access and deletions are held first, for you or the review autopilot (`AGENCY_REVIEW_AUTOPILOT`, on by default) to decide. Low-risk tasks (formatting docs) can be auto-approved. High-stakes decisions (production deployments) pause for you by default.
+7. **Risky work is held first.** Agent pull requests merge themselves only when CI is green and an independent verifier passed their latest commit; PRs touching protected paths (`config/autonomy.yaml`) wait for you. Deploy tasks and external messages ask first by default (a merge still goes live by itself where your hosting deploys the main branch), and spending, secrets, access and deletions are held first, for you or the review autopilot (`AGENCY_REVIEW_AUTOPILOT`, on by default) to decide. Low-risk tasks (formatting docs) can be auto-approved. High-stakes decisions (production deployments) pause for you by default.
 
 ---
 
@@ -261,7 +261,7 @@ The **Skill Registry** discovers new skills automatically from GitHub repositori
 
 ## HITL approval gates — you stay in control
 
-Verified pull requests merge themselves (green CI plus an independent verifier's pass on the latest commit). PRs touching protected paths wait for your sign-off, and so do deploys and external messages by default. Anything that spends money, touches secrets or access, or deletes data is held before it runs; while the review autopilot is on (`AGENCY_REVIEW_AUTOPILOT`, the default), its reviewing model may approve it.
+Verified pull requests merge themselves (green CI plus an independent verifier's pass on the latest commit). PRs touching protected paths wait for your sign-off, and so do deploy tasks and external messages by default. A merge itself goes live without asking where your hosting deploys the main branch. Anything that spends money, touches secrets or access, or deletes data is held before it runs; while the review autopilot is on (`AGENCY_REVIEW_AUTOPILOT`, the default), its reviewing model may approve it.
 
 1. **Agent reaches a decision gate** → pauses, surfaces exactly what will happen (the diff, the deploy command, the email body)
 2. **You choose**: Approve · Deny · Redirect (send back with comments)
@@ -360,7 +360,7 @@ gh workflow run bulk-issue-context.yml \
 
 ### Model calls stay on your machines when you choose local only
 
-The agency runs on a server you control, and its tasks and company graph live in your own database. Prompts, including code, go to your local models first. With the default setting (`PROVIDER_PRIVACY_MODE=local_first_free_cloud`) they go to a free cloud provider when no local model can answer and you added that provider's key. Set `PROVIDER_PRIVACY_MODE=local_only` to keep every language model call on your own machines. SAM's spoken replies are separate: without an offline voice (install `pyttsx3` and set `TTS_BACKEND=pyttsx3`) their text goes to an online speech service, by default Google's. Services you connect yourself, such as GitHub or a cloud sandbox, receive what they need to work.
+The agency runs on a server you control, and its tasks and company graph live in your own database. Prompts, including code, go to your local models first. With the default setting (`PROVIDER_PRIVACY_MODE=local_first_free_cloud`) they go to a free cloud provider when no local model can answer and you added that provider's key. Set `PROVIDER_PRIVACY_MODE=local_only` to keep every language model call on your own machines. SAM's spoken replies are separate: without an offline voice (install `pyttsx3` and set `TTS_BACKEND=pyttsx3`) their text goes to an online speech service, by default Google's, and your browser may send what you say to its own online speech service. Services you connect yourself, such as GitHub or a cloud sandbox, receive what they need to work.
 
 ### What it costs to run
 

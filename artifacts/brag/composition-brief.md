@@ -14,7 +14,7 @@ A ~44s, feature-focused launch tour for Autonomous AI Agency. Show what the prod
   - 35 specialist families · CEO-coordinated
   - Plan → Execute → Verify
   - 100+ checks · six pillars (Technical · Content · Security · Social · GEO · AIO)
-  - Verified work merges itself; deploys ask first
+  - Verified work merges itself; deploy tasks ask first
   - Runs 24×7
   - NVIDIA NIM → Cerebras → Groq → Ollama (automatic failover)
   - Self-hosted · MIT · Your servers, your models, your data
