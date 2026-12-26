@@ -301,6 +301,9 @@ async def test_telegram_webhook_mode_is_not_cleared(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "s3cret_ABC-123")
+    # Off Render (Altare) this is the URL the server registers the webhook with.
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    monkeypatch.setenv("SELF_BOOTSTRAP_URL", "https://agency.example.com")
 
     def _boom(*a, **k):  # any Telegram HTTP call here would be the bug
         raise AssertionError("self_heal must not call Telegram in webhook mode")
@@ -309,6 +312,36 @@ async def test_telegram_webhook_mode_is_not_cleared(monkeypatch):
 
     result = await _heal_telegram()
     assert result == {"action": "webhook_mode_skip", "cleared": False}
+
+
+@pytest.mark.asyncio
+async def test_telegram_stale_webhook_is_cleared_without_a_public_url(monkeypatch):
+    """No public URL: the server polls, so a leftover webhook (which blocks
+    getUpdates) must be cleared although the webhook flag is on."""
+    import httpx as _httpx
+
+    from services.self_heal import _heal_telegram
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "s3cret_ABC-123")
+    monkeypatch.setenv("RUN_TELEGRAM_BOT", "true")
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    monkeypatch.delenv("SELF_BOOTSTRAP_URL", raising=False)
+    calls: list[str] = []
+
+    def _answer(request):
+        calls.append(request.url.path.rsplit("/", 1)[-1])
+        return _httpx.Response(200, json={"ok": True, "result": {"url": "https://old.example.com"}})
+
+    real_client = _httpx.AsyncClient
+    monkeypatch.setattr(
+        _httpx, "AsyncClient", lambda **kw: real_client(transport=_httpx.MockTransport(_answer), **kw)
+    )
+
+    result = await _heal_telegram()
+    assert result["action"] == "cleared_webhook"
+    assert calls == ["getWebhookInfo", "deleteWebhook"]
 
 
 @pytest.mark.asyncio

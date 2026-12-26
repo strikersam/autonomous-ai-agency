@@ -1634,38 +1634,32 @@ def _start_in_web_bot_tasks() -> list:
         import telegram_bot as _tb
 
         if _tb.webhook_mode_enabled():
-            base_url = (os.environ.get("RENDER_EXTERNAL_URL")
-                        or os.environ.get("SELF_BOOTSTRAP_URL") or "").rstrip("/")
-            if not base_url:
-                log.error(
-                    "TELEGRAM_WEBHOOK_ENABLED is set but RENDER_EXTERNAL_URL is not — "
-                    "cannot register the webhook; falling back to the getUpdates poller."
-                )
-            else:
-                async def _register() -> None:
-                    result = await _tb.register_webhook(base_url)
-                    if result.get("ok"):
-                        log.info("Telegram webhook registered at %s/api/telegram/webhook", base_url)
-                        return
-                    # setWebhook failed after all retries (e.g. a persistent
-                    # Telegram-side DNS/resolve error). Never leave the bot with
-                    # no transport: fall back to the getUpdates poller. run_bot
-                    # calls deleteWebhook on startup, so any stale/partial webhook
-                    # is cleared before it long-polls — no 409 loop.
-                    log.error(
-                        "Telegram setWebhook failed after retries (%s) — "
-                        "falling back to the getUpdates poller so buttons still work.",
-                        result.get("description"),
-                    )
-                    fb = _asyncio.create_task(_telegram_bot_supervisor())
-                    _TELEGRAM_WEBHOOK_TASKS.add(fb)
-                    fb.add_done_callback(_TELEGRAM_WEBHOOK_TASKS.discard)
+            base_url = _tb.webhook_public_base_url()
 
-                tasks.append(_asyncio.create_task(_register()))
-                if os.environ.get("BOT_KEEPALIVE", "true").strip().lower() in {"1", "true", "yes"}:
-                    tasks.append(_asyncio.create_task(_keepalive_self_ping()))
-                log.info("Telegram bot in WEBHOOK mode — getUpdates poller not started.")
-                return tasks
+            async def _register() -> None:
+                result = await _tb.register_webhook(base_url)
+                if result.get("ok"):
+                    log.info("Telegram webhook registered at %s/api/telegram/webhook", base_url)
+                    return
+                # setWebhook failed after all retries (e.g. a persistent
+                # Telegram-side DNS/resolve error). Never leave the bot with
+                # no transport: fall back to the getUpdates poller. run_bot
+                # calls deleteWebhook on startup, so any stale/partial webhook
+                # is cleared before it long-polls — no 409 loop.
+                log.error(
+                    "Telegram setWebhook failed after retries (%s) — "
+                    "falling back to the getUpdates poller so buttons still work.",
+                    result.get("description"),
+                )
+                fb = _asyncio.create_task(_telegram_bot_supervisor())
+                _TELEGRAM_WEBHOOK_TASKS.add(fb)
+                fb.add_done_callback(_TELEGRAM_WEBHOOK_TASKS.discard)
+
+            tasks.append(_asyncio.create_task(_register()))
+            if os.environ.get("BOT_KEEPALIVE", "true").strip().lower() in {"1", "true", "yes"}:
+                tasks.append(_asyncio.create_task(_keepalive_self_ping()))
+            log.info("Telegram bot in WEBHOOK mode — getUpdates poller not started.")
+            return tasks
     except Exception as exc:
         log.warning("Telegram webhook setup failed (%s) — falling back to poller.", exc)
 

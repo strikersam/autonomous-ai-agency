@@ -278,16 +278,57 @@ def _poller_disabled() -> bool:
 # NOT run when webhook mode is enabled — see backend/server.py startup wiring.
 
 
-def webhook_mode_enabled() -> bool:
-    """True when TELEGRAM_WEBHOOK_ENABLED is truthy AND a secret is configured.
+# One-shot throttle for the "webhook requested but cannot be registered" WARNING.
+# Mirrors _EMPTY_ALLOWLIST_WARNED: exactly ONE line per process so a request-time
+# check (webhook_mode_enabled is called per update) cannot flood the log.
+_WEBHOOK_FALLBACK_WARNED: bool = False
 
-    The secret is mandatory: the webhook endpoint triggers admin actions
-    (approve/merge), so without a shared secret to authenticate Telegram's
-    POSTs the endpoint would be an unauthenticated trigger. No secret => mode
-    off, and the poller stays the transport.
+
+def webhook_public_base_url() -> str:
+    """The externally reachable base URL Telegram must POST updates to.
+
+    The startup wiring in backend/server.py registers the webhook at this URL, so
+    the mode check and the registration cannot disagree. Empty/whitespace means
+    there is no URL to hand Telegram, so webhook mode must not run.
+    """
+    return (
+        os.environ.get("RENDER_EXTERNAL_URL", "").strip()
+        or os.environ.get("SELF_BOOTSTRAP_URL", "").strip()
+    ).rstrip("/")
+
+
+def _warn_webhook_degraded_once(reason: str) -> None:
+    """Emit ONE WARNING per process explaining why webhook mode was disabled."""
+    global _WEBHOOK_FALLBACK_WARNED
+    if _WEBHOOK_FALLBACK_WARNED:
+        return
+    _WEBHOOK_FALLBACK_WARNED = True
+    log.warning(
+        "TELEGRAM_WEBHOOK_ENABLED is set but the webhook is DISABLED — %s. "
+        "Falling back to long-polling (getUpdates).",
+        reason,
+    )
+
+
+def webhook_mode_enabled() -> bool:
+    """True when TELEGRAM_WEBHOOK_ENABLED is truthy AND it can actually work.
+
+    Degrades safely: two conditions must hold for webhook
+    mode — a shared secret (the webhook endpoint triggers admin actions
+    approve/merge, so without one it would be an unauthenticated trigger) and a
+    public base URL for Telegram to POST to. Either missing => mode off, the
+    poller stays the transport, and a single WARNING per process names the reason.
     """
     enabled = os.environ.get("TELEGRAM_WEBHOOK_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
-    return enabled and bool(webhook_secret())
+    if not enabled:
+        return False
+    if not webhook_secret():
+        _warn_webhook_degraded_once("TELEGRAM_WEBHOOK_SECRET is unset or invalid")
+        return False
+    if not webhook_public_base_url():
+        _warn_webhook_degraded_once("neither RENDER_EXTERNAL_URL nor SELF_BOOTSTRAP_URL is set")
+        return False
+    return True
 
 
 def webhook_secret() -> str | None:
