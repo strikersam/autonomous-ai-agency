@@ -9,6 +9,7 @@ cannot be read gets no task (tasks/portfolio_intake.py).
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -27,40 +28,57 @@ _MAX_BYTES = 2_000_000
 _MAX_REDIRECTS = 5
 _MIN_CHARS = 80
 # Its own threads: the pages are anybody's, and one that never finishes must not hold up the server's.
-_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="idea-source")
+_POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="idea-source")
 
 _RELEASE = re.compile(r"https?://github\.com/([\w.-]+)/([\w.-]+)/releases/tag/([\w.+-]+)/?")
 _REPO = re.compile(r"https?://github\.com/([\w.-]+)/([\w.-]+)/?")
 _PAPER = re.compile(r"https?://(?:www\.)?arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?/?")
-_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _WORD = re.compile(r"[a-z0-9]{4,}")
 _FILLER = frozenset({"evaluate", "released", "release", "show", "with", "from", "that", "this", "your", "about", "into"})
 
 
-def _get(url: str, deadline: float) -> str:
-    """The text at *url*: every hop checked against internal addresses (rule 14), bounded in size and time.
+async def _fetch(url: str) -> str:
+    from agent.web_reach import pinned_async_transport, unsafe_target_reason
 
-    Raises for a refused address, an error answer, or a page that is too large or too slow.
-    """
-    from agent.web_reach import pinned_transport, unsafe_target_reason
-
-    with httpx.Client(headers={"User-Agent": "Mozilla/5.0 (compatible; idea-reader)"}, timeout=_STEP_TIMEOUT_SEC,
-                      follow_redirects=False, transport=pinned_transport()) as client:
+    async with httpx.AsyncClient(headers={"User-Agent": "Mozilla/5.0 (compatible; idea-reader)"},
+                                 timeout=_STEP_TIMEOUT_SEC, follow_redirects=False,
+                                 transport=pinned_async_transport()) as client:
         for _ in range(_MAX_REDIRECTS + 1):
             if reason := unsafe_target_reason(url):
                 raise ValueError(f"refused: {reason}")
-            with client.stream("GET", url) as resp:
+            async with client.stream("GET", url) as resp:
                 if resp.is_redirect:
                     url = urljoin(url, resp.headers.get("location", ""))
                     continue
                 resp.raise_for_status()
                 body = bytearray()
-                for chunk in resp.iter_bytes():
+                async for chunk in resp.aiter_bytes():
                     body += chunk
-                    if len(body) > _MAX_BYTES or time.monotonic() > deadline:
-                        raise ValueError("the page is too large or too slow")
+                    if len(body) > _MAX_BYTES:
+                        raise ValueError("the page is too large")
                 return body.decode(resp.encoding or "utf-8", "replace")
     raise ValueError("too many redirects")
+
+
+def _get(url: str, deadline: float) -> str:
+    """The text at *url*: every hop checked against internal addresses (rule 14), bounded in size and time.
+
+    Raises for a refused address, an error answer, or a page that is too large or too slow. It runs in a
+    loop of its own, so that a server that trickles even its headers is cut off at the deadline.
+    """
+    try:
+        return asyncio.run(asyncio.wait_for(_fetch(url), max(0.0, deadline - time.monotonic())))
+    except TimeoutError as exc:
+        raise ValueError("the page is too slow") from exc
+
+
+def _without_comments(text: str) -> str:
+    """*text* without HTML comments; not a regular expression, which hostile text can stall."""
+    kept, at = [], 0
+    while (start := text.find("<!--", at)) >= 0 and (end := text.find("-->", start + 4)) >= 0:
+        kept.append(text[at:start])
+        at = end + 3
+    return "".join(kept) + text[at:]
 
 
 def _release_notes(owner: str, repo: str, tag: str, deadline: float) -> str:
@@ -73,13 +91,12 @@ def _release_notes(owner: str, repo: str, tag: str, deadline: float) -> str:
 
 
 def _readme(owner: str, repo: str, deadline: float) -> str:
-    for name in ("README.md", "readme.md", "README.rst"):
-        try:
-            text = _get(f"https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{name}", deadline)
-        except httpx.HTTPStatusError:
-            continue
-        return _COMMENT.sub("", text)
-    return ""
+    try:
+        text = _get(f"https://raw.githubusercontent.com/{owner}/{repo}/HEAD/README.md", deadline)
+    except httpx.HTTPStatusError:  # another name or folder: GitHub knows which one it shows
+        data = json.loads(_get(f"https://api.github.com/repos/{owner}/{repo}/readme", deadline))
+        text = base64.b64decode(data.get("content") or "").decode("utf-8", "replace")
+    return _without_comments(text)
 
 
 def _abstract(paper: str, deadline: float) -> str:
@@ -111,7 +128,7 @@ def _article(url: str, title: str, deadline: float) -> str:
             for tag in soup(["script", "style", "nav", "footer", "header"]):
                 tag.decompose()
             main = soup.select_one(".markdown-body, article, main") or soup
-            text = re.sub(r"\s*\n\s*", "\n", main.get_text(separator="\n"))
+            text = "\n".join(filter(None, map(str.strip, main.get_text(separator="\n").splitlines())))
         elif "Warning: Target URL returned error" in text[:1000]:
             continue  # the reader answers 200 with the site's error page
         if len(text.strip()) >= _MIN_CHARS and _about(title, text):

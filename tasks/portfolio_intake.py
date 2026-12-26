@@ -29,6 +29,7 @@ import hashlib
 import logging
 import re
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -112,8 +113,8 @@ _EVALUATE_FIRST = (
     "   NOT USEFUL: <why, naming what this product does instead>\n"
     "   or\n"
     "   USEFUL: <the smallest change that existing code would really use, with its file paths>\n"
-    "4. Only if the task discussion already holds a USEFUL line from an earlier run, or a person "
-    "there asks to build it: build exactly that change, wired into the code that uses it, with tests in tests/test_<module>.py and the same entry under '## [Unreleased]' in "
+    "4. Only if the task discussion already holds a USEFUL line from an earlier run and no failed "
+    "verification after it, or a person there asks to build it: build exactly that change, wired into the code that uses it, with tests in tests/test_<module>.py and the same entry under '## [Unreleased]' in "
     "CHANGELOG.md and docs/changelog.md."
 )
 _OUTSIDE = "research"
@@ -421,34 +422,67 @@ _READ_AGAIN_SEC = 6 * 3600
 _SPARE_READS = 3
 
 
-async def _with_sources(eligible: list[Any], cap: int) -> list[tuple[Any, str]]:
-    """The first ideas of *eligible* to queue, each with what its link says.
+def _link(idea: Any) -> str:
+    return str(getattr(idea, "source_url", "") or "")
 
-    An outside idea whose link is missing or cannot be read is left out: the agent could only guess.
-    """
-    from agent.idea_sources import read_source
+
+def _outside(idea: Any) -> bool:
+    return getattr(idea, "source", "") == _OUTSIDE
+
+
+def _cannot_start(idea: Any, index: dict[str, list[Task]]) -> bool:
+    """Whether nothing can be done for *idea* now: no readable link, or its tasks failed for good."""
+    if group := index.get(initiative_key(idea)):
+        return {t.status for t in group} == {TaskStatus.FAILED}
+    return _outside(idea) and (not _LINK.fullmatch(_link(idea)) or _link(idea) in _unreadable)
+
+
+def _committed(portfolio: Any, index: dict[str, list[Task]]) -> list[Any]:
+    """What fits the board's capacity; ideas that cannot start do not take up room."""
+    from agents.portfolio import PortfolioManager
 
     now = time.monotonic()
     for url in [u for u, at in _unreadable.items() if now - at > _READ_AGAIN_SEC]:
         del _unreadable[url]
+    ideas = list(getattr(portfolio, "_initiatives", {}).values())
+    try:
+        board = PortfolioManager()
+        for idea in ideas:
+            if not _cannot_start(idea, index):
+                board.register(idea)
+        return board.allocate_capacity(capacity=20).committed
+    except Exception:
+        log.exception("portfolio_intake: could not rank the board")
+        return ideas
 
-    def link(i: Any) -> str:
-        return str(getattr(i, "source_url", "") or "")
 
-    def outside(i: Any) -> bool:
-        return getattr(i, "source", "") == _OUTSIDE
+async def _with_sources(eligible: list[Any], cap: int) -> AsyncIterator[tuple[Any, str]]:
+    """The first ideas of *eligible* to queue, each with what its link says; our own work first.
 
-    ideas = [i for i in eligible if not outside(i) or (_LINK.fullmatch(link(i)) and link(i) not in _unreadable)]
-    ideas = ideas[:cap + _SPARE_READS]
-    texts = await asyncio.gather(*(read_source(link(i), i.title) if outside(i) else asyncio.sleep(0, "") for i in ideas))
-    ready = []
-    for idea, text in zip(ideas, texts):
-        if outside(idea) and not text:
-            _unreadable[link(idea)] = now
-            log.info("portfolio_intake: no task for '%s': its link could not be read", idea.title[:60])
-        else:
-            ready.append((idea, text))
-    return ready[:cap]
+    An outside idea whose link is missing or cannot be read is left out: the agent could only guess.
+    Spare ideas are read only when one of the first cannot be.
+    """
+    from agent.idea_sources import read_source
+
+    ideas = [i for i in eligible if not _outside(i) or (_LINK.fullmatch(_link(i)) and _link(i) not in _unreadable)]
+    room = cap
+    for batch in (ideas[:cap], ideas[cap:cap + _SPARE_READS]):
+        if room <= 0:
+            return
+        own, outside = [i for i in batch if not _outside(i)][:room], [i for i in batch if _outside(i)]
+        for idea in own:
+            yield idea, ""
+        room -= len(own)
+        if room <= 0:
+            return
+        texts = await asyncio.gather(*(read_source(_link(i), i.title) for i in outside))
+        for idea, text in zip(outside, texts):
+            if not text:
+                _unreadable[_link(idea)] = time.monotonic()
+                log.info("portfolio_intake: no task for '%s': its link could not be read", idea.title[:60])
+            elif room > 0:
+                yield idea, text
+                room -= 1
 
 
 async def materialize_committed(
@@ -483,15 +517,10 @@ async def materialize_committed(
     await refresh_waiting_ideas(portfolio, index, store)
     sync_initiative_status(portfolio, index)
 
-    try:
-        committed = portfolio.allocate_capacity(capacity=20).committed
-    except Exception:
-        committed = list(getattr(portfolio, "_initiatives", {}).values())
-
     from agents.portfolio import InitiativeStatus
     eligible_status = {InitiativeStatus.PROPOSED.value, InitiativeStatus.APPROVED.value}
     eligible = [
-        i for i in committed
+        i for i in _committed(portfolio, index)
         if _status_value(i.status) in eligible_status
         and getattr(i, "source", "") != "pr"
         and initiative_key(i) not in index
@@ -501,7 +530,7 @@ async def materialize_committed(
     from tasks.service import TaskWorkflowService
     wf = TaskWorkflowService(store=store)
     created: list[Task] = []
-    for initiative, source_text in await _with_sources(eligible, cap):
+    async for initiative, source_text in _with_sources(eligible, cap):
         if await store.find_by_source_id(portfolio_source_id(initiative)) is not None:
             continue
         task = map_initiative_to_task(initiative, source_text)

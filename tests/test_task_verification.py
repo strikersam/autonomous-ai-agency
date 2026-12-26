@@ -499,14 +499,16 @@ def test_a_scheduled_report_that_could_not_read_its_data_is_not_done():
     assert task.status is TaskStatus.DONE
 
 
-@pytest.mark.parametrize("unproven", [None, [], "none", [""], [None, 3], ["None."], ["N/A"], "No claims found", {}])
+@pytest.mark.parametrize("unproven", [None, [], "none", [""], [None, 3], ["None."], ["N/A"], "No claims found", {}, "[]", "-", "false",
+                                      "There are no unproven claims.", "All claims are supported."])
 def test_no_usable_claim_changes_nothing(unproven):
     from tasks.verification import unproven_claims
 
     assert unproven_claims(_words(unproven)) == []
 
 
-@pytest.mark.parametrize("unproven", ["the date is wrong", [{"claim": "the date is wrong"}], [["the date is wrong"]],
+@pytest.mark.parametrize("unproven", ["the date is wrong", [{"claim": "the date is wrong", "reason": "no date given"}],
+                                      ["There is no evidence for the date"], [["the date is wrong"]],
                                       ["None of the sources give a date", "none"][:1]])
 def test_a_claim_counts_however_the_model_wrote_it(unproven):
     from tasks.verification import unproven_claims
