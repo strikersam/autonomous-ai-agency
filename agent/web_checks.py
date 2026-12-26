@@ -4,14 +4,15 @@ A change to a page, sitemap.xml, robots.txt or llms.txt could never be proven (r
 finished SEO work ended as Failed. The independent verifier runs these checks on the pull
 request it checked out in its sandbox:
 
-* a page: its structured data is valid JSON-LD, no tag is left open that hides the rest, no
-  double title, canonical link or id;
+* a page: its structured data is valid JSON-LD, no tag, comment or quote is left open that hides
+  the rest, it still shows text, no double title, canonical link or id;
 * a sitemap: well-formed, absolute addresses of one site, no doubles, real dates;
 * robots.txt: only rules a crawler understands, and the whole site is not blocked;
 * llms.txt: it has a title and its links to files lead to one;
 * the project's own tests that name one of these files pass.
 
-Only a problem the change adds counts. A template, or a page whose script code changes, is
+Only a problem the change adds counts. A template, or a page whose script code, redirect
+or embedded page changes, is
 not proven by reading it: that is reported as not run. What may be right all the same (a rule
 removed from robots.txt, a page hidden from search) goes to the reviewer as a note.
 """
@@ -39,19 +40,26 @@ from urllib.parse import unquote, urlsplit
 def git(*a):
     r = subprocess.run(["git", "--literal-pathspecs", "-c", "core.quotepath=false", *a], capture_output=True)
     return r.returncode, r.stdout
+HIDES = ("template", "noscript", "iframe", "noframes", "noembed", "xmp", "plaintext")
+UNSEEN = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?![.\d])", re.I)
 class Page(HTMLParser):
     def __init__(self):
         super().__init__()
         self.open, self.ld, self.code, self.ids, self.titles, self.canon, self.hidden = "", [], [], [], 0, 0, False
-        self.svg = 0
+        self.svg, self.words, self.quote, self.depth = 0, "", False, dict.fromkeys(HIDES, 0)
     def handle_starttag(self, tag, attrs):
         a = {k: v or "" for k, v in attrs}
         self.svg += tag == "svg"
+        if tag in HIDES: self.depth[tag] += 1
+        self.quote |= any(c in k for k in a for c in "\"'<")
+        if tag in ("html", "body") and ("hidden" in a or UNSEEN.search(a.get("style", ""))): self.blank = True
+        if tag == "base" or "srcdoc" in a or (tag == "meta" and a.get("http-equiv", "").strip().lower() == "refresh"):
+            self.code.append(tag + json.dumps(sorted(a.items())))
         self.code += [k + "=" + v for k, v in a.items() if k.startswith("on") or v.strip().lower().startswith("javascript:")]
         if a.get("id"): self.ids.append(a["id"])
         if tag == "title" and not self.svg: self.titles += 1
         if tag == "link" and "canonical" in a.get("rel", "").lower().split(): self.canon += 1
-        if tag == "meta" and a.get("name", "").lower() == "robots" and "noindex" in a.get("content", "").lower(): self.hidden = True
+        if tag == "meta" and re.search(r"robots$|bot(-news)?$", a.get("name", "").strip().lower()) and {"noindex", "none"} & set(re.split(r"[\s,]+", a.get("content", "").lower())): self.hidden = True
         if tag in ("script", "style", "title", "textarea"):
             self.open = tag
             if tag == "script":
@@ -60,17 +68,31 @@ class Page(HTMLParser):
     def handle_data(self, data):
         if self.open == "script":
             (self.ld if self.is_ld else self.code)[-1] += data
+        elif self.open == "style":
+            if any(UNSEEN.search(rule) for rule in re.findall(r"(?:^|[},\s])(?:html|body)\s*(?:,[^{}]*)?\{([^}]*)", data)): self.blank = True
+        elif not self.open and not any(self.depth.values()): self.words += data.strip()
+    def handle_startendtag(self, tag, attrs):
+        # HTML ignores the slash in <script/> or <iframe/>: the tag stays open.
+        self.handle_starttag(tag, attrs)
+        if self.svg: self.handle_endtag(tag)
     def handle_endtag(self, tag):
         self.svg -= tag == "svg" and self.svg > 0
         if tag == self.open: self.open = ""
+        if self.depth.get(tag) and tag != "plaintext": self.depth[tag] -= 1
 def page_of(text):
-    p = Page(); p.feed(text); p.close()
+    p = Page(); p.blank = False; p.feed(text)
+    p.rest = p.rawdata.startswith("<") and not p.open  # a comment or tag that never ends
+    p.close()
     return p
 def doubles(items):
     return sorted({i for i in items if items.count(i) > 1})
 def check_html(text):
     p, out = page_of(text), []
     if p.open: out.append("<" + p.open + "> is never closed, so it swallows the rest of the page")
+    out += ["<" + t + "> is never closed, so it hides the rest of the page" for t, n in p.depth.items() if n]
+    if p.rest: out.append("a comment or tag is never closed, so it hides the rest of the page")
+    if p.quote: out.append("a tag has a quote that is never closed")
+    if p.blank: out.append("its style hides the whole page")
     if p.titles > 1: out.append("it has more than one <title>")
     if p.canon > 1: out.append("it has more than one canonical link")
     out += ["the id " + i + " is used more than once" for i in doubles(p.ids)]
@@ -78,7 +100,7 @@ def check_html(text):
         try:
             data = json.loads(block)
         except ValueError as e:
-            out.append("its structured data (JSON-LD) is not valid JSON: " + str(e)); continue
+            out.append("its structured data (JSON-LD) is not valid JSON: " + getattr(e, "msg", str(e))); continue
         for item in data if isinstance(data, list) else [data]:
             if not isinstance(item, dict) or "schema.org" not in json.dumps(item.get("@context", "")):
                 out.append("a structured data block has no schema.org @context"); continue
@@ -115,7 +137,7 @@ def robots_rules(text):
         if not line: continue
         field, colon, value = (s.strip() for s in line.partition(":"))
         field = field.lower()
-        if not colon or field not in ("user-agent", "allow", "disallow", "sitemap", "crawl-delay", "host", "content-signal"):
+        if not colon or field not in ("user-agent", "allow", "disallow", "sitemap", "crawl-delay", "host", "content-signal", "clean-param"):
             out.append("crawlers do not understand the line: " + line[:80])
         elif field == "user-agent":
             agents = [value.lower()] if fresh else agents + [value.lower()]
@@ -132,7 +154,7 @@ def robots_rules(text):
     return rules, out
 def check_robots(text):
     rules, out = robots_rules(text)
-    if any(a == "*" and f == "disallow" and v in ("/", "/*", "*") for a, f, v in rules): out.append("it blocks the whole site for every crawler")
+    if any(a == "*" and f == "disallow" and re.fullmatch(r"/?\**", v) for a, f, v in rules): out.append("it blocks the whole site for every crawler")
     return out
 def check_llms(text, here):
     out = [] if re.match(r"\ufeff?\s*# \S", text) else ["it does not start with a title (# Name)"]
@@ -172,7 +194,8 @@ for f in files:
         (notes if p in earlier else problems).append(f + ": " + p + (" (before this change too)" if p in earlier else ""))
     if html:
         now, then = page_of(text), page_of(old)
-        if now.code != then.code: unread.append(f + " changes script code")
+        if then.words and not now.words: problems.append(f + ": it no longer shows any text")
+        if now.code != then.code: unread.append(f + " changes script code, a redirect or an embedded page")
         if now.hidden and not then.hidden: notes.append(f + " is now hidden from search engines (noindex)")
     elif os.path.basename(f).lower() == "robots.txt":
         now, then = robots_rules(text)[0], robots_rules(old)[0]

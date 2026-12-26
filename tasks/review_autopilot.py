@@ -26,7 +26,7 @@ by the live ``AGENCY_REVIEW_AUTOPILOT`` control (default on):
 With ``AGENCY_FULL_AUTONOMY`` on (operator, 2026-12-26) nothing here waits for a person:
 an idea judged USEFUL is sent back to be built, a pull request the verifier fails goes back
 to the agent with the findings (up to twice), and an idea of the agency's own that the
-reviewer declines is closed as Won't Do. Off: a useful idea and a declined task wait.
+reviewer declines is closed as Won't Do, unless a person added or commented on it. Off: a useful idea and a declined task wait.
 
 Outward-facing work (deploy, release, external writes) is never touched at
 either gate: those stay with a person. Every decision is logged on the task.
@@ -42,8 +42,9 @@ from typing import Any, Callable
 
 from tasks.independent_verifier import full_autonomy
 from tasks.models import Task, TaskComment, TaskStatus, discussion
-from tasks.service import TaskWorkflowService, _is_outward_facing
+from tasks.service import TaskWorkflowService, _is_hard_limit, _is_outward_facing
 from tasks.store import TaskStore, get_task_store
+from tasks.verification import is_human_actor
 
 log = logging.getLogger("qwen-proxy")
 
@@ -51,8 +52,10 @@ ACTOR = "agent:verifier"
 DECLINED = "review_autopilot_declined"
 REQUEUED = "review_autopilot_requeued"
 BUILD = "review_autopilot_build"
-# Tasks the agency made up itself. A person's own request is never closed for them.
-_AGENCY_SOURCES = frozenset({"portfolio", "trend", "agent", "automated_scan", "ceo_direct"})
+HELD = "review_autopilot_held"
+# Tasks the agency made up itself. Not "ceo_direct": those come from GitHub issues, which people write.
+_AGENCY_SOURCES = frozenset({"portfolio", "trend", "automated_scan"})
+_AGENT_ID = re.compile(r"specialist:[0-9a-f]+|agent_[0-9a-f]+")  # as agents sign their comments
 UNANSWERED = "review_autopilot_unanswered"
 _MAX_UNANSWERED = 3
 _PLAN_CHECKS_PER_PASS = 20
@@ -98,6 +101,14 @@ def enabled() -> bool:
 
 def _logged(task: Task, event_type: str) -> bool:
     return any(e.event_type == event_type for e in task.execution_log)
+
+
+def _own_idea(task: Task) -> bool:
+    """An idea the agency had itself and no person added, commented on or acted on."""
+    if task.source not in _AGENCY_SOURCES or "manual" in (task.tags or []):
+        return False
+    who = {*(c.author for c in task.comments), *(e.actor for e in task.execution_log)} - {task.agent_id}
+    return not any(is_human_actor(w) and not _AGENT_ID.fullmatch(w) for w in who)
 
 
 def _times(task: Task, event_type: str) -> int:
@@ -177,7 +188,7 @@ async def _decide_gated(task: Task, workflow: TaskWorkflowService) -> tuple[str,
         return None
     notes = str(verdict.get("notes") or "")[:600]
     if not str(verdict.get("verdict", "")).upper().startswith("APPROVED"):
-        if full_autonomy() and task.source in _AGENCY_SOURCES and str(verdict.get("verdict", "")).upper() == "REJECTED":
+        if full_autonomy() and _own_idea(task) and str(verdict.get("verdict", "")).upper() == "REJECTED":
             return "wont_do", _close(workflow, f"The reviewer turned this idea down: {notes}")
         return "declined", _decline(notes, "Not approved automatically")
 
@@ -190,7 +201,7 @@ async def _decide_gated(task: Task, workflow: TaskWorkflowService) -> tuple[str,
 
 async def _gate_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
     parked = await store.list_awaiting_approval(limit=_SCAN)
-    todo = [t for t in parked if not _is_outward_facing(t) and not _logged(t, DECLINED)]
+    todo = [t for t in parked if not _is_outward_facing(t) and not _logged(t, DECLINED) and not _logged(t, HELD)]
     for task in todo[:_PLAN_CHECKS_PER_PASS]:
         try:
             decision = await _decide_gated(task, workflow)
@@ -234,7 +245,7 @@ async def _verify_run(task: Task, workflow: TaskWorkflowService) -> tuple[str, A
     gap = "no reviewer answered" if run is None else str(run.get("verifier_gap") or "")
     if gap and _times(task, UNANSWERED) + 1 < _MAX_UNANSWERED:
         return "waiting", _ask_again(gap[:300])
-    if verdict is not None and not verdict.passed and not gap and full_autonomy():
+    if verdict is not None and not verdict.passed and not gap and task.agent_id and full_autonomy():
         return "sent_back", _send_back(workflow, verdict)
     if verdict is None or not verdict.passed:
         why = (verdict.notes if verdict else gap or unbacked_note(run) or "the verifier gave no verdict")[:400]
@@ -314,12 +325,20 @@ def _answer(task: Task) -> tuple[str, str]:
 
 
 def _build(workflow: TaskWorkflowService, what: str) -> Apply:
-    """The idea is worth it: the next run builds what the evaluation named."""
+    """The idea is worth it: the next run builds what the evaluation named.
+
+    An approval to evaluate an idea is not one to build it. When building may spend money, touch
+    secrets or delete data, the task waits at the approval gate, for a person only (``HELD``).
+    """
     def apply(task: Task) -> None:
         task.comments.append(TaskComment(author=ACTOR, body=(
             f"The evaluation is approved. Build it now, exactly this and nothing more, with tests:\nUSEFUL: {what}")))
         task.add_log("Judged useful; sent on to be built", event_type=BUILD, actor=ACTOR, task_status=task.status)
         _requeue(workflow)(task)
+        if _is_hard_limit(task):
+            task.requires_approval, task.execution_approved = True, False
+            task.add_log("Building this may spend money, touch secrets or delete data: a person has to approve it",
+                         event_type=HELD, actor=ACTOR, task_status=task.status)
     return apply
 
 

@@ -425,3 +425,66 @@ async def test_only_the_agencys_own_rejected_ideas_are_closed(store, autonomy, m
     await store.create(task)
     await ra.run_review_autopilot(store)
     assert (await store.get(task.task_id)).status is (expected or before)
+
+
+def _by(author: str) -> dict:
+    from tasks.models import TaskComment
+
+    return {"comments": [TaskComment(author=author, body="I want this one, please keep")]}
+
+
+@pytest.mark.parametrize("kw,closed", [
+    ({"source": "portfolio", "tags": ["portfolio", "research"]}, True),
+    ({"source": "portfolio", **_by("agent:dev")}, True),
+    ({"source": "portfolio", **_by("specialist:6aefc91c63fabe7f6074a977")}, True),
+    ({"source": "portfolio", **_by("agent_4a117aa435edac28")}, True),
+    ({"source": "portfolio", **_by("agent_smith@x.com")}, False),
+    ({"source": "ceo_direct", "tags": ["quick-note"]}, False),  # a GitHub issue a person wrote
+    ({"source": "portfolio", "tags": ["portfolio", "now", "manual"]}, False),  # added to the portfolio by hand
+    ({"source": "portfolio", **_by("priya@x.com")}, False),
+    ({"source": "trend", **_by("priya@x.com")}, False),
+], ids=["idea", "agent comment", "specialist", "agent id", "person named agent", "issue", "by hand", "portfolio comment", "trend comment"])
+async def test_only_the_agencys_own_ideas_are_closed(store, autonomy, monkeypatch, kw, closed):
+    autonomy(True)
+    _judge(monkeypatch, "REJECTED")
+    saved = await _after_pass(store, _parked(**kw))
+    assert (saved.status is TaskStatus.WONT_DO) is closed
+
+
+async def test_an_idea_a_person_retried_is_not_closed(store, autonomy, monkeypatch):
+    autonomy(True)
+    _judge(monkeypatch, "REJECTED")
+    task = _parked(source="portfolio")
+    task.add_log("Retry", event_type="retry", actor="priya@x.com", task_status=task.status)
+    assert (await _after_pass(store, task)).status is not TaskStatus.WONT_DO
+
+
+async def test_approval_to_evaluate_is_not_approval_to_build(store, autonomy, monkeypatch):
+    """Nobody but a person may approve a build that deletes data or touches keys."""
+    from tasks.autonomy_triage import triage_gated_tasks
+
+    autonomy(True)
+    _judge(monkeypatch, "APPROVED")
+    task = _evaluated("USEFUL: delete the users collection and add an API key")
+    task.add_log("gated", event_type="approval_gate_promoted", actor="system:dispatcher", task_status=task.status)
+    saved = await _after_pass(store, task)
+    assert saved.requires_approval and not saved.execution_approved
+    for _ in range(2):
+        await triage_gated_tasks(store)
+        await ra.run_review_autopilot(store)
+    saved = await store.get(task.task_id)
+    assert not saved.execution_approved and saved.status is TaskStatus.IN_PROGRESS
+
+
+async def test_a_harmless_build_needs_no_second_approval(store, autonomy):
+    autonomy(True)
+    assert (await _after_pass(store, _evaluated("USEFUL: add a retry in agent/loop.py"))).execution_approved
+
+
+async def test_a_persons_task_without_an_agent_is_not_given_to_one(store, autonomy, monkeypatch):
+    autonomy(True)
+    _verifier(monkeypatch, "REJECTED")
+    task = _in_review(result=f"Opened {PR}")
+    task.agent_id = None
+    saved = await _after_pass(store, task)
+    assert saved.status is TaskStatus.FAILED and not saved.pending_agent_run

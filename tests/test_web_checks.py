@@ -96,6 +96,21 @@ def ran(monkeypatch):
     ("home.html", PAGE.replace("<body>", "<body><p id='a'>"), "used more than once"),
     ("home.html", PAGE.replace("<title>", "<title>x</title><title>"), "more than one <title>"),
     ("home.html", PAGE.replace("<body>", "<body><svg><title>Logo</title></svg>"), None),
+    ("home.html", PAGE.replace("<body>", "<body><!-- note"), "comment or tag is never closed"),
+    ("home.html", PAGE.replace("<body>", "<body><!-- note -->"), None),
+    ("home.html", PAGE.replace("<body>", "<body><template>"), "<template> is never closed"),
+    ("home.html", PAGE.replace("<body>", "<body><noscript>Turn it on</noscript>"), None),
+    ("home.html", PAGE.replace("<body>", "<body><noscript>"), "<noscript> is never closed"),
+    ("home.html", PAGE.replace("<body>", "<body><iframe src='/x'/>"), "<iframe> is never closed"),
+    ("home.html", PAGE.replace("<body>", "<body><plaintext>"), "<plaintext> is never closed"),
+    ("home.html", PAGE.replace("<body>", '<body><a href="/x>x</a><b class="y">y</b>'), "quote that is never closed"),
+    ("home.html", PAGE.replace("<body>", '<body><a href="/x>x</a>'), "never closed"),
+    ("home.html", PAGE.replace("<p id='a'>Hi</p>", ""), "no longer shows any text"),
+    ("home.html", PAGE.replace("</head>", "<style>p{color:red} body{display:none}</style></head>"), "hides the whole page"),
+    ("home.html", PAGE.replace("</head>", "<style>.x{display:none} body{opacity:0.9}</style></head>"), None),
+    ("home.html", PAGE.replace("<body>", "<body style='display: none'>"), "hides the whole page"),
+    ("robots.txt", ROBOTS.replace("/api/", "/**"), "blocks the whole site"),
+    ("robots.txt", ROBOTS + "Clean-param: ref /shop\n", None),
     ("sitemap.xml", MAP.replace("2026-12-01", "2026-12-02T10:00:00+01:00"), None),
     ("sitemap.xml", MAP.replace("</url>", ""), "not well-formed"),
     ("sitemap.xml", MAP.replace("https://a.example/", "/shop"), "not a full web address"),
@@ -138,6 +153,9 @@ async def test_a_problem_from_before_is_a_note(repo, ran):
     ({"home.html": PAGE.replace("</body>", "<script>run()</script></body>")}, "script code"),
     ({"home.html": PAGE.replace("<p ", "<p onclick='run()' ")}, "script code"),
     ({"home.html": PAGE.replace("Hi", "{{ name }}")}, "template"),
+    ({"home.html": PAGE.replace("<p ", "<iframe srcdoc='<script>run()</script>'></iframe><p ")}, "embedded page"),
+    ({"home.html": PAGE.replace("<head>", "<head><base href='https://b.example/'>")}, "redirect"),
+    ({"home.html": PAGE.replace("<head>", "<head><meta http-equiv='Refresh' content='0;url=https://b.example/'>")}, "redirect"),
     ({"robots.txt": None}, "deleted"),
 ])
 async def test_what_reading_cannot_prove_is_not_a_pass(repo, ran, files, why):
@@ -158,6 +176,14 @@ async def test_removed_crawler_rules_and_hidden_pages_reach_the_reviewer(repo, r
              "home.html": PAGE.replace("<head>", '<head><meta name="robots" content="noindex">')}
     outcome, _ = await web_checks.check_change(repo(files), list(files), "HEAD~1")
     assert "no longer has the rule disallow /api/ for *" in outcome.notes[0] and "noindex" in outcome.notes[0]
+
+
+@pytest.mark.parametrize("tag", ['name="googlebot" content="noindex"', 'name="robots" content="none"',
+                                 'name="robots" content="nofollow, noindex"'])
+async def test_every_way_to_hide_a_page_from_search_is_noted(repo, ran, tag):
+    session = repo({"home.html": PAGE.replace("<head>", f"<head><meta {tag}>")})
+    outcome, _ = await web_checks.check_change(session, ["home.html"], "HEAD~1")
+    assert "noindex" in outcome.notes[0]
 
 
 async def test_the_projects_tests_that_name_the_file_run(repo, ran):
@@ -218,6 +244,22 @@ async def test_a_broken_page_fails_whatever_the_reviewer_says(repo, ran, monkeyp
     posted: list[str] = []
     run = await _verified(monkeypatch, repo({"home.html": PAGE.replace("}</script>", "</script>")}), posted)
     assert not verification_from_run(run).passed and posted[1].endswith("Verdict: FAIL")
+
+
+@pytest.mark.parametrize("page,passes", [(PAGE.replace("</body>", "<script>throw 1</script></body>"), False),
+                                         (PAGE.replace("WebPage", "Article"), True)], ids=["script", "plain"])
+async def test_a_tested_python_file_does_not_vouch_for_a_page(repo, monkeypatch, page, passes):
+    async def verify(session, files):
+        out = empirical_verify.CheckOutcome(checks=["pytest: passed"])
+        out.record("unit:pytest", "unit", "passed", files=files, command="pytest", exit_code=0)
+        return out
+
+    monkeypatch.setattr(empirical_verify, "verify_in_sandbox", verify)
+    posted: list[str] = []
+    session = repo({"home.html": page, "app.py": "X = 1\n", "tests/test_app.py": "def test_x(): assert 1\n"})
+    verdict = verification_from_run(await _verified(monkeypatch, session, posted))
+    assert bool(verdict and verdict.passed) is passes
+    assert posted[1].endswith("Verdict: PASS" if passes else "Verdict: FAIL")
 
 
 async def test_no_check_means_no_passing_verdict(repo, ran, monkeypatch):
