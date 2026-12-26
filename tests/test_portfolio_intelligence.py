@@ -270,7 +270,10 @@ class TestRunCoroSync:
 
         class FakeTrendWatcher:
             async def fetch(self):
-                return [FakeAlert("New reranker model", 0.9)]
+                raise RuntimeError("offline")
+
+            def recent(self):
+                return [FakeAlert("New reranker model", 0.9), FakeAlert("Off topic", 0.1)]
 
         import agent.trend_watcher as tw
         monkeypatch.setattr(tw, "TrendWatcher", FakeTrendWatcher)

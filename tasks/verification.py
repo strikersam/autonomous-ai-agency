@@ -17,6 +17,8 @@ screenshotted in a real browser (``ui_evidence``, agent/ui_evidence.py).
 
 Two rules on top (operator, 2026-12-25): an approved report from a scheduled scan that changed no
 file needs no test, and changed files count only once they are in a pull request (``task_verdict``).
+And one from 2026-12-26: a result made of words (a report, or documents) with claims the reviewer found
+unproven is sent back instead of passing with notes (``unproven_claims``).
 
 The gate lives in ``TaskWorkflowService.transition`` and ``create_task`` (both
 see the actor). Code that assigns ``task.status`` directly must call
@@ -28,6 +30,7 @@ gate is the ``TASK_VERIFICATION_REQUIRED`` platform control, on by default.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any, Literal, Union
 
@@ -109,6 +112,34 @@ def _judge_verdict(judge: dict[str, Any]) -> Verdict | None:
     if raw in {"REJECTED", "BLOCKED"}:
         return "FAIL"
     return None
+
+
+_NO_CLAIM = re.compile(
+    r"\W*(?:(?:there (?:are|is) )?(?:none|n/?a|nil|null|nothing|no|false|empty)?(?: (?:found|identified|unproven|unsupported|claims?))*"
+    r"|all (?:the )?claims (?:are|were) (?:supported|proven|verified|backed))\W*", re.IGNORECASE)
+
+
+def _claims(value: Any) -> list[str]:
+    """The reviewer's claims as text, however the model shaped them; "none" is no claim."""
+    if isinstance(value, dict):
+        value = value.get("claim") or list(value.values())
+    if isinstance(value, (list, tuple)):
+        return [claim for item in value for claim in _claims(item)]
+    return [value] if isinstance(value, str) and value.strip() and not _NO_CLAIM.fullmatch(value) else []
+
+
+def unproven_claims(raw: dict[str, Any] | None) -> list[str]:
+    """What the reviewer found unproven in a result that is only words: a report or documents.
+
+    Code is proven by its checks, so for a code change such remarks do not count.
+    """
+    judge = (raw or {}).get("judge")
+    claims = _claims(judge.get("unproven")) if isinstance(judge, dict) else []
+    steps = (raw or {}).get("steps") or []
+    if any(not _docs_only(s) or not _docs_only(
+            {"changed_files": [*(s.get("moved_files") or []), *(s.get("deleted_files") or [])]}) for s in steps):
+        return []
+    return _clip(claims)[:10]
 
 
 def _step_lines(steps: list[dict[str, Any]]) -> tuple[list[str], list[str], list[str]]:
@@ -297,7 +328,7 @@ def unbacked_note(raw: dict[str, Any] | None, *, report_only: bool = False) -> s
     """Why an approving judge did not count as a pass, or None."""
     if not isinstance(raw, dict) or not isinstance(raw.get("judge"), dict):
         return None
-    if _judge_verdict(raw["judge"]) in PASSING:
+    if _judge_verdict(raw["judge"]) in PASSING and not unproven_claims(raw):
         reason = _unbacked_reason(raw, report_only)
         if reason:
             return f"The reviewing agent approved the change, but {reason}"
@@ -355,6 +386,9 @@ def _judge_report(raw: dict[str, Any] | None, report_only: bool = False) -> Task
     if verdict is None:
         return None
     steps = list(raw.get("steps") or [])
+    unproven = unproven_claims(raw) if verdict in PASSING else []
+    if unproven:
+        verdict = "FAIL"
     if verdict in PASSING and evidence_policy_enforced() and _unbacked_reason(raw, report_only):
         # An approving review of a diff is not proof it works (rule 49:
         # exercise the real artifact; screenshots for UI changes). Without
@@ -372,6 +406,7 @@ def _judge_report(raw: dict[str, Any] | None, report_only: bool = False) -> Task
     if raw.get("pr_url"):
         evidence.append(f"Pull request {raw['pr_url']}")
     evidence += [f"PR blocker: {b}" for b in (raw.get("pr_blockers") or [])]
+    defects += [f"Not proven: {claim}. Show the evidence, or remove the claim." for claim in unproven]
     if verdict == "FAIL" and judge.get("notes"):
         defects.append(f"Judge: {judge['notes']}")
     return TaskVerification(

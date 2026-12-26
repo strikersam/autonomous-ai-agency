@@ -240,7 +240,7 @@ async def test_ceo_assess_llm_offloads_prompt_building_to_a_thread(agency: Agenc
 @pytest.mark.asyncio
 @pytest.mark.timeout(30)
 async def test_run_cycle_with_trend_issues(tmp_path: Path, agency: Agency) -> None:
-    """Trend issues should trigger a Scout directive on eligible cycles."""
+    """A trend gets no directive: the portfolio already queues its evaluation."""
     from agent.improvement_loop import (
         DetectedIssue, ImprovementLoop, IssueCategory, IssueSeverity, set_improvement_loop,
     )
@@ -266,9 +266,8 @@ async def test_run_cycle_with_trend_issues(tmp_path: Path, agency: Agency) -> No
                       side_effect=lambda state: agency._ceo_assess_rules(state)):
         result = await agency.run_cycle()
 
-    scout_directives = [d for d in result.directives if d["role"] == AgentRole.SCOUT.value]
-    assert len(scout_directives) >= 1
     set_improvement_loop(None)
+    assert not [d for d in result.directives if "trend" in d["title"].lower()]
 
 
 @pytest.mark.asyncio
