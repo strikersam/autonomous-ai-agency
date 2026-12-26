@@ -1,6 +1,6 @@
 # NEXT_ACTION — updated 2026-12-26 (daily routine, branch `routine/daily-2026-12-26`)
 
-**What shipped (PR open):** the agent's `github_create_branch` and `github_open_pull_request` tools raised `TypeError` on every call; they now reach GitHub. Tests: `tests/test_github_tool_dispatch.py` (10).
+**What shipped (PR open):** the agent's `github_create_branch` and `github_open_pull_request` tools raised `TypeError` on every call; they now reach GitHub, and `agent/branch_guard.py` checks their branch. Tests: `tests/test_github_tool_dispatch.py`. Known limit: a pull request opened with this tool skips `agent/pr_gate.py`; in this repository CI, the verifier verdict and the merge gate still apply.
 
 ## Open items (found with `pylint --enable=E1101,E1120,E1123,E0611`, read but not fixed; one fix per run)
 

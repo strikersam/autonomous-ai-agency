@@ -6,7 +6,6 @@ import json
 import httpx
 import pytest
 
-from agent.autonomy_gate import AutonomyViolation
 from agent.loop import AgentRunner
 
 _REAL_CLIENT = httpx.AsyncClient
@@ -61,10 +60,22 @@ async def test_open_pull_request_tool_opens_the_pull_request(runner, api):
     })]
 
 
-async def test_open_pull_request_tool_still_refuses_a_protected_head(runner, api):
-    with pytest.raises(AutonomyViolation):
-        await runner._dispatch_tool("github_open_pull_request", {
-            "repo_name": "acme/shop", "title": "Fix it", "head": "main", "base": "develop",
+@pytest.mark.parametrize("branch", ["main", "develop", "refs/heads/main", ""])
+@pytest.mark.parametrize("tool,arg", [("github_create_branch", "branch_name"), ("github_open_pull_request", "head")])
+async def test_a_protected_or_unclear_branch_is_refused(runner, api, tool, arg, branch):
+    runner.base_branch = "develop"
+
+    result = await runner._dispatch_tool(tool, {"repo_name": "acme/shop", "title": "Fix it", arg: branch})
+
+    assert "refused" in result
+    assert api == []
+
+
+async def test_a_base_branch_cannot_point_at_another_repository(runner, api):
+    with pytest.raises(ValueError, match="Invalid branch name"):
+        await runner._dispatch_tool("github_create_branch", {
+            "repo_name": "acme/shop", "branch_name": "agent/x",
+            "base_branch": "../../../../../other/private/git/refs/heads/main",
         })
 
     assert api == []
