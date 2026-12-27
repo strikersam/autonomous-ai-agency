@@ -191,3 +191,32 @@ async def test_llm_pacing_does_not_log_the_redis_password(owner: str, caplog) ->
         assert await getattr(distributed, owner)(redis_url=_BROKEN_REDIS_URL)._ensure_redis() is None
     assert "ValueError" in caplog.text
     assert _FAKE_PASSWORD not in caplog.text
+
+
+@pytest.mark.parametrize("redact", [redact_connection_url, redact_secrets])
+@pytest.mark.parametrize("raw", [
+    "mongodb://ana:pw@db.internal/x?tlsCertificateKeyFilePassword=left@zz9",
+    "redis://host:6379/0?password=left@zz9",
+    "redis://host:6379/0?token=left5678@zz9",
+    "redis://ana:left?password=zz9@host:6379/0",
+])
+def test_an_at_sign_in_a_query_value_never_exposes_the_rest_of_it(redact, raw: str) -> None:
+    # Which "@" ends the credentials is ambiguous here, so the whole address is hidden.
+    masked = redact(raw)
+    assert "left" not in masked and "zz9" not in masked
+    assert masked == f"{raw.split('://')[0]}://***/?password=***"
+
+
+def test_a_base64_password_keeps_its_host() -> None:
+    raw = "rediss://:aa/bb+cc=@cache.internal:6380/0"
+    assert redact_connection_url(raw) == redact_secrets(raw) == "rediss://***:***@cache.internal:6380/0"
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("redis://[::1]:6379/0 is down, mail ops@example.com", "redis://[::1]:6379/0 is down, mail ops@example.com"),
+    ("mongodb://ana:my pa/ss@db.internal/x now, ops@example.com", "mongodb://***:***@db.internal/x now, ops@example.com"),
+    ("mongodb://ana:p@q r/ss@db.internal/x", "mongodb://***:***@db.internal/x"),
+    ("redis://ana:my pa/ss@cache is down", "redis://***:***@cache is down"),
+])
+def test_an_address_at_the_start_of_a_message_keeps_its_host(raw: str, expected: str) -> None:
+    assert redact_connection_url(raw) == expected

@@ -43,16 +43,38 @@ _DB_URL_IN_TEXT_RE = re.compile(
 )
 # A whole-string address may hold blanks in its password. "host:6379 is down" is not one.
 _BARE_DB_URL_RE = re.compile(
-    r"(?i)\A\s*" + _DB_ADDRESS + r"([^\s/@:,]*:(?!\d{1,5}(?:[\s/?,]|\Z))[^\r\n]*)"
+    r"(?i)\A\s*" + _DB_ADDRESS + r"([^\s/@:,\[]*:(?!\d{1,5}(?:[\s/?,]|\Z))[^\r\n]*)"
 )
 
 
+# A named value before the "@": the "@" may belong to that value, not to the credentials.
+_NAMED_VALUE_RE = re.compile(r"(?i)[?&;][\w.\-]*=|(?:token|secret|password|pwd|api[_-]?key)[=:]")
+# An "@" followed by something shaped like a complete host.
+_AT_HOST_RE = re.compile(r"@(?=(?:[\w.\-]+|\[[0-9a-fA-F:.]+\])(?::\d+)?(?:[/?,]|\Z))")
+
+
+def _mask_db_address(scheme: str, body: str, at: int) -> str:
+    """Hide the credentials that end at the "@" in position *at* (-1: there are none)."""
+    if at < 0:
+        return scheme + body
+    if _NAMED_VALUE_RE.search(body, 0, at):
+        # Showing what follows the "@" could show the end of a secret, so show nothing.
+        return f"{scheme}***/?password=***"
+    return f"{scheme}***:***@{body[at + 1:]}"
+
+
 def _mask_db_userinfo(match: re.Match[str]) -> str:
-    """Replace everything before the last "@" of a database address."""
-    # Split here, not in the pattern: a pattern that looks for the last "@" rescans the
+    """Mask a database address up to its last "@"."""
+    # Searched here, not in the pattern: a pattern that looks for the last "@" rescans the
     # same text once per address.
-    _, at, rest = match.group(2).rpartition("@")
-    return f"{match.group(1)}***:***@{rest}" if at else match.group(0)
+    return _mask_db_address(match.group(1), match.group(2), match.group(2).rfind("@"))
+
+
+def _mask_bare_db_userinfo(match: re.Match[str]) -> str:
+    """Same, for an address with blanks: a later "@" may belong to the words after it."""
+    body = match.group(2)
+    host = _AT_HOST_RE.search(body)
+    return _mask_db_address(match.group(1), body, host.start() if host else body.rfind("@"))
 
 
 def redact_connection_url(url: str) -> str:
@@ -62,9 +84,8 @@ def redact_connection_url(url: str) -> str:
     query parameters, leaving the host, database, and non-secret parameters
     visible for debugging.
     """
-    redacted = _DB_URL_IN_TEXT_RE.sub(_mask_db_userinfo, url)
-    if redacted == url:
-        redacted = _BARE_DB_URL_RE.sub(_mask_db_userinfo, url)
+    redacted = _BARE_DB_URL_RE.sub(_mask_bare_db_userinfo, url)
+    redacted = _DB_URL_IN_TEXT_RE.sub(_mask_db_userinfo, redacted)
     redacted = _USERINFO_RE.sub("://***:***@", redacted)
     redacted = _SECRET_QUERY_PARAM_RE.sub(r"\1***", redacted)
     return redacted
