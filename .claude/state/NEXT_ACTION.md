@@ -1,3 +1,7 @@
+# NEXT_ACTION — updated 2026-12-27 (daily routine, branch `claude/upbeat-goodall-wx94f4`)
+
+**What shipped (PR open):** the `provider_chain` and `company_graph` sections of the Doctor deep scan (`GET /api/diagnostics/deep`) always returned an import error; they now read the env-configured provider chain with real cooldowns, and the company store. Tests: `tests/test_doctor_provider_and_company_checks.py`. Open items: the 2026-12-26 list below (item 2 is now reduced to the two names it still lists).
+
 # NEXT_ACTION — updated 2026-12-26 (daily routine, branch `routine/daily-2026-12-26`)
 
 **What shipped (PR open):** the agent's `github_create_branch` and `github_open_pull_request` tools raised `TypeError` on every call; they now reach GitHub, and `agent/branch_guard.py` checks their branch. Tests: `tests/test_github_tool_dispatch.py`. Known limit: a pull request opened with this tool skips `agent/pr_gate.py`; in this repository CI, the verifier verdict and the merge gate still apply.
@@ -5,7 +9,7 @@
 ## Open items (found with `pylint --enable=E1101,E1120,E1123,E0611`, read but not fixed; one fix per run)
 
 1. `agent/prompts.py` offers `github_get_issue`, `github_comment_on_issue`, `github_close_issue` and `github_merge_pull_request`, but `agent/loop.py::_dispatch_tool_unguarded` has no branch for them, so by reading they end in "Unsupported tool" (the methods exist in `agent/github_tools.py`). Decide per tool: dispatch it, or stop offering it. Merging is refused for agents anyway, so stop offering that one.
-2. `handlers/diagnostics.py:138,218`, `services/workflow_orchestrator.py` (`router.health.check_all_providers`), `runtimes/control.py:191`: names that do not exist, hidden by a broad `except`, so these checks report an error or a default.
+2. `services/workflow_orchestrator.py` (`router.health.check_all_providers`), `runtimes/control.py:191`: names that do not exist, hidden by a broad `except`, so these checks report an error or a default.
 3. `services/skill_bindings.py:861`: `HarnessType` does not exist, so the `ecc-harness-patterns` skill cannot run.
 4. `setup_local_models.py` ends in `setup.r` (truncated) and `scripts/local/start_tunnel.py` lacks `import os`: both fail when started. Nothing in the repo calls them.
 5. The dashboard API has no way to reject a workflow run, only to approve it.

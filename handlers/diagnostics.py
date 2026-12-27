@@ -14,6 +14,7 @@ Authenticated endpoints (require API key or admin session):
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import subprocess  # nosec B404 -- admin-controlled svc mgmt
@@ -132,27 +133,29 @@ def _check_event_log_integrity() -> dict[str, Any]:
         return {"db_healthy": False, "error": str(exc)}
 
 
-def _check_provider_chain() -> dict[str, Any]:
+async def _check_provider_chain() -> dict[str, Any]:
     """Check LLM provider chain health."""
     try:
-        from packages.ai.router import get_cooldown_state, PROVIDER_ROUTER
-        cooldowns = get_cooldown_state()
-        providers = []
-        for p in PROVIDER_ROUTER.providers:
-            on_cooldown = p.provider_id in cooldowns
-            providers.append({
+        from packages.ai.router import ProviderRouter, is_provider_on_cooldown
+        # from_env reads saved provider state, so build it off the event loop.
+        router = await asyncio.to_thread(ProviderRouter.from_env)
+        providers = [
+            {
                 "id": p.provider_id,
                 "type": p.type,
                 "priority": p.priority,
-                "on_cooldown": on_cooldown,
-            })
+                "on_cooldown": await is_provider_on_cooldown(p.provider_id),
+            }
+            for p in router.providers
+        ]
         return {
             "provider_count": len(providers),
             "active_count": sum(1 for p in providers if not p["on_cooldown"]),
             "providers": providers,
         }
-    except Exception as exc:
-        return {"error": str(exc)}
+    except Exception:
+        log.exception("Provider chain check failed")
+        return {"error": "provider chain check failed"}
 
 
 def _check_runtimes() -> dict[str, Any]:
@@ -212,19 +215,19 @@ def _check_github_readiness() -> dict[str, Any]:
         return {"error": str(exc)}
 
 
-def _check_company_graph() -> dict[str, Any]:
+async def _check_company_graph() -> dict[str, Any]:
     """Check company graph integrity: DB connectivity and index health."""
     try:
-        from services.company_graph_store import get_store
-        store = get_store()
-        companies = store.list_companies(limit=1)
+        from services.company_graph_store import get_company_graph_store
+        store = get_company_graph_store()
         return {
             "store_connected": True,
-            "companies_count": len(companies) if companies is not None else "?",
-            "store_backend": getattr(store, "_backend", "unknown"),
+            "companies_count": await store.count_companies(),
+            "store_backend": store.backend,
         }
-    except Exception as exc:
-        return {"store_connected": False, "error": str(exc)}
+    except Exception:
+        log.exception("Company graph check failed")
+        return {"store_connected": False, "error": "company graph store unreachable"}
 
 
 def _check_feature_matrix() -> dict[str, Any]:
@@ -352,7 +355,6 @@ def _fix_restart_ollama() -> dict[str, Any]:
 def _fix_clear_cooldowns() -> dict[str, Any]:
     """Clear provider cooldowns to allow retry."""
     try:
-        import asyncio
         from packages.ai.router import clear_cooldowns
         asyncio.run(clear_cooldowns())
         return {"action": "clear_cooldowns", "success": True}
@@ -411,7 +413,6 @@ async def run_deep_diagnostics() -> dict[str, Any]:
     - background liveness: background agent worker is alive
     - skill files: SKILL.md files that fail to parse (path + generic reason)
     """
-    import asyncio
     base = os.environ.get("OLLAMA_BASE", "http://localhost:11434")
     results = await asyncio.gather(
         asyncio.to_thread(_check_ollama, base),
@@ -419,11 +420,11 @@ async def run_deep_diagnostics() -> dict[str, Any]:
         asyncio.to_thread(_check_workflow_engine),
         asyncio.to_thread(_check_disk),
         asyncio.to_thread(_check_event_log_integrity),
-        asyncio.to_thread(_check_provider_chain),
+        _check_provider_chain(),
         asyncio.to_thread(_check_runtimes),
         asyncio.to_thread(_check_workspaces),
         asyncio.to_thread(_check_github_readiness),
-        asyncio.to_thread(_check_company_graph),
+        _check_company_graph(),
         asyncio.to_thread(_check_feature_matrix),
         asyncio.to_thread(_check_ci_parity),
         asyncio.to_thread(_check_background_liveness),
