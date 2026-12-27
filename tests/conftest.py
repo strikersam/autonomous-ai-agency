@@ -462,6 +462,20 @@ def _clear_sandbox_quota_cooldowns() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _drop_company_store_made_by_test() -> Iterator[None]:
+    """Forget a company store that a test created.
+
+    Its MongoDB client stays bound to that test's event loop, so a later test
+    reusing it (e.g. after the deep doctor scan ran under ``asyncio.run``) would
+    get ``RuntimeError: Event loop is closed``."""
+    import services.company_graph_store as graph_store
+
+    before = graph_store._graph_store
+    yield
+    graph_store._graph_store = before
+
+
+@pytest.fixture(autouse=True)
 def _clear_checkpoint_mirror() -> Iterator[None]:
     """Forget mirrored agent checkpoints (packages/runs/checkpoints.py) between tests."""
     from packages.runs import checkpoints
