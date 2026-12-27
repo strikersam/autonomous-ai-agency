@@ -37,6 +37,8 @@ import logging
 import os
 import time
 
+from packages.security.redact import redact_connection_url
+
 log = logging.getLogger("qwen-proxy")
 
 _REDIS_URL = os.environ.get("REDIS_URL", "").strip()
@@ -139,7 +141,13 @@ class _RedisBackend:
         if self._redis is None:
             import redis.asyncio as _redis_mod
 
-            self._redis = _redis_mod.from_url(_REDIS_URL)
+            try:
+                self._redis = _redis_mod.from_url(_REDIS_URL)
+            except ValueError:
+                # The parser's message quotes part of a password holding a raw "/", "?" or "#".
+                raise ValueError(
+                    "REDIS_URL is not a valid address; percent-encode reserved characters in the password"
+                ) from None
         return self._redis
 
     async def claim(self, key: str, ttl: int) -> bool:
@@ -211,7 +219,7 @@ def _get_backend() -> _InMemoryBackend | _RedisBackend:
     global _backend
     if _backend is None:
         if _REDIS_URL:
-            log.info("Shared-state backend: Redis at %s", _REDIS_URL)
+            log.info("Shared-state backend: Redis at %s", redact_connection_url(_REDIS_URL))
             _backend = _RedisBackend()
         else:
             log.info("Shared-state backend: in-memory (no REDIS_URL set)")

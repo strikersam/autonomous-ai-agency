@@ -15,8 +15,12 @@ scanner mistakes this file for a second copy of the leaked secret.
 from __future__ import annotations
 
 import logging
+import time
+import traceback
 
-from packages.security.redact import redact_connection_url
+import pytest
+
+from packages.security.redact import redact_connection_url, redact_secrets
 
 _FAKE_USER = "svc" + "acct"
 _FAKE_PASSWORD = "test" + "-pw-" + "1234"
@@ -103,3 +107,87 @@ class TestLoggingCallSitesRedactCredentials:
         messages = [r.getMessage() for r in caplog.records]
         assert not any(_FAKE_PASSWORD in m for m in messages), messages
         assert any("10.0.0.5:27017" in m for m in messages), messages
+
+    def test_company_graph_store_init_hides_a_password_with_an_unescaped_slash(self, monkeypatch, caplog) -> None:
+        import services.company_graph_store as cgs
+
+        monkeypatch.setattr(cgs, "MONGO_URL", f"mongodb://{_FAKE_USER}:left/{_FAKE_PASSWORD}@db.internal:27017/x")
+        with caplog.at_level(logging.INFO, logger="company_graph.store"):
+            cgs.CompanyGraphStore(backend="mongodb")
+
+        assert _FAKE_PASSWORD not in caplog.text and "left" not in caplog.text
+        assert "db.internal:27017" in caplog.text
+
+    def test_shared_state_does_not_log_the_redis_password(self, monkeypatch, caplog) -> None:
+        import services.shared_state as shared_state
+
+        monkeypatch.setattr(shared_state, "_REDIS_URL", f"rediss://:left/{_FAKE_PASSWORD}@cache.internal:6379/0")
+        monkeypatch.setattr(shared_state, "_backend", None)
+        with caplog.at_level(logging.INFO, logger="qwen-proxy"):
+            shared_state._get_backend()
+
+        assert _FAKE_PASSWORD not in caplog.text and "left" not in caplog.text
+        assert "cache.internal:6379" in caplog.text
+
+
+@pytest.mark.parametrize("scheme", ["mongodb", "mongodb+srv", "redis", "rediss", "postgresql+asyncpg", "mysql", "amqps"])
+@pytest.mark.parametrize("password", ["aa/zz9", "aa@zz9", "aa@b/zz9", "aa/b@zz9", "/zz9", "aa?b/zz9", "aa#b/zz9"])
+def test_reserved_characters_in_a_database_password_are_redacted(scheme: str, password: str) -> None:
+    raw = f"{scheme}://ana:{password}@db.internal:1234/app?w=1"
+    expected = f"{scheme}://***:***@db.internal:1234/app?w=1"
+    assert redact_connection_url(raw) == expected
+    assert redact_secrets(f"cannot reach {raw} now") == f"cannot reach {expected} now"
+
+
+def test_a_bare_address_with_a_blank_and_a_slash_in_the_password_is_redacted() -> None:
+    assert redact_connection_url("mongodb://ana:my pa/ss@db.internal/x") == "mongodb://***:***@db.internal/x"
+
+
+@pytest.mark.parametrize("text", [
+    "redis://cache.internal:6379/0",
+    "mongodb://db.internal/app is down, mail ops@example.com",
+    '{"url":"redis://cache.internal/0","owner":"ops@example.com"}',
+    "https://registry.example/@scope/pkg",
+])
+def test_text_without_credentials_is_unchanged(text: str) -> None:
+    assert redact_secrets(text) == text
+
+
+def test_many_addresses_in_one_word_are_redacted_in_linear_time() -> None:
+    text = "mongodb://" * 50_000
+    start = time.perf_counter()
+    assert redact_secrets(text) == text
+    assert time.perf_counter() - start < 5
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("mongodb://a:x/1@h1/db,mongodb://b:y/2@h2/db", "mongodb://***:***@h1/db,mongodb://***:***@h2/db"),
+    ('redis://u:a/b"zz9@h:6379/0', "redis://***:***@h:6379/0"),
+    ("redis://h:6379/0 is down, mail ops@example.com", "redis://h:6379/0 is down, mail ops@example.com"),
+])
+def test_both_redactors_keep_hosts_and_words_around_an_address(raw: str, expected: str) -> None:
+    assert redact_connection_url(raw) == expected
+    assert redact_secrets(raw) == expected
+
+
+_BROKEN_REDIS_URL = f"redis://default:{_FAKE_PASSWORD}/tail@cache.internal:6379"
+
+
+async def test_shared_state_error_does_not_quote_the_redis_password(monkeypatch) -> None:
+    import services.shared_state as shared_state
+
+    monkeypatch.setattr(shared_state, "_REDIS_URL", _BROKEN_REDIS_URL)
+    monkeypatch.setattr(shared_state, "_backend", None)
+    with pytest.raises(ValueError, match="REDIS_URL") as caught:
+        await shared_state.claim("k", ttl=1)
+    assert _FAKE_PASSWORD not in "".join(traceback.format_exception(caught.value))
+
+
+@pytest.mark.parametrize("owner", ["DistributedRateLimiter", "PersistentQueue"])
+async def test_llm_pacing_does_not_log_the_redis_password(owner: str, caplog) -> None:
+    import packages.llm.distributed as distributed
+
+    with caplog.at_level(logging.INFO):
+        assert await getattr(distributed, owner)(redis_url=_BROKEN_REDIS_URL)._ensure_redis() is None
+    assert "ValueError" in caplog.text
+    assert _FAKE_PASSWORD not in caplog.text

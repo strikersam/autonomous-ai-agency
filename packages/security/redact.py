@@ -30,6 +30,31 @@ _USERINFO_IN_TEXT_RE = re.compile(r"://[^/@\s]+@")
 _SECRET_QUERY_PARAM_IN_TEXT_RE = re.compile(r"(?i)([?&][\w.]*(?:password|pwd|secret)[\w.]*=)[^&\s]*")
 
 
+# Database addresses with a raw "/", "?", "#" or "@" in the password. The patterns above
+# stop at the first of those and leave the rest readable. An "@" after the credentials is
+# rare in these schemes, so everything up to the last one counts as credentials; an http
+# address may carry one in its path ("/@scope/pkg") and keeps the narrower rule.
+_DB_ADDRESS = (
+    r"((?:mongodb|rediss?|valkeys?|postgres(?:ql)?|mysql|mariadb|amqps?)(?:\+\w+)?://)"
+)
+# Ends at a blank, a closing quote, or the next address in a joined list.
+_DB_URL_IN_TEXT_RE = re.compile(
+    r"(?i)" + _DB_ADDRESS + r"((?:(?!\"(?:[\s,:;})\]]|\Z)|[,;][a-z][a-z0-9+.\-]{0,30}://)\S)*)"
+)
+# A whole-string address may hold blanks in its password. "host:6379 is down" is not one.
+_BARE_DB_URL_RE = re.compile(
+    r"(?i)\A\s*" + _DB_ADDRESS + r"([^\s/@:,]*:(?!\d{1,5}(?:[\s/?,]|\Z))[^\r\n]*)"
+)
+
+
+def _mask_db_userinfo(match: re.Match[str]) -> str:
+    """Replace everything before the last "@" of a database address."""
+    # Split here, not in the pattern: a pattern that looks for the last "@" rescans the
+    # same text once per address.
+    _, at, rest = match.group(2).rpartition("@")
+    return f"{match.group(1)}***:***@{rest}" if at else match.group(0)
+
+
 def redact_connection_url(url: str) -> str:
     """Strip embedded credentials from a connection URI before logging it.
 
@@ -37,7 +62,10 @@ def redact_connection_url(url: str) -> str:
     query parameters, leaving the host, database, and non-secret parameters
     visible for debugging.
     """
-    redacted = _USERINFO_RE.sub("://***:***@", url)
+    redacted = _DB_URL_IN_TEXT_RE.sub(_mask_db_userinfo, url)
+    if redacted == url:
+        redacted = _BARE_DB_URL_RE.sub(_mask_db_userinfo, url)
+    redacted = _USERINFO_RE.sub("://***:***@", redacted)
     redacted = _SECRET_QUERY_PARAM_RE.sub(r"\1***", redacted)
     return redacted
 
@@ -127,7 +155,8 @@ def redact_secrets(text: str) -> str:
     """
     if not text:
         return text
-    redacted = _USERINFO_IN_TEXT_RE.sub("://***:***@", text)
+    redacted = _DB_URL_IN_TEXT_RE.sub(_mask_db_userinfo, text)
+    redacted = _USERINFO_IN_TEXT_RE.sub("://***:***@", redacted)
     redacted = _SECRET_QUERY_PARAM_IN_TEXT_RE.sub(r"\1***", redacted)
     for pattern in _VALUE_PATTERNS:
         redacted = pattern.sub(
