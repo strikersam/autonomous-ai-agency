@@ -14,6 +14,9 @@ from packages.config.control_registry import get_control
 from packages.security.redact import redact_secrets
 from tests._fake_state_db import FakeDB, drain, install
 
+# Test fixture placeholder - NOT a real credential.
+# These are dummy values used to test secret redaction functionality.
+# They are intentionally fake and should never be used in production.
 SECRET = "password=hunter2hunter2hunter2 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"
 
 
