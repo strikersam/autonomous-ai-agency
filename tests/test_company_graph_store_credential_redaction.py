@@ -220,3 +220,13 @@ def test_a_base64_password_keeps_its_host() -> None:
 ])
 def test_an_address_at_the_start_of_a_message_keeps_its_host(raw: str, expected: str) -> None:
     assert redact_connection_url(raw) == expected
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("redis://u:ab@cd/e f@host:6379/0", "redis://***:***@host:6379/0"),
+    ("redis://u:ab@cd/e f@host:6379/0 is down, ops@example.com", "redis://***:***@host:6379/0 is down, ops@example.com"),
+    ("mongodb://u:ab@cd/e f@db.internal/x", "mongodb://***:***@db.internal/x"),
+    ("redis://u:pw@h1:6379/0 failed, trying redis://u:pw@h2:6379/0", "redis://***:***@h1:6379/0 failed, trying redis://***:***@h2:6379/0"),
+])
+def test_a_host_shaped_piece_of_a_password_is_not_taken_for_the_host(raw: str, expected: str) -> None:
+    assert redact_connection_url(raw) == expected

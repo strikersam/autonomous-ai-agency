@@ -51,6 +51,8 @@ _BARE_DB_URL_RE = re.compile(
 _NAMED_VALUE_RE = re.compile(r"(?i)[?&;][\w.\-]*=|(?:token|secret|password|pwd|api[_-]?key)[=:]")
 # An "@" followed by something shaped like a complete host.
 _AT_HOST_RE = re.compile(r"@(?=(?:[\w.\-]+|\[[0-9a-fA-F:.]+\])(?::\d+)?(?:[/?,]|\Z))")
+# A later "@" with a port or path after its host. An email address in the message has neither.
+_AT_SERVER_RE = re.compile(r"@(?=(?:[\w.\-]+|\[[0-9a-fA-F:.]+\])(?::\d|/))")
 
 
 def _mask_db_address(scheme: str, body: str, at: int) -> str:
@@ -74,7 +76,15 @@ def _mask_bare_db_userinfo(match: re.Match[str]) -> str:
     """Same, for an address with blanks: a later "@" may belong to the words after it."""
     body = match.group(2)
     host = _AT_HOST_RE.search(body)
-    return _mask_db_address(match.group(1), body, host.start() if host else body.rfind("@"))
+    if not host:
+        return _mask_db_address(match.group(1), body, body.rfind("@"))
+    at = host.start()
+    # The first host may be a piece of the password ("ab@cd/e f@host:6379"). Losing some
+    # message text is better than showing it. Another address starts its own credentials.
+    next_address = body.find("://", at)
+    for later in _AT_SERVER_RE.finditer(body, at + 1, next_address if next_address >= 0 else len(body)):
+        at = later.start()
+    return _mask_db_address(match.group(1), body, at)
 
 
 def redact_connection_url(url: str) -> str:
