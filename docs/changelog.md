@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **Issue #2301 — Routine backlog — 2026-W53 reviewed** (2026-12-27). Reviewed the issue and associated files/code changes. Release readiness: not ready — outstanding items remain before release.
+
 - **Routine backlog — 2026-W53** (2026-12-27). See GitHub issue #2301.
 
 - **The Doctor deep scan reports the provider chain and the company graph again** (2026-12-27). In `GET /api/diagnostics/deep` (authentication unchanged) the `provider_chain` and `company_graph` sections always returned an import error, because they asked for names that do not exist. `provider_chain` now lists the providers configured through environment variables, in failover order, with each one's real cooldown state. `company_graph` now returns the real number of companies and the storage backend in use. If either check fails, the response carries a short generic message and the detail goes to the server log. Files: `handlers/diagnostics.py`, `tests/test_doctor_provider_and_company_checks.py`, `tests/conftest.py`.
