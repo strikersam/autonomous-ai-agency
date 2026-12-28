@@ -45,6 +45,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from handlers.anthropic_stream import AnthropicBlockStream, sse_event as _sse_event
 from langfuse_obs import emit_chat_observation
 from packages.gateway import token_quota as _gw_quota
 from packages.gateway.context import begin_call, finish_current
@@ -326,13 +327,6 @@ def _build_anthropic_response(
 
 # ─── Anthropic SSE streaming ───────────────────────────────────────────────────
 
-def _sse_event(event_type: str, data: dict[str, Any]) -> bytes:
-    return (
-        f"event: {event_type}\n"
-        f"data: {json.dumps(data, separators=(',', ':'))}\n\n"
-    ).encode("utf-8")
-
-
 async def _stream_anthropic_sse(
     target_url: str,
     forward_headers: dict[str, str],
@@ -370,15 +364,9 @@ async def _stream_anthropic_sse(
             },
         },
     })
-    yield _sse_event("content_block_start", {
-        "type": "content_block_start",
-        "index": 0,
-        "content_block": {"type": "text", "text": ""},
-    })
-    yield _sse_event("ping", {"type": "ping"})
 
     # ── Stream from Ollama ─────────────────────────────────────────────────────
-    text_parts: list[str] = []
+    blocks = AnthropicBlockStream()
     input_tokens = 0
     output_tokens = 0
     ttft_ms: int | None = None
@@ -389,6 +377,8 @@ async def _stream_anthropic_sse(
             if resp.status_code >= 400:
                 error_body = await resp.aread()
                 log.error("Ollama returned %d: %s", resp.status_code, error_body[:500])
+                for event in blocks.open_text():
+                    yield event
                 yield _sse_event("error", {
                     "type": "error",
                     "error": {"type": "api_error", "message": f"Upstream error {resp.status_code}"},
@@ -422,29 +412,26 @@ async def _stream_anthropic_sse(
                         input_tokens = int(u.get("prompt_tokens") or 0)
                         output_tokens = int(u.get("completion_tokens") or 0)
 
-                    # Extract text deltas and emit as Anthropic content_block_delta
                     for ch in (obj.get("choices") or []):
-                        delta = ch.get("delta") or {}
-                        text = delta.get("content")
-                        if isinstance(text, str) and text:
-                            if ttft_ms is None:
-                                ttft_ms = int((time.perf_counter() - start_time) * 1000)
-                            text_parts.append(text)
-                            yield _sse_event("content_block_delta", {
-                                "type": "content_block_delta",
-                                "index": 0,
-                                "delta": {"type": "text_delta", "text": text},
-                            })
+                        events = blocks.feed(ch)
+                        if ttft_ms is None and events:
+                            ttft_ms = int((time.perf_counter() - start_time) * 1000)
+                        for event in events:
+                            yield event
 
     # ── Epilogue events ────────────────────────────────────────────────────────
-    full_text = "".join(text_parts)
-    if not output_tokens and full_text:
-        output_tokens = max(len(full_text) // 4, 1)
+    full_text = blocks.text
+    if not output_tokens and blocks.output_chars:
+        output_tokens = max(blocks.output_chars // 4, 1)
 
-    yield _sse_event("content_block_stop", {"type": "content_block_stop", "index": 0})
+    for event in blocks.close():
+        yield event
     yield _sse_event("message_delta", {
         "type": "message_delta",
-        "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+        "delta": {
+            "stop_reason": _finish_reason_to_stop_reason(blocks.final_finish_reason()),
+            "stop_sequence": None,
+        },
         "usage": {"output_tokens": output_tokens},
     })
     yield _sse_event("message_stop", {"type": "message_stop"})

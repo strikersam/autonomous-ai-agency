@@ -32,6 +32,7 @@ _▶ **[Watch the full 64 s feature tour](artifacts/brag/brag.mp4)**: paste a UR
 
 | Date | Change |
 |------|--------|
+| 2026-12-28 | **Claude Code sees tool calls when it streams** — streamed `/v1/messages` replies now carry the model's tool calls and the real stop reason; before, only text came through. |
 | 2026-12-27 | **The Doctor deep scan shows the provider chain and the company graph** — both sections always returned an import error; they now report the configured providers with their cooldown state, and the number of companies. |
 | 2026-12-26 | **Agents' GitHub branch and pull request tools work** — when an agent uses its GitHub tools to create a branch or open a pull request, the request now reaches GitHub; before, every such call failed. |
 | 2026-12-26 | **v6.0.0** — the agency works on its own: verified pull requests merge themselves, useful ideas get built, and one switch turns it off. The dashboard moved to `/v6` (old links redirect). See the [release notes](docs/releases/v6.0.0.md). |

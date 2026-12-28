@@ -1,3 +1,7 @@
+# NEXT_ACTION — updated 2026-12-28 (daily routine, branch `claude/upbeat-goodall-ollkck`)
+
+**What shipped (PR open):** W53 backlog (#2301) item 1: streamed `/v1/messages` replies carry tool calls and the real `stop_reason` (`handlers/anthropic_stream.py`, tests in `tests/test_anthropic_stream_tool_calls.py`). **Next:** item 2 of #2301 (abandoned streams are not counted), which edits the same function, then items 3 to 5. Open items: the lists below.
+
 # NEXT_ACTION — updated 2026-12-27 (daily routine, branch `claude/upbeat-goodall-wx94f4`)
 
 **What shipped (PR open):** the `provider_chain` and `company_graph` sections of the Doctor deep scan (`GET /api/diagnostics/deep`) always returned an import error; they now read the env-configured provider chain with real cooldowns, and the company store. Tests: `tests/test_doctor_provider_and_company_checks.py`. Open items: the 2026-12-26 list below (item 2 is now reduced to the two names it still lists).
