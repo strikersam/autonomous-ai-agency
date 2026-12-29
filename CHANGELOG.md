@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **Weekly ecosystem scan items for issue #2301** (2026-12-27). Researched ecosystem scan items for issue #2301; no code changes.
+
 ### Added
 
 - **Weekly ecosystem scan for issue #2301** (2026-12-27). Documented findings from the weekly ecosystem scan for issue #2301.

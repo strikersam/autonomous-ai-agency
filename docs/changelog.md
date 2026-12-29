@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **Weekly ecosystem scan items for issue #2301** (2026-12-27). Researched weekly ecosystem scan items for issue #2301; no code changes.
+
 ### Added
 
 - **Weekly ecosystem scan findings for issue #2301** (2026-12-27). Documented current dependency versions, security advisories, and compatibility notes for the ecosystem scan.
