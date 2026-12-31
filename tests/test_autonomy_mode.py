@@ -205,6 +205,53 @@ def test_run_queues_guarded_merge(monkeypatch, on):
     assert merge and "--match-head-commit" in merge[0] and "abc" * 13 + "a" in merge[0] and "--squash" in merge[0]
 
 
+@pytest.mark.parametrize("head,files,queued,leaves", [
+    ("agent/x", "a.py\nkey_store.py\n", True, True),
+    ("agent/x", "a.py\nkey_store.py\n", False, False),
+    ("agent/x", "a.py\n", True, False),
+    ("dependabot/github_actions/x", ".github/workflows/ci.yml\n", True, False),  # has its own workflow
+])
+def test_a_queued_pr_that_gains_a_protected_file_leaves_the_queue(monkeypatch, head, files, queued, leaves):
+    calls = []
+
+    def fake_gh(*args):
+        calls.append(args)
+        if args[1] == "repos/o/r/pulls/7":
+            pr = _pr(head=head, auto_merge={"merge_method": "squash"} if queued else None)
+            pr["head"]["sha"] = "a" * 40
+            return json.dumps(pr)
+        joined = " ".join(args)
+        return files if "/files" in joined else "[]" if "/comments" in joined else '{"statuses": []}'
+
+    monkeypatch.setattr(am, "_gh", fake_gh)
+    assert not am.run("o/r", "7", None).merge  # no verdict for the new commit
+    assert [c for c in calls if c[:2] == ("pr", "merge")] == (
+        [("pr", "merge", "7", "--repo", "o/r", "--disable-auto")] if leaves else [])
+
+
+@pytest.mark.parametrize("failing,code", [("--add-label", 0), ("--disable-auto", 1)])
+def test_leaving_the_queue_comes_first_and_its_failure_is_visible(monkeypatch, failing, code):
+    calls = []
+
+    def fake_gh(*args):
+        calls.append(args)
+        if failing in args:
+            raise am.subprocess.CalledProcessError(1, ["gh", *args], stderr="HTTP 502")
+        if args[1] == "repos/o/r/pulls/7":
+            pr = _pr(auto_merge={"merge_method": "squash"})
+            pr["head"]["sha"] = "a" * 40
+            return json.dumps(pr)
+        joined = " ".join(args)
+        return "key_store.py\n" if "/files" in joined else "[]" if "/comments" in joined else '{"statuses": []}'
+
+    monkeypatch.setattr(am, "_gh", fake_gh)
+    monkeypatch.setenv("REPO", "o/r")
+    monkeypatch.setenv("PR_NUMBER", "7")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert am.main() == code
+    assert any("--disable-auto" in c for c in calls)
+
+
 def _task(title: str, description: str = "", tags: tuple[str, ...] = ()) -> Task:
     return Task(owner_id="u", title=title, description=description, tags=list(tags))
 

@@ -4,17 +4,19 @@
  * 2026-12-31: Altare stopped the backend at 09:03 UTC and nothing started it again.
  */
 import worker from '../../../worker/index.js';
-import { check, freshState, sendPower } from '../../../worker/watchdog.js';
+import { check, freshState, keyProblem, sendPower } from '../../../worker/watchdog.js';
 
 const MIN = 60_000;
 const ENV = { BACKEND_ORIGIN: 'https://app.example', ALTARE_TEAM_ID: 'team', ALTARE_APP_ID: 'app', ALTARE_POWER_TOKEN: 'fake' };
 const TELEGRAM = { ...ENV, TELEGRAM_BOT_TOKEN: 'fake', TELEGRAM_CHAT_ID: '1' };
 const reply = (status, body = {}) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
+const KEY = { scopes: ['servers:power'], team: { id: 'team' }, serverIds: ['app'], expiresAt: '2027-12-31T00:00:00.000Z' };
 const UP = reply(200, { status: 'ok', pong: true, watchdog: true, restart_wanted: false });
 
 /** Runs one check a minute and records [minute, signal]. */
-async function run(minutes, pingAt, { power = () => reply(200, { ok: true }), env = ENV, state = freshState(), onSignal = () => {} } = {}) {
+async function run(minutes, pingAt, { power = () => reply(200, { ok: true }), env = ENV, state = freshState(), onSignal = () => {}, key = () => reply(200, KEY) } = {}) {
   const signals = [];
+  const keyChecks = [];
   const told = [];
   for (let m = 0; m < minutes; m += 1) {
     const fetcher = async (url, init) => {
@@ -24,6 +26,7 @@ async function run(minutes, pingAt, { power = () => reply(200, { ok: true }), en
         return r;
       }
       if (url.includes('telegram')) { told.push(JSON.parse(init.body).text); return reply(200); }
+      if (url === 'https://console.altare.gg/api/api-tokens/self') { keyChecks.push(m); return key(); }
       expect(url).toBe('https://console.altare.gg/api/tenants/team/servers/app/power');
       signals.push([m, JSON.parse(init.body).signal]);
       onSignal(m, signals.at(-1)[1]);
@@ -31,7 +34,7 @@ async function run(minutes, pingAt, { power = () => reply(200, { ok: true }), en
     };
     state = await check(state, env, Date.UTC(2026, 11, 31, 9) + m * MIN, fetcher);
   }
-  return { signals, told, state };
+  return { signals, told, state, keyChecks };
 }
 
 describe('uptime watchdog', () => {
@@ -179,6 +182,60 @@ describe('uptime watchdog', () => {
     const result = await sendPower({ ...ENV, ALTARE_POWER_TOKEN: '' }, 'start', fetcher);
     expect(result.kind).toBe('refused');
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [reply(401), /does not know the key/],
+    [reply(403), /blocking the watchdog itself/],
+    [reply(200, { ...KEY, scopes: ['servers:view'] }), /permission servers:power/],
+    [reply(200, { ...KEY, scopes: ['domains:*', { toString: 1 }] }), /permission servers:power/],
+    [reply(200, { ...KEY, team: { id: 'other' } }), /another Altare team/],
+    [reply(200, { ...KEY, serverIds: ['other'] }), /limited to another app/],
+    [reply(200, { ...KEY, expiresAt: '2027-01-08T00:00:00.000Z' }), /expires on 2027-01-08/],
+  ])('a bad key is told before it is needed, once a day', async (answer, text) => {
+    const { told, keyChecks, signals } = await run(1500, () => UP, { env: TELEGRAM, key: () => answer });
+    expect(keyChecks).toEqual([0, 1440]);
+    expect(told).toHaveLength(2);
+    expect(told[0]).toMatch(text);
+    expect(signals).toEqual([]);
+  });
+
+  test('a good key, also one for every app without an end date, is not mentioned', async () => {
+    for (const good of [KEY, { ...KEY, serverIds: null, expiresAt: null }]) {
+      expect((await run(30, () => UP, { env: TELEGRAM, key: () => reply(200, good) })).told).toEqual([]);
+    }
+  });
+
+  test('no usable answer about the key says nothing and is asked again in an hour', async () => {
+    for (const none of [reply(500), reply(429), reply(200, {}), reply(200, null),
+      reply(200, { ...KEY, expiresAt: { toString: 1 } }), reply(200, { ...KEY, scopes: 'servers:power' })]) {
+      const { told, keyChecks } = await run(70, () => UP, { env: TELEGRAM, key: () => none });
+      expect([told, keyChecks]).toEqual([[], [0, 60]]);
+    }
+  });
+
+  test('a refusal says what is wrong with the key', async () => {
+    const refuse = (key) => run(4, () => reply(502), { env: TELEGRAM, power: () => reply(403), key: () => key });
+    expect((await refuse(reply(200, { ...KEY, scopes: [] }))).told[0]).toMatch(/HTTP 403; the key does not have the permission servers:power\./);
+    expect((await refuse(reply(200, KEY))).told[0]).toMatch(/HTTP 403; the key itself is fine\./);
+    expect((await refuse(reply(500))).told[0]).toMatch(/HTTP 403\. A person/);
+  });
+
+  test('a key answer that keeps changing or breaks does not repeat the message or the signal', async () => {
+    let n = 0;
+    const answers = [reply(401), reply(500), reply(403), reply(200, { ...KEY, expiresAt: { toString: 1 } })];
+    const { told, signals } = await run(300, () => reply(502), {
+      env: TELEGRAM, power: () => reply(403), key: () => answers[(n += 1) % answers.length],
+    });
+    expect(told).toHaveLength(1);
+    expect(signals.map(([m]) => m)).toEqual([2, 32, 62, 92, 122, 152, 182, 212, 242, 272]);
+  });
+
+  test('the key never appears in what it says', async () => {
+    const env = { ...TELEGRAM, ALTARE_POWER_TOKEN: 'alt_secret' };
+    expect(await keyProblem(env, 0, async () => { throw new Error('alt_secret'); })).toBeNull();
+    const { told } = await run(4, () => reply(502), { env, power: () => reply(403), key: () => reply(401) });
+    expect(told.join()).not.toContain('alt_secret');
   });
 
   test('the cron runs it in quiet hours too', async () => {
