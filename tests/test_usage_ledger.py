@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import types
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -51,8 +52,6 @@ async def test_a_recorded_call_shows_in_every_usage_endpoint(db):
 
 
 async def test_a_call_from_yesterday_evening_is_inside_the_last_24_hours(db):
-    from datetime import datetime, timedelta, timezone
-
     row = usage_ledger.build_row("m", 5, 5)
     row["timestamp"] = datetime.now(timezone.utc) - timedelta(hours=23, minutes=50)
     await db.get_db().local_metrics.insert_one(row)
@@ -79,6 +78,79 @@ async def test_rows_survive_a_failed_write_without_duplicates(db, monkeypatch):
 async def test_the_gateway_path_does_not_store_a_second_row(db):
     _call(persist=False)
     assert (await db.observability_metrics(user=ADMIN))["summary_24h"]["total_requests"] == 0
+
+
+async def test_a_proxied_call_is_stored_once_without_mongo_or_langfuse(db, monkeypatch):
+    from langfuse_obs import emit_chat_observation
+
+    monkeypatch.delenv("MONGO_URL", raising=False)
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    await asyncio.to_thread(
+        emit_chat_observation, email="a@b.test", department="d", key_id=None, model="m1",
+        messages=[], output_text="", prompt_tokens=8, completion_tokens=2)
+    summary = (await db.observability_metrics(user=ADMIN))["summary_24h"]
+    assert (summary["total_requests"], summary["total_tokens"]) == (1, 10)
+
+
+async def test_an_abandoned_stream_is_stored(db):
+    from packages.gateway import context
+
+    token = context._call_var.set(context.GatewayCall(consumer="c", request_id="r"))
+    with pytest.raises(asyncio.CancelledError), context.record_if_abandoned("m1", lambda: (9, 1, False)):
+        raise asyncio.CancelledError
+    context._call_var.reset(token)
+    assert (await db.observability_metrics(user=ADMIN))["summary_24h"]["total_tokens"] == 10
+
+
+async def test_the_newest_rows_survive_paging(db, monkeypatch):
+    monkeypatch.setattr(usage_ledger, "_PAGE", 2)
+    for n in range(5):
+        _call(prompt=n + 1, completion=0)
+        await usage_ledger.flush()
+    assert (await db.observability_metrics(user=ADMIN))["summary_24h"]["total_tokens"] == 15
+    page = (await db.observability_traces(limit=2, offset=0, user=ADMIN))["traces"]
+    assert [t["prompt_tokens"] for t in page] == [5, 4]
+
+
+async def test_a_member_sees_only_their_own_calls(db, monkeypatch):
+    _call()
+    with usage_ledger.identity(email="me@b.test"):
+        _call(prompt=1, completion=1)
+    me = {"_id": "2", "email": "me@b.test", "role": "user"}
+    metrics = await db.observability_metrics(user=me)
+    assert metrics["summary_24h"]["total_tokens"] == 2 and len(metrics["recent_traces"]) == 1
+    assert len((await db.observability_traces(limit=50, offset=0, user=me))["traces"]) == 1
+    usage = await db.observability_usage(period="week", user=me)
+    assert (usage["total_requests"], usage["requests_24h"]) == (1, 1)
+    monkeypatch.setattr(db, "_period_cutoff", lambda p: datetime.now(timezone.utc))
+    assert (await db.observability_usage(period="week", user=me))["requests_24h"] == 0
+
+
+async def test_a_bad_row_does_not_block_and_a_cancelled_write_is_not_lost(db, monkeypatch):
+    stored: dict[str, dict] = {}
+
+    class Col:
+        async def insert_one(self, row):
+            if row["model"] == "bad":
+                raise ValueError("no")
+            if row["model"] == "slow" and row["_id"] not in stored:
+                stored[row["_id"]] = row
+                raise asyncio.CancelledError
+            stored[row["_id"]] = row
+
+        async def create_index(self, *a, **k):
+            return None
+
+    monkeypatch.setattr(usage_ledger, "_collection", lambda: Col())
+    for model in ("bad", "slow", "good"):
+        usage_ledger.store(usage_ledger.build_row(model, 1, 1))
+    await usage_ledger.flush()
+    with pytest.raises(asyncio.CancelledError):
+        await usage_ledger.flush()
+    await usage_ledger.flush()
+    await usage_ledger.flush()
+    assert sorted(r["model"] for r in stored.values()) == ["good", "slow"]
+    assert [r["model"] for r in usage_ledger._buffer] == ["bad"]
 
 
 async def test_the_failover_client_records_usage(db, monkeypatch):

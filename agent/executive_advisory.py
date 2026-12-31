@@ -424,10 +424,10 @@ class AdvisoryMemory:
             seen: dict[str, str] = {}
             # Asking again must not feed the last answer back in: the executives
             # repeated it as if it were a finding instead of thinking afresh.
-            same_question = _mem_key(question)
+            same_question = {_mem_key(question), _digest_key((question or "").strip().lower())}
             for term in _keywords(question)[:3]:
                 for hit in store.search_memories(self._USER, term, limit=limit + 1):
-                    if hit.key != same_question:
+                    if hit.key not in same_question:
                         seen[hit.key] = hit.value
             vals = list(seen.values())[:limit]
             return "\n".join(f"- {v[:200]}" for v in vals)
@@ -458,8 +458,12 @@ def _keywords(text: str) -> list[str]:
 def _mem_key(question: str) -> str:
     # Case, spacing and punctuation do not make it a different question.
     normal = " ".join(re.findall(r"\w+", (question or "").lower()))
-    digest = hashlib.sha256(normal.encode()).hexdigest()
-    return f"advice:{digest[:16]}"
+    return _digest_key(normal)
+
+
+def _digest_key(text: str) -> str:
+    # Advice saved before 2026-12-31 is keyed on the lowercased question itself.
+    return f"advice:{hashlib.sha256(text.encode()).hexdigest()[:16]}"
 
 
 def _compose_context(

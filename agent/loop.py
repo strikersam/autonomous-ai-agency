@@ -38,6 +38,7 @@ from agent.partial_read import PlainRead, has_notice, read_limit as _read_limit,
 from agent.token_budget import BudgetExceededError, TokenBudget
 from agent.truncation_guard import FilteredResponseError, TruncatedResponseError, is_truncated, require_complete
 from packages.governance.audit import scrub
+from packages.ai import usage_ledger
 from packages.ai.cost_tracker import record_anthropic_usage
 from packages.ai.user_token_quota import (
     anthropic_usage_total,
@@ -2493,6 +2494,7 @@ class AgentRunner:
             )
             return history
 
+    @usage_ledger.for_owner
     async def _chat_text(
         self, model: str, messages: list[dict[str, str]], role: str | None = None
     ) -> str:

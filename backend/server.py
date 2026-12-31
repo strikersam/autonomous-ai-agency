@@ -7512,6 +7512,13 @@ def _period_cutoff(period: str) -> datetime:
     return datetime.fromtimestamp(0, tz=timezone.utc)
 
 
+def _usage_scope(user: dict) -> str | None:
+    """The email whose calls *user* may see; ``None`` means everyone's (admins, power users)."""
+    if str(user.get("role", "user")) in {"admin", "power_user"}:
+        return None
+    return str(user.get("email") or "unknown user")
+
+
 async def _load_local_metrics_since(cutoff: datetime) -> list[dict]:
     """Load local_metrics docs since cutoff. Works with both MongoDB and SQLite."""
     docs: list[dict] = []
@@ -7520,25 +7527,7 @@ async def _load_local_metrics_since(cutoff: datetime) -> list[dict]:
         col = get_db().local_metrics
         backend = os.environ.get("STORAGE_BACKEND", "mongo").lower()
         if backend == "sqlite":
-            # SQLite: use find() with a Python-side filter — SQLiteStore
-            # stores timestamps as ISO strings, so we compare via >=.
-            cutoff_iso = cutoff.isoformat() if hasattr(cutoff, 'isoformat') else str(cutoff)
-            all_docs = col.find({}) if hasattr(col, 'find') else []
-            # SQLiteStore.find returns a list (not a cursor)
-            if hasattr(all_docs, 'to_list'):
-                all_docs = await all_docs.to_list(length=100000)
-            elif not isinstance(all_docs, list):
-                all_docs = list(all_docs)
-            for doc in all_docs:
-                ts = doc.get("timestamp")
-                if ts is None:
-                    continue
-                # Compare as strings (ISO format sorts correctly)
-                ts_str = ts.isoformat() if hasattr(ts, 'isoformat') else str(ts).replace(" ", "T", 1)
-                if ts_str >= cutoff_iso:
-                    docs.append(doc)
-            # Sort by timestamp
-            docs.sort(key=lambda d: str(d.get("timestamp", "")))
+            docs = (await usage_ledger.sqlite_rows(col, cutoff))[::-1]
         else:
             # MongoDB: use the cursor with $gte
             cursor = col.find({"timestamp": {"$gte": cutoff}}).sort("timestamp", 1)
@@ -7572,10 +7561,8 @@ async def observability_savings(
 ):
     cutoff = _period_cutoff(period)
     docs = await _load_local_metrics_since(cutoff)
-    user_role = str(user.get("role", "user"))
-    user_email = user.get("email")
-    if user_role not in {"admin", "power_user"} and user_email:
-        docs = [doc for doc in docs if doc.get("email") == user_email]
+    if own := _usage_scope(user):
+        docs = [doc for doc in docs if doc.get("email") == own]
 
     total_saved = round(sum(float(doc.get("cost_usd") or 0.0) for doc in docs), 4)
     total_tokens = sum(int(doc.get("prompt_tokens") or 0) + int(doc.get("completion_tokens") or 0) for doc in docs)
@@ -7663,10 +7650,8 @@ async def observability_savings(
 async def observability_usage(period: str = "month", user: dict = Depends(get_current_user)):
     cutoff = _period_cutoff(period)
     docs = await _load_local_metrics_since(cutoff)
-    user_role = str(user.get("role", "user"))
-    user_email = user.get("email")
-    if user_role not in {"admin", "power_user"} and user_email:
-        docs = [doc for doc in docs if doc.get("email") == user_email]
+    if own := _usage_scope(user):
+        docs = [doc for doc in docs if doc.get("email") == own]
 
     by_model: dict[str, dict] = {}
     for doc in docs:
@@ -7681,7 +7666,7 @@ async def observability_usage(period: str = "month", user: dict = Depends(get_cu
     requests_24h = 0
     try:
         day_cutoff = _period_cutoff("day")
-        requests_24h = len([doc for doc in await _load_local_metrics_since(day_cutoff) if user_role in {"admin", "power_user"} or doc.get("email") == user_email])
+        requests_24h = len([doc for doc in await _load_local_metrics_since(day_cutoff) if own is None or doc.get("email") == own])
     except Exception:
         requests_24h = len(docs)
 
@@ -7847,28 +7832,14 @@ async def observability_metrics(user: dict = Depends(get_current_user)):
     """Fetch basic usage metrics from the local_metrics collection."""
     now = datetime.now(timezone.utc)
     day_ago = now - timedelta(days=1)
+    own = _usage_scope(user)
 
     await usage_ledger.flush()
     col = get_db().local_metrics
     backend = os.environ.get("STORAGE_BACKEND", "mongo").lower()
     if backend == "sqlite":
-        # SQLite: no $aggregate support — compute summary in Python
-        all_docs = col.find({}) if hasattr(col, 'find') else []
-        if hasattr(all_docs, 'to_list'):
-            all_docs = await all_docs.to_list(length=100000)
-        elif not isinstance(all_docs, list):
-            all_docs = list(all_docs)
-        day_cutoff = datetime.now(timezone.utc) - timedelta(days=1)
-        day_cutoff_iso = day_cutoff.isoformat()
-        recent_docs = []
-        for doc in all_docs:
-            ts = doc.get("timestamp")
-            ts_str = ts.isoformat() if hasattr(ts, 'isoformat') else str(ts).replace(" ", "T", 1)
-            if ts_str >= day_cutoff_iso:
-                recent_docs.append(doc)
+        recent_docs = await usage_ledger.sqlite_rows(col, day_ago, own)
         summary = usage_ledger.summarise(recent_docs)
-        # Recent activity (last 10, sorted by timestamp desc)
-        recent_docs.sort(key=lambda d: str(d.get("timestamp", "")), reverse=True)
         recent = []
         for m in recent_docs[:10]:
             m["_id"] = str(m.get("_id", ""))
@@ -7877,12 +7848,12 @@ async def observability_metrics(user: dict = Depends(get_current_user)):
             recent.append(m)
     else:
         # MongoDB: use aggregate pipeline
-        cursor = col.aggregate(usage_ledger.group_pipeline(day_ago))
+        cursor = col.aggregate(usage_ledger.group_pipeline(day_ago, own))
         summary = usage_ledger.summarise(await cursor.to_list(length=1000))
 
         # Recent activity
         recent = []
-        async for m in col.find({}).sort("timestamp", -1).limit(10):
+        async for m in col.find({"email": own} if own else {}).sort("timestamp", -1).limit(10):
             m["_id"] = str(m["_id"])
             m["timestamp"] = m["timestamp"].isoformat()
             recent.append(m)
@@ -7904,21 +7875,15 @@ async def observability_traces(
     Falls back to an empty list when Langfuse is not configured (local-only mode).
     """
     traces: list[dict] = []
+    own = _usage_scope(user)
+    scope = {"email": own} if own else {}
     await usage_ledger.flush()
     try:
         col = get_db().local_metrics
         backend = os.environ.get("STORAGE_BACKEND", "mongo").lower()
         if backend == "sqlite":
-            # SQLite: load all, sort in Python, apply skip+limit
-            all_docs = col.find({}) if hasattr(col, 'find') else []
-            if hasattr(all_docs, 'to_list'):
-                all_docs = await all_docs.to_list(length=100000)
-            elif not isinstance(all_docs, list):
-                all_docs = list(all_docs)
-            # Sort by timestamp descending
-            all_docs.sort(key=lambda d: str(d.get("timestamp", "")), reverse=True)
-            # Apply skip + limit
-            limited = all_docs[offset:offset + max(1, min(limit, 200))]
+            page = max(1, min(limit, 200))
+            limited = await col.find(scope).sort("created_at", -1).skip(offset).limit(page).to_list(length=page)
             for m in limited:
                 m["_id"] = str(m.get("_id", ""))
                 if hasattr(m.get("timestamp"), "isoformat"):
@@ -7927,7 +7892,7 @@ async def observability_traces(
         else:
             # MongoDB: use cursor with sort/skip/limit
             cursor = (
-                col.find({})
+                col.find(scope)
                 .sort("timestamp", -1)
                 .skip(offset)
                 .limit(max(1, min(limit, 200)))

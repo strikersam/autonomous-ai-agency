@@ -14,10 +14,6 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
-try:
-    from pymongo import MongoClient
-except ImportError:
-    MongoClient = None
 
 from commercial_equivalent import estimate_commercial_equivalent_usd
 
@@ -437,27 +433,15 @@ def _emit_sdk(
     # No flush(): the SDK sends in the background, and a flush would wait for every other chat's entries.
 
 
-_local_client: tuple[str, Any] | None = None
-_local_client_lock = threading.Lock()
-
-
 def _store_local_row(model: str, prompt_tokens: int, completion_tokens: int, **fields: Any) -> None:
-    """Store a proxied call's row for the dashboard. Runs in a worker thread; never raises."""
-    global _local_client
-    mongo_url = os.environ.get("MONGO_URL")
-    if not mongo_url or not MongoClient:
-        return
+    """Queue a proxied call's row for the dashboard; the async caller flushes it. Never raises."""
     try:
+        from packages.ai import usage_ledger
         from packages.ai.cost_tracker import cost_for_tokens
-        from packages.ai.usage_ledger import COLLECTION, build_row
 
-        row = build_row(model, prompt_tokens, completion_tokens, tag="gateway",
-                        spend_usd=cost_for_tokens(model, prompt_tokens, completion_tokens), **fields)
-        with _local_client_lock:
-            if _local_client is None or _local_client[0] != mongo_url:
-                _local_client = (mongo_url, MongoClient(mongo_url, serverSelectionTimeoutMS=2000))
-            client = _local_client[1]
-        client[os.environ.get("DB_NAME", "llm_wiki_dashboard")][COLLECTION].insert_one(row)
+        usage_ledger.store(usage_ledger.build_row(
+            model, prompt_tokens, completion_tokens, tag="gateway",
+            spend_usd=cost_for_tokens(model, prompt_tokens, completion_tokens), **fields))
     except Exception as exc:  # noqa: BLE001 - metrics must never fail a request
         log.debug("Local metrics persistence failed: %s", exc)
 
