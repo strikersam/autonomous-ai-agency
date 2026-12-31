@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- Rotate test secrets via environment variables (2026-07-22)
+
 - Test fixture comment in `tests/test_state_persistence_offload.py` now states that its fake credential values are not a real credential.
 ### Documentation
 - Add JSON schema definition for routine backlog items in `docs/backlog_schema.md`.

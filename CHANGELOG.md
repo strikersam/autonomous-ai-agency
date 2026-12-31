@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- Replace hard-coded test secret with environment variable `TEST_OFFLOAD_SECRET` plus fallback dummy value (2025-01-15)
+
 - Test fixture comment in `tests/test_state_persistence_offload.py` now states that its fake credential values are not a real credential.
 ### Documentation
 - Add JSON schema definition for routine backlog items in `docs/backlog_schema.md`.
