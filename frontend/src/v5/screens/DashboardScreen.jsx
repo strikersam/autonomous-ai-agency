@@ -203,8 +203,9 @@ function CostWidget({ data, loading, error, onRetry }) {
           <Sparkline values={trend} height={48} />
         </div>
       )}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: hasRatio ? 12 : 0 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8, marginBottom: hasRatio ? 12 : 0 }}>
         {[
+          { label: 'Est. spend (24h)', value: data.spend, color: 'var(--text-primary)' },
           { label: 'Cost saved (24h)', value: data.saved, color: 'var(--success)' },
           { label: 'Requests (24h)', value: (data.requests || 0).toLocaleString(), color: 'var(--accent)' },
           { label: 'Tokens (24h)', value: data.tokens, color: 'var(--violet)' },
@@ -397,7 +398,7 @@ function CostBreakdownWidget({ data, loading, error, onRetry }) {
     <Widget title={hasSpend || rows.length === 0 ? 'Spend by task type' : 'Calls by task type'} loading={loading} error={error} onRetry={onRetry}>
       {rows.length === 0 && !loading && !error && (
         <div style={{ fontSize:13, color: 'var(--text-muted)', fontVariantNumeric:'tabular-nums', lineHeight: 1.6 }}>
-          No tagged LLM calls recorded yet since the last restart.
+          No model calls recorded in the last 24 hours.
         </div>
       )}
       {rows.length > 0 && <BarChart data={rows} height={100} />}
@@ -525,6 +526,7 @@ function DashboardScreen({ onNavigate } = {}) {
     const series = t.time_series || t.buckets || m.time_series || m.buckets || [];
     const trend = Array.isArray(series) ? series.map((b) => Number(b.requests) || 0) : [];
     return {
+      spend: `$${(s.total_spend_usd || 0).toFixed(2)}`,
       saved: `$${saved.toFixed(2)}`,
       requests,
       tokens: fmtTokens(tokens),
@@ -533,6 +535,13 @@ function DashboardScreen({ onNavigate } = {}) {
       trend,
     };
   }, [data.metrics, data.usageTrend]);
+
+  // Stored calls of the last 24h; the in-memory counters are empty after a restart.
+  const taskTypeCost = React.useMemo(() => {
+    const s = data.metrics?.summary_24h || {};
+    if (!Object.keys(s.by_tag || {}).length) return data.costByTag || {};
+    return { by_tag: s.by_tag, totals: { calls: s.total_requests, estimated_cost_usd: s.total_spend_usd } };
+  }, [data.metrics, data.costByTag]);
 
   // Task status breakdown for the distribution donut.
   const taskBreakdown = React.useMemo(() => {
@@ -772,7 +781,7 @@ function DashboardScreen({ onNavigate } = {}) {
         </ErrorBoundary>
         <ErrorBoundary onRetry={fetchAll} resetKey={String(states.costByTag?.error || '')}>
           <CostBreakdownWidget
-            data={data.costByTag || {}}
+            data={taskTypeCost}
             loading={states.costByTag?.loading}
             error={states.costByTag?.error}
             onRetry={fetchAll}

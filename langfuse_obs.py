@@ -437,6 +437,31 @@ def _emit_sdk(
     # No flush(): the SDK sends in the background, and a flush would wait for every other chat's entries.
 
 
+_local_client: tuple[str, Any] | None = None
+_local_client_lock = threading.Lock()
+
+
+def _store_local_row(model: str, prompt_tokens: int, completion_tokens: int, **fields: Any) -> None:
+    """Store a proxied call's row for the dashboard. Runs in a worker thread; never raises."""
+    global _local_client
+    mongo_url = os.environ.get("MONGO_URL")
+    if not mongo_url or not MongoClient:
+        return
+    try:
+        from packages.ai.cost_tracker import cost_for_tokens
+        from packages.ai.usage_ledger import COLLECTION, build_row
+
+        row = build_row(model, prompt_tokens, completion_tokens, tag="gateway",
+                        spend_usd=cost_for_tokens(model, prompt_tokens, completion_tokens), **fields)
+        with _local_client_lock:
+            if _local_client is None or _local_client[0] != mongo_url:
+                _local_client = (mongo_url, MongoClient(mongo_url, serverSelectionTimeoutMS=2000))
+            client = _local_client[1]
+        client[os.environ.get("DB_NAME", "llm_wiki_dashboard")][COLLECTION].insert_one(row)
+    except Exception as exc:  # noqa: BLE001 - metrics must never fail a request
+        log.debug("Local metrics persistence failed: %s", exc)
+
+
 def emit_chat_observation(
     *,
     email: str,
@@ -453,8 +478,12 @@ def emit_chat_observation(
     task_name: str = "chat completion",
     session_id: str | None = None,
     prompt_id: str | None = None,
+    record_local: bool = True,
 ) -> None:
     """Record one generation in Langfuse (SDK first, then REST fallback).
+
+    The dashboard's own row is stored first, with or without Langfuse;
+    ``record_local=False`` skips it for calls the cost tracker already stored.
 
     Args:
         latency_ms:    Total wall-clock time from request receipt to last byte (ms).
@@ -464,6 +493,12 @@ def emit_chat_observation(
                        Pass ``None`` to omit routing fields (legacy callers).
         task_name:     The name of the action (e.g. "chat completion", "agent planning").
     """
+    if record_local:
+        _store_local_row(
+            model, prompt_tokens, completion_tokens, latency_ms=latency_ms, email=email,
+            department=department, task_name=task_name,
+            provider_id=str((routing_meta or {}).get("provider_id") or ""),
+        )
     if not _langfuse_enabled():
         return
     cost_usd, eq = estimate_commercial_equivalent_usd(model, prompt_tokens, completion_tokens)
@@ -498,29 +533,6 @@ def emit_chat_observation(
         meta["commercial_reference_model"] = eq.commercial_name
     if routing_meta:
         meta.update(routing_meta)
-
-    # Local Metrics Persistence (for Dashboard)
-    mongo_url = os.environ.get("MONGO_URL")
-    if mongo_url and MongoClient:
-        try:
-            db_name = os.environ.get("DB_NAME", "llm_wiki_dashboard")
-            client = MongoClient(mongo_url, serverSelectionTimeoutMS=2000)
-            db = client[db_name]
-            db.local_metrics.insert_one({
-                "timestamp": datetime.now(timezone.utc),
-                "email": email,
-                "department": department,
-                "model": model,
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
-                "latency_ms": latency_ms,
-                "cost_usd": round(cost_usd, 6),
-                "task_name": task_name,
-                "trace_id": meta.get("trace_id") or str(uuid.uuid4())
-            })
-            client.close()
-        except Exception as e:
-            log.debug("Local metrics persistence failed: %s", e)
 
     def _emit_http_only() -> None:
         try:

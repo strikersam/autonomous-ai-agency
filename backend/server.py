@@ -74,6 +74,7 @@ from packages.ai.router import (
     extract_openai_text,
 )
 from langfuse_obs import emit_chat_observation
+from packages.ai import usage_ledger
 from runtimes.api import runtime_router
 from router import get_router as _get_model_router
 from runtimes.manager import get_runtime_manager
@@ -5319,25 +5320,27 @@ async def call_llm(
         provider = _fallback_local_provider_record()
     provider_type = str(provider.get("type") or "openai-compatible")
     started_at = datetime.now(timezone.utc)
+    who = {k: (observation or {}).get(k) for k in ("email", "department", "task_name")}
     try:
         router, policy, primary_provider = await _build_provider_router(
             primary_provider_id=str(provider.get("provider_id") or "") or None,
             allow_commercial_fallback_once=allow_commercial_fallback_once,
         )
-        result = await router.chat_completion(
-            {
-                "model": model
-                or primary_provider.get("default_model")
-                or provider.get("default_model")
-                or OLLAMA_MODEL,
-                "messages": messages,
-                "temperature": temperature,
-                "stream": False,
-            },
-            max_retries=max_retries,
-            provider_timeout_sec=provider_timeout_sec,
-            allow_commercial_fallback=policy["allow_commercial_fallback"],
-        )
+        with usage_ledger.identity(**who):
+            result = await router.chat_completion(
+                {
+                    "model": model
+                    or primary_provider.get("default_model")
+                    or provider.get("default_model")
+                    or OLLAMA_MODEL,
+                    "messages": messages,
+                    "temperature": temperature,
+                    "stream": False,
+                },
+                max_retries=max_retries,
+                provider_timeout_sec=provider_timeout_sec,
+                allow_commercial_fallback=policy["allow_commercial_fallback"],
+            )
         response_payload = result.response.json()
         response_text = extract_openai_text(response_payload)
         if observation:
@@ -5360,6 +5363,7 @@ async def call_llm(
                         "attempt_count": len(result.attempts),
                     },
                     task_name=str(observation.get("task_name") or "chat completion"),
+                    record_local=False,  # the router's cost hook stored it
                 )
             except Exception as exc:
                 log.warning("Langfuse emit failed for hosted chat: %s", exc)
@@ -5393,15 +5397,16 @@ async def call_llm(
                 failover_chat_completion,
             )
 
-            fo = await failover_chat_completion(
-                {
-                    "model": model or OLLAMA_MODEL,
-                    "messages": messages,
-                    "temperature": temperature,
-                    "stream": False,
-                },
-                timeout_sec=provider_timeout_sec,
-            )
+            with usage_ledger.identity(**who):
+                fo = await failover_chat_completion(
+                    {
+                        "model": model or OLLAMA_MODEL,
+                        "messages": messages,
+                        "temperature": temperature,
+                        "stream": False,
+                    },
+                    timeout_sec=provider_timeout_sec,
+                )
         except BrainFailoverExhausted as failover_exc:
             log.exception(
                 "LLM provider fallback exhausted, brain-failover chain also "
@@ -7510,6 +7515,7 @@ def _period_cutoff(period: str) -> datetime:
 async def _load_local_metrics_since(cutoff: datetime) -> list[dict]:
     """Load local_metrics docs since cutoff. Works with both MongoDB and SQLite."""
     docs: list[dict] = []
+    await usage_ledger.flush()
     try:
         col = get_db().local_metrics
         backend = os.environ.get("STORAGE_BACKEND", "mongo").lower()
@@ -7550,6 +7556,11 @@ async def _load_local_metrics_since(cutoff: datetime) -> list[dict]:
 def _to_dt(value: object) -> Optional[datetime]:
     if isinstance(value, datetime):
         return value.astimezone(timezone.utc)
+    if isinstance(value, str):  # SQLite stores timestamps as ISO strings
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+        except ValueError:
+            return None
     return None
 
 
@@ -7837,20 +7848,7 @@ async def observability_metrics(user: dict = Depends(get_current_user)):
     now = datetime.now(timezone.utc)
     day_ago = now - timedelta(days=1)
 
-    # 24h Aggregation
-    pipeline = [
-        {"$match": {"timestamp": {"$gte": day_ago}}},
-        {
-            "$group": {
-                "_id": None,
-                "total_requests": {"$sum": 1},
-                "total_tokens": {
-                    "$sum": {"$add": ["$prompt_tokens", "$completion_tokens"]}
-                },
-                "total_savings_usd": {"$sum": "$cost_usd"},
-            }
-        },
-    ]
+    await usage_ledger.flush()
     col = get_db().local_metrics
     backend = os.environ.get("STORAGE_BACKEND", "mongo").lower()
     if backend == "sqlite":
@@ -7863,22 +7861,12 @@ async def observability_metrics(user: dict = Depends(get_current_user)):
         day_cutoff = datetime.now(timezone.utc) - timedelta(days=1)
         day_cutoff_iso = day_cutoff.isoformat()
         recent_docs = []
-        total_requests = 0
-        total_tokens = 0
-        total_savings = 0.0
         for doc in all_docs:
             ts = doc.get("timestamp")
             ts_str = ts.isoformat() if hasattr(ts, 'isoformat') else str(ts)
             if ts_str >= day_cutoff_iso:
-                total_requests += 1
-                total_tokens += int(doc.get("prompt_tokens") or 0) + int(doc.get("completion_tokens") or 0)
-                total_savings += float(doc.get("cost_usd") or 0.0)
                 recent_docs.append(doc)
-        summary = {
-            "total_requests": total_requests,
-            "total_tokens": total_tokens,
-            "total_savings_usd": round(total_savings, 6),
-        }
+        summary = usage_ledger.summarise(recent_docs)
         # Recent activity (last 10, sorted by timestamp desc)
         recent_docs.sort(key=lambda d: str(d.get("timestamp", "")), reverse=True)
         recent = []
@@ -7889,14 +7877,8 @@ async def observability_metrics(user: dict = Depends(get_current_user)):
             recent.append(m)
     else:
         # MongoDB: use aggregate pipeline
-        cursor = col.aggregate(pipeline)
-        agg = await cursor.to_list(length=1)
-        summary = (
-            agg[0]
-            if agg
-            else {"total_requests": 0, "total_tokens": 0, "total_savings_usd": 0}
-        )
-        summary.pop("_id", None)
+        cursor = col.aggregate(usage_ledger.group_pipeline(day_ago))
+        summary = usage_ledger.summarise(await cursor.to_list(length=1000))
 
         # Recent activity
         recent = []
@@ -7922,6 +7904,7 @@ async def observability_traces(
     Falls back to an empty list when Langfuse is not configured (local-only mode).
     """
     traces: list[dict] = []
+    await usage_ledger.flush()
     try:
         col = get_db().local_metrics
         backend = os.environ.get("STORAGE_BACKEND", "mongo").lower()

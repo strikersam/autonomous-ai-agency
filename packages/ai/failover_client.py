@@ -579,6 +579,25 @@ def _parse_success(resp: httpx.Response) -> tuple[str, int, int]:
     )
 
 
+def _record_usage(
+    provider_id: str, model: str, payload: dict[str, Any], resp: httpx.Response,
+    prompt_tokens: int, completion_tokens: int, latency_ms: int,
+) -> None:
+    """Count the call in the cost tracker, as ``ProviderRouter`` does. Never raises."""
+    try:
+        from packages.ai.cost_tracker import cached_prompt_tokens, record_usage
+        from router.classifier import classify_task
+
+        record_usage(
+            model, provider_id=provider_id, prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens, latency_ms=latency_ms,
+            cached_tokens=cached_prompt_tokens(resp.json().get("usage") or {}),
+            tag=str(classify_task(messages=payload.get("messages") or []) or "untagged"),
+        )
+    except Exception as exc:  # noqa: BLE001 — accounting must not fail a good reply
+        log.debug("brain_failover: usage not recorded: %s", exc)
+
+
 def _finish_reason(resp: httpx.Response) -> str | None:
     """The first choice's ``finish_reason`` from a 2xx body, or None."""
     try:
@@ -724,6 +743,8 @@ async def _try_provider(
                     provider.id, exc,
                 )
                 continue
+            _record_usage(provider.id, try_model, payload, resp, prompt_tokens,
+                          completion_tokens, call_ms)
             return (
                 FailoverResult(
                     text=text,

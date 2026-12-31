@@ -106,6 +106,7 @@ function LogsScreen() {
   const [data, states] = useSafeData(null, {
     activity: '/api/activity?limit=50',
     metrics:  '/api/observability/metrics',
+    traces:   '/api/observability/traces?limit=50',
     dashUrl:  '/api/observability/dashboard-url',
   }, { refreshMs: 30000 });
 
@@ -117,7 +118,13 @@ function LogsScreen() {
   const summary24h  = metrics.summary_24h || {};
   const latencies   = (metrics.recent_traces || []).map(t => Number(t.latency_ms)).filter(n => n > 0);
   const totalTokens = summary24h.total_tokens || metrics.total_tokens || 0;
-  const totalCost   = summary24h.total_savings_usd || metrics.total_cost || 0;
+  const totalCost   = summary24h.total_spend_usd || 0;
+  const calls       = (data.traces?.traces || []).map(t => ({
+    ...t,
+    actor: t.agent,
+    tokens: (t.prompt_tokens || 0) + (t.completion_tokens || 0),
+    message: [t.task_name, t.spend_usd > 0 ? `$${t.spend_usd.toFixed(4)}` : 'no charge'].filter(Boolean).join(' · '),
+  }));
   const avgLatency  = latencies.length ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : (metrics.avg_latency_ms || 0);
   const errorCount  = errors.length;
 
@@ -135,9 +142,9 @@ function LogsScreen() {
           </div>
           <div style={{ display:'flex', gap:10, flexWrap:'wrap' }}>
             {[
-              { label:'Tokens', value:totalTokens > 0 ? totalTokens.toLocaleString() : '—', color:'var(--accent)' },
+              { label:'Tokens (24h)', value:totalTokens > 0 ? totalTokens.toLocaleString() : '—', color:'var(--accent)' },
               { label:'Avg latency', value:avgLatency > 0 ? `${avgLatency}ms` : '—', color:'var(--success)' },
-              { label:'Cost', value:totalCost > 0 ? `$${totalCost.toFixed(3)}` : '—', color:totalCost>0?'var(--warning)':'var(--success)' },
+              { label:'Est. cost (24h)', value:totalTokens > 0 ? `$${totalCost.toFixed(3)}` : '—', color:totalCost>0?'var(--warning)':'var(--success)' },
               { label:'Errors', value:errorCount, color:errorCount>0?'var(--danger)':'var(--success)' },
             ].map(s => (
               <div key={s.label} style={{ padding:'8px 12px', borderRadius:12, background:'color-mix(in oklab, var(--ink) 4%, transparent)', border:'1px solid color-mix(in oklab, var(--ink) 8%, transparent)', textAlign:'center' }}>
@@ -150,6 +157,7 @@ function LogsScreen() {
         <div style={{ display:'flex', gap:4, marginBottom:0 }}>
           {[
             { id:'activity', label:'Activity' },
+            { id:'calls',    label:'Model calls' },
             { id:'errors',   label:'Errors', badge: errorCount },
           ].map(t => (
             <button key={t.id} onClick={() => setTab(t.id)} style={{
@@ -175,6 +183,20 @@ function LogsScreen() {
           <div style={{ padding:'16px', margin:'12px', borderRadius:10, background:'color-mix(in oklab, var(--danger) 7%, transparent)', border:'1px solid color-mix(in oklab, var(--danger) 18%, transparent)', fontSize:13, color:'var(--danger)' }}>
             Could not load activity log: {actError}
           </div>
+        )}
+
+        {tab === 'calls' && !states.traces?.loading && (
+          <>
+            {states.traces?.error && (
+              <div style={{ padding:'16px', fontSize:13, color:'var(--danger)' }}>Could not load model calls: {states.traces.error}</div>
+            )}
+            {calls.length === 0 && !states.traces?.error && (
+              <div style={{ padding:'32px', textAlign:'center', color:'var(--text-muted)', fontSize:14 }}>
+                No model calls recorded yet. Each completed call appears here with its tokens, time and cost.
+              </div>
+            )}
+            {calls.map((entry, i) => <ActivityRow key={entry._id || i} entry={entry}/>)}
+          </>
         )}
 
         {tab === 'activity' && !loading && (

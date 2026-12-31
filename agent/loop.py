@@ -38,6 +38,7 @@ from agent.partial_read import PlainRead, has_notice, read_limit as _read_limit,
 from agent.token_budget import BudgetExceededError, TokenBudget
 from agent.truncation_guard import FilteredResponseError, TruncatedResponseError, is_truncated, require_complete
 from packages.governance.audit import scrub
+from packages.ai.cost_tracker import record_anthropic_usage
 from packages.ai.user_token_quota import (
     anthropic_usage_total,
     ensure_user_within_quota,
@@ -2697,11 +2698,11 @@ class AgentRunner:
                             out_parts.append(block.text)
                     out_text = "\n".join(out_parts)
 
+                    _pt, _ct = record_anthropic_usage(use_model, "anthropic", resp)
                     # Try to emit Langfuse observation asynchronously
                     if self.email:
                         try:
                             from langfuse_obs import emit_chat_observation
-                            usage = {}
                             await asyncio.to_thread(
                                 emit_chat_observation,
                                 email=self.email,
@@ -2710,10 +2711,11 @@ class AgentRunner:
                                 model=use_model,
                                 messages=messages,
                                 output_text=out_text,
-                                prompt_tokens=int(usage.get("prompt_tokens") or 0),
-                                completion_tokens=int(usage.get("completion_tokens") or 0),
+                                prompt_tokens=_pt,
+                                completion_tokens=_ct,
                                 latency_ms=0,
                                 task_name="agent-task",
+                                record_local=False,
                             )
                         except Exception:  # nosec B110 -- KPI tracking is best-effort
                             pass
@@ -2775,6 +2777,7 @@ class AgentRunner:
                             if getattr(block, "type", None) == "text":
                                 out_parts.append(block.text)
                         out_text = "\n".join(out_parts)
+                        _pt, _ct = record_anthropic_usage(bedrock_model, "bedrock", resp)
                         if self.email:
                             try:
                                 from langfuse_obs import emit_chat_observation
@@ -2786,10 +2789,11 @@ class AgentRunner:
                                     model=bedrock_model,
                                     messages=messages,
                                     output_text=out_text,
-                                    prompt_tokens=0,
-                                    completion_tokens=0,
+                                    prompt_tokens=_pt,
+                                    completion_tokens=_ct,
                                     latency_ms=0,
                                     task_name="agent-task",
+                                    record_local=False,
                                 )
                             except Exception:  # nosec B110 -- KPI tracking is best-effort
                                 pass
@@ -2867,6 +2871,7 @@ class AgentRunner:
             anth_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
             pt_anth = int(anth_usage.get("input_tokens") or 0)
             ct_anth = int(anth_usage.get("output_tokens") or 0)
+            record_anthropic_usage(model, "anthropic", data, latency_ms=duration_ms)
             if self.email:
                 try:
                     from langfuse_obs import emit_chat_observation
@@ -2882,6 +2887,7 @@ class AgentRunner:
                         completion_tokens=ct_anth,
                         latency_ms=duration_ms,
                         task_name="agent-task",
+                        record_local=False,
                     )
                 except Exception:  # nosec B110 -- KPI tracking is best-effort
                     pass
@@ -2941,6 +2947,7 @@ class AgentRunner:
                     completion_tokens=fo.completion_tokens,
                     latency_ms=fo.latency_ms,
                     task_name="agent-task",
+                    record_local=False,
                 )
             except Exception as exc:
                 log.debug("Agent Langfuse emit failed: %s", exc)

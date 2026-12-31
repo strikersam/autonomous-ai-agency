@@ -691,6 +691,7 @@ export default function ProviderConsole({
   section = 'all',
 }) {
   const [status, setStatus]   = React.useState(null);
+  const [usage, setUsage]     = React.useState(null);
   const [routed, setRouted]   = React.useState([]);
   const [operator, setOperator] = React.useState(null);
   const [keys, setKeys]         = React.useState(null);
@@ -708,6 +709,8 @@ export default function ProviderConsole({
       // call never holds back routing state. Deferred so a missing export degrades too.
       Promise.resolve().then(() => api.getBrainProviderKeys())
         .then(res => setKeys(res?.data || null), () => {});
+      Promise.resolve().then(() => api.getObservabilityMetrics())
+        .then(res => setUsage(res?.data?.summary_24h || null), () => {});
       const [statusRes, providersRes, brainRes] = await Promise.allSettled([
         api.getLlmStatus(), api.getLlmProviders(), api.getBrainFailoverStatus(),
       ]);
@@ -760,7 +763,9 @@ export default function ProviderConsole({
   const queue = status?.queue || {};
   const cache = status?.cache || {};
   const budget = status?.budget?.budget || {};
-  const totals = status?.budget?.total || {};
+  // Every stored call. The router's own counters miss all traffic it does not carry.
+  const spend24h = usage?.total_spend_usd ?? budget.spend_today_usd ?? 0;
+  const tokens24h = usage?.total_tokens ?? status?.budget?.total?.total_tokens ?? 0;
 
   const totalRateLimits = rows.reduce((sum, r) => sum + (r.rateLimits || 0), 0);
   const liveCount = rows.filter(r => r.sources.includes('routed') && r.available).length;
@@ -844,9 +849,9 @@ marginBottom: 5,
             <StatTile className="pc-metric" label="Queue" value={queue.depth ?? 0}
                       sub={queue.max_depth ? `max ${queue.max_depth}` : ''} />
             <StatTile className="pc-metric" label="Cache" value={`${Math.round((cache.overall_hit_rate || 0) * 100)}%`} sub="hit rate" />
-            <StatTile className="pc-metric" label="Spend" value={`$${(budget.spend_today_usd ?? 0).toFixed(2)}`}
-                      sub={budget.daily_usd ? `of $${budget.daily_usd}/day` : 'today'} />
-            <StatTile className="pc-metric" label="Tokens" value={compact(totals.total_tokens || 0)} sub="this process" />
+            <StatTile className="pc-metric" label="Spend" value={`$${spend24h.toFixed(2)}`}
+                      sub={budget.daily_usd ? `last 24h, budget $${budget.daily_usd}/day` : 'last 24h'} />
+            <StatTile className="pc-metric" label="Tokens" value={compact(tokens24h)} sub="last 24h" />
           </div>
         </div>
       </div>}
