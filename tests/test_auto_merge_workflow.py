@@ -72,3 +72,11 @@ def test_no_workflow_merges_with_admin() -> None:
         if "--admin" in line and not line.lstrip().startswith("#")
     ]
     assert offenders == []
+
+
+def test_the_gate_also_runs_when_the_verdict_failed() -> None:
+    """A push that adds a protected file has no passing verdict; the queued PR must still leave the queue."""
+    verdict = yaml.safe_load((WORKFLOW.parent / "verifier-verdict.yml").read_text(encoding="utf-8"))
+    gate = next(s for s in verdict["jobs"]["verdict"]["steps"] if s.get("name") == "Autonomy merge gate")
+    assert gate["if"] == "${{ !cancelled() }}"
+    assert "synchronize" in verdict[True]["pull_request"]["types"]
