@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added
+- Completed spike evaluating the REDKNOT-MLA cross-prefix deep-state reuse paper and wrote a spike report with recommendation.
+
+- **REDKNOT-MLA cross-prefix deep-state reuse spike completed** — evaluated the REDKNOT-MLA paper on cross-prefix deep-state reuse for multi-head latent attention models; spike report written to `spike/REDKNOT-MLA-cross-prefix-deep-state-reuse.md` with recommendation.
 - Test fixture comment in `tests/test_state_persistence_offload.py` now states that its fake credential values are not a real credential.
 ### Documentation
 - Add JSON schema definition for routine backlog items in `docs/backlog_schema.md`.
