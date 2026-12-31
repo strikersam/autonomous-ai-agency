@@ -1,7 +1,7 @@
 # Graph Report - autonomous-ai-agency  (2026-12-31)
 
 ## Corpus Check
-- 1443 files · ~1,626,355 words
+- 1443 files · ~1,626,488 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 55 file(s) not represented in the graph (top: (none) 21, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `eb4734b5`
+- Built from commit: `bfd6fc87`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1318,16 +1318,16 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Sandbox isolation in production` --references--> `max_depth()`  [INFERRED]
-  docs/configuration-reference.md → packages/config/runs_settings.py
-- `Prime Agent runtime — opt-in external executor` --references--> `RuntimeManager`  [INFERRED]
-  docs/configuration-reference.md → runtimes/manager.py
 - `9. Which runtime adapters run without paid third-party services?` --references--> `RuntimeCapability`  [INFERRED]
   docs/research/local-first-durable-agency-audit.md → runtimes/base.py
 - `Decision` --references--> `ModelRouter`  [INFERRED]
   docs/adr/010-model-routing.md → router/model_router.py
 - `Scope: what was checked` --references--> `MCPClient`  [INFERRED]
   docs/research/mcp-secret-audit-2026-12.md → agent/mcp_client.py
+- `Phase 2 — Review-comment resolution (Codex / CodeRabbit)` --references--> `GitHubClient`  [INFERRED]
+  docs/architecture/autonomous-sdlc-loop.md → packages/bounty/github_client.py
+- `Auto-Registration` --references--> `ToolRegistry`  [INFERRED]
+  .claude/skills/user-research/SKILL.md → agent/capability_registry.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5984,16 +5984,16 @@ Nodes (11): agent_branch_name(), assert_agent_can_merge(), assert_agent_can_writ
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `ProviderRouter`, `gateway.py`, `company_api.py`, `verification.py`, `portfolio_intelligence.py`, `RepoConnection`, `MCPClient`, `._dispatch_tool`, `telegram_bot.py`, `build_tool_prompt`, `NotificationDispatcher`, `Task`, `probe_catalogues.py`, `services/self_heal.py`, `_process_callback`, `get_webhook_info`, `_env_int`?**
-  _High betweenness centrality (0.030) - this node is a cross-community bridge._
+  _High betweenness centrality (0.024) - this node is a cross-community bridge._
 - **What connects `ADR-0008`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.010605533753911878 - nodes in this community are weakly interconnected._
-- **Why does `AgentRunner` connect `AgentRunner` to `proxy.py`, `backend/server.py`, `AgentSessionStore`, `step_files.py`, `failover_client.py`, `WorkspaceTools`, `call_llm`, `ceo_dispatcher.py`, `workflow_orchestrator.py`, `pr_gate.py`, `RepoConnection`, `loop.py`, `empirical_verify.py`, `MCPUnavailableError`, `._dispatch_tool`, `CEODispatcher`, `PolicyEngine`, `GitHubTools`, `agent/code_mode_connectors.py`, `AgentJobRequest`, `build_tool_prompt`, `StuckDetector`, `agent/__init__.py`, `brain_config.py`, `direct_chat.py`, `build_contract`, `LocalWorkspace`, `ContextManager`, `subprocess`, `Universality: case-coverage matrix`, `coordinator.py`, `Any`, `BudgetUsage`, `Security Analysis — local-llm-server`, `race`, `Section-by-Section Acceptance Criteria`, `InternalAgentAdapter`, `Agency Core — Progress & Resume Log`, `Competitor Analysis — Autonomous AI Agency`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `listCompanies()` connect `Completed Task Archive — October 2026` to `api.js`, `WorkspaceTools`, `Glyph`, `AgentsScreen.jsx`?**
+  _High betweenness centrality (0.022) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.03500784929356358 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `Completed Task Archive — October 2026` to `api.js`, `WorkspaceTools`, `Glyph`, `AgentsScreen.jsx`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `proxy.py`, `backend/server.py`, `AgentSessionStore`, `step_files.py`, `failover_client.py`, `WorkspaceTools`, `call_llm`, `ceo_dispatcher.py`, `workflow_orchestrator.py`, `pr_gate.py`, `RepoConnection`, `loop.py`, `empirical_verify.py`, `MCPUnavailableError`, `._dispatch_tool`, `CEODispatcher`, `PolicyEngine`, `GitHubTools`, `agent/code_mode_connectors.py`, `AgentJobRequest`, `build_tool_prompt`, `StuckDetector`, `agent/__init__.py`, `brain_config.py`, `direct_chat.py`, `build_contract`, `LocalWorkspace`, `ContextManager`, `subprocess`, `Universality: case-coverage matrix`, `coordinator.py`, `Any`, `BudgetUsage`, `Security Analysis — local-llm-server`, `race`, `Section-by-Section Acceptance Criteria`, `InternalAgentAdapter`, `Agency Core — Progress & Resume Log`, `Competitor Analysis — Autonomous AI Agency`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Should `model_retirement.py` be split into smaller, more focused modules?**
   _Cohesion score 0.03498467824310521 - nodes in this community are weakly interconnected._
