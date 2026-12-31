@@ -261,7 +261,7 @@ The **Skill Registry** discovers new skills automatically from GitHub repositori
 
 ## HITL approval gates — you stay in control
 
-Verified pull requests merge themselves (green CI plus an independent verifier's pass on the latest commit). PRs touching protected paths wait for your sign-off; deploy tasks and external messages are checked by a reviewer first, or by you with full autonomy off. A merge itself goes live without asking where your hosting deploys the main branch. Anything that spends money, touches secrets or access, or deletes data is held before it runs. Anything that looks like spending waits for you; the review autopilot decides on the rest while it and `AGENCY_FULL_AUTONOMY` are on, and you do otherwise.
+Verified pull requests merge themselves (green CI plus an independent verifier's pass on the latest commit). PRs touching protected paths wait for your sign-off; deploy tasks and external messages are checked by a reviewer first, or by you with full autonomy off. A merge itself goes live without asking where your hosting deploys the main branch. Work that looks like it spends money, touches secrets or access, or deletes data is held before it runs. Spending waits for you; the review autopilot decides on the rest while it and `AGENCY_FULL_AUTONOMY` are on, and you do otherwise.
 
 1. **Agent reaches a decision gate** → pauses, surfaces exactly what will happen (the diff, the deploy command, the email body)
 2. **You choose**: Approve · Deny · Redirect (send back with comments)

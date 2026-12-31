@@ -451,3 +451,11 @@ async def test_a_queued_pull_request_that_gains_a_protected_file_leaves_the_queu
     await agency()
     assert agency.gh.pr["auto_merge"] is None
     assert bool(agency.gh.sent) is bool(queued)
+
+
+async def test_it_leaves_the_queue_also_when_its_newest_verdict_failed(agency):
+    agency.gh.pr.update(auto_merge=QUEUED, mergeable_state="blocked")
+    agency.gh.files = [{"filename": "config/autonomy.yaml", "status": "modified"}]
+    agency.gh.comments[:] = [_verdict(H, "REJECTED")]
+    await agency()
+    assert agency.gh.pr["auto_merge"] is None
