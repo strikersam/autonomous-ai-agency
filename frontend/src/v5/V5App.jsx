@@ -38,6 +38,7 @@ const ALIASES = {
   portfolio: { screen: 'work', sub: 'roadmap' },
   agents: { screen: 'company', sub: 'team' },
   knowledge: { screen: 'company', sub: 'knowledge' },
+  audits: { screen: 'company', sub: 'audits' },
   onboarding: { screen: 'company', sub: 'setup' },
   logs: { screen: 'insights', sub: 'activity' },
   intelligence: { screen: 'insights', sub: 'market' },

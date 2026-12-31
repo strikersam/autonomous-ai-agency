@@ -33,7 +33,7 @@ function Button({ children, primary, ...props }) {
       {...props}
       style={{
         fontSize: 14, fontWeight: 600, padding: '9px 14px', borderRadius: 10, border: primary ? 'none' : LINE,
-        background: primary ? 'var(--accent)' : 'transparent', color: primary ? '#0b0b0f' : 'var(--text)',
+        background: primary ? 'var(--accent)' : 'transparent', color: primary ? 'var(--on-accent)' : 'var(--text)',
         opacity: props.disabled ? 0.55 : 1, cursor: props.disabled ? 'not-allowed' : 'pointer',
       }}
     >

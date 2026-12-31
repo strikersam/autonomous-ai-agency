@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from db import get_store
 from models.seo_audit import SeoAuditReport, SeoAuditRequest
@@ -54,15 +55,18 @@ class OrderRequest(BaseModel):
     def _public_website(cls, value: str) -> str:
         from agent.web_reach import unsafe_target_reason
 
+        if not value.startswith(("http://", "https://")) or unsafe_target_reason(value):
+            raise PydanticCustomError("website_url", "Enter the address of a public website")
         SeoAuditRequest(website_url=value)
-        if unsafe_target_reason(value):
-            raise ValueError("website_url must be a public website")
         return value
 
     @field_validator("repo_url")
     @classmethod
     def _github_repo(cls, value: str) -> str:
-        return f"https://github.com/{parse_repo(value)}" if value else ""
+        try:
+            return f"https://github.com/{parse_repo(value)}" if value else ""
+        except ValueError as exc:
+            raise PydanticCustomError("repo_url", "{reason}", {"reason": str(exc)}) from exc
 
 
 class Order(BaseModel):
@@ -192,7 +196,7 @@ async def _fulfil(order_id: str) -> None:
         await store.audit_order_reports.update_one(
             {"_id": order_id}, {"$set": {"pdf_base64": base64.b64encode(pdf).decode()}}, upsert=True)
         await _save(order_id, status="delivered", delivered_at=_now(), note=note,
-                    health_score=report.health_score, pages_crawled=report.pages_crawled,
+                    health_score=report.health_score, pages_crawled=len(report.pages),
                     code_findings=len(code.findings) if code else None)
     except OrderError as exc:
         await _fail(order_id, str(exc))

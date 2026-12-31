@@ -1,6 +1,6 @@
 # NEXT_ACTION — updated 2026-12-31 (paid audits, local branch `paid-audit-checkout`, based on PR #2356)
 
-**State:** the €199 audit checkout works in test mode (Company → Paid audits). Known limits: public GitHub repositories only; no emails, invoices or public page. **Next:** the operator shows the sample report to 5–10 businesses, sets `PAYPAL_SANDBOX_CLIENT_ID`/`_SECRET` on Altare for a sandbox payment, and asks an accountant about the Partita IVA. Real payments need a registered seller, a PayPal Business account and a separate reviewed change.
+**State:** the €199 audit checkout works in test mode (Company → Paid audits, `/v6/audits`). Known limits: public GitHub repositories only; no emails, invoices or public page. **Next:** the operator shows the sample report to 5–10 businesses, sets `PAYPAL_SANDBOX_CLIENT_ID`/`_SECRET` on Altare for a sandbox payment, and asks an accountant about the Partita IVA. Real payments need a registered seller, a PayPal Business account and a separate reviewed change.
 
 # NEXT_ACTION — updated 2026-12-31 (branch `master-lfzqan`, PR #2356)
 

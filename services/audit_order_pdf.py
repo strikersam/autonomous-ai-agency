@@ -70,7 +70,7 @@ def _summary(report: SeoAuditReport, code: CodeAudit | None, groups: list[FixGro
              note: str, styles) -> list:
     counts = {p: sum(r.issue_priority == p for r in report.rows) for p in _PRIORITY}
     facts = [("Website", report.website_url), ("Date", str(report.completed_at or "")[:10]),
-             ("Pages read", str(report.pages_crawled)), ("Overall score", f"{report.health_score:.0f} out of 100"),
+             ("Pages read", str(len(report.pages))), ("Overall score", f"{report.health_score:.0f} out of 100"),
              ("Problems found", ", ".join(f"{n} {p} priority" for p, n in counts.items()))]
     if code:
         facts.append(("Source code", f"{code.repo}: {len(code.findings)} places to change"))

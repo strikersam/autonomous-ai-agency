@@ -31,7 +31,9 @@ const ALL_TABS = [
  */
 export default function CompanyHub({ initialTab, onNavigate, isAdmin }) {
   const TABS = ALL_TABS.filter(t => isAdmin || !t.adminOnly);
-  const [tab, setTab] = React.useState(TABS.some(t => t.id === initialTab) ? initialTab : 'overview');
+  const [chosen, setTab] = React.useState(initialTab);
+  // Derived, not stored: on a direct link the admin role arrives after the first render.
+  const tab = TABS.some(t => t.id === chosen) ? chosen : 'overview';
   useReportSub('company', tab);
   return (
     <div>
