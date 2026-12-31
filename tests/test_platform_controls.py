@@ -910,3 +910,14 @@ def test_agency_cycle_timeout_is_a_live_control(clean_overrides, monkeypatch):
     for raw, seconds in (("1200", 1200), ("5", 60), ("99999", 3600), ("soon", 900)):
         control_overrides.apply_overrides({"AGENCY_CYCLE_TIMEOUT_SEC": raw})
         assert _cycle_timeout_s() == seconds
+
+
+def test_agency_max_open_prs_is_a_live_control(clean_overrides, monkeypatch):
+    from packages.config import settings
+
+    monkeypatch.setenv("AGENCY_MAX_OPEN_PRS", "5")
+    monkeypatch.setitem(control_overrides._BASE_ENV, "AGENCY_MAX_OPEN_PRS", "5")
+    assert get_control("AGENCY_MAX_OPEN_PRS").live
+    for raw, limit in (("8", 8), ("0", 0), ("99", 50), ("many", 5)):
+        control_overrides.apply_overrides({"AGENCY_MAX_OPEN_PRS": raw})
+        assert settings.agency_max_open_prs == limit

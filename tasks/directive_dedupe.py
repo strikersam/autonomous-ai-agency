@@ -25,6 +25,7 @@ DIRECTIVE_TAG = "agency"
 LLM_DIRECTIVE_TAG = "ceo-directive"
 _SIMILAR = 0.6
 _REPEAT_AFTER_SECONDS = 24 * 3600
+_ISSUE_AGAIN_AFTER_SECONDS = 7 * _REPEAT_AFTER_SECONDS
 _PAGE = 200
 _MAX_PAGES = 5
 _OPEN = (TaskStatus.TODO, TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW,
@@ -129,6 +130,29 @@ def repeats_llm_directive(directive: Any, accepted: list[Any]) -> bool:
 
 def _company(tags: list[str] | None) -> set[str]:
     return {t for t in tags or [] if t.startswith("company:")}
+
+
+async def handled_issue_units(store: Any) -> set[str]:
+    """Tags of the issue pieces with a task that is open or ended within the last week."""
+    from tasks.issue_units import ISSUE_TAG
+
+    ended_since = time.time() - _ISSUE_AGAIN_AFTER_SECONDS
+    found: set[str] = set()
+    for statuses, since in ((_OPEN, 0.0), (_ENDED, ended_since)):
+        for status in statuses:
+            for task in await _directives(store, status, since):
+                found.update(t for t in task.tags or [] if t.startswith(ISSUE_TAG))
+    return found
+
+
+async def issue_unit_reason(store: Any, tags: list[str]) -> str | None:
+    """Why the piece of a GitHub issue named in *tags* needs no new task, or ``None``."""
+    from tasks.issue_units import ISSUE_TAG
+
+    wanted = {t for t in tags if t.startswith(ISSUE_TAG)}
+    if wanted and wanted & await handled_issue_units(store):
+        return f"{', '.join(sorted(wanted))} has a task that is open or ended this week"
+    return None
 
 
 async def _directives(store: Any, status: TaskStatus, since: float) -> list[Any]:

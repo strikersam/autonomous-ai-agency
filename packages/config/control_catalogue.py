@@ -990,6 +990,18 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         minimum=60,
         maximum=3600,
     ),
+    _number(
+        "AGENCY_MAX_OPEN_PRS",
+        "Open agency pull requests before new work waits",
+        "autonomy",
+        "5",
+        "While this many of the agency's own pull requests are open, it queues no "
+        "work that would open another one. Fixes for failing tests and security go "
+        "on. Pull requests that wait for you or are older than three days do not count. 0 = no limit.",
+        live=True,
+        minimum=0,
+        maximum=50,
+    ),
     _toggle("AGENCY_IMPROVEMENT_ENABLED", "Improvement loop", "autonomy", "true", "Continuous self-improvement engine."),
     _toggle("AGENCY_SELF_HEAL_ENABLED", "Self-healing loop", "autonomy", "true", "Diagnose and fix detected failures."),
     _toggle("AGENCY_LOG_MONITOR_ENABLED", "Log monitor loop", "autonomy", "true", "Watch logs and file work from them."),

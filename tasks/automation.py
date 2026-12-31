@@ -59,10 +59,11 @@ class TaskAutomationService:
         if "run-once" not in job_tags:
             last = await self.store.list_of_schedule(job.job_id, limit=1)
             still_open = await self.store.list_of_schedule(job.job_id, statuses=_OPEN)
-        from tasks.directive_dedupe import duplicate_reason
+        from tasks.directive_dedupe import duplicate_reason, issue_unit_reason
         from tasks.improvement_throttle import skip_reason
         reason = (await skip_reason(self.store, job.name, job_tags)
                   or await duplicate_reason(self.store, job.name, job_tags)
+                  or await issue_unit_reason(self.store, job_tags)
                   or _still_open(still_open))
         if reason:
             log.info("Scheduler: not creating a task for %s (%s): %s",

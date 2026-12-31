@@ -10,7 +10,11 @@ takes one step for the oldest pull request that needs one:
 * any other conflict: the task goes back to the agent (at most twice);
 * ready, but not merged for a while (the merge gate could not reach this server): post the
   verdict once more, which starts the gate again;
-* updated by us: verify the new commit again, because a verdict counts for one commit only.
+* updated by us: verify the new commit again, because a verdict counts for one commit only;
+* finished without any verdict: verify it, because the merge gate never takes it otherwise;
+* held up by open comments of review bots: resolve those the verifier judged (tasks/review_threads.py).
+
+Before that, tasks/pr_cleanup.py closes those that nothing will ever merge.
 
 A pull request that already waits in GitHub's merge queue is taken out before it is updated:
 GitHub would merge the new commit as soon as its checks are green, with nobody having verified it.
@@ -44,6 +48,7 @@ _REPORT = "graphify-out/GRAPH_REPORT.md"  # generated: master's version will do
 _VERDICT = re.compile(r"^[ \t*_\-]*verdict\W", re.IGNORECASE | re.MULTILINE)
 # The last lines tasks/independent_verifier.py::verdict_comment writes.
 _PASSED = re.compile(r"\nVerified-head: ([0-9a-f]{40})\nVerdict: PASS(?:\+NOTES)?\s*\Z")
+_FAILED = re.compile(r"\nVerified-head: ([0-9a-f]{40})\nVerdict: FAIL\s*\Z")
 _DONE_SCAN = 500
 _MAX_CHECKS = 3
 _FILES_LIMIT = 300  # GitHub lists no more in a comparison
@@ -71,13 +76,13 @@ class GitHub:
     """The few GitHub calls needed here, for one repository."""
 
     def __init__(self, repo: str, token: str) -> None:
-        self.repo, self._token = repo, token
+        self.repo, self.token = repo, token
 
     async def call(self, method: str, path: str, *, raw: bool = False, **kwargs: Any) -> Any:
         """One request; ``/graphql`` is GitHub's other API, every other path belongs to the repository."""
         if method != "GET" and path != "/graphql" and not may_merge_now():  # /graphql only ever stops a merge
             raise ValueError("full autonomy was switched off")
-        headers = {"Authorization": f"token {self._token}",
+        headers = {"Authorization": f"token {self.token}",
                    "Accept": "application/vnd.github.raw+json" if raw else "application/vnd.github+json"}
         async with httpx.AsyncClient(timeout=20.0) as client:
             base = "" if path == "/graphql" else f"/repos/{self.repo}"
@@ -111,6 +116,16 @@ def passing_verdicts(comments: list[dict[str, Any]], owner: str) -> list[tuple[s
         if match:
             found.append((match[1], comment))
     return found if latest else []
+
+
+def _may_verify(comments: list[dict[str, Any]], owner: str, head: str) -> bool:
+    """Whether a pull request without a pass may be checked: no verdict yet, or our own on an older commit."""
+    given = [c for c in comments if _VERDICT.search(str(c.get("body") or ""))]
+    if not given:
+        return True
+    last = _FAILED.search(str(given[-1]["body"]).replace("\r\n", "\n"))
+    by_us = str((given[-1].get("user") or {}).get("login") or "").lower() == owner.lower()
+    return bool(last) and by_us and last[1] != head and len(given) <= _MAX_ROUNDS
 
 
 def protected(files: set[str]) -> bool:
@@ -222,19 +237,30 @@ async def _merge_by_hand(gh: GitHub, pr: dict[str, Any], files: list[dict[str, A
     return True
 
 
-async def _required_checks(gh: GitHub, pr: dict[str, Any]) -> str:
-    """'failed', 'running' or 'passed' for the checks master requires."""
-    branch = await gh.call("GET", f"/branches/{pr['base']['ref']}")
+async def required_results(gh: GitHub, base: str, sha: str) -> dict[str, str]:
+    """'failed', 'running' or 'passed' on commit *sha* for each check *base* requires; 'missing' without a run."""
+    branch = await gh.call("GET", f"/branches/{base}")
     wanted = set(((branch.get("protection") or {}).get("required_status_checks") or {}).get("contexts") or [])
-    runs = await gh.call("GET", f"/commits/{pr['head']['sha']}/check-runs", params={"per_page": 100})
+    runs = await gh.call("GET", f"/commits/{sha}/check-runs", params={"per_page": 100})
     latest: dict[str, dict[str, Any]] = {}
     # A name can appear twice: skipped by one trigger, really run by another. The real run counts.
     for run in sorted(runs["check_runs"], key=lambda r: (r["conclusion"] != "skipped", r["id"])):
         latest[run["name"]] = run
-    found = [latest[name] for name in wanted if name in latest]
-    if any(r["status"] == "completed" and r["conclusion"] not in ("success", "neutral", "skipped") for r in found):
+    return {name: _ended(latest[name]) if name in latest else "missing" for name in wanted}
+
+
+def _ended(run: dict[str, Any]) -> str:
+    if run["status"] != "completed":
+        return "running"
+    return "passed" if run["conclusion"] in ("success", "neutral", "skipped") else "failed"
+
+
+async def _required_checks(gh: GitHub, pr: dict[str, Any]) -> str:
+    """'failed', 'running' or 'passed' for the checks master requires."""
+    results = set((await required_results(gh, pr["base"]["ref"], pr["head"]["sha"])).values())
+    if "failed" in results:
         return "failed"
-    return "passed" if len(found) == len(wanted) and all(r["status"] == "completed" for r in found) else "running"
+    return "passed" if results <= {"passed"} else "running"
 
 
 async def _send_back(store: Any, workflow: Any, task: Task, problem: str) -> bool:
@@ -246,7 +272,7 @@ async def _send_back(store: Any, workflow: Any, task: Task, problem: str) -> boo
 
 
 async def _verify_again(store: Any, workflow: Any, task: Task, number: int, head: str) -> str | None:
-    """Check the commit our update made; the verifier posts the verdict on the pull request."""
+    """Check commit *head*; the verifier posts the verdict on the pull request."""
     from tasks import independent_verifier as iv
     from tasks.review_autopilot import _RecordedRun
     from tasks.verification import verification_from_run
@@ -259,10 +285,37 @@ async def _verify_again(store: Any, workflow: Any, task: Task, number: int, head
     if run is None or run.get("verifier_gap") or verdict is None:
         return f"#{number}: could not be verified again yet"
     if verdict.passed:
-        return f"#{number}: verified again after the update"
-    await _send_back(store, workflow, task, "After merging the newest master into the pull request: "
+        return f"#{number}: verified"
+    await _send_back(store, workflow, task, "The pull request was checked again: "
                      + ("; ".join(verdict.defects_found or []) or verdict.notes or "the verifier did not pass it"))
-    return f"#{number}: no longer passes after the update, sent back"
+    return f"#{number}: did not pass, sent back"
+
+
+async def _verify_first(gh: GitHub, store: Any, workflow: Any, task: Task, pr: dict[str, Any]) -> str | None:
+    """Verify a finished pull request that nobody looked at.
+
+    The internal agent's runs are judged inside the run, so they could end as Done while their
+    pull request had no verdict on it, and the merge gate waits for one.
+    """
+    if await _required_checks(gh, pr) != "passed":
+        return None
+    return await _verify_again(store, workflow, task, pr["number"], pr["head"]["sha"])
+
+
+async def _settle_threads(gh: GitHub, store: Any, workflow: Any, task: Task, number: int, head: str,
+                          verdict: dict[str, Any]) -> str | None:
+    """Open review comments block the merge: resolve those of bots that *verdict* covered, judge newer ones."""
+    from tasks.independent_verifier import JUDGED_LINE
+    from tasks.review_threads import settle
+
+    if not may_merge_now():
+        return None
+    lines = str(verdict.get("body") or "").splitlines()
+    judged = {seen for line in lines if line.startswith(JUDGED_LINE) for seen in line[len(JUDGED_LINE):].split()}
+    done = await settle(gh.repo, number, gh.token, judged)
+    if done == "unjudged":
+        return await _verify_again(store, workflow, task, number, head)
+    return f"#{number}: review comments resolved after the verifier judged them" if done else None
 
 
 async def _ask_to_merge(gh: GitHub, number: int, passes: list[dict[str, Any]]) -> str | None:
@@ -325,14 +378,19 @@ async def _hanging(gh: GitHub, head: str) -> bool:
 async def _step(gh: GitHub, store: Any, workflow: Any, task: Task, number: int, owner: str) -> str | None:
     """What was done for pull request *number*; None when the next one may be looked at."""
     pr = await gh.call("GET", f"/pulls/{number}")
-    verdicts, head = passing_verdicts(await gh.pages(f"/issues/{number}/comments"), owner), pr["head"]["sha"]
-    if not verdicts or pr["state"] != "open" or len({sha for sha, _ in verdicts}) > _MAX_ROUNDS:
+    comments = await gh.pages(f"/issues/{number}/comments")
+    verdicts, head = passing_verdicts(comments, owner), pr["head"]["sha"]
+    if pr["state"] != "open" or len({sha for sha, _ in verdicts}) > _MAX_ROUNDS:
         return None
-    passed = verdicts[-1][0]
+    if not verdicts and not _may_verify(comments, owner, head):
+        return None
     files = await gh.pages(f"/pulls/{number}/files")
     names = {n for f in files for n in (f["filename"], f.get("previous_filename")) if n}
     if protected(names):
         return None
+    if not verdicts:
+        return await _verify_first(gh, store, workflow, task, pr)
+    passed = verdicts[-1][0]
     if passed != head:
         parents = [p["sha"] for p in (await gh.call("GET", f"/commits/{head}"))["parents"]]
         if len(parents) == 2 and parents[0] == passed:
@@ -353,6 +411,8 @@ async def _step(gh: GitHub, store: Any, workflow: Any, task: Task, number: int, 
         await _send_back(store, workflow, task, "The pull request conflicts with newer changes on master. "
                          "Do the change again on the current code.")
         return f"#{number}: conflicts with master, sent back"
+    if state == "blocked" and checks == "passed":
+        return await _settle_threads(gh, store, workflow, task, number, head, verdicts[-1][1])
     if state in ("clean", "unstable") and checks == "passed" and not pr.get("auto_merge"):
         return await _ask_to_merge(gh, number, [comment for sha, comment in verdicts if sha == head])
     # Updating another one now would only be undone by this one's merge.
@@ -399,6 +459,10 @@ async def keep_mergeable(store: Any, workflow: Any, gh: GitHub | None = None) ->
               if not pr.get("draft") and str(pr["head"]["ref"]).startswith("agent/")]
     if not opened:
         return None
+    from tasks.pr_cleanup import close_one
+
+    if closed := await close_one(gh, store, opened):
+        return closed
     tasks = await _finished_with_pr(store, gh.repo)
     for pr in opened:
         task = _task_of(pr, tasks.get(pr["number"], []))

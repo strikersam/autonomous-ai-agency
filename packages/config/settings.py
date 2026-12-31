@@ -388,6 +388,10 @@ class Settings:
         # cycles whose few brain calls queued behind tasks on a local model.
         self.agency_cycle_timeout_sec_raw: str = os.environ.get("AGENCY_CYCLE_TIMEOUT_SEC", "900")
 
+        # AGENCY_MAX_OPEN_PRS — while this many of the agency's own pull requests
+        # are open, it queues no work that would open another one. 0 = no limit.
+        self.agency_max_open_prs_raw: str = os.environ.get("AGENCY_MAX_OPEN_PRS", "5")
+
         # AGENCY_STATE_PERSISTENCE_ENABLED — mirror the per-user token ledger,
         # sticky approval grants and the tool-output offload store into the
         # shared DB so they survive restarts and hold across workers. Default on.
@@ -777,6 +781,14 @@ class Settings:
             return min(3600, max(60, int(self.agency_cycle_timeout_sec_raw.strip())))
         except (TypeError, ValueError):
             return 900
+
+    @property
+    def agency_max_open_prs(self) -> int:
+        """Open agency pull requests that stop new code work (0-50, 0 = no limit; bad value → 5)."""
+        try:
+            return min(50, max(0, int(self.agency_max_open_prs_raw.strip())))
+        except (TypeError, ValueError):
+            return 5
 
     @property
     def agent_max_explore_calls(self) -> int:

@@ -121,7 +121,8 @@ async def _fetch_github_quick_notes() -> list[dict]:
         {
             "number": i["number"],
             "title": i["title"],
-            "body": (i.get("body") or "")[:800],
+            "body": (i.get("body") or "")[:_ISSUE_BODY_MAX],
+            "author_association": i.get("author_association", ""),
             "labels": [lb["name"] for lb in i.get("labels", [])],
             "created_at": i.get("created_at", ""),
         }
@@ -146,6 +147,9 @@ async def _close_github_issue(number: int, reason: str = "not_planned") -> None:
                 "Accept": "application/vnd.github+json",
             },
         )
+
+
+_ISSUE_BODY_MAX = 40000  # a backlog issue is split into items, so its end counts too
 
 
 def _build_quick_note_instruction(issue: dict) -> str:
@@ -375,6 +379,8 @@ class Agency:
         state_context["learning"] = await ceo_playbook.learning_context()
         # Owner-requested work is never suppressed by what the CEO has learned.
         from tasks.directive_dedupe import repeats_llm_directive
+        from tasks.issue_units import names_listed_issue
+        actionable = self._last_quick_notes.get("actionable", [])
         owner_requested = {d.directive_id for d in qn_directives}
 
         # ── Company-aware CEO assessment ────────────────────────────
@@ -401,7 +407,8 @@ class Agency:
                 None if directive.directive_id in owner_requested
                 else ceo_playbook.should_suppress(directive.title)
             )
-            if directive.title in recent_titles or repeats_llm_directive(directive, deduped):
+            if (directive.title in recent_titles or repeats_llm_directive(directive, deduped)
+                    or names_listed_issue(directive, actionable)):
                 log.debug(
                     "Agency: skipping duplicate directive '%s' (already pending/running)",
                     directive.title,
@@ -412,7 +419,9 @@ class Agency:
                 deduped.append(directive)
                 recent_titles.add(directive.title)
 
-        directives = deduped
+        from tasks.pr_backlog import within_capacity
+
+        directives = await within_capacity(deduped)
         for directive in directives:
             self._directives.append(directive)
             self._dispatch_directive(directive)
@@ -563,24 +572,32 @@ class Agency:
                 log.warning("Agency: could not close issue #%d: %s", issue["number"], exc)
 
         # Dispatch at most one Dev directive per cycle to avoid flooding the queue
-        if actionable:
-            issue = actionable[0]
-            # Use a generic title for all issue types (not just quick-notes)
-            is_quick_note = "quick-note" in issue.get("labels", [])
-            prefix = "quick-note" if is_quick_note else "issue"
-            directives.append(self._make_directive(
-                role=AgentRole.DEV,
-                priority=3,
-                title=f"{prefix} #{issue['number']}: {issue['title'][:50]}",
-                instruction=_build_quick_note_instruction(issue),
-            ))
-            log.info(
-                "Agency: dispatched Dev for %s #%d (%d actionable issues total)",
-                prefix, issue["number"], len(actionable),
-            )
+        from tasks.issue_units import next_unit
+
+        if unit := await next_unit(actionable):
+            directives.append(self._issue_directive(unit))
+            log.info("Agency: dispatched Dev for %s (%d actionable issues total)", unit.tag, len(actionable))
 
         self._last_quick_notes = {"actionable": actionable, "exhausted_closed": closed}
         return directives
+
+    def _issue_directive(self, unit: Any) -> AgentDirective:
+        """The Dev directive for one piece of an open issue, tagged so that it is queued once."""
+        from tasks.issue_units import unit_instruction
+
+        issue = unit.issue
+        # Use a generic title for all issue types (not just quick-notes)
+        prefix = "quick-note" if "quick-note" in issue.get("labels", []) else "issue"
+        item = f" item {unit.item}" if unit.item else ""
+        directive = self._make_directive(
+            role=AgentRole.DEV,
+            priority=3,
+            title=f"{prefix} #{issue['number']}{item}: {unit.title[:50]}",
+            instruction=unit_instruction(unit) if unit.item
+            else _build_quick_note_instruction({**issue, "body": unit.text}),
+        )
+        directive.tags = [unit.tag]
+        return directive
 
     # ── State snapshot ────────────────────────────────────────────────────────
 
@@ -788,6 +805,7 @@ class Agency:
 
     def _dispatch_directive(self, directive: AgentDirective) -> None:
         from tasks.directive_dedupe import LLM_DIRECTIVE_TAG
+        from tasks.issue_units import ISSUE_TAG
         from tasks.verification import REPORT_ONLY_TAG
         from packages.scheduler.scheduler import get_scheduler
         try:
@@ -826,7 +844,7 @@ class Agency:
             # Forward company tags so the task dispatcher routes to
             # the correct company specialists.
             for tag in (directive.tags or []):
-                if tag.startswith("company:") or tag in (LLM_DIRECTIVE_TAG, REPORT_ONLY_TAG):
+                if tag.startswith(("company:", ISSUE_TAG)) or tag in (LLM_DIRECTIVE_TAG, REPORT_ONLY_TAG):
                     job_tags.append(tag)
             job = scheduler.create(
                 name=f"agency: {_name}",
@@ -997,7 +1015,7 @@ Respond ONLY with a valid JSON array. Each directive:
 ## Priority framework
 1 = Test suite broken (blocks all other work)
 2 = Security CVE or auth vulnerability
-3 = User-requested feature (quick-note issues)
+3 = Gap that blocks something users asked for
 4 = Bug causing user-visible failures
 5 = Performance degradation or reliability gap
 6 = Code quality or tech debt that's growing
@@ -1008,10 +1026,11 @@ Respond ONLY with a valid JSON array. Each directive:
 ## Strategic context
 - This is a product used by real users — reliability > features
 - Every agent instruction MUST include: what files to read first, commands to run, how to verify success
-- Never create a directive for a listed trend or a "[Trend]" issue: the portfolio already queues one evaluation for each
+- Never create a directive for a trend or a "[Trend]" issue: the portfolio already queues one evaluation for each
+- Never create a directive for a listed GitHub issue: each one is queued automatically, piece by piece
+- Never ask only for a review, a plan or a changelog note: a directive must change code or tests
 - Never create a directive for something already in-progress or recently resolved
-- If the system is healthy and no quick-note tasks exist, return [] — do not invent work
-- Quick-note GitHub issues (not exhausted) = high-priority user requests; always address before trend work
+- If the system is healthy, return [] — do not invent work
 - After any failing test cycle: first directive must be the test fix, nothing else until green
 - Recent git commits in the state show what changed — use them to spot regressions or opportunities
 - The "Past Decisions" block (when present) is your memory of concluded work — never re-issue a directive for a goal shown there unless new evidence shows it regressed
@@ -1117,12 +1136,8 @@ def _build_ceo_prompt(state: dict[str, Any], cycle: int) -> str:
     if monitor.get("tasks_created", 0) > 0:
         lines.append(f"\n## Runtime Errors: {monitor['tasks_created']} error tasks captured")
 
-    # ── Trends ────────────────────────────────────────────────────────────
-    trends = state.get("top_trends", [])
-    if trends:
-        lines.append(f"\n## AI/Tech Trends (top {min(3, len(trends))})")
-        for t in trends[:3]:
-            lines.append(f"  [{t['source']}] {t['title'][:80]} (relevance={t['relevance_score']:.2f})")
+    # Trends are left out on purpose: the portfolio evaluates each one, and a model that
+    # saw them wrote a second task for the same link in spite of the rule against it.
 
     # ── Scan totals ────────────────────────────────────────────────────────
     lines.append(
@@ -1134,7 +1149,7 @@ def _build_ceo_prompt(state: dict[str, Any], cycle: int) -> str:
     # ── Quick-note tasks (owner-requested features) ───────────────────────
     qn = state.get("quick_notes", {})
     if qn.get("actionable"):
-        lines.append(f"\n## Owner-Requested Features — PRIORITY 3 ({len(qn['actionable'])} open)")
+        lines.append(f"\n## Open GitHub issues ({len(qn['actionable'])}) — already queued, never write a directive for them")
         for i in qn["actionable"][:5]:
             labels = ", ".join(i.get("labels", []))
             lines.append(f"  #{i['number']} [{labels}] {i['title'][:80]}")
@@ -1165,7 +1180,7 @@ def _build_ceo_prompt(state: dict[str, Any], cycle: int) -> str:
         "\n## Instructions\n"
         "Issue directives where there is concrete work to do. "
         "Include exact file paths and commands in every instruction. "
-        "Return [] if all checks pass and no owner tasks exist."
+        "Return [] if all checks pass."
     )
     return "\n".join(lines)
 

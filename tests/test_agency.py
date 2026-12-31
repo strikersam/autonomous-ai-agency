@@ -187,7 +187,7 @@ def test_build_ceo_prompt_includes_context():
     prompt = _build_ceo_prompt(state, cycle=5)
     assert "test_x" in prompt
     assert "CVE in requests" in prompt
-    assert "Ollama v1.0" in prompt
+    assert "Ollama v1.0" not in prompt  # the portfolio evaluates trends; shown here, each became a second task
     assert "cycle 5" in prompt
 
 
