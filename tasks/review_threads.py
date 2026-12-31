@@ -24,11 +24,11 @@ pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage} nodes
 comments(first:50){pageInfo{hasNextPage} nodes{body createdAt author{__typename login}}}}}}}}"""
 _RESOLVE = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"
 _MAX_JUDGED = 20  # with more than this a person looks at the pull request
-_FINDING_CHARS = 1500
+_FINDING_CHARS = 6000  # a longer one is left to a person: the verifier would see only part of it
 # Only known tags: "List<str>" or "x < y" in a finding is text.
 _MARKUP = re.compile(
     r"<!--.*?-->|</?(?:a|b|br|code|dd|details|div|dl|em|h[1-6]|i|img|p|picture|pre|source|span|strong|sub|summary|sup)"
-    r"(?:\s[^<>]*)?/?>", re.DOTALL | re.IGNORECASE)
+    r"(?:\s+[\w:-]+\s*=[^<>]*)?\s*/?>", re.DOTALL | re.IGNORECASE)
 
 
 async def _graphql(token: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
@@ -66,9 +66,9 @@ def fingerprint(thread: dict[str, Any]) -> str:
 
 
 def finding(thread: dict[str, Any]) -> str:
-    """What the bots say in *thread*, as plain text on one line; empty when nothing readable is left."""
+    """What the bots say in *thread*, on one line; empty when nothing readable is left or it is too long."""
     text = " ".join(_MARKUP.sub(" ", "\n".join(c["body"] or "" for c in thread["comments"]["nodes"])).split())
-    return f"{thread.get('path') or 'the change'}: {text[:_FINDING_CHARS]}" if text else ""
+    return f"{thread.get('path') or 'the change'}: {text}" if text and len(text) <= _FINDING_CHARS else ""
 
 
 async def findings_to_judge(repo: str, number: int, token: str | None) -> dict[str, str]:
@@ -90,7 +90,7 @@ async def settle(repo: str, number: int, token: str, judged: set[str]) -> str | 
     None when there is nothing to do or a person has to look.
     """
     threads = await open_threads(repo, number, token)
-    if not threads or len(threads) > _MAX_JUDGED or not all(only_bots(t) for t in threads):
+    if not threads or len(threads) > _MAX_JUDGED or not all(only_bots(t) and finding(t) for t in threads):
         return None
     if any(fingerprint(t) not in judged for t in threads):
         return "unjudged"

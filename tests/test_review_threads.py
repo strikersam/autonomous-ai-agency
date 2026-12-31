@@ -45,6 +45,8 @@ def github(monkeypatch):
     ([_thread((None, BEFORE, "deleted account"))], None, None),
     ([_thread(BOT, more=True)], None, None),
     ([_thread(BOT)] * 21, None, None),
+    ([_thread(BOT, ("Bot", BEFORE, "x" * 6000))], None, None),
+    ([_thread(("Bot", BEFORE, "<!-- x -->"))], None, None),
     ([_thread(BOT, resolved=True)], None, None),
     ([], None, None),
 ])
@@ -59,7 +61,10 @@ async def test_only_threads_the_verifier_saw_are_resolved(github, threads, seen,
     ("<details><summary>Major</summary>SQL injection here</details>", "app.py: Major SQL injection here"),
     ("a <details>b</details> c", "app.py: a b c"),
     ("Use List<str> not x < y: drops tables > always", "app.py: Use List<str> not x < y: drops tables > always"),
+    ("if a<b && c>d then leak", "app.py: if a<b && c>d then leak"),
+    ('<img src="x" width="1"/>a<br/>b', "app.py: a b"),
     ("<!-- only this -->", ""),
+    ("x" * 6001, ""),  # the verifier would see only part of it
 ])
 def test_a_finding_keeps_its_text(body, text):
     assert rt.finding(_thread(("Bot", BEFORE, body))) == text
