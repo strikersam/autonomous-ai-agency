@@ -9,6 +9,11 @@
   "observability": {
     "enabled": true
   },
+  // The watchdog (worker/watchdog.js) keeps its state in one Durable Object.
+  "durable_objects": {
+    "bindings": [{ "name": "WATCHDOG", "class_name": "Watchdog" }]
+  },
+  "migrations": [{ "tag": "watchdog-v1", "new_sqlite_classes": ["Watchdog"] }],
   "triggers": {
     "crons": ["* * * * *"]
   },
@@ -29,6 +34,11 @@
   // anywhere in the codebase.
   "vars": {
     "PRIMARY_PRODUCTION_URL": "https://autonomous-ai-agency.strikersam.workers.dev",
+    // Watchdog: which app to start on Altare. Identifiers, not secrets. The token
+    // (ALTARE_POWER_TOKEN) is a Worker secret: docs/runbooks/uptime-watchdog.md.
+    "BACKEND_ORIGIN": "https://autonomous-ai-agency.go.altare.global",
+    "ALTARE_TEAM_ID": "3ed011f2-afba-443f-82e4-222a0991a89b",
+    "ALTARE_APP_ID": "78215bbe-a8ee-4d6f-972e-aa4d192b6c39",
     // Quiet hours (UTC): the cron skips keep-warm so Render can sleep.
     // Set both equal to disable and keep the backend awake 24x7.
     "KEEPALIVE_QUIET_START_UTC": "22",

@@ -27,7 +27,7 @@ which is why the ones you set start with `AGENCY_`. `ALTARE_OPS_ENABLED` and
 Each finding opens an improvement issue and a verified heal, at most once every six
 hours per deploy. The loop is read-only: it never deploys, restarts or edits variables.
 
-Not covered: a push Altare never deployed (see below), memory (Altare's MCP server has no metrics tool for apps), restarts, and
+Not covered: a push Altare never deployed (see below), memory and a stopped app (both: [uptime watchdog](runbooks/uptime-watchdog.md)), and
 errors the running app logs (`agent/log_monitor.py` already heals those).
 
 Also available once the token is set:

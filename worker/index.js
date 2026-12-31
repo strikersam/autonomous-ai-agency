@@ -20,6 +20,8 @@
  * of following the 307 redirect to GitHub. Fix: set `Cache-Control: no-store` on
  * every proxied API response so the CDN never caches it.
  */
+export { Watchdog } from "./watchdog.js";
+
 // Backend moved from Render (512 MB cap, repeated restarts) to Altare, Dec 2026.
 // Render is retired, so there is no Render host to roll back to.
 const BACKEND_ORIGIN = "https://autonomous-ai-agency.go.altare.global";
@@ -140,6 +142,14 @@ export default {
   fetch: handle,
 
   async scheduled(event, env, ctx) {
+    // Before the quiet hours check: a stopped backend must also come back at night.
+    if (env.WATCHDOG) {
+      ctx.waitUntil(
+        env.WATCHDOG.get(env.WATCHDOG.idFromName("backend")).fetch("https://watchdog/check")
+          .catch(e => console.error("watchdog error", e))
+      );
+    }
+
     // QUIET HOURS: stay silent so the free Render instance can sleep. Render
     // bills free instance hours while awake (750 h/month shared by all free
     // services) and one always-on service already uses 720-744 h. Defaults to

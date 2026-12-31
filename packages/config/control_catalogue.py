@@ -2029,6 +2029,27 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         requires=("AGENCY_DEPLOY_HOOK_SECRET_URL",),
     ),
     _toggle(
+        "WATCHDOG_ENABLED",
+        "Uptime watchdog",
+        "platform_ops",
+        "true",
+        "A watchdog outside the host checks the app every minute and starts or restarts it "
+        "when it stops answering. Turn it off a few minutes before you stop the app on purpose.",
+        live=True,
+        risk=RISK_MEDIUM,
+    ),
+    _number(
+        "MEMORY_RESTART_PERCENT",
+        "Restart when memory stays above (%)",
+        "platform_ops",
+        "90",
+        "When memory is still above this share of the host's limit after two cleanups, the "
+        "watchdog restarts the app cleanly. 0 = never.",
+        live=True,
+        minimum=0,
+        maximum=99,
+    ),
+    _toggle(
         "DISK_GUARD_ENABLED",
         "Disk protection",
         "platform_ops",

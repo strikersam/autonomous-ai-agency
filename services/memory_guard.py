@@ -29,7 +29,10 @@ import ctypes.util
 import gc
 import logging
 import os
+from pathlib import Path
 from typing import Callable
+
+from packages.config.uptime_settings import memory_restart_percent
 
 log = logging.getLogger("qwen-proxy")
 
@@ -37,6 +40,57 @@ log = logging.getLogger("qwen-proxy")
 # would turn the loop into a CPU-burning busy-wait, which on a box we are trying
 # to *relieve* is strictly worse than the leak.
 _MIN_INTERVAL_SEC = 30
+
+# Full after this many sweeps in a row means cleaning does not help.
+_FULL_SWEEPS = 2
+_CGROUP = Path("/sys/fs/cgroup")
+_full_sweeps = 0
+
+
+def _read_int(path: Path) -> int | None:
+    try:
+        return int(path.read_text().strip())
+    except (OSError, ValueError):  # missing file, or "max" for no limit
+        return None
+
+
+def memory_percent() -> float | None:
+    """Memory the container uses, as a share of its limit. None without a known limit.
+
+    Counts the whole container, because the host stops it for its total: agents start
+    git, test and coding processes of their own. File cache is left out: the kernel drops it
+    before it runs out of memory, and a restart would not free more.
+    """
+    limit, used = _read_int(_CGROUP / "memory.max"), _read_int(_CGROUP / "memory.current")
+    stat, cache_keys = _CGROUP / "memory.stat", ("inactive_file", "active_file")
+    if used is None:  # cgroup v1
+        base = _CGROUP / "memory"
+        limit, used = _read_int(base / "memory.limit_in_bytes"), _read_int(base / "memory.usage_in_bytes")
+        stat, cache_keys = base / "memory.stat", ("total_inactive_file", "total_active_file")
+    if not limit or used is None or limit >= 1 << 60:  # v1 writes a huge number for "no limit"
+        return None
+    try:
+        cache = sum(int(v) for k, v in (line.split() for line in stat.read_text().splitlines())
+                    if k in cache_keys)
+    except (OSError, ValueError):
+        cache = 0
+    return 100.0 * max(0, used - cache) / limit
+
+
+def note_sweep() -> bool:
+    """Record whether memory is still full after a sweep. True while it is."""
+    global _full_sweeps
+    threshold, percent = memory_restart_percent(), memory_percent()
+    full = bool(threshold) and percent is not None and percent >= threshold
+    _full_sweeps = _full_sweeps + 1 if full else 0
+    if full:
+        log.warning("memory_guard: %.0f%% of the memory limit in use after a cleanup", percent)
+    return full
+
+
+def restart_wanted() -> bool:
+    """True when repeated cleanups left memory full. The watchdog reads it in /api/ping."""
+    return bool(memory_restart_percent()) and _full_sweeps >= _FULL_SWEEPS
 
 
 def _resolve_interval_sec() -> int:
@@ -101,11 +155,13 @@ async def memory_guard_loop() -> None:
         "Memory guard started — gc + malloc_trim every %ds (malloc_trim=%s)",
         interval, "available" if trim else "unavailable",
     )
+    full = False
     while True:
         try:
-            await asyncio.sleep(interval)
+            await asyncio.sleep(_MIN_INTERVAL_SEC if full else interval)
             # malloc_trim took 8 s on the loop (2026-11-15 stall); ctypes releases the GIL.
             await asyncio.to_thread(trim_now, trim)
+            full = await asyncio.to_thread(note_sweep)
         except asyncio.CancelledError:
             log.info("Memory guard stopped")
             raise
