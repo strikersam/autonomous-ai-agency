@@ -6,7 +6,7 @@
  * said nothing needed the operator.
  */
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('../api', () => ({
   __esModule: true,
@@ -25,6 +25,7 @@ import * as api from '../api';
 import { clearSafeDataCache } from '../v5/hooks/useSafeData';
 import { DashboardScreen } from '../v5/screens/DashboardScreen';
 import TaskBoardScreen from '../v5/screens/TaskBoardScreen';
+import TaskDetailPanel from '../v5/screens/TaskDetailPanel';
 import { mergeTaskPages } from '../v5/taskPages';
 
 const task = (id, status, created_at, more = {}) => (
@@ -155,6 +156,30 @@ describe('tasks in line for an agent are not shown as running', () => {
     expect(within(lane('Waiting')).queryByText('Task running')).toBeNull();
     expect(within(lane('Running')).getByText('Task running')).toBeTruthy();
     expect(within(lane('Running')).getByText(active)).toBeTruthy();
+  });
+
+  test('a running task that runs again after stays under Running; a gated one waits', async () => {
+    serve([{ ...running, pending_agent_run: true, rerun_requested: true },
+      task('parked', 'in_progress', 3, { requires_approval: true })], closed);
+    render(<TaskBoardScreen />);
+    await screen.findByText('Task running');
+    expect(within(lane('Running')).getByText('Task running')).toBeTruthy();
+    expect(within(lane('Waiting')).getByText('Task parked')).toBeTruthy();
+  });
+
+  test('the task details and the chart on Home say it too', async () => {
+    api.getTask.mockResolvedValueOnce({ data: { task: reworked } });
+    render(<TaskDetailPanel taskId="reworked" onClose={() => {}} />);
+    expect(await screen.findByText('waiting for an agent')).toBeTruthy();
+    cleanup();
+    serve([reworked, running], closed, { counts: { in_progress: 32 } });
+    const real = api.API.get.getMockImplementation();
+    api.API.get.mockImplementation((url) => real(url).then((r) => (
+      url === '/api/tasks/counts' ? { data: { ...r.data, queued: 29 } } : r)));
+    render(<DashboardScreen />);
+    const row = (await screen.findByText(/Waiting for an agent/)).parentElement;
+    expect(row.textContent).toContain('29');
+    expect(screen.getByText(/^Running/).parentElement.textContent).toContain('3');
   });
 
   test('a filter keeps them apart too', async () => {

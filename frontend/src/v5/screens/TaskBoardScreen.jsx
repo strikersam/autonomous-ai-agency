@@ -3,7 +3,7 @@ import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import * as api from '../../api';
 import { useSafeData } from '../hooks/useSafeData';
-import { BOARD_PAGES, listState, tasksFrom } from '../taskPages';
+import { BOARD_PAGES, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import TaskDetailPanel from './TaskDetailPanel';
 
 // taskboard.jsx — Task / Job Lifecycle Board
@@ -20,8 +20,7 @@ const LIFECYCLE_STAGES = [
   { id: 'wont_do',             label: "Won't Do",           color: 'var(--text-muted)', desc: 'Human declined' },
 ];
 
-// Work sent back, approved or reopened is in_progress before an agent takes it.
-const stageOf = (task) => (task.status === 'in_progress' && task.pending_agent_run ? 'queued' : task.status);
+const stageOf = (task) => (waitsForAgent(task) ? 'queued' : task.status);
 
 const CLOSED = ['done', 'failed', 'wont_do'];
 

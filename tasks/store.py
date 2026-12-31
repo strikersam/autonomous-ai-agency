@@ -640,12 +640,15 @@ class TaskStore:
         """In progress tasks that wait for an agent (sent back for rework, approved, reopened).
 
         They keep the status ``in_progress`` until an agent takes them. Tasks at the approval
-        gate are not included. Same owners as :meth:`count_for_user` (``None`` = every owner).
+        gate wait too. Same owners as :meth:`count_for_user` (``None`` = every owner).
         """
         query: dict[str, Any] = {
             "status": TaskStatus.IN_PROGRESS.value,
-            "pending_agent_run": True,
-            "$or": [{"requires_approval": {"$ne": True}}, {"execution_approved": True}],
+            "rerun_requested": {"$ne": True},
+            "$or": [
+                {"pending_agent_run": True},
+                {"requires_approval": True, "execution_approved": {"$ne": True}},
+            ],
         }
         owners = None if owner_id is None else [owner_id, _AGENCY_OWNER_ID]
         if owners is not None:
@@ -655,8 +658,9 @@ class TaskStore:
         return sum(
             1 for v in self._mem.values()
             if v.get("status") == TaskStatus.IN_PROGRESS.value
-            and v.get("pending_agent_run") is True
-            and (not v.get("requires_approval") or v.get("execution_approved"))
+            and not v.get("rerun_requested")
+            and (v.get("pending_agent_run") is True
+                 or (v.get("requires_approval") and not v.get("execution_approved")))
             and (owners is None or v.get("owner_id") in owners)
         )
 

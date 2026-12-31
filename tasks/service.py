@@ -27,7 +27,7 @@ from tasks.verification import (
     verification_required,
 )
 from services.sandbox_loss import may_run_tasks
-from tasks import outage
+from tasks import midrun, outage
 from tasks.models import Task, TaskComment, TaskStatus, discussion, goal_ancestry_block
 from tasks.store import TaskStore, get_task_store
 from agent.workflow import WorkflowEngine, WorkflowPhase, classify_domain
@@ -290,7 +290,7 @@ class TaskWorkflowService:
         previous = task.agent_id
         task.agent_id = agent_id
         if agent_id and self.should_queue_for_execution(task.status):
-            task.pending_agent_run = True
+            midrun.arm_run(task)
         task.add_log(
             f"Agent assignment updated by {actor}",
             event_type="agent_assigned",
@@ -443,7 +443,7 @@ class TaskWorkflowService:
         """
         if task.status in {TaskStatus.TODO, TaskStatus.IN_PROGRESS}:
             # Already runnable — re-arm the agent run without an illegal self-transition.
-            task.pending_agent_run = True
+            midrun.arm_run(task)
             task.add_log(
                 f"Task re-armed for retry by {actor}",
                 event_type="status_changed",
@@ -503,7 +503,7 @@ class TaskWorkflowService:
         # other states, re-open and queue explicitly.
         if not task.pending_agent_run:
             if task.status is TaskStatus.IN_PROGRESS:
-                task.pending_agent_run = True
+                midrun.arm_run(task)
             else:
                 self.transition(
                     task,
@@ -931,6 +931,7 @@ class TaskExecutionCoordinator:
         if not task.pending_agent_run:
             await self._release_task(task_id)
             return task
+        task.rerun_requested = False  # this is that run
 
         # ── Outward-facing auto-gate ──
         # An autonomous CEO task never sets requires_approval, so the human-facing
@@ -1104,14 +1105,14 @@ class TaskExecutionCoordinator:
                 actor="system:workflow",
                 metadata={"domain": domain},
             )
-            await self.store.update(task)
+            await midrun.save_running(self.store, task)
             task.workflow_phase = WorkflowPhase.EXECUTE.value
             task.add_log(
                 "Workflow: executing",
                 event_type="workflow_execute",
                 actor="system:workflow",
             )
-            await self.store.update(task)
+            await midrun.save_running(self.store, task)
             # Sanctioned autonomous execution path: the TaskExecutionCoordinator is
             # driven by the background TaskDispatcher and (via the scheduler) by the
             # CEO Agency. Tasks have their own approval workflow (requires_approval →
@@ -1259,6 +1260,7 @@ class TaskExecutionCoordinator:
                 saved = False
                 await _runs.mark(binding, RunState.CANCELLED, "closed and reopened while it was running")
             else:
+                await midrun.finish(self.store, self.workflow, task)
                 # Fenced: a worker whose lease was taken over drops its result here.
                 saved = await _runs.settle(self.store, binding, task)
             await _runs.unbind(binding, task)

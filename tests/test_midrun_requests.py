@@ -1,0 +1,106 @@
+"""What a person asks for while an agent works on the task survives that run's saves."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi import BackgroundTasks
+
+from tasks import api
+from tasks.models import CommentAddRequest, TaskStatus
+from tasks.service import TaskWorkflowService
+from tasks.store import TaskStore
+from tests._runs_task_fixtures import (
+    FakeRuntime, coordinator, ok_result, queued_task, reset_process_state, sqlite_pair,
+)
+
+USER = {"id": "o@x.com", "email": "o@x.com", "role": "admin"}
+
+
+@pytest.fixture(autouse=True)
+def _process(monkeypatch):
+    reset_process_state(monkeypatch)
+
+
+async def _call(store, handler, *args) -> None:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(api, "get_task_store", lambda: store)
+        await handler(*args)
+
+
+async def _follow_up(store, task_id: str) -> None:
+    await _call(store, api.add_comment, task_id, CommentAddRequest(body="Use the blue logo"),
+                SimpleNamespace(), BackgroundTasks(), USER)
+
+
+async def _retry(store, task_id: str) -> None:
+    await _call(store, api.retry_task, task_id, SimpleNamespace(), USER)
+
+
+async def _run(store, task_id: str) -> None:
+    await _call(store, api.run_task, task_id, SimpleNamespace(), BackgroundTasks(), USER)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("ask", [_follow_up, _retry, _run])
+@pytest.mark.parametrize("succeeds", [True, False])
+async def test_a_request_during_a_run_starts_one_more_run(tmp_path, ask, succeeds):
+    async with sqlite_pair(tmp_path) as (worker, web):
+        task = await queued_task(worker)
+
+        async def work(spec):
+            if runtime.calls > 1:
+                return ok_result(task.task_id)
+            await ask(web, task.task_id)
+            during = await web.get(task.task_id)
+            assert during.status is TaskStatus.IN_PROGRESS and during.rerun_requested
+            assert await web.count_queued() == 0  # an agent is on it
+            if not succeeds:
+                raise RuntimeError("failed on its own merits")
+            return ok_result(task.task_id)
+
+        runtime = FakeRuntime(work)
+        runner = coordinator(worker, runtime)
+        await runner.execute(task.task_id)
+        saved = await web.get(task.task_id)
+        assert saved.pending_agent_run and not saved.rerun_requested
+        assert saved.status in {TaskStatus.IN_PROGRESS, TaskStatus.TODO}
+        assert [c.body for c in saved.comments if c.author == "o@x.com"] == (
+            ["Use the blue logo"] if ask is _follow_up else [])
+
+        await runner.execute(task.task_id)
+        last = await web.get(task.task_id)
+        assert runtime.calls == 2 and not last.pending_agent_run
+
+
+@pytest.mark.anyio
+async def test_a_reply_during_a_run_is_kept_and_starts_nothing(tmp_path):
+    async with sqlite_pair(tmp_path) as (worker, web):
+        task = await queued_task(worker)
+
+        async def work(spec):
+            stored = await web.get(task.task_id)
+            TaskWorkflowService(store=web).add_comment(stored, author="o@x.com", body="Nice")
+            await web.update(stored)
+            return ok_result(task.task_id)
+
+        await coordinator(worker, FakeRuntime(work)).execute(task.task_id)
+        saved = await web.get(task.task_id)
+        assert "Nice" in [c.body for c in saved.comments] and not saved.pending_agent_run
+
+
+@pytest.mark.anyio
+async def test_a_request_before_the_agent_starts_working_is_kept():
+    """Between taking the task and the agent's start the run saves it twice."""
+    store = TaskStore(db=None)
+    task = await queued_task(store)
+    running = await store.get(task.task_id)
+    running.status, running.pending_agent_run = TaskStatus.IN_PROGRESS, False
+    await store.update(running)
+    await _follow_up(store, task.task_id)
+
+    from tasks import midrun
+
+    await midrun.save_running(store, running)
+    saved = await store.get(task.task_id)
+    assert saved.rerun_requested and [c.body for c in saved.comments] == ["Use the blue logo"]

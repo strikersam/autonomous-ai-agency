@@ -2,7 +2,7 @@
 import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import { useSafeData } from '../hooks/useSafeData';
-import { NEWEST_TASKS, OPEN_PAGES, listState, tasksFrom } from '../taskPages';
+import { NEWEST_TASKS, OPEN_PAGES, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Sparkline, Donut, BarChart } from '../components/Charts';
 import { Icon } from '../AppShell';
@@ -545,7 +545,8 @@ function DashboardScreen({ onNavigate } = {}) {
     const gatedTotal = Object.values(gatedBy).reduce((n, v) => n + (Number(v) || 0), 0);
     const buckets = {
       awaiting_approval: { label: 'Awaiting approval', value: counts ? gatedTotal : gatedTasks.length, color: 'var(--warning)' },
-      in_progress: { label: 'In progress', value: 0, color: 'var(--accent)' },
+      queued: { label: 'Waiting for an agent', value: 0, color: 'var(--text-muted)' },
+      in_progress: { label: 'Running', value: 0, color: 'var(--accent)' },
       todo: { label: 'To do', value: 0, color: 'var(--text-muted)' },
       in_review: { label: 'In review', value: 0, color: 'var(--warning)' },
       done: { label: 'Done', value: 0, color: 'var(--success)' },
@@ -560,9 +561,11 @@ function DashboardScreen({ onNavigate } = {}) {
         const b = buckets[status] || buckets.todo;
         b.value += Math.max(0, (Number(n) || 0) - (gatedBy[status] || 0));
       });
+      buckets.queued.value = Math.min(Number(data.taskCounts.queued) || 0, buckets.in_progress.value);
+      buckets.in_progress.value -= buckets.queued.value;
     } else {
       boardTasks.forEach((t) => {
-        const b = buckets[t.status] || buckets.todo;
+        const b = buckets[waitsForAgent(t) ? 'queued' : t.status] || buckets.todo;
         b.value += 1;
       });
     }

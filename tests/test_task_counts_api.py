@@ -83,7 +83,9 @@ async def _seed_in_progress(store: TaskStore) -> None:
         task("mine", owner="me@x.com", pending_agent_run=True),
         task("shared", owner="system", pending_agent_run=True),
         task("running", pending_agent_run=False),
-        task("at the gate", pending_agent_run=True, requires_approval=True),
+        task("busy, runs again after", pending_agent_run=True, rerun_requested=True),
+        task("at the gate", requires_approval=True),
+        task("shared, at the gate", owner="system", requires_approval=True),
         Task(owner_id="other@x.com", title="new", status=TaskStatus.TODO, pending_agent_run=True),
     ):
         await store.create(item)
@@ -93,9 +95,9 @@ async def _seed_in_progress(store: TaskStore) -> None:
 async def test_queued_counts_in_progress_tasks_no_agent_has_taken(task_store):
     await _seed_in_progress(task_store)
     admin = _client("admin", "admin@x.com").get("/api/tasks/counts").json()
-    assert (admin["counts"]["in_progress"], admin["queued"]) == (6, 4)
+    assert (admin["counts"]["in_progress"], admin["awaiting_approval"], admin["queued"]) == (8, {"in_progress": 2}, 4)
     user = _client("user", "me@x.com").get("/api/tasks/counts").json()
-    assert (user["counts"]["in_progress"], user["queued"]) == (2, 2)  # own plus shared
+    assert (user["counts"]["in_progress"], user["awaiting_approval"], user["queued"]) == (3, {}, 3)  # own plus shared
 
 
 @pytest.mark.asyncio
@@ -103,4 +105,4 @@ async def test_queued_is_the_same_from_the_database(tmp_path):
     async with sqlite_pair(tmp_path) as (store, _):
         await _seed_in_progress(store)
         assert store._mode == "mongo"
-        assert (await store.count_queued(), await store.count_queued("me@x.com")) == (4, 2)
+        assert (await store.count_queued(), await store.count_queued("me@x.com")) == (6, 3)  # with the gate

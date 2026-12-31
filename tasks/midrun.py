@@ -1,0 +1,56 @@
+"""tasks/midrun.py — what a person asks for while an agent is working on the task.
+
+A run holds its own copy of the task and saves the whole of it, so a comment, follow-up
+or Retry stored in the meantime was overwritten and never acted on. The run now takes
+over what was added before each save, and a request to run again starts one more run
+when it ends. Until then ``rerun_requested`` tells the board that an agent is still on it.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from tasks.models import Task, TaskStatus
+
+log = logging.getLogger("qwen-proxy")
+
+
+def arm_run(task: Task) -> None:
+    """Queue *task*; when an agent has it now, for another run after this one."""
+    if task.status is TaskStatus.IN_PROGRESS and not task.pending_agent_run:
+        task.rerun_requested = True
+    task.pending_agent_run = True
+
+
+async def save_running(store: Any, task: Task) -> None:
+    """Save *task* from its run without losing what was added to it meanwhile."""
+    await _take_over(store, task)
+    await store.update(task)
+
+
+async def finish(store: Any, workflow: Any, task: Task) -> None:
+    """Before the run's last save: take over what was added and queue the run asked for."""
+    await _take_over(store, task)
+    if task.rerun_requested and task.status is not TaskStatus.WONT_DO:
+        workflow.retry(task, actor="system:coordinator")
+    task.rerun_requested = False
+
+
+async def _take_over(store: Any, task: Task) -> None:
+    from tasks.store import _ts_to_float
+
+    try:
+        stored = await store.get(task.task_id)
+    except Exception:
+        log.warning("Task %s: could not read what was added during its run", task.task_id, exc_info=True)
+        return
+    if stored is None:
+        return
+    known = {comment.comment_id for comment in task.comments}
+    added = [comment for comment in stored.comments if comment.comment_id not in known]
+    if added:
+        task.comments = sorted([*task.comments, *added], key=lambda c: _ts_to_float(c.created_at))
+    if stored.rerun_requested:
+        task.rerun_requested = task.pending_agent_run = True
+        task.model_preference = stored.model_preference
+        task.agent_id = stored.agent_id
