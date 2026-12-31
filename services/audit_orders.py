@@ -19,6 +19,7 @@ from db import get_store
 from models.seo_audit import SeoAuditReport, SeoAuditRequest
 from packages.config import storefront_settings
 from services import paypal_sandbox
+from services.audit_fix_groups import EMPTY_PAGE_WORDS
 from services.audit_order_pdf import render_order_pdf
 from services.seo_audit import SeoAuditEngine
 from services.seo_code_audit import CodeAudit, audit_repository, parse_repo
@@ -28,7 +29,6 @@ log = logging.getLogger("qwen-proxy")
 
 _MAX_PAGES = 50
 _AUDIT_TIMEOUT_S = 15 * 60
-_EMPTY_PAGE_WORDS = 20
 _running: dict[str, asyncio.Task[None]] = {}  # strong references; also "is it running here"
 _locks: dict[str, asyncio.Lock] = {}
 
@@ -225,7 +225,7 @@ async def _code(repo_url: str, report: SeoAuditReport) -> tuple[CodeAudit | None
 def _read_nothing(report: SeoAuditReport) -> bool:
     """Most pages came back without text: an app that needs JavaScript, seen without it."""
     pages = [p for p in report.pages if p.status_code == 200 and "html" in p.content_type]
-    return 2 * sum(p.word_count >= _EMPTY_PAGE_WORDS for p in pages) < max(len(pages), 1)
+    return 2 * sum(p.word_count >= EMPTY_PAGE_WORDS for p in pages) < max(len(pages), 1)
 
 
 async def crawl(url: str, audit_id: str) -> SeoAuditReport:

@@ -1,7 +1,8 @@
 """services/audit_order_pdf.py — the PDF a buyer gets.
 
 Shorter than the internal report (:mod:`services.seo_report_pdf`): what to fix, why, and on
-which pages or source lines, most urgent first. No revenue model and no scoring internals.
+which pages or source lines, grouped so that one change clears many findings, best return first.
+No revenue model: the audit has no revenue data.
 """
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import inch
 from reportlab.platypus import KeepTogether, PageBreak, Paragraph, Preformatted, SimpleDocTemplate, Spacer, Table
 
-from models.seo_audit import SeoAuditReport, SeoIssueReportRow
+from models.seo_audit import SeoAuditReport
+from services.audit_fix_groups import EFFORT, FixGroup, group_fixes
 from services.seo_code_audit import CodeAudit, CodeFinding
 from services.seo_report_pdf import _META_TABLE_STYLE, _TABLE_STYLE, _cell, _esc, _styles
 
@@ -22,6 +24,7 @@ _AREAS = {"technical": "Search engines can read and index the site", "content": 
           "social": "Previews when shared", "security": "Security headers and links"}
 _PRIORITY = {"high": 0, "medium": 1, "low": 2}
 _MAX_ROWS = 80
+_MAX_PLACES = 5
 _MAX_DIFF_LINES = 30
 
 
@@ -29,7 +32,8 @@ def render_order_pdf(report: SeoAuditReport, code: CodeAudit | None, business_na
                      note: str = "") -> bytes:
     """Render the delivered report."""
     styles = _styles()
-    sections = [_summary(report, code, business_name, note, styles), _fixes(report, styles)]
+    groups = group_fixes(report, code)
+    sections = [_summary(report, code, groups, business_name, note, styles), _fixes(groups, styles)]
     if code:
         sections.append(_code_findings(code, styles))
         if code.patches:
@@ -62,11 +66,8 @@ def _table(rows: list[list], widths: list[float], styles) -> Table:
     return table
 
 
-def _rows(report: SeoAuditReport) -> list[SeoIssueReportRow]:
-    return sorted(report.rows, key=lambda r: (_PRIORITY.get(r.issue_priority, 3), -r.urls_affected))
-
-
-def _summary(report: SeoAuditReport, code: CodeAudit | None, business_name: str, note: str, styles) -> list:
+def _summary(report: SeoAuditReport, code: CodeAudit | None, groups: list[FixGroup], business_name: str,
+             note: str, styles) -> list:
     counts = {p: sum(r.issue_priority == p for r in report.rows) for p in _PRIORITY}
     facts = [("Website", report.website_url), ("Date", str(report.completed_at or "")[:10]),
              ("Pages read", str(report.pages_crawled)), ("Overall score", f"{report.health_score:.0f} out of 100"),
@@ -76,14 +77,12 @@ def _summary(report: SeoAuditReport, code: CodeAudit | None, business_name: str,
     table = Table([[_text(k, styles, "CoverMeta"), _text(v, styles, "CoverMeta")] for k, v in facts],
                   colWidths=[1.6 * inch, 5.2 * inch])
     table.setStyle(_META_TABLE_STYLE)
-    top = [r for r in _rows(report) if r.issue_priority == "high"][:5] or _rows(report)[:3]
     return [
         _text("Website Audit", styles, "CoverTitle"),
         _text(f"Prepared for {business_name}", styles, "CoverSub"),
         _text(_TEST_NOTICE, styles, "CoverSub"), Spacer(1, 10), table, Spacer(1, 6),
         *([_text(note, styles)] if note else []),
-        *([_text("Start here", styles, "H2")] if top else []),
-        *(_text(f"{i}. {r.issue_name}: {r.how_to_fix}", styles) for i, r in enumerate(top, 1)),
+        *([_text("Best return first", styles, "H2"), _group_table(groups, styles)] if groups else []),
         _text("Scores by area", styles, "H2"),
         _table([["Area", "Score out of 100"], *([_AREAS.get(k, k), f"{v:.0f}"] for k, v in
                                                sorted(report.pillar_scores.items(), key=lambda kv: kv[1]))],
@@ -91,20 +90,39 @@ def _summary(report: SeoAuditReport, code: CodeAudit | None, business_name: str,
     ]
 
 
-def _fixes(report: SeoAuditReport, styles) -> list:
+def _clears(group: FixGroup) -> str:
+    pages = f" on {group.pages} page{'s' if group.pages != 1 else ''}" if group.pages else ""
+    return f"{group.findings} finding{'s' if group.findings != 1 else ''}{pages}"
+
+
+def _group_table(groups: list[FixGroup], styles) -> Table:
+    return _table([["", "One change", "Clears", "Effort"], *(
+        [i, g.title, _clears(g), EFFORT[g.effort]] for i, g in enumerate(groups, 1))], [0.3, 3.7, 2.0, 0.8], styles)
+
+
+def _fixes(groups: list[FixGroup], styles) -> list:
     flow: list = [_text("What to fix, and where", styles, "H1")]
-    if not report.rows:
+    if not groups:
         return [*flow, _text("No problems were found on the pages read.", styles)]
-    for row in _rows(report):
-        more = row.urls_affected - len(row.sample_urls)
-        flow.append(KeepTogether([
-            _text(f"{row.issue_name} ({row.issue_priority} priority)", styles, "H3"),
-            _text(row.description, styles),
-            Paragraph(f"<b>Fix:</b> {_esc(row.how_to_fix)}", styles["Body"]),
-            *(_text(url, styles, "BodySmall") for url in row.sample_urls),
-            *([_text(f"and {more} more", styles, "BodySmall")] if row.sample_urls and more > 0 else []),
-        ]))
+    flow.append(_text("Each numbered group is one piece of work. The order is what it clears, weighted by "
+                      "priority, against the effort. It is not a forecast of revenue.", styles))
+    for i, group in enumerate(groups, 1):
+        flow += [_text(f"{i}. {group.title}", styles, "H2"),
+                 _text(f"Clears {_clears(group)}. Effort: {EFFORT[group.effort]}.", styles),
+                 Paragraph(f"<b>Do this once:</b> {_esc(group.action)}", styles["Body"])]
+        for row, urls in group.rows:
+            flow.append(KeepTogether([
+                Paragraph(f"<b>{_esc(row.issue_name)}</b> ({_esc(row.issue_priority)}): "
+                          f"{_esc(row.how_to_fix)}", styles["Body"]),
+                *_places(urls, styles)]))
+        flow += _places([f"{f.file}:{f.line}" if f.line else f.file for f in group.code], styles, "In the code: ")
     return flow
+
+
+def _places(places: list[str], styles, prefix: str = "") -> list:
+    places = list(dict.fromkeys(places))
+    more = [f"and {len(places) - _MAX_PLACES} more"] if len(places) > _MAX_PLACES else []
+    return [_text(prefix + place, styles, "BodySmall") for place in [*places[:_MAX_PLACES], *more]]
 
 
 def _code_findings(code: CodeAudit, styles) -> list:
