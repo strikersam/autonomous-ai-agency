@@ -706,10 +706,35 @@ async def test_switching_off_asks_a_person_once_about_what_was_already_parked(st
     monkeypatch.setattr(settings, attr, "false")
     for _ in range(3):
         await ra.run_review_autopilot(store)
+    assert parked.asked == [task_id]  # by the pass itself, before anything dispatches the task again
     await parked(task_id=task_id)
     saved = await store.get(task_id)
     assert parked.asked == [task_id] and not saved.execution_approved
     assert "human approval" in saved.review_reason
+
+
+@pytest.mark.parametrize("triage,every,killed,passes", [
+    ("false", 10, False, 2), ("true", 0, False, 2), ("true", 10, False, 0), ("false", 10, True, 0)])
+async def test_the_dispatcher_starts_the_pass_while_triage_is_off(store, monkeypatch, tmp_path, triage, every, killed, passes):
+    from packages.config import autonomy_limits, settings
+    from tasks.dispatcher import TaskDispatcher
+
+    async def nothing(*_a, **_k):
+        return None
+
+    started: list = []
+    monkeypatch.setattr(ra, "schedule", lambda s: started.append(s))
+    monkeypatch.setattr(settings, "agency_auto_triage", triage)
+    monkeypatch.setattr(settings, "agency_auto_triage_every_polls", every)
+    monkeypatch.setattr(autonomy_limits, "kill_switch_engaged", lambda: killed)
+    dispatcher = TaskDispatcher(workspace_root=str(tmp_path), store=store)
+    for name in ("_ceo_triage", "_refresh_controls", "_recovery_tick", "_reconcile", "_auto_retry_blocked",
+                 "_maybe_materialize_portfolio", "_run_retro"):
+        monkeypatch.setattr(dispatcher, name, nothing)
+    monkeypatch.setattr(dispatcher, "_free_slots", lambda *_a: 0)
+    for _ in range(20):
+        await dispatcher._poll_and_execute()
+    assert len(started) == passes
 
 
 async def test_dispatching_again_after_switching_off_asks_a_person(store, parked, autonomy):

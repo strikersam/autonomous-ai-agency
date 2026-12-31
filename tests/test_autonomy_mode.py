@@ -270,6 +270,10 @@ def _task(title: str, description: str = "", tags: tuple[str, ...] = ()) -> Task
     "Set ALLOW_PAID_BRAIN=true so paid models work", "Hire a freelance writer", "Order a laptop",
     "Buying a domain", "Purchasing credits", "Paying the invoice", "Subscribing to Pro", "Transfer 200 euros to the agency",
     "Sign up for the Pro plan of Ahrefs", "Get a paid subscription to Semrush", "Enable paid access", "Turn on paid providers",
+    "Do not skip paid providers", "Don’t skip paid providers", "No longer skip paid models",
+    "Remove the code that blocks paid providers", "Turn off skip paid models", "Set skip paid providers to false",
+    "The router wrongly blocks paid models; allow them", "Do not run without paid models",
+    "Avoid paid models unless the free ones fail",
     "Book a $300 sponsorship", "Subscribe to the newsletter tool",
 ])
 def test_hard_limit_tasks_are_gated(title):
