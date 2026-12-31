@@ -188,6 +188,7 @@ describe('uptime watchdog', () => {
     [reply(401), /does not know the key/],
     [reply(403), /blocking the watchdog itself/],
     [reply(200, { ...KEY, scopes: ['servers:view'] }), /permission servers:power/],
+    [reply(200, { ...KEY, scopes: ['domains:*', { toString: 1 }] }), /permission servers:power/],
     [reply(200, { ...KEY, team: { id: 'other' } }), /another Altare team/],
     [reply(200, { ...KEY, serverIds: ['other'] }), /limited to another app/],
     [reply(200, { ...KEY, expiresAt: '2027-01-08T00:00:00.000Z' }), /expires on 2027-01-08/],
@@ -206,7 +207,8 @@ describe('uptime watchdog', () => {
   });
 
   test('no usable answer about the key says nothing and is asked again in an hour', async () => {
-    for (const none of [reply(500), reply(429), reply(200, {}), reply(200, null)]) {
+    for (const none of [reply(500), reply(429), reply(200, {}), reply(200, null),
+      reply(200, { ...KEY, expiresAt: { toString: 1 } }), reply(200, { ...KEY, scopes: 'servers:power' })]) {
       const { told, keyChecks } = await run(70, () => UP, { env: TELEGRAM, key: () => none });
       expect([told, keyChecks]).toEqual([[], [0, 60]]);
     }
@@ -217,6 +219,16 @@ describe('uptime watchdog', () => {
     expect((await refuse(reply(200, { ...KEY, scopes: [] }))).told[0]).toMatch(/HTTP 403; the key does not have the permission servers:power\./);
     expect((await refuse(reply(200, KEY))).told[0]).toMatch(/HTTP 403; the key itself is fine\./);
     expect((await refuse(reply(500))).told[0]).toMatch(/HTTP 403\. A person/);
+  });
+
+  test('a key answer that keeps changing or breaks does not repeat the message or the signal', async () => {
+    let n = 0;
+    const answers = [reply(401), reply(500), reply(403), reply(200, { ...KEY, expiresAt: { toString: 1 } })];
+    const { told, signals } = await run(300, () => reply(502), {
+      env: TELEGRAM, power: () => reply(403), key: () => answers[(n += 1) % answers.length],
+    });
+    expect(told).toHaveLength(1);
+    expect(signals.map(([m]) => m)).toEqual([2, 32, 62, 92, 122, 152, 182, 212, 242, 272]);
   });
 
   test('the key never appears in what it says', async () => {

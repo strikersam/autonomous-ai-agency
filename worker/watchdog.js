@@ -86,7 +86,7 @@ function settleMemory(state, result, now) {
   const next = { ...state, memoryAt: now + (failed ? RETRY_WAIT : LONG_WAIT), memoryRetries: failed ? state.memoryRetries + 1 : 0 };
   if (result.kind === 'sent') return tell(next, 'sent', 'Memory stayed nearly full after a cleanup, so the agency was restarted.', now, 'memoryTold');
   if (result.kind === 'queued' || (failed && next.memoryRetries < CONFIRM)) return { state: next, message: null };
-  return tell(next, failed ? 'unreachable' : result.detail, `Memory is nearly full and Altare refused the restart: ${result.detail}.`, now, 'memoryTold');
+  return tell(next, failed ? 'unreachable' : result.detail, `Memory is nearly full and Altare refused the restart: ${result.detail}${result.hint || ''}.`, now, 'memoryTold');
 }
 
 /** State after Altare answered a signal, and what to tell. */
@@ -102,7 +102,7 @@ export function settle(state, signal, reason, result, now) {
   const notNow = result.kind === 'refused' && signal !== 'start';
   if (result.kind === 'refused' && !notNow) {
     return tell({ ...state, retries: 0, nextAt: now + LONG_WAIT }, result.detail,
-      `The agency is down and Altare refused the watchdog: ${result.detail}. A person has to look at the Altare console.`, now);
+      `The agency is down and Altare refused the watchdog: ${result.detail}${result.hint || ''}. A person has to look at the Altare console.`, now);
   }
   if (result.kind === 'retry') {
     const next = { ...state, retries: state.retries + 1, nextAt: now + RETRY_WAIT };
@@ -114,7 +114,7 @@ export function settle(state, signal, reason, result, now) {
   const slow = state.attempts >= STEPS.length && signal !== 'kill' ? 3 : 1;
   const wait = notNow ? LONG_WAIT : blocked ? RETRY_WAIT : STEPS[state.attempts % STEPS.length].wait * slow;
   const next = { ...state, retries: 0, attempts: notNow ? 0 : state.attempts + 1, nextAt: now + wait };
-  const why = blocked ? ` Altare answered: ${result.detail}.` : '';
+  const why = blocked ? ` Altare answered: ${result.detail}${result.hint || ''}.` : '';
   return minutes < 30
     ? tell(next, 'down', `The agency stopped answering. The watchdog is starting it again.${why}`, now)
     : tell(next, 'still down', `The agency is still down or unstable, ${minutes} minutes after it first failed, although the watchdog keeps restarting it. A person has to look at it.${why}`, now);
@@ -145,7 +145,6 @@ export async function sendPower(env, signal, fetcher = fetch) {
 
 /** What is wrong with the Altare key: a sentence, '' when it is fine, null when Altare gave no usable answer. */
 export async function keyProblem(env, now, fetcher = fetch) {
-  let key;
   try {
     const r = await fetcher(`${API}/api-tokens/self`, {
       headers: { Authorization: `Bearer ${env.ALTARE_POWER_TOKEN}` }, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
@@ -153,12 +152,15 @@ export async function keyProblem(env, now, fetcher = fetch) {
     if (r.status === 401) return 'Altare does not know the key (mistyped, deleted or expired)';
     if (r.status === 403) return 'Altare refuses even the check of the key (HTTP 403), so it may be blocking the watchdog itself';
     if (!r.ok) return null;
-    key = await r.json();
+    return keyFault(await r.json(), env, now);
   } catch {
-    return null;
+    return null; // also for an answer of an unexpected shape
   }
+}
+
+function keyFault(key, env, now) {
   if (!Array.isArray(key?.scopes)) return null;
-  if (!key.scopes.some((s) => s === 'servers:power' || String(s).endsWith('*'))) return 'the key does not have the permission servers:power';
+  if (!key.scopes.some((s) => ['servers:power', 'servers:*', '*'].includes(s))) return 'the key does not have the permission servers:power';
   if (key.team?.id && key.team.id !== env.ALTARE_TEAM_ID) return 'the key belongs to another Altare team';
   if (Array.isArray(key.serverIds) && !key.serverIds.includes(env.ALTARE_APP_ID)) return 'the key is limited to another app';
   const left = Date.parse(key.expiresAt) - now;
@@ -202,9 +204,9 @@ export async function check(state, env, now, fetcher = fetch) {
   const result = await sendPower(env, plan.signal, fetcher);
   if (result.kind === 'refused' && env.ALTARE_POWER_TOKEN) {
     const problem = await keyProblem(env, now, fetcher);
-    if (problem !== null) result.detail += `; ${problem || 'the key itself is fine'}`;
+    if (problem !== null) result.hint = `; ${problem || 'the key itself is fine'}`;
   }
-  console.warn('watchdog:', plan.signal, plan.reason, seen.detail || '', result.kind, result.detail || '');
+  console.warn('watchdog:', plan.signal, plan.reason, seen.detail || '', result.kind, (result.detail || '') + (result.hint || ''));
   const done = settle(plan.state, plan.signal, plan.reason, result, now);
   if (done.message) await notify(env, done.message, fetcher);
   return done.state;
