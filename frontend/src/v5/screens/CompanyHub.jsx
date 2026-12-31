@@ -10,11 +10,14 @@ const KnowledgeScreen = React.lazy(() => import('./KnowledgeScreen'));
 const OnboardingScreen = React.lazy(() => import('./OnboardingScreen'));
 const ExecutiveAdvisoryScreen = React.lazy(() => import('./ExecutiveAdvisoryScreen'));
 
-const TABS = [
+const PaidAuditsScreen = React.lazy(() => import('./PaidAuditsScreen'));
+
+const ALL_TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'team', label: 'Your team' },
   { id: 'advisory', label: 'C-Suite' },
   { id: 'knowledge', label: 'Knowledge' },
+  { id: 'audits', label: 'Paid audits', adminOnly: true },
   { id: 'setup', label: 'Setup' },
 ];
 
@@ -27,6 +30,7 @@ const TABS = [
  * duplicated between them). Setup is a tab here, not a permanent nav entry.
  */
 export default function CompanyHub({ initialTab, onNavigate, isAdmin }) {
+  const TABS = ALL_TABS.filter(t => isAdmin || !t.adminOnly);
   const [tab, setTab] = React.useState(TABS.some(t => t.id === initialTab) ? initialTab : 'overview');
   useReportSub('company', tab);
   return (
@@ -43,6 +47,7 @@ export default function CompanyHub({ initialTab, onNavigate, isAdmin }) {
         )}
         {tab === 'advisory' && <ExecutiveAdvisoryScreen isAdmin={isAdmin} />}
         {tab === 'knowledge' && <KnowledgeScreen />}
+        {tab === 'audits' && <PaidAuditsScreen />}
         {tab === 'setup' && <OnboardingScreen onComplete={() => setTab('overview')} isAdmin={isAdmin} />}
       </React.Suspense>
       </ErrorBoundary>

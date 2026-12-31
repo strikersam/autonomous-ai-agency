@@ -794,6 +794,17 @@ Promotes a repeated failure lesson into a standing instruction stored in
 
 ---
 
+## Paid audits (test mode)
+
+Read by `packages/config/storefront_settings.py`. Only PayPal's sandbox can be reached; there is no
+setting for real payments.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `AUDIT_PRICE_EUR` | `199` | Price of one website audit in whole euros. Also in Settings → Platform controls. |
+| `PAYPAL_SANDBOX_CLIENT_ID` | unset | Client id of a PayPal **sandbox** app. Unset: payments are simulated. |
+| `PAYPAL_SANDBOX_CLIENT_SECRET` | unset | Secret of the same sandbox app. Set it in the host's environment only. |
+
 ## Bounty hunter
 
 Read by `packages/config/bounty_settings.py`. The hunter runs in GitHub
