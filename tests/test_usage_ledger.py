@@ -50,6 +50,15 @@ async def test_a_recorded_call_shows_in_every_usage_endpoint(db):
     assert [b["requests"] for b in week["time_series"]] == [1]
 
 
+async def test_a_call_from_yesterday_evening_is_inside_the_last_24_hours(db):
+    from datetime import datetime, timedelta, timezone
+
+    row = usage_ledger.build_row("m", 5, 5)
+    row["timestamp"] = datetime.now(timezone.utc) - timedelta(hours=23, minutes=50)
+    await db.get_db().local_metrics.insert_one(row)
+    assert (await db.observability_metrics(user=ADMIN))["summary_24h"]["total_requests"] == 1
+
+
 async def test_a_call_made_in_a_worker_thread_is_kept_until_the_next_read(db):
     await asyncio.to_thread(_call)
     assert len(usage_ledger._buffer) == 1

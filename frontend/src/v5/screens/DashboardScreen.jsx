@@ -1,5 +1,6 @@
 /* eslint-disable jsx-a11y/anchor-is-valid -- nav links wired later */
 import React from 'react';
+import { usd } from '../utils/usd';
 import Glyph from '../components/ui/Glyph';
 import { useSafeData } from '../hooks/useSafeData';
 import { NEWEST_TASKS, OPEN_PAGES, listState, tasksFrom } from '../taskPages';
@@ -526,7 +527,7 @@ function DashboardScreen({ onNavigate } = {}) {
     const series = t.time_series || t.buckets || m.time_series || m.buckets || [];
     const trend = Array.isArray(series) ? series.map((b) => Number(b.requests) || 0) : [];
     return {
-      spend: `$${(s.total_spend_usd || 0).toFixed(2)}`,
+      spend: usd(s.total_spend_usd),
       saved: `$${saved.toFixed(2)}`,
       requests,
       tokens: fmtTokens(tokens),

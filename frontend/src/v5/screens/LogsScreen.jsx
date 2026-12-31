@@ -1,5 +1,6 @@
 /* eslint-disable jsx-a11y/anchor-is-valid, no-unused-vars -- ported design prototype; hardened when wired to live data */
 import React from 'react';
+import { usd } from '../utils/usd';
 import { useSafeData } from '../hooks/useSafeData';
 
 // logs.jsx — Observability: activity log, metrics, error feed
@@ -123,7 +124,7 @@ function LogsScreen() {
     ...t,
     actor: t.agent,
     tokens: (t.prompt_tokens || 0) + (t.completion_tokens || 0),
-    message: [t.task_name, t.spend_usd > 0 ? `$${t.spend_usd.toFixed(4)}` : 'no charge'].filter(Boolean).join(' · '),
+    message: [t.task_name, t.spend_usd > 0 ? usd(t.spend_usd) : 'no charge'].filter(Boolean).join(' · '),
   }));
   const avgLatency  = latencies.length ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : (metrics.avg_latency_ms || 0);
   const errorCount  = errors.length;
@@ -144,7 +145,7 @@ function LogsScreen() {
             {[
               { label:'Tokens (24h)', value:totalTokens > 0 ? totalTokens.toLocaleString() : '—', color:'var(--accent)' },
               { label:'Avg latency', value:avgLatency > 0 ? `${avgLatency}ms` : '—', color:'var(--success)' },
-              { label:'Est. cost (24h)', value:totalTokens > 0 ? `$${totalCost.toFixed(3)}` : '—', color:totalCost>0?'var(--warning)':'var(--success)' },
+              { label:'Est. cost (24h)', value:totalTokens > 0 ? usd(totalCost) : '—', color:totalCost>0?'var(--warning)':'var(--success)' },
               { label:'Errors', value:errorCount, color:errorCount>0?'var(--danger)':'var(--success)' },
             ].map(s => (
               <div key={s.label} style={{ padding:'8px 12px', borderRadius:12, background:'color-mix(in oklab, var(--ink) 4%, transparent)', border:'1px solid color-mix(in oklab, var(--ink) 8%, transparent)', textAlign:'center' }}>

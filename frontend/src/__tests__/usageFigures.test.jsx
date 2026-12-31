@@ -5,6 +5,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 vi.mock('../v5/hooks/useSafeData', () => ({ default: vi.fn(), useSafeData: vi.fn() }));
 import * as hook from '../v5/hooks/useSafeData';
 import * as logs from '../v5/screens/LogsScreen';
+import { usd } from '../v5/utils/usd';
 import { costText } from '../v5/screens/runsModel';
 
 const LogsScreen = logs.default || logs.LogsScreen;
@@ -19,10 +20,14 @@ test('Logs shows the 24h totals and one row per model call', () => {
   hook.useSafeData.mockReturnValue(value);
   render(<LogsScreen />);
   expect(screen.getByText('1,500')).toBeInTheDocument();
-  expect(screen.getByText('$0.000')).toBeInTheDocument();
+  expect(screen.getByText('$0.00')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Model calls' }));
   expect(screen.getByText('nemotron')).toBeInTheDocument();
   expect(screen.getByText('1,234 tok')).toBeInTheDocument();
+});
+
+test('a cost under a cent is not shown as zero', () => {
+  expect([usd(0), usd(0.0006), usd(1.254)]).toEqual(['$0.00', '$0.0006', '$1.25']);
 });
 
 test('a run shows its tokens next to its cost', () => {

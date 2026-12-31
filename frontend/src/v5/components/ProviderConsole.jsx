@@ -31,6 +31,7 @@
  *   CATALOGUE (static)       providers you could configure
  */
 import React from 'react';
+import { usd } from '../utils/usd';
 import * as api from '../../api';
 
 /* ── Presentation constants ─────────────────────────────────────────────── */
@@ -849,7 +850,7 @@ marginBottom: 5,
             <StatTile className="pc-metric" label="Queue" value={queue.depth ?? 0}
                       sub={queue.max_depth ? `max ${queue.max_depth}` : ''} />
             <StatTile className="pc-metric" label="Cache" value={`${Math.round((cache.overall_hit_rate || 0) * 100)}%`} sub="hit rate" />
-            <StatTile className="pc-metric" label="Spend" value={`$${spend24h.toFixed(2)}`}
+            <StatTile className="pc-metric" label="Spend" value={usd(spend24h)}
                       sub={budget.daily_usd ? `last 24h, budget $${budget.daily_usd}/day` : 'last 24h'} />
             <StatTile className="pc-metric" label="Tokens" value={compact(tokens24h)} sub="last 24h" />
           </div>

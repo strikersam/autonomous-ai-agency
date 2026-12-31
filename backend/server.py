@@ -7534,7 +7534,7 @@ async def _load_local_metrics_since(cutoff: datetime) -> list[dict]:
                 if ts is None:
                     continue
                 # Compare as strings (ISO format sorts correctly)
-                ts_str = ts.isoformat() if hasattr(ts, 'isoformat') else str(ts)
+                ts_str = ts.isoformat() if hasattr(ts, 'isoformat') else str(ts).replace(" ", "T", 1)
                 if ts_str >= cutoff_iso:
                     docs.append(doc)
             # Sort by timestamp
@@ -7863,7 +7863,7 @@ async def observability_metrics(user: dict = Depends(get_current_user)):
         recent_docs = []
         for doc in all_docs:
             ts = doc.get("timestamp")
-            ts_str = ts.isoformat() if hasattr(ts, 'isoformat') else str(ts)
+            ts_str = ts.isoformat() if hasattr(ts, 'isoformat') else str(ts).replace(" ", "T", 1)
             if ts_str >= day_cutoff_iso:
                 recent_docs.append(doc)
         summary = usage_ledger.summarise(recent_docs)
