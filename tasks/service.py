@@ -735,13 +735,13 @@ _HARD_LIMIT_RE = re.compile(
 )
 _SPEND_TAGS = frozenset({"risk:spend", "spend", "billing"})
 _SPEND_RE = re.compile(
-    r"\b(?:pay(?!\W+(?:\w+\W+)?attention\b)(?!\W+(?:off|down|back)\W+(?:\w+\W+){0,3}?debt\b)|"
-    r"purchase|buy|subscribe|top up|"
+    r"\b(?:pay(?:s|ing)?(?!\W+(?:\w+\W+)?attention\b)(?!\W+(?:off|down|back)\W+(?:\w+\W+){0,3}?debt\b)|"
+    r"purchas(?:e|es|ing)|buy(?:s|ing)?|subscrib(?:e|es|ing)|top(?:ping)?\W+up|"
     r"(?:spend|order|invest|donate|transfer|send|charge|bid)\b[^.\n]{0,40}?"
     r"(?:[$€£]\s?\d+|\d\s?(?:usd|eur|gbp|dollars|euros|pounds))|"
     r"spend\W+(?:\w+\W+){0,2}?money|"
     r"(?:run|launch|start|boost)\W+(?:\w+\W+){0,3}?(?:ads|ad\W+campaigns?)|"
-    r"order\W+(?:\w+\W+){0,3}?(?:licen[cs]es?|seats?|domains?|hardware)|"
+    r"order(?:ing)?\W+(?:\w+\W+){0,3}?(?:licen[cs]es?|seats?|domains?|hardware|laptops?|computers?|servers?)|"
     r"(?:renew|register)\W+(?:\w+\W+){0,3}?domains?|"
     r"charge\W+(?:\w+\W+){0,3}?card|"
     r"hire\W+(?:\w+\W+){0,2}?(?:freelancers?|contractors?|agency|writers?|designers?|developers?)|"

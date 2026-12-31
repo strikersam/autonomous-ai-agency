@@ -66,7 +66,8 @@ _REPORT_WORDS = re.compile(
 _DOCUMENT_NAMES = frozenset({"README.md", "SKILL.md", "CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md",
                              "CODE_OF_CONDUCT.md", "GOVERNANCE.md", "SUPPORT.md"})
 # Documents that people or agents work with, whatever they are called.
-_DOCUMENT_DIRS = ("agents/", "harness/", ".github/", ".claude/", "docs/runbooks/", "docs/adr/", "docs/product/")
+_DOCUMENT_DIRS = ("agents/", "harness/", ".github/", ".claude/", ".openhands/",
+                  "docs/runbooks/", "docs/adr/", "docs/product/")
 
 # Suites that must pass whenever these paths change, whether or not the agent
 # touched a test. The model catalogue tests are what caught #1695 and #1697
@@ -192,6 +193,12 @@ def _is_new_report(ctx: _Ctx, path: str) -> bool:
     return (suffix != ".txt" and not path.startswith("docs/")) or bool(_REPORT_WORDS.search(path))
 
 
+def _put_back(ctx: _Ctx, path: str) -> bool:
+    """A file that one step changed and a later one restored: the caller still lists it."""
+    return (_run(["git", "cat-file", "-e", f"{ctx.base_ref}:{path}"], ctx.root)[0] == 0
+            and _run(["git", "diff", "--quiet", ctx.base_ref or "", "--", path], ctx.root)[0] == 0)
+
+
 def _check_changes_something(ctx: _Ctx) -> None:
     """Findings belong in the task result: a pull request with only notes has nothing to merge.
 
@@ -200,7 +207,8 @@ def _check_changes_something(ctx: _Ctx) -> None:
     """
     if not ctx.base_ref:
         return
-    if any(not _matches(f, _SCOPE_EXEMPT) and not _is_new_report(ctx, f) for f in ctx.changed):
+    if any(not _matches(f, _SCOPE_EXEMPT) and not _is_new_report(ctx, f) and not _put_back(ctx, f)
+           for f in ctx.changed):
         ctx.report.evidence.append("content: changes more than notes and reports")
         return
     ctx.report.blockers.append(

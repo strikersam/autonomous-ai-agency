@@ -387,6 +387,9 @@ async def _step(gh: GitHub, store: Any, workflow: Any, task: Task, number: int, 
     files = await gh.pages(f"/pulls/{number}/files")
     names = {n for f in files for n in (f["filename"], f.get("previous_filename")) if n}
     if protected(names):
+        if pr.get("auto_merge"):  # queued before the protected file was added
+            await _leave_queue(gh, pr)
+            return f"#{number}: taken out of the merge queue, it changes a protected file"
         return None
     if not verdicts:
         return await _verify_first(gh, store, workflow, task, pr)

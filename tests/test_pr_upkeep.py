@@ -442,3 +442,12 @@ async def test_our_failed_verdict_counts_for_its_commit_only(agency, monkeypatch
     agency.gh.comments[:] = [{**_verdict(on, "REJECTED"), "user": {"login": by}}]
     await agency()
     assert bool(asked) is checked
+
+
+@pytest.mark.parametrize("queued", [QUEUED, None])
+async def test_a_queued_pull_request_that_gains_a_protected_file_leaves_the_queue(agency, queued):
+    agency.gh.pr.update(auto_merge=queued, mergeable_state="blocked")
+    agency.gh.files = [{"filename": "config/autonomy.yaml", "status": "modified"}]
+    await agency()
+    assert agency.gh.pr["auto_merge"] is None
+    assert bool(agency.gh.sent) is bool(queued)

@@ -515,3 +515,12 @@ def test_deepseek_needs_the_mode_and_paid_access(monkeypatch, mode, paid, allowe
     for provider in (DEEPSEEK, RENAMED):
         assert ip.permits(provider.provider_id, provider.base_url, "deepseek-chat") is allowed
         assert (provider in ip.filter_providers([provider, LOCAL])[0]) is allowed
+
+
+@pytest.mark.parametrize("paid", [True, False])
+def test_a_trailing_dot_in_the_address_does_not_hide_deepseek(monkeypatch, paid):
+    from packages.ai import inference_policy as ip
+
+    monkeypatch.setattr("services.brain_failover.paid_providers_allowed", lambda: paid)
+    seen = ip.classify("my-provider", "https://api.deepseek.com./v1")
+    assert ip.decide(seen, ip.cfg.EXPLICIT_PAID).allowed is paid

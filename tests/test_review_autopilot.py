@@ -604,8 +604,9 @@ async def test_builds_share_the_limit_on_fresh_runs(store, autonomy):
 RISKY = "USEFUL: delete the users collection and add an API key"
 
 
-async def test_a_fresh_run_of_an_unapproved_evaluation_cannot_build_something_risky(store, autonomy):
+async def test_a_fresh_run_of_an_unapproved_evaluation_cannot_build_something_risky(store, autonomy, monkeypatch):
     autonomy(True)
+    _judge(monkeypatch, None)
     saved = await _after_pass(store, _evaluated(RISKY, approved=False))
     assert saved.status is TaskStatus.IN_PROGRESS and saved.requires_approval and not saved.execution_approved
     assert not any(e.event_type == ra.HELD for e in saved.execution_log)  # the reviewer decides, not a person

@@ -818,8 +818,8 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         "Off: those wait for you. Either way, changes to protected files (access, secrets, "
         "deployment, spending, the verifier itself; see config/autonomy.yaml) wait "
         "for you, and so do tasks that look like they spend money. Tasks that touch secrets, "
-        "delete data, deploy or write outside are decided by the reviewer while this is on, and "
-        "by you while it is off. "
+        "delete data, deploy or write outside are decided by the reviewer while this and \"Verifier "
+        "clears the review queue\" are on, and by you otherwise. "
         "A pull request already queued "
         "to merge when you turn this off still merges. To stop everything, use the kill switch.",
         live=True,

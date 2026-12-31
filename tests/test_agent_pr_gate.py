@@ -482,6 +482,8 @@ def test_a_change_with_only_notes_or_reports_opens_no_pull_request(tmp_path, fil
     "tests/test_state.py",                # 2284, merged
     "frontend/public/home.html",          # 2270, merged
     "harness/skills/deploy/SKILL.md", "packages/new/README.md", "docs/planet-guide.md",
+    ".openhands/microagents/new-runtime-guide.md", "docs/runbooks/review-autopilot.md", "CONTRIBUTING.md",
+    "agents/personas/reviewer.md",
 ])
 def test_a_change_to_the_product_or_its_documents_may_open_one(tmp_path, path):
     root, base = _based_repo(tmp_path, _NOTES, {path: "X = 1", "CHANGELOG.md": "y", "docs/changelog.md": "y"})
@@ -492,3 +494,9 @@ def test_a_change_to_the_product_or_its_documents_may_open_one(tmp_path, path):
 def test_another_projects_repository_may_ask_for_a_report(tmp_path):
     root, base = _based_repo(tmp_path, _NOTES, {"audit-report.md": "new"})
     assert run_pr_gate(root, ["audit-report.md"], base_ref=base, project_rules=False).ok
+
+
+def test_a_document_that_was_put_back_does_not_count_as_a_change(tmp_path):
+    root, base = _based_repo(tmp_path, {**_NOTES, "docs/guide.md": "old"}, {"CHANGELOG.md": "y", "docs/changelog.md": "y"})
+    files = ["docs/guide.md", "CHANGELOG.md", "docs/changelog.md"]  # one step edited the guide, a later one restored it
+    assert any(b.startswith(_NOTHING) for b in run_pr_gate(root, files, base_ref=base).blockers)
