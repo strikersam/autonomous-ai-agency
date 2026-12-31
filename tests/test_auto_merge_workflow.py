@@ -56,7 +56,7 @@ def test_merge_waits_for_every_required_check() -> None:
     skipped: --admin overrode branch protection on any green CI run. --auto
     lets GitHub merge only once every required check passes."""
     script = SCRIPT.read_text(encoding="utf-8")
-    merge_cmd = script[script.index('"pr", "merge"'):].split(")")[0]
+    merge_cmd = script[script.rindex('"pr", "merge"'):].split(")")[0]
     assert "--admin" not in script
     assert '"--auto"' in merge_cmd
     assert '"--match-head-commit"' in merge_cmd
@@ -74,8 +74,8 @@ def test_no_workflow_merges_with_admin() -> None:
     assert offenders == []
 
 
-def test_the_gate_also_runs_when_the_verdict_failed() -> None:
-    """A push that adds a protected file has no passing verdict; the queued PR must still leave the queue."""
+def test_the_gate_also_runs_when_the_verdict_step_broke() -> None:
+    """An API error while reading the verdict must not keep a protected PR in the queue."""
     verdict = yaml.safe_load((WORKFLOW.parent / "verifier-verdict.yml").read_text(encoding="utf-8"))
     gate = next(s for s in verdict["jobs"]["verdict"]["steps"] if s.get("name") == "Autonomy merge gate")
     assert gate["if"] == "${{ !cancelled() }}"

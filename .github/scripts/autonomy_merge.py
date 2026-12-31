@@ -176,14 +176,14 @@ def run(repo: str, number: str, sha: str | None) -> Gate:
                   bound_verdict(comments, head_sha, trusted))
     if gate.merge and not switched_on():
         gate = Gate(False, "full autonomy is off, or the server could not be asked; a person merges it")
+    if gate.unqueue and pr.get("auto_merge"):  # first: a failing label must not leave it queued
+        _gh("pr", "merge", number, "--repo", repo, "--disable-auto")
     if gate.needs_human:
         label = policy.get("needs_human_label", "needs-human")
         _gh("pr", "edit", number, "--repo", repo, "--add-label", label)
     if gate.merge:
         _gh("pr", "merge", number, "--repo", repo, "--squash", "--auto",
             "--match-head-commit", head_sha)
-    if gate.unqueue and pr.get("auto_merge"):
-        _gh("pr", "merge", number, "--repo", repo, "--disable-auto")
     return gate
 
 
@@ -195,7 +195,7 @@ def main() -> int:
         gate = run(repo, number, os.environ.get("HEAD_SHA") or None)
     except subprocess.CalledProcessError as exc:
         log.warning("Autonomy merge gate could not act on #%s: %s", number, (exc.stderr or "")[:300])
-        return 0
+        return 1 if "--disable-auto" in exc.cmd else 0  # still queued: somebody has to see it
     log.info("PR #%s: %s (%s)", number, "queued for merge" if gate.merge else "not merged", gate.reason)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:

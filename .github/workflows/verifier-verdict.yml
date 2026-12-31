@@ -51,8 +51,8 @@ jobs:
 
       # Full autonomy: try the merge gate. auto-merge.yml runs the same gate after
       # CI, so the PR merges whichever lands last. It also runs when the verdict
-      # failed or is missing: a push that adds a protected file must take a queued
-      # PR out of the merge queue at once, before its checks are green.
+      # step itself broke (a GitHub API error): a push that adds a protected file must
+      # take a queued PR out of the merge queue at once, before its checks are green.
       # The gate itself re-reads the "Verifier verdict" status and protected paths.
       - name: Autonomy merge gate
         if: ${{ !cancelled() }}
