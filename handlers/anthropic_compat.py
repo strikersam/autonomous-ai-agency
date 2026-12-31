@@ -257,7 +257,9 @@ def _tools_to_openai(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # ─── Response translation: OpenAI → Anthropic ─────────────────────────────────
 
 def _finish_reason_to_stop_reason(finish: str | None) -> str:
-    mapping = {"tool_calls": "tool_use", "length": "max_tokens", "stop": "end_turn"}
+    mapping = {
+        "tool_calls": "tool_use", "length": "max_tokens", "stop": "end_turn", "content_filter": "refusal",
+    }
     return mapping.get(finish or "stop", "end_turn")
 
 

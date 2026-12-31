@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 import httpx
 from packages.ai import inference_policy
 from packages.ai.agent_budget import current_agent, ensure_agent_can_spend, record_agent_spend
+from packages.ai.finish_reasons import openai_finish_reason
 from packages.ai.gemini_transport import gemini_client_options
 from packages.ai.model_policy import drop_denied
 from packages.ai.user_token_quota import ensure_user_within_quota, record_user_tokens
@@ -889,22 +890,15 @@ def _normalized_provider_type(record: dict[str, Any]) -> str:
     return raw or "openai-compatible"
 
 
-# Native stop reasons that mean "the provider cut the reply off at its output
-# limit": Anthropic/Bedrock `max_tokens`, Ollama `length`, Gemini `MAX_TOKENS`.
-_TRUNCATION_STOP_REASONS = frozenset({"max_tokens", "length", "max_output_tokens"})
-
-
 def _openai_finish_reason(native: Any) -> str:
     """Map a provider's native stop reason onto OpenAI's ``finish_reason``.
 
-    Only truncation is distinguished (``"length"``); every other reason stays
-    ``"stop"``, which is what these translations always reported before. A
-    hardcoded ``"stop"`` hid truncated replies from every caller, including the
-    agent loop's truncation guard.
+    Truncation (``"length"``) and a reply stopped by a content filter or refusal
+    (``"content_filter"``) are distinguished; every other reason stays ``"stop"``,
+    also tool use, which is what these translations always reported.
     """
-    if isinstance(native, str) and native.strip().lower() in _TRUNCATION_STOP_REASONS:
-        return "length"
-    return "stop"
+    reason = openai_finish_reason(native)
+    return "stop" if reason == "tool_calls" else reason
 
 
 class ProviderRouter:

@@ -35,7 +35,7 @@ from agent.write_gate import (
     queue_proposal,
 )
 from agent.token_budget import BudgetExceededError, TokenBudget
-from agent.truncation_guard import TruncatedResponseError, is_truncated, require_complete
+from agent.truncation_guard import FilteredResponseError, TruncatedResponseError, is_truncated, require_complete
 from packages.governance.audit import scrub
 from packages.ai.user_token_quota import (
     anthropic_usage_total,
@@ -1522,7 +1522,8 @@ class AgentRunner:
                     "_execute_step tool selection error on attempt %d/%d (remaining=%d): %s",
                     tool_retry_count, max_tool_retries + 1, remaining, exc,
                 )
-                if tool_retry_count > max_tool_retries - 1:
+                # A filter stops the same prompt again, so a filtered reply is not retried.
+                if tool_retry_count > max_tool_retries - 1 or isinstance(exc, FilteredResponseError):
                     # Exhausted retries — fail the step gracefully rather than
                     # consuming the remaining iteration budget with repeated errors
                     return {
@@ -1530,7 +1531,7 @@ class AgentRunner:
                         "description": step["description"],
                         "status": "failed",
                         "failure_phase": "tool_selection",
-                        "issues": [f"Tool selection failed after {max_tool_retries} attempts: {exc}"],
+                        "issues": [f"Tool selection failed after {tool_retry_count} attempts: {exc}"],
                         "outage": run_resume.is_outage_error(exc),
                         "changed_files": changed_files,
                         "observations": observations,
