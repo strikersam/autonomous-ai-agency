@@ -63,7 +63,10 @@ _SCOPE_EXEMPT = (*CHANGELOGS, "graphify-out/*", ".claude/state/*", "docs/plans/a
 _REPORT_WORDS = re.compile(
     r"(?<![a-z])(report|evaluation|assessment|spike|research|findings|summary|review|(eco)?scan|trend|plan)s?(?![a-z])",
     re.I)
-_DOCUMENT_NAMES = frozenset({"README.md", "SKILL.md"})
+_DOCUMENT_NAMES = frozenset({"README.md", "SKILL.md", "CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md",
+                             "CODE_OF_CONDUCT.md", "GOVERNANCE.md", "SUPPORT.md"})
+# Documents that people or agents work with, whatever they are called.
+_DOCUMENT_DIRS = ("agents/", "harness/", ".github/", ".claude/", "docs/runbooks/", "docs/adr/", "docs/product/")
 
 # Suites that must pass whenever these paths change, whether or not the agent
 # touched a test. The model catalogue tests are what caught #1695 and #1697
@@ -181,17 +184,18 @@ def _check_scope(ctx: _Ctx) -> None:
 
 def _is_new_report(ctx: _Ctx, path: str) -> bool:
     """A document this run created that only says what the run found, or lies outside docs/."""
-    if not path.lower().endswith(".md") or Path(path).name in _DOCUMENT_NAMES:
+    suffix = Path(path).suffix.lower()
+    if suffix not in (".md", ".mdx", ".txt") or Path(path).name in _DOCUMENT_NAMES or path.startswith(_DOCUMENT_DIRS):
         return False
     if _run(["git", "cat-file", "-e", f"{ctx.base_ref}:{path}"], ctx.root)[0] == 0:
         return False
-    return not path.startswith("docs/") or bool(_REPORT_WORDS.search(path))
+    return (suffix != ".txt" and not path.startswith("docs/")) or bool(_REPORT_WORDS.search(path))
 
 
 def _check_changes_something(ctx: _Ctx) -> None:
     """Findings belong in the task result: a pull request with only notes has nothing to merge.
 
-    From 2026-12-28 to 12-31 agents opened 38 pull requests with just a changelog line or a
+    From 2026-12-28 to 12-31 agents opened about 40 pull requests with just a changelog line or a
     report. Each passed every other check here, and a person had to close them.
     """
     if not ctx.base_ref:

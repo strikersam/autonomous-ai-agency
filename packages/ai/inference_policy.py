@@ -200,7 +200,7 @@ def _lacks_paid_access(c: Classification) -> bool:
     The host counts too: a provider saved on the dashboard is keyed by the name typed there.
     """
     rows = [r for r in _load_registry().values() if r.get("needs_paid_access")]
-    if not any(c.provider_id == r["id"] or (c.host and c.host == r.get("host")) for r in rows):
+    if not any(c.provider_id == r["id"] or (c.host and c.host.rstrip(".") == r.get("host")) for r in rows):
         return False
     from services.brain_failover import paid_providers_allowed
 

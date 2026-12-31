@@ -218,7 +218,9 @@ def _task(title: str, description: str = "", tags: tuple[str, ...] = ()) -> Task
     "Set GH_PAT in render", "Grant admin role to user bob", "Add token to env var",
     "rm -rf the uploads folder", "Purge old logs", "Delete files older than 30 days",
     "Wipe the volume", "Reset all companies", "Update the billing payment method",
-    "Pay the Render invoice",
+    "Pay the Render invoice", "Spend $50 on Google Ads this week", "Order 10 Figma licences",
+    "Renew the domain example.com for a year", "Charge the company card for the SEO tool",
+    "Set ALLOW_PAID_BRAIN=true so paid models work", "Hire a freelance writer", "Transfer 200 euros to the agency",
 ])
 def test_hard_limit_tasks_are_gated(title):
     assert _is_hard_limit(_task(title))
@@ -227,7 +229,8 @@ def test_hard_limit_tasks_are_gated(title):
 @pytest.mark.parametrize("title", [
     "Raise tokens.py coverage", "Delete dead code in router", "Track token budget per task",
     "Remove unused import", "Fix flaky scheduler test", "Export billing report",
-    "Add a payment reminder template test",
+    "Add a payment reminder template test", "Pay attention to errors in the log", "Pay off tech debt",
+    "Set the performance budget to 200ms", "Order tasks by priority", "Send 5 retries before failing",
 ])
 def test_ordinary_tasks_are_not_gated(title):
     assert not _is_hard_limit(_task(title))

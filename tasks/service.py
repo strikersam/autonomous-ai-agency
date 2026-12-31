@@ -735,11 +735,25 @@ _HARD_LIMIT_RE = re.compile(
 )
 _SPEND_TAGS = frozenset({"risk:spend", "spend", "billing"})
 _SPEND_RE = re.compile(
-    r"\b(?:pay|pay for|purchase|buy|subscribe|top up|"
+    r"\b(?:pay(?!\W+(?:\w+\W+)?attention\b)(?!\W+(?:off|down|back)\W+(?:\w+\W+){0,3}?debt\b)|"
+    r"purchase|buy|subscribe|top up|"
+    r"(?:spend|order|invest|donate|transfer|send|charge|bid)\b[^.\n]{0,40}?"
+    r"(?:[$€£]\s?\d+|\d\s?(?:usd|eur|gbp|dollars|euros|pounds))|"
+    r"spend\W+(?:\w+\W+){0,2}?money|"
+    r"(?:run|launch|start|boost)\W+(?:\w+\W+){0,3}?(?:ads|ad\W+campaigns?)|"
+    r"order\W+(?:\w+\W+){0,3}?(?:licen[cs]es?|seats?|domains?|hardware)|"
+    r"(?:renew|register)\W+(?:\w+\W+){0,3}?domains?|"
+    r"charge\W+(?:\w+\W+){0,3}?card|"
+    r"hire\W+(?:\w+\W+){0,2}?(?:freelancers?|contractors?|agency|writers?|designers?|developers?)|"
+    r"allow_paid_brain\W+(?:to\W+)?(?:true|on|1)|"
+    r"(?:enable|(?:turn|switch)\W+on)\W+allow_paid_brain|"
+    r"(?:set|switch|change|use)\W+(?:\w+\W+){0,4}?explicit_paid|"
     r"(?:change|update|add|set up|enable)\W+(?:\w+\W+){0,2}?(?:billing|payment)\W+(?:plan|method|account|details|card)|"
     r"(?:cancel|start|renew)\W+(?:\w+\W+){0,2}?subscription|"
     r"(?:add|buy|top up)\W+(?:\w+\W+){0,2}?credits?|"
-    r"(?:increase|raise|set|double)\W+(?:\w+\W+){0,2}?(?:budget|spend|spending)|"
+    r"(?:increase|raise|set|double)\W+"
+    r"(?!(?:\w+\W+){0,2}?(?:performance|token|time|error|latency|size|step|retry)\W+budget)"
+    r"(?:\w+\W+){0,2}?(?:budget|spend|spending)|"
     r"upgrade\W+(?:\w+\W+){0,4}?(?:plan|tier)|"
     r"paid\W+(?:\w+\W+){0,1}?(?:plan|tier|model|provider)|top up|"
     r"provision\W+(?:\w+\W+){0,2}?(?:gpu|server|instance|database|db))\b",
@@ -771,16 +785,25 @@ def _is_hard_limit(task: Task) -> bool:
 
 
 def only_a_person_may_approve(task: Task) -> bool:
-    """Spending always; secrets, access and deletions only while full autonomy is off (operator, 2026-12-31)."""
+    """Spending always; other hard limits and outward-facing work while full autonomy is off (operator, 2026-12-31)."""
     from tasks.independent_verifier import full_autonomy
 
-    return _is_spending(task) or (_is_hard_limit(task) and not full_autonomy())
+    return _is_spending(task) or ((_is_hard_limit(task) or _is_outward_facing(task)) and not full_autonomy())
+
+
+def reviewer_decides(task: Task) -> bool:
+    """True when the review autopilot decides about *task*, so a person is not asked."""
+    from tasks.independent_verifier import full_autonomy
+    from tasks.review_autopilot import DECLINED, HELD, enabled
+
+    return (enabled() and full_autonomy() and not only_a_person_may_approve(task)
+            and not any(e.event_type in (DECLINED, HELD) for e in task.execution_log))
 
 
 def _approved_automatically(task: Task) -> bool:
     """True when the latest approval to run came from the agency itself, not from a person."""
     for entry in reversed(task.execution_log):
-        if entry.event_type == "approval_decision":
+        if entry.event_type == "approval_decision" and (entry.metadata or {}).get("gate") == "pre_execution":
             return str(entry.actor or "").startswith(("agent:", "system:"))
     return False
 
@@ -969,7 +992,7 @@ class TaskExecutionCoordinator:
         # parks at the gate and sends the Telegram Approve/Reject prompt. A task a
         # human already approved (execution_approved) is left alone.
         hard_limit = _is_hard_limit(task)
-        if hard_limit and _approved_automatically(task) and only_a_person_may_approve(task):
+        if _approved_automatically(task) and only_a_person_may_approve(task):
             task.execution_approved = False
         if (
             not task.requires_approval
@@ -1011,16 +1034,19 @@ class TaskExecutionCoordinator:
                 ):
                     already_notified = False
             task.pending_agent_run = False
-            task.review_reason = "⏸ Awaiting human approval before execution (requires_approval)."
+            by_reviewer = reviewer_decides(task)
+            task.review_reason = ("⏸ The reviewer decides about this in a few minutes." if by_reviewer
+                                  else "⏸ Awaiting human approval before execution (requires_approval).")
             task.add_log(
-                "Execution gated — awaiting human approval before the agent runs.",
+                "Execution gated — the reviewer decides before the agent runs." if by_reviewer
+                else "Execution gated — awaiting human approval before the agent runs.",
                 event_type="approval_gate",
                 actor="system:dispatcher",
                 task_status=task.status,
                 metadata={"gate": "pre_execution", "token": token},
             )
             await self.store.update(task)
-            if not already_notified:
+            if not already_notified and not by_reviewer:
                 self._notify_execution_gate(task)
             self._active_task_ids.discard(task_id)
             await self._release_task(task_id)

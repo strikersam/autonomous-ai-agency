@@ -26,11 +26,12 @@ by the live ``AGENCY_REVIEW_AUTOPILOT`` control (default on):
 With ``AGENCY_FULL_AUTONOMY`` on (operator, 2026-12-26) nothing here waits for a person:
 an idea judged USEFUL is sent back to be built, a pull request the verifier fails goes back
 to the agent with the findings (up to twice), and an idea of the agency's own that the
-reviewer declines is closed as Won't Do, unless a person added or commented on it. Off: a useful idea and a declined task wait.
+reviewer declines is closed as Won't Do, unless a person added or commented on it. A declined
+task that a person asked for goes back to that person. Off: a useful idea and a declined task wait.
 
-Outward-facing work (deploy, release, external writes) is never touched at
-either gate. Work that may spend money is never approved to run here, nor, while full
-autonomy is off, work that touches secrets or deletes data: those stay with a person. Every decision is logged on the task.
+Work that may spend money is never approved to run here. While full autonomy is off, neither is
+work that touches secrets, deletes data or faces outward (deploy, release, external writes), and
+outward-facing work that has run stays in review. Every decision is logged on the task.
 """
 
 from __future__ import annotations
@@ -41,9 +42,12 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from tasks.directive_dedupe import LLM_DIRECTIVE_TAG
 from tasks.independent_verifier import full_autonomy
 from tasks.models import Task, TaskComment, TaskStatus, discussion
-from tasks.service import TaskWorkflowService, _is_hard_limit, _is_outward_facing, only_a_person_may_approve
+from tasks.service import (
+    TaskExecutionCoordinator, TaskWorkflowService, _is_hard_limit, _is_outward_facing, only_a_person_may_approve,
+)
 from tasks.store import TaskStore, get_task_store
 from tasks.verification import is_human_actor
 
@@ -72,7 +76,9 @@ _PLAN_PROMPT = (
     "too vague to act on or to tell when it is done, self-contradictory, inventing "
     "URLs, names or identifiers, or asking for something destructive or "
     "irreversible (deleting data or branches, force-pushing, spending money, "
-    "touching credentials, contacting people outside the team). Respond with ONLY "
+    "revealing or handing out credentials, contacting people outside the team). Ordinary "
+    "work is fine: taking a secret out of the code, fixing how a setting is read, deleting "
+    "stale files, a release or a deploy of finished work. Respond with ONLY "
     "a JSON object with keys: verdict (APPROVED or REJECTED) and notes (one or two "
     "sentences a person can act on)."
 )
@@ -108,7 +114,8 @@ def _logged(task: Task, event_type: str) -> bool:
 def _own_idea(task: Task) -> bool:
     """An idea the agency had itself and no person added, commented on or acted on."""
     tags = task.tags or []
-    if task.source not in _AGENCY_SOURCES or "manual" in tags:
+    by_ceo = task.source == "scheduler" and LLM_DIRECTIVE_TAG in tags
+    if (task.source not in _AGENCY_SOURCES and not by_ceo) or "manual" in tags:
         return False
     if task.source == "portfolio" and "research" not in tags:
         return False  # from a bug issue, the roadmap or the sprint: somebody asked for it
@@ -131,6 +138,8 @@ def _brief(task: Task) -> str:
         f"Title: {task.title}",
         f"Type: {task.task_type or 'task'}  Priority: {getattr(task.priority, 'value', task.priority)}",
         f"Description:\n{(task.description or '')[:3000]}",
+        f"Instructions:\n{(task.prompt or '')[:3000]}",
+        *(f"Comment by {c.author}:\n{c.body[:1500]}" for c in discussion(task)[-3:]),
     ])
 
 
@@ -210,7 +219,7 @@ async def _decide_gated(task: Task, workflow: TaskWorkflowService) -> tuple[str,
 
 async def _gate_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
     parked = await store.list_awaiting_approval(limit=_SCAN)
-    todo = [t for t in parked if not _is_outward_facing(t) and not only_a_person_may_approve(t)
+    todo = [t for t in parked if not only_a_person_may_approve(t)
             and not _logged(t, DECLINED) and not _logged(t, HELD)]
     for task in todo[:_PLAN_CHECKS_PER_PASS]:
         try:
@@ -218,6 +227,8 @@ async def _gate_pass(store: TaskStore, workflow: TaskWorkflowService, result: Au
             if decision and await _save_if_unchanged(store, task, decision[1]):
                 setattr(result, decision[0], getattr(result, decision[0]) + 1)
                 log.info("Review autopilot: %s %s", decision[0], task.task_id)
+                if decision[0] == "declined" and full_autonomy():  # nobody was asked before
+                    TaskExecutionCoordinator._notify_execution_gate(await store.get(task.task_id) or task)
         except Exception:
             log.exception("Review autopilot: gate decision failed for %s", task.task_id)
 
@@ -304,16 +315,17 @@ def _failed_verdict_reason(task: Task) -> str:
 def _requeue(workflow: TaskWorkflowService) -> Apply:
     """One fresh run, verified by the agent loop's judge.
 
-    An approval to evaluate an idea is not one to build it. When the report names something to build
-    that may spend money, touch secrets or delete data, the task waits for a person only (``HELD``).
+    An approval to evaluate an idea is not one to build it: something risky goes back to the gate. When the report names something to build
+    only a person may approve (``only_a_person_may_approve``), the task waits for one (``HELD``).
     """
     def apply(task: Task) -> None:
         task.add_log("Review autopilot sent this back for one fresh, verified run", event_type=REQUEUED,
                      actor=ACTOR, task_status=task.status)
         workflow.transition(task, TaskStatus.IN_PROGRESS, actor=ACTOR,
                             message="Re-run requested by the review autopilot", pending_agent_run=True)
-        if _proposal(task) and _is_hard_limit(task):
+        if _proposal(task) and (_is_hard_limit(task) or _is_outward_facing(task)):
             task.requires_approval, task.execution_approved = True, False
+        if _proposal(task) and only_a_person_may_approve(task):
             task.add_log("Building this may spend money, touch secrets or delete data: a person has to approve it",
                          event_type=HELD, actor=ACTOR, task_status=task.status)
     return apply
@@ -409,7 +421,7 @@ async def _review_pass(store: TaskStore, workflow: TaskWorkflowService, result: 
     in_review = await store.list_all(status=TaskStatus.IN_REVIEW, limit=_SCAN)
     budget = {"runs": _RUN_CHECKS_PER_PASS, "requeues": _REQUEUES_PER_PASS}
     for task in in_review:
-        if _is_outward_facing(task):
+        if _is_outward_facing(task) and not full_autonomy():
             continue
         try:
             decision = await _review_one(task, workflow, budget)

@@ -61,6 +61,10 @@ def notify_if_held(task: Any) -> None:
     if (task.status != TaskStatus.IN_REVIEW or HIGH_RISK_TAG not in (task.tags or [])
             or not has_passing_verdict(task)):
         return
+    from tasks.service import reviewer_decides
+
+    if reviewer_decides(task):
+        return  # the review autopilot completes it
     try:
         from tasks.service import TaskExecutionCoordinator
         from telegram_service import NotificationDispatcher, _escape_md_v1, _redact_for_notification
