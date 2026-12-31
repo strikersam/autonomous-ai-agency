@@ -11,9 +11,12 @@ sha256 digest of the key. The raw key is never kept.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
@@ -23,6 +26,9 @@ from packages.gateway import token_quota, usage_metrics
 from packages.gateway.hygiene import get_request_id
 
 log = logging.getLogger("qwen-proxy")
+
+# Outcome of a stream that its client closed before the upstream had finished.
+OUTCOME_ABANDONED = "abandoned"
 
 
 def consumer_id(raw_key: str, key_id: str | None) -> str:
@@ -104,3 +110,32 @@ def finish_current(model: str, prompt_tokens: int, completion_tokens: int) -> No
     call = _call_var.get()
     if call is not None:
         call.finish(model, prompt_tokens, completion_tokens)
+
+
+@contextmanager
+def record_if_abandoned(model: str, measure: Callable[[], tuple[int, int, bool]]) -> Iterator[None]:
+    """Record the usage of a stream whose client leaves before the body of the ``with`` ends.
+
+    *measure* returns the prompt tokens, the completion tokens, and whether the reply had
+    already arrived whole; that one was not abandoned. The exception always goes on, and
+    nothing is awaited: this runs while the stream is being cancelled or closed.
+
+    The active call is looked up at the start. An abandoned generator may be closed by the
+    garbage collector, in a context where :func:`current_call` is another request's call.
+    """
+    call = current_call()
+    try:
+        yield
+    except (GeneratorExit, asyncio.CancelledError):
+        if call is not None and not call.finished:
+            _finish_abandoned(call, model, measure)
+        raise
+
+
+def _finish_abandoned(call: GatewayCall, model: str, measure: Callable[[], tuple[int, int, bool]]) -> None:
+    try:
+        prompt_tokens, completion_tokens, whole = measure()
+    except Exception as exc:  # noqa: BLE001 - must not replace the exception that ends the stream
+        log.warning("Could not measure an abandoned stream: %s", type(exc).__name__)
+        prompt_tokens, completion_tokens, whole = 0, 0, False
+    call.finish(model, prompt_tokens, completion_tokens, outcome=None if whole else OUTCOME_ABANDONED)

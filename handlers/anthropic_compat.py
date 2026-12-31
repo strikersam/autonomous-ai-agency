@@ -49,7 +49,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from handlers.anthropic_stream import AnthropicStreamTranslator
 from langfuse_obs import emit_chat_observation
 from packages.gateway import token_quota as _gw_quota
-from packages.gateway.context import begin_call, finish_current
+from packages.gateway.context import begin_call, finish_current, record_if_abandoned
 from router import get_router, RoutingDecision
 from router.circuit_breaker import get_circuit_breaker
 from router.health import invalidate_cache as _invalidate_health_cache
@@ -416,26 +416,30 @@ async def _stream_anthropic_sse(
 ) -> AsyncIterator[bytes]:
     """Translate Ollama OpenAI SSE stream → Anthropic SSE stream."""
     state = AnthropicStreamTranslator(start_time)
-    yield _message_start(msg_id, anthropic_model)
-    # aclosing: a client that leaves must close the upstream connection now, not when the
-    # inner generator happens to be garbage-collected.
-    async with aclosing(_upstream_events(target_url, forward_headers, forward_body, state)) as events:
-        async for event in events:
+    with record_if_abandoned(
+        local_model, lambda: (state.input_tokens, _estimated_output_tokens(state), state.whole)
+    ):
+        yield _message_start(msg_id, anthropic_model)
+        # aclosing: a client that leaves must close the upstream connection now, not when the
+        # inner generator happens to be garbage-collected.
+        async with aclosing(_upstream_events(target_url, forward_headers, forward_body, state)) as events:
+            async for event in events:
+                yield event
+        if state.failed:
+            return
+        state.whole = True
+        for event in _message_end(state):
             yield event
-    if state.failed:
-        return
-    for event in _message_end(state):
-        yield event
 
-    await _emit_safely(
-        email, department, key_id, local_model, openai_messages, state.full_text,
-        state.input_tokens, _estimated_output_tokens(state),
-        latency_ms=int((time.perf_counter() - start_time) * 1000),
-        ttft_ms=state.ttft_ms or 0,
-        routing_meta=routing_meta,
-        session_id=session_id,
-        prompt_id=prompt_id,
-    )
+        await _emit_safely(
+            email, department, key_id, local_model, openai_messages, state.full_text,
+            state.input_tokens, _estimated_output_tokens(state),
+            latency_ms=int((time.perf_counter() - start_time) * 1000),
+            ttft_ms=state.ttft_ms or 0,
+            routing_meta=routing_meta,
+            session_id=session_id,
+            prompt_id=prompt_id,
+        )
 
 
 # ─── Langfuse emission ─────────────────────────────────────────────────────────

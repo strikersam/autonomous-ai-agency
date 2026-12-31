@@ -20,7 +20,7 @@ from langfuse_obs import emit_chat_observation
 from packages.gateway import config as _gw_config
 from packages.gateway import proxy_cache as _gw_cache
 from packages.gateway import token_quota as _gw_quota
-from packages.gateway.context import begin_call, finish_current
+from packages.gateway.context import begin_call, finish_current, record_if_abandoned
 from packages.gateway.hygiene import get_request_id
 from packages.gateway.prompt_policy import apply_prompt_policy
 from packages.gateway.sanitizer import sanitize_payload
@@ -536,6 +536,43 @@ def _parse_openai_sse(buffer: bytes) -> tuple[str, int, int, int]:
     return out, prompt_tokens, completion_tokens, total_tokens
 
 
+def _estimated_completion(text: str, prompt_tokens: int, completion_tokens: int) -> int:
+    """The reported count, or a rough one from *text* when the stream carried no usage."""
+    if prompt_tokens or completion_tokens or not text:
+        return completion_tokens
+    return max(len(text) // 4, 1)
+
+
+def _openai_usage_so_far(buffer: bytes) -> tuple[int, int, bool]:
+    """Usage of a stream its client closed, and whether the reply had arrived whole."""
+    whole = any(line.strip() == b"data: [DONE]" for line in buffer.split(b"\n"))
+    text, pt, ct, _tot = _parse_openai_sse(buffer)
+    if whole and _STRIP_THINK_TAGS:
+        text = _strip_think_blocks(text)  # counted as a stream that was read to its end
+    return pt, _estimated_completion(text, pt, ct), whole
+
+
+def _ollama_usage_so_far(buffer: bytes) -> tuple[int, int, bool]:
+    """:func:`_openai_usage_so_far` for Ollama's NDJSON, whose last object says ``done``."""
+    text, pt, ct = _parse_ollama_ndjson(buffer)
+    try:
+        whole = json.loads(buffer.rstrip().rsplit(b"\n", 1)[-1]).get("done") is True
+    except (ValueError, AttributeError):
+        whole = False
+    return pt, _estimated_completion(text, pt, ct), whole
+
+
+def _filter_complete_lines(line_buf: bytearray, in_think: bool) -> tuple[list[bytes], bool]:
+    """Take the complete SSE lines out of *line_buf*, without their <think> text."""
+    lines: list[bytes] = []
+    while (newline := line_buf.find(b"\n")) != -1:
+        filtered_line, in_think = _filter_openai_sse_line(bytes(line_buf[: newline + 1]), in_think)
+        del line_buf[: newline + 1]
+        if filtered_line:
+            lines.append(filtered_line)
+    return lines, in_think
+
+
 async def _stream_openai_chat(
     url: str,
     headers: dict[str, str],
@@ -552,41 +589,32 @@ async def _stream_openai_chat(
     buf = bytearray()
     line_buf = bytearray()
     in_think = False
-    async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
-        async with client.stream("POST", url, content=body, headers=headers) as resp:
-            if resp.status_code >= 400:
-                yield await resp.aread()
-                return
-            async for chunk in resp.aiter_bytes(chunk_size=1024):
-                buf.extend(chunk)
-                if not _STRIP_THINK_TAGS:
-                    yield chunk
-                    continue
+    with record_if_abandoned(model, lambda: _openai_usage_so_far(bytes(buf))):
+        async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
+            async with client.stream("POST", url, content=body, headers=headers) as resp:
+                if resp.status_code >= 400:
+                    yield await resp.aread()
+                    return
+                async for chunk in resp.aiter_bytes(chunk_size=1024):
+                    buf.extend(chunk)
+                    if not _STRIP_THINK_TAGS:
+                        yield chunk
+                        continue
+                    line_buf.extend(chunk)
+                    lines, in_think = _filter_complete_lines(line_buf, in_think)
+                    for line in lines:
+                        yield line
 
-                line_buf.extend(chunk)
-                while True:
-                    newline = line_buf.find(b"\n")
-                    if newline == -1:
-                        break
-                    raw_line = bytes(line_buf[: newline + 1])
-                    del line_buf[: newline + 1]
-                    filtered_line, in_think = _filter_openai_sse_line(raw_line, in_think)
-                    if filtered_line:
-                        yield filtered_line
+        if _STRIP_THINK_TAGS and line_buf:
+            filtered_line, _ = _filter_openai_sse_line(bytes(line_buf), in_think)
+            if filtered_line:
+                yield filtered_line
 
-    if _STRIP_THINK_TAGS and line_buf:
-        filtered_line, _ = _filter_openai_sse_line(bytes(line_buf), in_think)
-        if filtered_line:
-            yield filtered_line
-
-    out_text, pt, ct, _tot = _parse_openai_sse(bytes(buf))
-    if _STRIP_THINK_TAGS:
-        out_text = _strip_think_blocks(out_text)
-    if pt == 0 and ct == 0 and out_text:
-        # Rough fallback if usage was not present in stream
-        est = max(len(out_text) // 4, 1)
-        ct = est
-    await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id)
+        out_text, pt, ct, _tot = _parse_openai_sse(bytes(buf))
+        if _STRIP_THINK_TAGS:
+            out_text = _strip_think_blocks(out_text)
+        ct = _estimated_completion(out_text, pt, ct)
+        await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id)
 
 
 async def handle_ollama_native_chat(
@@ -687,20 +715,19 @@ async def _stream_ollama_chat(
     prompt_id: str | None = None,
 ) -> AsyncIterator[bytes]:
     buf = bytearray()
-    async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
-        async with client.stream("POST", url, content=body, headers=headers) as resp:
-            if resp.status_code >= 400:
-                yield await resp.aread()
-                return
-            async for chunk in resp.aiter_bytes(chunk_size=1024):
-                buf.extend(chunk)
-                yield chunk
+    with record_if_abandoned(model, lambda: _ollama_usage_so_far(bytes(buf))):
+        async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
+            async with client.stream("POST", url, content=body, headers=headers) as resp:
+                if resp.status_code >= 400:
+                    yield await resp.aread()
+                    return
+                async for chunk in resp.aiter_bytes(chunk_size=1024):
+                    buf.extend(chunk)
+                    yield chunk
 
-    out_text, pt, ct = _parse_ollama_ndjson(bytes(buf))
-    if pt == 0 and ct == 0 and out_text:
-        est = max(len(out_text) // 4, 1)
-        ct = est
-    await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id)
+        out_text, pt, ct = _parse_ollama_ndjson(bytes(buf))
+        ct = _estimated_completion(out_text, pt, ct)
+        await _emit_safely(email, department, key_id, model, messages, out_text, pt, ct, routing_meta=routing_meta, session_id=session_id, prompt_id=prompt_id)
 
 
 def _parse_ollama_ndjson(buffer: bytes) -> tuple[str, int, int]:

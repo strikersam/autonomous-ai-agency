@@ -54,6 +54,7 @@ class AnthropicStreamTranslator:
     output_tokens: int = 0
     ttft_ms: int | None = None
     failed: bool = False  # the upstream answered with an error status
+    whole: bool = False  # the upstream has sent the end of the reply
     _buffer: bytearray = field(default_factory=bytearray)
     _blocks: list[_Block] = field(default_factory=list)
     _live: int = 0  # position in ``_blocks`` of the block being sent
@@ -89,10 +90,13 @@ class AnthropicStreamTranslator:
         return events
 
     def _payload(self, payload: bytes) -> list[Event]:
+        if payload == b"[DONE]":
+            self.whole = True
+            return []
         try:
             chunk = json.loads(payload)
         except ValueError:
-            return []  # "[DONE]", or a line that is not JSON
+            return []
         if not isinstance(chunk, dict):
             return []
         usage = chunk.get("usage")
