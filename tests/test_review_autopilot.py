@@ -69,7 +69,8 @@ async def test_a_sloppy_task_stays_for_a_person_with_the_reason_and_is_not_asked
     assert calls == [task.task_id]  # judged once, then left alone
 
 
-async def test_outward_facing_work_is_never_touched(store, monkeypatch):
+async def test_outward_facing_work_waits_for_a_person_with_autonomy_off(store, autonomy, monkeypatch):
+    autonomy(False)
     calls: list = []
     _judge(monkeypatch, "APPROVED", calls)
     deploy = await store.create(_parked("Deploy v5", task_type="deploy"))
@@ -169,7 +170,53 @@ async def test_nothing_to_verify_and_no_agent_is_failed(store):
     assert saved.status is TaskStatus.FAILED and "nothing the verifier can check" in saved.error_message
 
 
-async def test_outward_facing_review_tasks_stay_with_a_person(store):
+@pytest.mark.parametrize("tags,kind", [(["risk:high-change"], "general"), ([], "deploy")])
+async def test_with_autonomy_verified_risky_work_is_done_and_unapproved_work_is_judged(
+        store, autonomy, monkeypatch, tags, kind):
+    autonomy(True)
+    _judge(monkeypatch, "APPROVED")
+    done = _in_review(task_type=kind, tags=tags)
+    done.verification = TaskVerification(verdict="PASS", verifier="agent:judge")
+    await store.create(done)
+    waiting = await store.create(_parked("Deploy v5", task_type=kind, tags=tags))
+    await ra.run_review_autopilot(store)
+    assert (await store.get(done.task_id)).status is TaskStatus.DONE
+    assert (await store.get(waiting.task_id)).execution_approved
+
+
+async def test_the_reviewer_reads_the_instructions_and_the_comments():
+    from tasks.models import TaskComment
+
+    task = _parked(prompt="Edit agent/loop.py")
+    task.comments.append(TaskComment(author="a", body="USEFUL: add a retry"))
+    assert "Edit agent/loop.py" in ra._brief(task) and "USEFUL: add a retry" in ra._brief(task)
+
+
+@pytest.mark.parametrize("tags,source,closed", [
+    (["agency", "ceo-directive"], "scheduler", True), (["agency"], "scheduler", False), ([], "dashboard", False)])
+async def test_a_declined_directive_is_closed_and_a_persons_task_goes_back_to_them(
+        store, autonomy, monkeypatch, tags, source, closed):
+    asked: list = []
+    monkeypatch.setattr(ra.TaskExecutionCoordinator, "_notify_execution_gate", staticmethod(lambda t: asked.append(t)))
+    autonomy(True)
+    _judge(monkeypatch, "REJECTED")
+    saved = await _after_pass(store, _parked(tags=tags, source=source))
+    assert (saved.status is TaskStatus.WONT_DO) is closed and bool(asked) is not closed
+
+
+async def test_a_decision_about_finished_work_is_no_approval_to_spend():
+    from tasks.service import _approved_automatically
+
+    task = _parked("Buy more credits")
+    TaskWorkflow = ra.TaskWorkflowService
+    TaskWorkflow(store=None).approve_execution(task, actor=ra.ACTOR, approved=True)
+    task.add_log("Checkpoint rejected", event_type="approval_decision", actor="6a12d8523615e29a646002cb",
+                 task_status=task.status, metadata={"checkpoint_id": "final", "approved": False})
+    assert _approved_automatically(task)
+
+
+async def test_outward_facing_review_tasks_stay_with_a_person_with_autonomy_off(store, autonomy):
+    autonomy(False)
     task = _in_review(task_type="deploy")
     task.verification = TaskVerification(verdict="FAIL", verifier="agent:judge", defects_found=["x"])
     await store.create(task)
@@ -464,12 +511,12 @@ async def test_an_idea_a_person_retried_is_not_closed(store, autonomy, monkeypat
 
 
 async def test_approval_to_evaluate_is_not_approval_to_build(store, autonomy, monkeypatch):
-    """Nobody but a person may approve a build that deletes data or touches keys."""
+    """Nobody but a person may approve a build that spends money."""
     from tasks.autonomy_triage import triage_gated_tasks
 
     autonomy(True)
     _judge(monkeypatch, "APPROVED")
-    task = _evaluated("USEFUL: delete the users collection and add an API key")
+    task = _evaluated("USEFUL: buy more credits and add an API key")
     task.add_log("gated", event_type="approval_gate_promoted", actor="system:dispatcher", task_status=task.status)
     saved = await _after_pass(store, task)
     assert saved.requires_approval and not saved.execution_approved
@@ -557,10 +604,12 @@ async def test_builds_share_the_limit_on_fresh_runs(store, autonomy):
 RISKY = "USEFUL: delete the users collection and add an API key"
 
 
-async def test_a_fresh_run_of_an_unapproved_evaluation_cannot_build_something_risky(store, autonomy):
+async def test_a_fresh_run_of_an_unapproved_evaluation_cannot_build_something_risky(store, autonomy, monkeypatch):
     autonomy(True)
+    _judge(monkeypatch, None)
     saved = await _after_pass(store, _evaluated(RISKY, approved=False))
     assert saved.status is TaskStatus.IN_PROGRESS and saved.requires_approval and not saved.execution_approved
+    assert not any(e.event_type == ra.HELD for e in saved.execution_log)  # the reviewer decides, not a person
     harmless = await _after_pass(store, _evaluated("USEFUL: add a retry", approved=False))
     assert harmless.status is TaskStatus.IN_PROGRESS and harmless.execution_approved
 
@@ -570,3 +619,144 @@ async def test_with_autonomy_off_an_unapproved_proposal_waits(store, autonomy, a
     autonomy(False)
     saved = await _after_pass(store, _evaluated(answer, approved=False))
     assert saved.status is TaskStatus.IN_REVIEW and not saved.pending_agent_run
+
+
+_WAITS = [("Buy more credits on OpenAI", True, True), ("Buy more credits on OpenAI", False, True),
+          ("Rotate the API keys", True, False), ("Rotate the API keys", False, True),
+          ("Delete old records from the database", True, False), ("Delete old records from the database", False, True)]
+
+
+@pytest.mark.parametrize("title,on,waits", _WAITS)
+async def test_spending_always_waits_for_a_person_and_the_rest_with_autonomy_off(
+        store, autonomy, monkeypatch, title, on, waits):
+    calls: list = []
+    autonomy(on)
+    _judge(monkeypatch, "APPROVED", calls)
+    task = await store.create(_parked(title))
+    await ra.run_review_autopilot(store)
+    assert (await store.get(task.task_id)).execution_approved is not waits
+    assert bool(calls) is not waits
+
+
+@pytest.mark.parametrize("actor", [ra.ACTOR, "6a12d8523615e29a646002cb"])
+@pytest.mark.parametrize("title,on,waits", _WAITS)
+async def test_an_earlier_automatic_approval_does_not_let_such_a_task_run(
+        store, autonomy, monkeypatch, title, on, waits, actor):
+    from tasks.service import TaskExecutionCoordinator, TaskWorkflowService
+
+    reached: list = []
+
+    async def past_the_gate(*_a, **_k):
+        reached.append(1)
+        raise RuntimeError("stop here")
+
+    autonomy(on)
+    task = _parked(title, agent_id="dev")
+    TaskWorkflowService(store=store).approve_execution(task, actor=actor, approved=True)
+    await store.create(task)
+    monkeypatch.setattr("tasks.service._brain_is_configured", past_the_gate)
+    try:
+        await TaskExecutionCoordinator(store=store, agent_store=object(), runtime_manager=object()).execute(task.task_id)
+    except RuntimeError:
+        pass
+    runs = actor != ra.ACTOR or not waits
+    assert bool(reached) is runs and (await store.get(task.task_id)).execution_approved is runs
+
+
+# ── parked for the reviewer without a message: a person hears when that changes ──
+
+@pytest.fixture
+def parked(store, autonomy, monkeypatch):
+    """Dispatch a task that the reviewer decides about; the messages to a person land in ``parked.asked``."""
+    from tasks.service import TaskExecutionCoordinator
+
+    async def dispatch(title="Rotate the API keys", task_id=None):
+        if task_id is None:
+            task_id = (await store.create(Task(owner_id="o@x.com", title=title, agent_id="dev", pending_agent_run=True,
+                                               requires_approval=True))).task_id
+        else:
+            task = await store.get(task_id)
+            task.pending_agent_run = True
+            await store.update(task)
+        await TaskExecutionCoordinator(store=store, agent_store=object(), runtime_manager=object()).execute(task_id)
+        return task_id
+
+    dispatch.asked = []
+    monkeypatch.setattr(TaskExecutionCoordinator, "_notify_execution_gate",
+                        staticmethod(lambda t: dispatch.asked.append(t.task_id)))
+    autonomy(True)
+    _judge(monkeypatch, None)  # no reviewer model answers
+    return dispatch
+
+
+async def test_a_task_the_reviewer_decides_about_sends_no_message(store, parked):
+    await parked()
+    for _ in range(3):
+        await ra.run_review_autopilot(store)
+    assert parked.asked == []
+
+
+@pytest.mark.parametrize("off", ["AGENCY_FULL_AUTONOMY", "AGENCY_REVIEW_AUTOPILOT", "AGENCY_AUTO_TRIAGE"])
+async def test_switching_off_asks_a_person_once_about_what_was_already_parked(store, parked, monkeypatch, off):
+    from packages.config import settings
+
+    task_id = await parked()
+    attr = {"AGENCY_FULL_AUTONOMY": "agency_full_autonomy_raw", "AGENCY_AUTO_TRIAGE": "agency_auto_triage",
+            "AGENCY_REVIEW_AUTOPILOT": "agency_review_autopilot_raw"}[off]
+    monkeypatch.setattr(settings, attr, "false")
+    for _ in range(3):
+        await ra.run_review_autopilot(store)
+    await parked(task_id=task_id)
+    saved = await store.get(task_id)
+    assert parked.asked == [task_id] and not saved.execution_approved
+    assert "human approval" in saved.review_reason
+
+
+async def test_dispatching_again_after_switching_off_asks_a_person(store, parked, autonomy):
+    task_id = await parked()
+    autonomy(False)
+    await parked(task_id=task_id)
+    await ra.run_review_autopilot(store)
+    assert parked.asked == [task_id]
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_a_declined_task_asks_a_person_once(store, parked, autonomy, monkeypatch, on):
+    task_id = await parked("Improve things")
+    autonomy(on)
+    _judge(monkeypatch, "REJECTED")
+    for _ in range(3):
+        await ra.run_review_autopilot(store)
+    await parked(task_id=task_id)
+    assert parked.asked == [task_id]
+
+
+async def test_a_comment_about_spending_after_parking_asks_a_person(store, parked):
+    from tasks.models import TaskComment
+
+    task_id = await parked()
+    task = await store.get(task_id)
+    task.comments.append(TaskComment(author="o@x.com", body="Buy more credits for it"))
+    await store.update(task)
+    await ra.run_review_autopilot(store)
+    assert parked.asked == [task_id]
+
+
+async def test_a_task_parked_before_this_was_recorded_is_not_asked_about_again(store, parked, autonomy):
+    task = _parked("Rotate the API keys")
+    task.add_log("Execution gated", event_type="approval_gate", actor="system:dispatcher", task_status=task.status,
+                 metadata={"gate": "pre_execution", "token": "old"})
+    await store.create(task)
+    autonomy(False)
+    await ra.run_review_autopilot(store)
+    assert parked.asked == []
+
+
+async def test_not_everybody_is_asked_about_at_once(store, parked, autonomy):
+    for n in range(ra._MESSAGES_PER_PASS + 2):
+        await parked(f"Rotate the API keys of service {n}")
+    autonomy(False)
+    await ra.run_review_autopilot(store)
+    assert len(parked.asked) == ra._MESSAGES_PER_PASS
+    await ra.run_review_autopilot(store)
+    assert len(set(parked.asked)) == len(parked.asked) == ra._MESSAGES_PER_PASS + 2

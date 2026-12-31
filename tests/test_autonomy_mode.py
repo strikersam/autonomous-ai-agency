@@ -265,7 +265,12 @@ def _task(title: str, description: str = "", tags: tuple[str, ...] = ()) -> Task
     "Set GH_PAT in render", "Grant admin role to user bob", "Add token to env var",
     "rm -rf the uploads folder", "Purge old logs", "Delete files older than 30 days",
     "Wipe the volume", "Reset all companies", "Update the billing payment method",
-    "Pay the Render invoice",
+    "Pay the Render invoice", "Spend $50 on Google Ads this week", "Order 10 Figma licences",
+    "Renew the domain example.com for a year", "Charge the company card for the SEO tool",
+    "Set ALLOW_PAID_BRAIN=true so paid models work", "Hire a freelance writer", "Order a laptop",
+    "Buying a domain", "Purchasing credits", "Paying the invoice", "Subscribing to Pro", "Transfer 200 euros to the agency",
+    "Sign up for the Pro plan of Ahrefs", "Get a paid subscription to Semrush", "Enable paid access", "Turn on paid providers",
+    "Book a $300 sponsorship", "Subscribe to the newsletter tool",
 ])
 def test_hard_limit_tasks_are_gated(title):
     assert _is_hard_limit(_task(title))
@@ -274,7 +279,9 @@ def test_hard_limit_tasks_are_gated(title):
 @pytest.mark.parametrize("title", [
     "Raise tokens.py coverage", "Delete dead code in router", "Track token budget per task",
     "Remove unused import", "Fix flaky scheduler test", "Export billing report",
-    "Add a payment reminder template test",
+    "Add a payment reminder template test", "Pay attention to errors in the log", "Paying attention to retries", "Pay off tech debt",
+    "Set the performance budget to 200ms", "Order tasks by priority", "Send 5 retries before failing",
+    "Register the domain model", "Order the domains table by name", "Run ads.txt check", "Subscribe to the event bus",
 ])
 def test_ordinary_tasks_are_not_gated(title):
     assert not _is_hard_limit(_task(title))
@@ -400,3 +407,24 @@ def test_the_switch_is_a_live_control(monkeypatch):
     finally:
         control_overrides.apply_overrides({})
     assert full_autonomy()
+
+
+@pytest.mark.parametrize("actor,automatic", [
+    ("agent:verifier", True), ("system:ceo-triage", True),
+    ("telegram_bot", False), ("sam:owner", False), ("6a12d8523615e29a646002cb", False),
+])
+def test_only_a_persons_approval_counts_for_hard_limits(actor, automatic):
+    from tasks.service import TaskWorkflowService, _approved_automatically
+
+    task = Task(owner_id="u", title="Rotate the API keys", requires_approval=True)
+    assert not _approved_automatically(task)
+    TaskWorkflowService(store=None).approve_execution(task, actor=actor, approved=True)
+    assert _approved_automatically(task) is automatic
+
+
+def test_the_files_that_judge_agents_wait_for_a_person():
+    import yaml
+
+    listed = yaml.safe_load(open("config/autonomy.yaml", encoding="utf-8"))["protected_paths"]
+    assert {"config/agent_policy.yaml", "agent/web_checks.py", "agent/doc_checks.py", "agent/empirical_verify.py",
+            "tasks/review_autopilot.py", "tasks/pr_upkeep.py"} <= set(listed)

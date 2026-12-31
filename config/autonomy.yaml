@@ -41,4 +41,10 @@ protected_paths:
   - agent/safe_agency.py
   - packages/config/
   - agent/web_reach.py
+  - config/agent_policy.yaml
+  - agent/web_checks.py
+  - agent/doc_checks.py
+  - agent/empirical_verify.py
+  - tasks/review_autopilot.py
+  - tasks/pr_upkeep.py
 needs_human_label: needs-human

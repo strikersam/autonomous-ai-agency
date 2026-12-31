@@ -292,3 +292,14 @@ async def test_duplicate_trend_is_rejected(store, monkeypatch):
 
     assert (result.approved, result.rejected) == (1, 1)
     assert (await store.get(second.task_id)).status is TaskStatus.WONT_DO
+
+
+@pytest.mark.asyncio
+async def test_spending_secrets_and_deletions_are_left_for_a_person(store):
+    task = _parked("Rotate the API keys")
+    await store.create(task)
+
+    result = await triage_gated_tasks(store)
+
+    assert result.left_for_human == 1 and not result.approved
+    assert not (await store.get(task.task_id)).execution_approved
