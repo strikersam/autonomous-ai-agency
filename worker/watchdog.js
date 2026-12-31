@@ -14,6 +14,9 @@ const STABLE = 10 * MINUTE;        // up this long: the incident is over
 const RETRY_WAIT = 5 * MINUTE;
 const LONG_WAIT = 30 * MINUTE;
 const REMIND_EVERY = 6 * 60 * MINUTE;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const API = 'https://console.altare.gg/api';
 // Tried in this order while the app stays down. `start` first: it is harmless when the
 // app is only slow. `kill` is for a process that ignores a clean stop.
 const STEPS = [
@@ -25,7 +28,7 @@ const STEPS = [
 // One incident lasts from the first failed check until the app was up for STABLE, so an
 // app that keeps falling over climbs the steps instead of starting at the first one again.
 const NO_INCIDENT = { failures: 0, good: 0, upSince: 0, downSince: 0, attempts: 0, retries: 0, nextAt: 0, told: '', toldAt: 0, saidBack: false, relapsed: false };
-export const freshState = () => ({ ...NO_INCIDENT, paused: false, unknown: 0, memoryAt: 0, memoryRetries: 0, memoryTold: '', memoryToldAt: 0 });
+export const freshState = () => ({ ...NO_INCIDENT, paused: false, unknown: 0, memoryAt: 0, memoryRetries: 0, memoryTold: '', memoryToldAt: 0, keyAt: 0, keyTold: '', keyToldAt: 0 });
 
 /** What the backend's answer means: up, down, or unknown (its edge refused this request). */
 export async function probe(origin, fetcher = fetch) {
@@ -121,7 +124,7 @@ export function settle(state, signal, reason, result, now) {
 export async function sendPower(env, signal, fetcher = fetch) {
   if (!env.ALTARE_POWER_TOKEN) return { kind: 'refused', detail: 'ALTARE_POWER_TOKEN is not set on the Worker' };
   try {
-    const r = await fetcher(`https://console.altare.gg/api/tenants/${env.ALTARE_TEAM_ID}/servers/${env.ALTARE_APP_ID}/power`, {
+    const r = await fetcher(`${API}/tenants/${env.ALTARE_TEAM_ID}/servers/${env.ALTARE_APP_ID}/power`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.ALTARE_POWER_TOKEN}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ signal }),
@@ -138,6 +141,40 @@ export async function sendPower(env, signal, fetcher = fetch) {
   } catch {
     return { kind: 'retry', detail: 'no answer' };
   }
+}
+
+/** What is wrong with the Altare key: a sentence, '' when it is fine, null when Altare gave no usable answer. */
+export async function keyProblem(env, now, fetcher = fetch) {
+  let key;
+  try {
+    const r = await fetcher(`${API}/api-tokens/self`, {
+      headers: { Authorization: `Bearer ${env.ALTARE_POWER_TOKEN}` }, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    if (r.status === 401) return 'Altare does not know the key (mistyped, deleted or expired)';
+    if (r.status === 403) return 'Altare refuses even the check of the key (HTTP 403), so it may be blocking the watchdog itself';
+    if (!r.ok) return null;
+    key = await r.json();
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(key?.scopes)) return null;
+  if (!key.scopes.some((s) => s === 'servers:power' || String(s).endsWith('*'))) return 'the key does not have the permission servers:power';
+  if (key.team?.id && key.team.id !== env.ALTARE_TEAM_ID) return 'the key belongs to another Altare team';
+  if (Array.isArray(key.serverIds) && !key.serverIds.includes(env.ALTARE_APP_ID)) return 'the key is limited to another app';
+  const left = Date.parse(key.expiresAt) - now;
+  if (left < 14 * DAY) return `the key expires on ${String(key.expiresAt).slice(0, 10)}`;
+  return '';
+}
+
+/** Once a day while the app runs, so a bad key is known before it is needed. */
+async function checkKey(state, env, now, fetcher) {
+  if (!env.ALTARE_POWER_TOKEN || now < state.keyAt) return state;
+  const problem = await keyProblem(env, now, fetcher);
+  const next = { ...state, keyAt: now + (problem === null ? HOUR : DAY) };
+  if (!problem) return next;
+  const done = tell(next, problem, `The agency is fine, but its watchdog may not be able to restart it after an outage: ${problem}. Make a new key as described in docs/runbooks/uptime-watchdog.md.`, now, 'keyTold');
+  if (done.message) await notify(env, done.message, fetcher);
+  return done.state;
 }
 
 /** Telegram message, when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set on the Worker. */
@@ -161,8 +198,12 @@ export async function check(state, env, now, fetcher = fetch) {
   const seen = await probe(env.BACKEND_ORIGIN, fetcher);
   const plan = decide(state, seen, now);
   if (plan.message) await notify(env, plan.message, fetcher);
-  if (!plan.signal) return plan.state;
+  if (!plan.signal) return seen.status === 'up' ? checkKey(plan.state, env, now, fetcher) : plan.state;
   const result = await sendPower(env, plan.signal, fetcher);
+  if (result.kind === 'refused' && env.ALTARE_POWER_TOKEN) {
+    const problem = await keyProblem(env, now, fetcher);
+    if (problem !== null) result.detail += `; ${problem || 'the key itself is fine'}`;
+  }
   console.warn('watchdog:', plan.signal, plan.reason, seen.detail || '', result.kind, result.detail || '');
   const done = settle(plan.state, plan.signal, plan.reason, result, now);
   if (done.message) await notify(env, done.message, fetcher);
