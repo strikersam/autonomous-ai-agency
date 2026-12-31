@@ -37,9 +37,11 @@ _SECRET_QUERY_PARAM_IN_TEXT_RE = re.compile(r"(?i)([?&][\w.]*(?:password|pwd|sec
 _DB_ADDRESS = (
     r"((?:mongodb|rediss?|valkeys?|postgres(?:ql)?|mysql|mariadb|amqps?)(?:\+\w+)?://)"
 )
+# A single quote is common in passwords, so it closes a value only where another key follows.
+_CLOSING_QUOTE = r"\"(?:[\s,:;})\]]|\Z)|',\s*['\"][\w.\-]+['\"]\s*:"
 # Ends at a blank, a closing quote, or the next address in a joined list.
 _DB_URL_IN_TEXT_RE = re.compile(
-    r"(?i)" + _DB_ADDRESS + r"((?:(?!\"(?:[\s,:;})\]]|\Z)|[,;][a-z][a-z0-9+.\-]{0,30}://)\S)*)"
+    r"(?i)" + _DB_ADDRESS + r"((?:(?!" + _CLOSING_QUOTE + r"|[,;][a-z][a-z0-9+.\-]{0,30}://)\S)*)"
 )
 # A whole-string address may hold blanks in its password. "host:6379 is down" is not one.
 _BARE_DB_URL_RE = re.compile(
@@ -51,6 +53,7 @@ _BARE_DB_URL_RE = re.compile(
 _NAMED_VALUE_RE = re.compile(r"(?i)[?&;][\w.\-]*=|(?:token|secret|password|pwd|api[_-]?key)[=:]")
 # An "@" followed by something shaped like a complete host.
 _AT_HOST_RE = re.compile(r"@(?=(?:[\w.\-]+|\[[0-9a-fA-F:.]+\])(?::\d+)?(?:[/?,]|\Z))")
+_NEXT_DB_ADDRESS_RE = re.compile(r"(?i)[\s,;]" + _DB_ADDRESS)
 # A later "@" with a port or path after its host. An email address in the message has neither.
 _AT_SERVER_RE = re.compile(r"@(?=(?:[\w.\-]+|\[[0-9a-fA-F:.]+\])(?::\d|/))")
 
@@ -75,14 +78,15 @@ def _mask_db_userinfo(match: re.Match[str]) -> str:
 def _mask_bare_db_userinfo(match: re.Match[str]) -> str:
     """Same, for an address with blanks: a later "@" may belong to the words after it."""
     body = match.group(2)
-    host = _AT_HOST_RE.search(body)
+    following = _NEXT_DB_ADDRESS_RE.search(body)
+    end = following.start() if following and "@" in body[:following.start()] else len(body)
+    host = _AT_HOST_RE.search(body, 0, end)
     if not host:
-        return _mask_db_address(match.group(1), body, body.rfind("@"))
+        return _mask_db_address(match.group(1), body, body.rfind("@", 0, end))
     at = host.start()
     # The first host may be a piece of the password ("ab@cd/e f@host:6379"). Losing some
     # message text is better than showing it. Another address starts its own credentials.
-    next_address = body.find("://", at)
-    for later in _AT_SERVER_RE.finditer(body, at + 1, next_address if next_address >= 0 else len(body)):
+    for later in _AT_SERVER_RE.finditer(body, at + 1, end):
         at = later.start()
     return _mask_db_address(match.group(1), body, at)
 

@@ -230,3 +230,25 @@ def test_an_address_at_the_start_of_a_message_keeps_its_host(raw: str, expected:
 ])
 def test_a_host_shaped_piece_of_a_password_is_not_taken_for_the_host(raw: str, expected: str) -> None:
     assert redact_connection_url(raw) == expected
+
+
+@pytest.mark.parametrize("text, shown, hidden", [
+    ("{'url':'redis://u:p@db/0','owner':'ops@example.com'}", ("@db/0'", "'owner':'ops@example.com'"), ("u:p",)),
+    ("{'url': 'redis://u:p@db/0', 'owner': 'ops@example.com'}", ("@db/0'", "ops@example.com"), ("u:p",)),
+    ("redis://u:aa/bb';cc@host:6379/0", ("@host:6379/0",), ("aa", "bb", "cc")),  # a quote in the password
+    ("redis://u:aa/b')c@host:6379/0", ("@host:6379/0",), ("aa", "b'", ")c")),
+])
+def test_a_single_quote_ends_an_address_only_where_the_value_ends(text, shown, hidden):
+    for out in (redact_connection_url(text), redact_secrets(text)):
+        assert all(s in out for s in shown) and not any(h in out for h in hidden), out
+
+
+@pytest.mark.parametrize("url, shown, hidden", [
+    ("redis://u:p@h1;redis://v:q@h2", ("@h1;", "@h2"), ("u:p", "v:q")),
+    ("redis://u:p@h1,redis://v:q@h2", ("@h1,", "@h2"), ("u:p", "v:q")),
+    ("redis://u:ab@cd/e f://g@host:6379/0", ("@host:6379/0",), ("ab", "cd/e", "f://g")),  # not another address
+    ("redis://u:pa;redis://ss@host", ("@host",), ("u:pa",)),  # no "@" before it: still one password
+])
+def test_the_next_database_address_ends_the_first(url, shown, hidden):
+    out = redact_connection_url(url)
+    assert all(s in out for s in shown) and not any(h in out for h in hidden), out
