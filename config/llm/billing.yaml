@@ -13,6 +13,9 @@
 # Under local_first_free_cloud only local_free and cloud_free_tier are allowed.
 # promotional_credit, paid and unknown_billing need explicit_paid.
 #
+# needs_paid_access: true also requires paid access (ALLOW_PAID_BRAIN or the Providers screen),
+# for the provider id and for any saved provider at `host`.
+#
 # A provider id missing from this file is classified by its endpoint: a loopback or
 # private address is local_free, anything else unknown_billing (fail closed).
 #
@@ -118,7 +121,8 @@ providers:
   tokenin:       {billing: unknown_billing}
   omniroute:     {billing: unknown_billing, notes: "Gateway; bill depends on what it fronts."}
   siliconflow:   {billing: unknown_billing}
-  deepseek:      {billing: unknown_billing}
+  # Pay as you go: explicit_paid alone is not enough, paid access must be switched on too.
+  deepseek:      {billing: paid, needs_paid_access: true, host: api.deepseek.com, source: "https://api-docs.deepseek.com/quick_start/pricing"}
   zhipu:         {billing: unknown_billing}
   together:      {billing: unknown_billing, aliases: [together-free, together-ai]}
   dashscope:     {billing: unknown_billing, aliases: [qwen-dashscope]}

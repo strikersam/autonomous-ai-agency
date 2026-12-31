@@ -549,7 +549,8 @@ def approval_reason(raw: dict[str, Any] | None) -> str | None:
     """Why a verified result still needs a person's approval (high risk), or None.
 
     Verification is not authorization: a high-risk change (auth, secrets,
-    governance, deployment) that passed every check still waits for a person.
+    governance, deployment) that passed every check still waits: for the review
+    autopilot while full autonomy is on, for a person while it is off.
     """
     decided = evidence_decision(raw) if evidence_policy_enforced() else None
     if decided is None or not decided[1].get("requires_human_approval"):
@@ -567,10 +568,10 @@ def tag_high_risk(task: Any) -> None:
 
 
 def hold_for_approval(task: Any, reason: str, *, actor: str) -> None:
-    """Park a verified high-risk task in review, out of the review autopilot's reach.
+    """Park a verified high-risk task in review.
 
-    The autopilot skips any task tagged ``risk:*`` (``_is_outward_facing``), so
-    tagging it keeps the decision with a person.
+    While full autonomy is off, the review autopilot skips any task tagged ``risk:*``
+    (``_is_outward_facing``), so tagging it keeps the decision with a person.
     """
     from tasks.models import TaskStatus
 

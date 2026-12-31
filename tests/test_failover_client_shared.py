@@ -471,8 +471,9 @@ async def test_terminal_error_names_every_failed_provider(patch_chain) -> None:
 
 
 @pytest.mark.asyncio
-async def test_402_insufficient_balance_moves_to_next_provider(patch_chain) -> None:
+async def test_402_insufficient_balance_moves_to_next_provider(patch_chain, monkeypatch) -> None:
     """DeepSeek's 402 must not burn the other model slots."""
+    monkeypatch.setenv("ALLOW_PAID_BRAIN", "true")  # DeepSeek is paid
     manager, calls = patch_chain(
         [
             _StubProvider("deepseek", "https://api.deepseek.com/v1", ["a", "b", "c"]),

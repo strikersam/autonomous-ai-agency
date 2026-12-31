@@ -87,13 +87,20 @@ Three lanes. The orchestrator already exposes the machinery: a run can enter
 ### 🔴 Telegram GATE — pause for approve/reject before proceeding
 - Changes to **auth / keys / billing / secrets** and sensitive paths:
   `admin_auth.py`, `key_store.py`, `agent/tools.py`, payments, infrastructure
-- **Merges to a deployment branch** (master/main/release)
+- **Merges to a deployment branch** (master/main/release). Exception: with full autonomy on
+  (`AGENCY_FULL_AUTONOMY`), a verified pull request in the platform's own repository merges
+  itself, unless it touches a protected path (`config/autonomy.yaml`)
 - **Deploys / releases / tags**
 - **Destructive operations** (delete branch/file/data, history rewrite, force-push)
 - **Major** (semver-major) dependency upgrades
 - **Spend over the company budget** (would require `allow_paid` / `budget_X`)
 - The **first unattended merge on a newly onboarded repo** (until the operator
   confirms its detected delivery policy)
+
+**With full autonomy on** (`AGENCY_FULL_AUTONOMY` and `AGENCY_REVIEW_AUTOPILOT`), an automatic
+reviewer answers this gate before a task about deploys, releases, secrets, access or deletions
+runs. Work that looks like spending, and pull requests touching a protected path, still wait for
+a person. With either switch off a person answers all of them.
 
 ### 🔵 Notify-only FYI — no action required
 - Task started; autonomous-track plan ready

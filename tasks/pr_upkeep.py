@@ -375,17 +375,25 @@ async def _hanging(gh: GitHub, head: str) -> bool:
     return time.time() - datetime.fromisoformat(made.replace("Z", "+00:00")).timestamp() > _WAIT_FOR_CHECKS_S
 
 
+async def _changed_files(gh: GitHub, number: int) -> tuple[list[dict[str, Any]], set[str]]:
+    """The changed files of pull request *number*, and their names, old ones included."""
+    files = await gh.pages(f"/pulls/{number}/files")
+    return files, {n for f in files for n in (f["filename"], f.get("previous_filename")) if n}
+
+
 async def _step(gh: GitHub, store: Any, workflow: Any, task: Task, number: int, owner: str) -> str | None:
     """What was done for pull request *number*; None when the next one may be looked at."""
     pr = await gh.call("GET", f"/pulls/{number}")
+    if pr["state"] == "open" and pr.get("auto_merge") and protected((await _changed_files(gh, number))[1]):
+        await _leave_queue(gh, pr)  # queued before the protected file was added, whatever its verdict
+        return f"#{number}: taken out of the merge queue, it changes a protected file"
     comments = await gh.pages(f"/issues/{number}/comments")
     verdicts, head = passing_verdicts(comments, owner), pr["head"]["sha"]
     if pr["state"] != "open" or len({sha for sha, _ in verdicts}) > _MAX_ROUNDS:
         return None
     if not verdicts and not _may_verify(comments, owner, head):
         return None
-    files = await gh.pages(f"/pulls/{number}/files")
-    names = {n for f in files for n in (f["filename"], f.get("previous_filename")) if n}
+    files, names = await _changed_files(gh, number)
     if protected(names):
         return None
     if not verdicts:

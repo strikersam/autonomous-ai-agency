@@ -268,6 +268,9 @@ class TaskDispatcher:
         every = settings.agency_auto_triage_every_polls
         if settings.is_agency_auto_triage_enabled and every > 0 and self._poll_count % every == 0:
             await self._ceo_triage()
+        elif not (settings.is_agency_auto_triage_enabled and every > 0) and self._poll_count % 10 == 0:
+            from tasks import review_autopilot
+            review_autopilot.schedule(self.store)  # only asks a person about tasks parked for the reviewer
         await self._maybe_materialize_portfolio(settings.portfolio_auto_materialize_every_polls)
         if _RETRO_EVERY > 0 and self._poll_count % _RETRO_EVERY == 0:
             await self._run_retro()

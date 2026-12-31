@@ -341,6 +341,7 @@ def test_provider_router_from_env_prioritizes_nvidia_nemotron_default(monkeypatc
 
 @pytest.mark.anyio
 async def test_provider_router_respects_record_priority_for_configured_providers(monkeypatch):
+    monkeypatch.setenv("ALLOW_PAID_BRAIN", "true")  # DeepSeek is paid
     calls: list[str] = []
 
     async def fake_post_chat(self, provider, payload, timeout_sec):
