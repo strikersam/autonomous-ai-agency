@@ -265,6 +265,8 @@ function SprintSection({ sprint, tasks, onCardClick, onApprove, onRetry }) {
   const healthColor = HEALTH_COLORS[health] || 'var(--text-muted)';
   const pct = sprint?.metrics?.completion_percentage ?? 0;
   const daysLeft = sprint?.metrics?.days_remaining ?? 0;
+  const review = sprint?.review || {};
+  const notes = [...(sprint?.standup || []), ...(review.went_well || []), ...(review.went_poorly || []), ...(review.action_items || [])];
 
   return (
     <div style={{ marginBottom: 24 }}>
@@ -282,6 +284,12 @@ function SprintSection({ sprint, tasks, onCardClick, onApprove, onRetry }) {
         )}
         <span style={{ fontSize:13, color: 'var(--text-muted)', fontVariantNumeric:'tabular-nums', background: 'color-mix(in oklab, var(--ink) 5%, transparent)', padding: '1px 7px', borderRadius: 999 }}>{tasks.length}</span>
       </div>
+      {sprint?.goal && <div style={{ fontSize:13, color:'var(--text-secondary)', marginBottom: 6 }}>{sprint.goal}</div>}
+      {notes.length > 0 && (
+        <ul style={{ margin: '0 0 10px', paddingLeft: 18, fontSize:13, color:'var(--text-muted)' }}>
+          {notes.map(note => <li key={note}>{note}</li>)}
+        </ul>
+      )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
         {tasks.map(task => (
           <div key={task.task_id} style={{ width: 240 }}>
@@ -522,7 +530,7 @@ function TaskBoardScreen() {
   const sprintById = Object.fromEntries(sprints.map(s => [s.sprint_id, s]));
   // Ordered: known sprints first, then "No Sprint"
   const sprintGroups = [
-    ...sprints.filter(s => sprintMap[s.sprint_id]?.length > 0).map(s => ({ sprint: s, tasks: sprintMap[s.sprint_id] || [] })),
+    ...sprints.filter(s => s.status === 'active' || sprintMap[s.sprint_id]?.length > 0).map(s => ({ sprint: s, tasks: sprintMap[s.sprint_id] || [] })),
     ...(sprintMap['__none__']?.length > 0 ? [{ sprint: null, tasks: sprintMap['__none__'] }] : []),
   ];
 

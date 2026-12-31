@@ -3,7 +3,8 @@
 Uses the process-wide AgileManager singleton from services/skill_bindings.py
 so sprint state accumulates across requests.
 
-NOTE: Sprint data is in-memory only — restarts reset sprint state.
+Sprints are kept in the shared database (agents/sprint_store.py). The agency plans its own
+weekly sprint (agents/sprint_planner.py); the endpoints here are for the board and for people.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from agents import sprint_store
+
 log = logging.getLogger("qwen-proxy")
 
 agile_router = APIRouter(prefix="/api/agile", tags=["agile"])
@@ -22,6 +25,16 @@ agile_router = APIRouter(prefix="/api/agile", tags=["agile"])
 def _get_mgr() -> Any:
     from services.skill_bindings import _get_agile_manager
     return _get_agile_manager()
+
+
+async def _stored_sprint(sprint_id: str) -> Any:
+    """The newest stored state of a sprint; 404 when there is none."""
+    mgr = _get_mgr()
+    await sprint_store.refresh(mgr)
+    sprint = mgr.get_sprint(sprint_id)
+    if sprint is None:
+        raise HTTPException(status_code=404, detail="Sprint not found")
+    return sprint
 
 
 async def _require_auth(request: Request) -> Any:
@@ -42,7 +55,8 @@ async def _require_auth(request: Request) -> Any:
 
 
 def _sprint_to_dict(sprint: Any) -> dict[str, Any]:
-    from agents.agile_sprints import SprintStatus
+    from agents.sprint_planner import pace, summary
+
     metrics = sprint.get_metrics()
     return {
         "sprint_id": sprint.sprint_id,
@@ -53,10 +67,13 @@ def _sprint_to_dict(sprint: Any) -> dict[str, Any]:
         "end_date": sprint.end_date.isoformat() if sprint.end_date else None,
         "story_count": sprint.story_count,
         "scope_added": sprint.scope_added,
+        "automatic": sprint.automatic,
+        "review": summary(sprint),
+        "standup": list(sprint.standup) if sprint.status.value == "active" else [],
         "metrics": {
             "total_points": metrics.total_points,
             "completed_points": metrics.completed_points,
-            "health": metrics.health.value,
+            "health": pace(sprint) or metrics.health.value,
             "days_remaining": round(metrics.days_remaining, 1),
             "completion_percentage": round(metrics.completion_percentage, 1),
             "burndown_rate": round(metrics.burndown_rate, 2),
@@ -87,44 +104,44 @@ class SprintStartRequest(BaseModel):
 @agile_router.get("/sprints")
 async def list_sprints() -> dict[str, Any]:
     mgr = _get_mgr()
+    await sprint_store.refresh(mgr)
     sprints = list(mgr._sprints.values())
     return {"ok": True, "data": [_sprint_to_dict(s) for s in sprints]}
 
 
 @agile_router.post("/sprints", status_code=201)
 async def create_sprint(body: SprintCreateRequest, _user: Any = Depends(_require_admin)) -> dict[str, Any]:
-    mgr = _get_mgr()
-    sprint = mgr.create_sprint(name=body.name, goal=body.goal)
+    async with sprint_store.lock:
+        sprint = _get_mgr().create_sprint(name=body.name, goal=body.goal)
+        await sprint_store.save(sprint)
     return {"ok": True, "data": _sprint_to_dict(sprint)}
 
 
 @agile_router.post("/sprints/{sprint_id}/start")
 async def start_sprint(sprint_id: str, body: SprintStartRequest = SprintStartRequest(), _user: Any = Depends(_require_admin)) -> dict[str, Any]:
-    mgr = _get_mgr()
-    sprint = mgr.get_sprint(sprint_id)
-    if sprint is None:
-        raise HTTPException(status_code=404, detail="Sprint not found")
-    try:
-        sprint.start(duration_days=body.duration_days)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400, detail=f"Cannot start a sprint that is {sprint.status.value}"
-        ) from exc
+    async with sprint_store.lock:
+        sprint = await _stored_sprint(sprint_id)
+        try:
+            sprint.start(duration_days=body.duration_days)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail=f"Cannot start a sprint that is {sprint.status.value}"
+            ) from exc
+        await sprint_store.save(sprint)
     return {"ok": True, "data": _sprint_to_dict(sprint)}
 
 
 @agile_router.post("/sprints/{sprint_id}/complete")
 async def complete_sprint(sprint_id: str, _user: Any = Depends(_require_admin)) -> dict[str, Any]:
-    mgr = _get_mgr()
-    sprint = mgr.get_sprint(sprint_id)
-    if sprint is None:
-        raise HTTPException(status_code=404, detail="Sprint not found")
-    try:
-        metrics = sprint.complete()
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400, detail=f"Cannot complete a sprint that is {sprint.status.value}"
-        ) from exc
+    async with sprint_store.lock:
+        sprint = await _stored_sprint(sprint_id)
+        try:
+            metrics = sprint.complete()
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail=f"Cannot complete a sprint that is {sprint.status.value}"
+            ) from exc
+        await sprint_store.save(sprint)
     return {
         "ok": True,
         "data": {
@@ -142,6 +159,7 @@ async def complete_sprint(sprint_id: str, _user: Any = Depends(_require_admin)) 
 async def get_velocity() -> dict[str, Any]:
     from agents.agile_sprints import SprintStatus
     mgr = _get_mgr()
+    await sprint_store.refresh(mgr)
     predicted = mgr.predicted_velocity()
     history = []
     for sprint in mgr._sprints.values():
