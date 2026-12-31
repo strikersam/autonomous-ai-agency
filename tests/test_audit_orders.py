@@ -17,7 +17,7 @@ from packages.storage.sqlite import SQLiteStore
 from services import audit_orders, paypal_sandbox
 from services.audit_order_pdf import render_order_pdf
 from services.seo_audit import SeoAuditEngine
-from services.seo_code_audit import CodeAudit, CodeAuditError, CodeFinding, CodePatch
+from services.seo_code_audit import CodeAudit, CodeAuditError, CodeFinding
 
 PAGE = "<html lang='en'><head><title>Acme</title></head><body><h1>Acme</h1><p>" + "word " * 60 + "</p></body></html>"
 EMPTY = "<html><head><title>App</title></head><body><div id='root'></div></body></html>"
@@ -245,8 +245,7 @@ async def test_pdf_renders_hostile_text():
     report = await _report(PAGE)
     nasty = "</para><b>&\x00" + "é" * 300
     code = CodeAudit(repo="a/b", files_scanned=1, truncated=True, findings=[CodeFinding(
-        check_code="x", name=nasty, priority="low", file=nasty, how_to_fix=nasty, seen_live=False)],
-        patches=[CodePatch(file=nasty, description=nasty, diff=(nasty + "\n") * 60)])
+        check_code="x", name=nasty, priority="low", file=nasty, how_to_fix=nasty, seen_live=False)] * 90)
     assert render_order_pdf(report, code, nasty, nasty).startswith(b"%PDF")
 
 

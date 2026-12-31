@@ -38,7 +38,11 @@ _FIXES = (
     _Fix("Let the right pages into search results",
          "Correct the index and canonical settings, usually one template or hosting setting.", 1,
          ("directive_", "canonical_canonicalised", "canonical_multiple", "canonical_relative")),
-    _Fix("Add the security headers", "Set all of them in one place: the web server or hosting settings.", 1,
+    _Fix("Add the security headers", "Set all of them in one place, the web server or hosting settings: X-Content-Type-Options: nosniff, "
+         "X-Frame-Options: SAMEORIGIN, Referrer-Policy: strict-origin-when-cross-origin, "
+         "Strict-Transport-Security: max-age=31536000. Start the content policy with "
+         "Content-Security-Policy-Report-Only, because an incomplete policy blocks analytics, fonts and "
+         "booking widgets.", 1,
          ("security_missing_",)),
     _Fix("Correct unsafe links and resources",
          "Search and replace in the shared templates: https addresses, and rel=\"noopener\" on links that open "

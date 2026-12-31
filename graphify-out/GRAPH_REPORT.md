@@ -1,17 +1,17 @@
 # Graph Report - autonomous-ai-agency  (2026-12-31)
 
 ## Corpus Check
-- 1456 files · ~1,639,776 words
+- 1456 files · ~1,639,630 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 55 file(s) not represented in the graph (top: (none) 21, .bat 5, .toml 4)
 
 ## Summary
-- 30575 nodes · 61028 edges · 1381 communities (1167 shown, 214 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3684 edges (avg confidence: 0.91)
+- 30575 nodes · 61017 edges · 1407 communities (1175 shown, 232 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 3682 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `e2fe1fa1`
+- Built from commit: `2ea405be`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -22,12 +22,12 @@
 - backend/server.py
 - proxy.py
 - AgentRunner
-- tasks/service.py
+- Task
 - RuntimeManager
-- review_autopilot.py
+- task_binding.py
 - model_retirement.py
 - TaskSpec
-- FencedOut
+- OperationRecord
 - api.js
 - CompanyGraphService
 - direct_chat.py
@@ -38,7 +38,7 @@
 - llm/router.py
 - runs/api.py
 - Agency
-- failover_client.py
+- brain_failover.py
 - llm/config.py
 - demo_durable_qa.py
 - HermesAdapter
@@ -53,7 +53,7 @@
 - canary.py
 - e2b.py
 - tasks/api.py
-- sys
+- refresh_agent_built_proof.py
 - useSafeData
 - services/self_company.py
 - control_bands.py
@@ -75,29 +75,29 @@
 - setup/api.py
 - services/background.py
 - egress_meter.py
-- portfolio_intelligence.py
+- Skill: Agentic Portfolio Management
 - facade.py
 - get_store
 - enforcement.py
 - secrets_store.py
-- inference_policy.py
+- DetectedSystem
 - SamAgent
 - _Interpreter
-- ceo_dispatcher.py
-- strategies.py
+- ceo_micromanager.py
+- RetryBudget
 - AgileSprint
 - Any
 - WorkflowEngine
 - Any
 - Troubleshooting
-- kept_edits.py
+- sandbox_heartbeat.py
 - SyncService
 - V5App.jsx
 - ai/router.py
 - feature_scout.py
 - render_ops.py
 - FeatureMatrix
-- disk_guard.py
+- _measure
 - ai_runner.py
 - agent/code_mode_connectors.py
 - write_gate.py
@@ -126,9 +126,9 @@
 - sam_livekit_worker.py
 - cost_aware_routing/__init__.py
 - DashboardScreen.jsx
-- KnowledgeGraph
+- _execute_skill_impl
 - local_inference.py
-- get_task_store
+- ai/self_heal.py
 - workflow/api.py
 - empirical_verify.py
 - AppShell.jsx
@@ -141,7 +141,7 @@
 - context_rules.py
 - code_mode_metrics.py
 - portfolio_api.py
-- seo_api.py
+- ceo_dispatcher.py
 - company_intel.py
 - README.md
 - llm_tracing.py
@@ -158,7 +158,7 @@
 - FinancialMetrics
 - env
 - hygiene.py
-- AgentMemoryStore
+- MemoryNote
 - delegation.py
 - v4_api.py
 - ImprovementLoop
@@ -186,7 +186,7 @@
 - browser.py
 - prompts.py
 - mcp_registry.py
-- render_mcp.py
+- company_cleanup.py
 - docker
 - Persistent Memory System
 - CompositionWorker
@@ -209,14 +209,14 @@
 - math
 - TrendWatcher
 - generate_context.py
-- runs/budget.py
+- policy.py
 - env
 - steps
 - LogWatcher
 - hunt.py
 - HealthTracker
 - MetricsRegistry
-- run_task
+- math
 - get_trend_watcher
 - pr_backlog.py
 - AdminIdentity
@@ -230,8 +230,8 @@
 - spec_store.py
 - verification_evidence.py
 - WorkflowEngine
-- _execute_skill_impl
-- sqlite_atomic.py
+- HarnessAdapter
+- services/self_company.py
 - keys
 - BrowserSession
 - steps
@@ -242,7 +242,7 @@
 - REWRITE_PLAN.md — Phased Migration Strategy
 - tts.py
 - PromptCacheManager
-- run_code
+- autonomy_merge.py
 - AGENTS.md — Codebase Map & Operations Reference
 - SessionBudget
 - agent_runtime.py
@@ -267,8 +267,8 @@
 - SetupWizardPage.js
 - steps
 - Any
-- operator_brain_live.py
-- AgentScheduler
+- trend_scoping.py
+- _run_once_max_age_sec
 - get_doctor_report
 - Decision
 - Langfuse Observability Guide
@@ -279,7 +279,7 @@
 - Sol Advisor
 - status_types.py
 - company_api.py
-- .__init__
+- StuckDetector
 - ExecutiveAdvisory
 - SparkProvider
 - .check
@@ -298,13 +298,13 @@
 - CacheManager
 - FetchResult
 - app.py
-- runs_settings.py
-- pr_cleanup.py
+- action_hash
+- OutputFilter
 - config/code_mode_connectors.py
 - Application Security Engineer
 - Component Map
 - TaskDetailPanel.jsx
-- is_protected
+- BrainConfig
 - output_filter.py
 - providers.py
 - internal_agent.py
@@ -317,7 +317,7 @@
 - Technical Writer Agent
 - code_mode_mcp_router.py
 - Conflicts and Stale Facts
-- _get_backend
+- run_lease.py
 - frontend/package.json
 - steps
 - steps
@@ -330,7 +330,7 @@
 - WorkflowScreen.jsx
 - SyntheticDataPipeline
 - executive_advisory_api.py
-- .set
+- InferenceCache
 - AutonomyTracker
 - LocalWorkspace
 - UX Researcher Agent Personality
@@ -352,14 +352,14 @@
 - UI Designer Agent Personality
 - Product Sprint Prioritizer Agent
 - Technical Debt Register — local-llm-server
-- sandbox_providers.py
+- AnthropicStreamTranslator
 - sandbox_push.py
 - Claude Code + Qwen Local Setup
 - Docker Agent Runtimes Setup
 - kill_switch_engaged
 - evals
 - steps
-- outage.py
+- _ts_to_float
 - webui/frontend/package.json
 - pr_approval_gate.py
 - sandbox_extract.py
@@ -368,7 +368,7 @@
 - Performance Analysis — local-llm-server
 - daily_digest.py
 - get_render_mcp
-- github_client.py
+- _get_backend
 - Separate hosted dashboard backend (`backend/server.py`)
 - video_transcript.py
 - sync_ngrok.py
@@ -376,7 +376,7 @@
 - LoopStallWatchdog
 - ManagedAgentDreams
 - WorkspaceManager
-- check_changelog_parity.py
+- PersistentMemoryStore
 - OutputFilter
 - Backend Architect Agent Personality
 - Project Shepherd Agent Personality
@@ -409,7 +409,7 @@
 - ScheduledTasksScreen.jsx
 - steps
 - mcp_server/server.py
-- branch_guard.py
+- autonomy_gate.py
 - OrchestratorCheckpointStore
 - TemporalContextGraph
 - BackgroundAgent
@@ -428,9 +428,9 @@
 - steps
 - backend_url
 - drill_inventory.py
-- TaskStore
+- get_task_store
 - Request
-- services/self_heal.py
+- checkpoints.py
 - 467 Brutal Audit — File-by-File Status
 - LLM Router — troubleshooting
 - openai_errors.py
@@ -443,7 +443,7 @@
 - tempfile
 - PlaybookLibrary
 - SecurityScanner
-- verify_change.py
+- LocalWorkspace
 - agile_api.py
 - 🧭 Product Manager Agent
 - unsafe_target_reason
@@ -464,7 +464,7 @@
 - Findings
 - SQLiteStore
 - ollama
-- main
+- Any
 - 4. Troubleshooting
 - ControlSpec
 - PortfolioScreen.jsx
@@ -519,16 +519,15 @@
 - metrics
 - KeyPool
 - Bounty
-- git
+- PatchReport
 - body_encoding.py
 - Delegation Plan (agent-ready work packages)
 - services
 - HarnessRegistry
 - ErrorInterceptorMiddleware
-- GitHubPolicyProbe
 - ScheduleStore
 - TerminalPanel
-- sam_screen.py
+- WorkspaceError
 - Salesforce Architect
 - AuditSession
 - persistence
@@ -567,16 +566,16 @@
 - mongo
 - Skill: user-research
 - PhaseSequenceError
-- ResearchOrchestrator
+- The 8-Step Golden Path
 - attributes
 - with
 - The 10-Step Workflow
 - StreamingDeltaReconstructor
 - yaml
 - WindowsServiceManager
-- ephemeral_reaper.py
-- .create_workspace
-- Implementation Plan
+- WorkspaceManager
+- .get_workspace
+- AgentMemoryStore
 - microagents.py
 - plan_artifact
 - SkillLibrary
@@ -636,7 +635,7 @@
 - env
 - inputs
 - ReactScratchpad
-- 1. Capability-by-capability
+- Group B — code tasks (any agent)
 - TrafficDirector
 - Skill: branch-cleanup
 - Process
@@ -647,17 +646,17 @@
 - Checks Performed
 - Skill: training-stability-monitor
 - navigation_metrics.py
-- Migration Notes
+- ai/registry.py
 - _Collection
 - update_provider_policy
 - CommitTracker
-- 4. Threats
+- unsafe_target_reason
 - ProviderManager
 - implement_agent.py
 - Software Architect Agent
 - bounty-hunter.yml
 - Tween
-- AltareScan
+- get_altare_mcp
 - Skill: platform-setup — Autonomous Agency Bootstrap
 - context_plan_gate.py
 - gemini-2.5-flash
@@ -678,7 +677,7 @@
 - RateLimitTracker
 - rules
 - enrich-quick-note-context.yml
-- note_sweep
+- memory_guard.py
 - issue-context-generator.yml
 - auto_fix
 - openclaw-auto-fix.yml
@@ -722,6 +721,7 @@
 - Quantization Internals
 - 467 Public Site Truth Spec
 - openclaw_str_e_fix.py
+- review_threads.py
 - e2e.yml
 - issue_number
 - install-agents.sh
@@ -739,12 +739,12 @@
 - run_hunt
 - check_container_posture.py
 - Kimi Web-Bridge Service
-- .emit
+- MemoryKernel
 - check_claude_md_refs.py
 - render.py
 - CacheStats
 - SRE (Site Reliability Engineer) Agent
-- .generate_report
+- ControlsScreen.jsx
 - ECC Harness Patterns Skill
 - feature_scout.yaml
 - gemini-omni-1.1-flash
@@ -759,7 +759,7 @@
 - groq
 - ollama
 - mcp-server
-- MongoStore
+- gen_webui_screenshots.py
 - loop_registry.py
 - Workspace Isolation Architecture
 - Issue #467 — Section 1: Pulled State + PR Inventory
@@ -783,19 +783,19 @@
 - Skill: sandboxed-exec
 - Stop-Slop Quality Skill
 - Instructions
-- AgentJobSnapshot
-- documentation
+- dream.py
+- review
 - PaidAuditsScreen.jsx
 - enrich_quick_note_issues.py
 - native_tool_calls.py
 - Feature Maturity / Support Matrix
 - get_store
-- InferenceCache
+- CachedLLMClient
 - persona_library.py
 - ResearchAgent
-- _Tools
-- Architecture reference
-- git_baseline
+- Evidence-driven verification
+- documentation
+- Implementation Plan — DB-persisted, UI-switchable Brain (no redeploy)
 - Brag Plan: Autonomous AI Agency (feature tour, v2)
 - Hyperframes Composition Brief: Autonomous AI Agency (feature tour, v2)
 - find_unsafe_str_calls
@@ -825,7 +825,7 @@
 - bulk-issue-context.yml
 - steps
 - env
-- 4. Troubleshooting
+- capture.py
 - security-scan.yml
 - jobs
 - on
@@ -835,16 +835,16 @@
 - Skill: browserbase-ui-test — Adversarial UI Testing
 - Instructions
 - The 5-Step Wrap-Up Ritual
-- onboarding_questions.py
+- _RedisBackend
 - Altare MCP: the agency watching its own deploys
 - hooks
 - services/knowledge_graph.py
-- runs/store.py
+- artifacts.py
 - python
 - AdaptivePermissions
 - Setup
 - la
-- Agent Governance Guide
+- ._dispatch_tool
 - Skill: video-context — read a video without watching it
 - baseline
 - openai/gpt-oss-120b
@@ -889,19 +889,18 @@
 - Instructions
 - Traffic Distribution Across Providers
 - Model and Response Issues
-- propose_entries
+- CheckpointStore
 - check_guidance_paths.py
-- Session Learnings
+- security
 - GuardrailEngine
-- GuardResult
 - scan_repo_with_user_research.py
-- Threat Model — Autonomous Agent Execution
+- Backend changes
 - SIA.py
 - AdvisoryMemory
 - Workspace Issues
 - CerebrasProvider
 - fix_bandit
-- Skill: Agentic Portfolio Management
+- McpCard.jsx
 - /drill — clear the board, keep master green
 - codeql-config.yml
 - steps
@@ -982,14 +981,14 @@
 - Unattended approval: deny-and-continue vs. park-and-wait
 - python_client_example.py
 - RunnerLock
-- ADR: Local-first provider routing with explicit privacy modes
+- InferencePolicyBlockedError
 - Killer TODO Roadmap — local-llm-server
 - SECTION A — Agent Efficiency (Hermes / AOS / MYT)
 - SECTION C — Direct Chat Improvements (CBF / HRM)
-- Runbook — Instance Activation
+- guard
 - Prime Agent Runtime
 - Runbook: composition workers and crash recovery
-- control_registry.py
+- .clone
 - PULL_REQUEST_TEMPLATE.md
 - Active Task Tracker
 - Startup Issues
@@ -1006,7 +1005,7 @@
 - {The artifact: a lecture, a script, a doc set}
 - {process-name}
 - System map — audit a body of work so later agents can edit it
-- _fetch_policy
+- AdaptiveHalter
 - prompts/README.md
 - watchdog.js
 - contract_enforcement.py
@@ -1061,13 +1060,14 @@
 - Multi-Agent Research Coordinator Skill
 - summarise.sh
 - Skill: SuperClaude Slash Commands
-- Writing policy
+- issue_triage.py
 - Admin Dashboard Issues
 - _build_claude_command
 - launch-claude-code.sh
 - quickstart.sh
 - gen_v4_screenshots.py
 - Backlog Item JSON Schema
+- Core Pillars
 - LoopsScreen.jsx
 - steps
 - Music Cues: happy-beats-business-moves-vol-1-by-ende-dot-app
@@ -1076,7 +1076,7 @@
 - argparse
 - /fix-bug — Bug Fix Agent
 - Network and Tunnel Issues
-- InitiativeProgress
+- with
 - Twitter Insights — Issue #228
 - Twitter Insights — Issue #231
 - agent_policy.yaml
@@ -1100,11 +1100,12 @@
 - ADR-004: Event bus for loosely coupled communication
 - ADR-005: Merge Hermes into the main backend service
 - hybrid_reasoning.py
-- Who is this for?
+- render_env.py
 - Pre-Mortem Analysis: Agency Core autonomy story (Cloudflare deployment)
 - SECTION B — NVIDIA / Cloud Model Integration (Nemotron / NVD)
 - SECTION D — Deployment & Infrastructure (CHM / NVD)
 - ApprovalGate
+- _bullets
 - bandit
 - codeql-js
 - cve
@@ -1125,7 +1126,7 @@
 - {NN}_{stage-name} - {the job in five words}
 - The forms
 - guard_enabled
-- .archive
+- Issue #656: Bugs
 - _env_int
 - Authentication Issues
 - Review instructions
@@ -1133,7 +1134,7 @@
 - Feature Maturity Issues
 - Telegram Bot Issues
 - Completed Task Archive — October 2026
-- ._changed_content
+- Implementation — DB-persisted, UI-switchable Brain (PR #824 follow-up)
 - Trend evaluation: Ollama "v0.40.22-rc2"
 - target_block_reason
 - ga
@@ -1157,7 +1158,7 @@
 - mongo
 - jcode
 - task-harness
-- 4. Agent Execution Performance
+- steps
 - Agent job lifecycle
 - _build_grounding_block
 - Advisor Strategy — Local Proxy Handling
@@ -1179,7 +1180,7 @@
 - reset
 - Continual Harness (`agent/harness_spec.py`)
 - notify
-- egress_identity_reason
+- This repository is maintained by its own agents
 - Command: /review
 - inspect-agent-runtime.sh
 - get_current_trace_id
@@ -1197,11 +1198,11 @@
 - env
 - harness_spec.py
 - ci.yml
-- _derive_workspace_root
+- .search_memories
 - AgentRole
 - _reject_foreign_host
 - prior_art_section
-- postcss@^8.5.35
+- on
 - .claude/agents/codebase-explorer.md
 - .claude/agents/docs-auditor.md
 - protected_identities
@@ -1219,9 +1220,10 @@
 - harness/agents/verification-reviewer.md
 - aider_config.sh
 - .mcp.json
-- 2. Ollama Connection Handling
+- check_doc_images.py
 - image-scan
 - stop_colibri_server.ps1
+- check_verification_rule.py
 - github
 - security_fix_agent.py
 - build_workflow_resume_router
@@ -1229,8 +1231,9 @@
 - terminate_process
 - Local-first autonomy
 - Uptime watchdog
+- task_fingerprint
 - groq
-- mint_access_token
+- FailureCategory
 - context-summariser
 - digest
 - telegram
@@ -1244,10 +1247,11 @@
 - harness/install.sh
 - {Claims to check before they are said}
 - Vendored: icm-architect
-- _InMemoryErrorLogHandler
+- openclaw_mobile_ui
 - branch_cleanup.sh
 - local-ai-health-check.sh
 - pull-ai-models.sh
+- Client Tool Setup
 - agency_agents/README.md
 - Xb
 - Yb
@@ -1275,13 +1279,17 @@
 - Plan: Investigate hardcoded secret in test_state_persistence_offload.py and determine if it's a real credential or test fixture placeholder
 - hunt
 - _control_state
+- Feature Matrix
 - Plan: Create docs/backlog_schema.md defining a JSON schema for routine backlog items, add a paired changelog entry under Documentation, and commit.
+- ._validate_effort_by_role
+- mongodb
 - cerebras
 - deepseek
 - openrouter
 - WebhookSendRequest
 - with
 - Agency Harness
+- Phase 2: Provider Abstraction (Weeks 3-4)
 - script.js
 - get_tunnel_url.sh script
 - local/README.md
@@ -1289,10 +1297,17 @@
 - stop-proxy.sh script
 - stop_server.sh script
 - setup-autostart.sh
-- _deep_merge
+- seed_spec
 - start.sh
+- verify_scanner_live.py
+- should_suppress
 - huggingface
+- permissions
+- .get_repository_map
+- _remote_browser
+- _to_epoch
 - ProviderRouter
+- @testing-library/react@^16.3.3
 - ControlUpdateBody
 - altare
 - anthropic
@@ -1318,154 +1333,154 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `NEXT_ACTION — updated 2026-12-31 (branch `master-lfzqan`, PR #2356)` --references--> `record_agent_spend()`  [INFERRED]
-  .claude/state/NEXT_ACTION.md → packages/ai/agent_budget.py
-- `Open items` --references--> `cost_for_tokens()`  [INFERRED]
-  .claude/state/NEXT_ACTION.md → packages/ai/cost_tracker.py
 - `9. Which runtime adapters run without paid third-party services?` --references--> `RuntimeCapability`  [INFERRED]
   docs/research/local-first-durable-agency-audit.md → runtimes/base.py
 - `1. Register Runtimes` --references--> `AgentDefinition`  [INFERRED]
   docs/runbooks/agent-runtime-setup.md → agents/store.py
 - `Using Runtimes in AgentRunner` --references--> `AgentDefinition`  [INFERRED]
   docs/runbooks/agent-runtime-setup.md → agents/store.py
+- `3e. Phase 4 — reliability spine ✅  (size: M)` --references--> `NotificationDispatcher`  [INFERRED]
+  docs/plans/autonomy-uplift-roadmap.md → telegram_service.py
+- `Decision` --references--> `ModelRouter`  [INFERRED]
+  docs/adr/010-model-routing.md → router/model_router.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
 - 3-file cycle: `tasks/__init__.py -> tasks/api.py -> tasks/service.py -> tasks/__init__.py`
 
-## Communities (1381 total, 214 thin omitted)
+## Communities (1407 total, 232 thin omitted)
 
 ### Community 0 - "typing"
 Cohesion: 0.01
-Nodes (112): reset_store(), snippets_enabled(), _dispatch_async(), reset_executive_advisory(), classify_direct_chat_intent(), _contains_keyword(), detect_intent(), _workspace_component() (+104 more)
+Nodes (102): reset_store(), scope_for(), snippets_enabled(), _dispatch_async(), reset_executive_advisory(), classify_direct_chat_intent(), _contains_keyword(), detect_intent() (+94 more)
 
 ### Community 1 - "RuntimeAdapter"
 Cohesion: 0.05
-Nodes (25): resolve_component_model(), kimi_bridge_runtime_config(), AiderAdapter, ClaudeCodeAdapter, DockerAgentAdapter, GooseAdapter, JCodeAdapter, _resolve_default_executor_model() (+17 more)
+Nodes (25): resolve_component_model(), kimi_bridge_runtime_config(), AiderAdapter, ClaudeCodeAdapter, DockerAgentAdapter, E2BAdapter, GooseAdapter, JCodeAdapter (+17 more)
 
 ### Community 2 - "Composer"
 Cohesion: 0.03
-Nodes (51): assert_agent_can_merge(), AutonomyViolation, 8. Which local models support tool calling, streaming and structured output?, Gap matrix, 8. Reference workflows, ProviderFallbackError, ollama_probe_base_url(), TaskChildExecutor (+43 more)
+Nodes (50): assert_agent_can_merge(), AutonomyViolation, 8. Which local models support tool calling, streaming and structured output?, Gap matrix, 8. Reference workflows, ollama_probe_base_url(), TaskChildExecutor, ChildJob (+42 more)
 
 ### Community 3 - "backend/server.py"
 Cohesion: 0.01
-Nodes (316): get_agency(), set_agency(), get_tracker(), get_harness_adapter(), set_agent_store(), LlmProviderConfig, admin_seed(), _agent_provider_failure_response() (+308 more)
+Nodes (297): AgentJobSnapshot, get_harness_adapter(), LlmProviderConfig, admin_seed(), _agent_provider_failure_response(), _agent_timeout_fallback_response(), AgentStatusEntry, AgentStatusResponse (+289 more)
 
 ### Community 4 - "proxy.py"
 Cohesion: 0.03
-Nodes (103): WorkerSpec, set_quick_note_queue(), admin_control(), admin_login(), admin_status(), AdminControlBody, AdminLoginBody, agency_status() (+95 more)
+Nodes (116): WorkerSpec, set_quick_note_queue(), _estimate_tokens_for_messages(), AdminIdentity, admin_control(), admin_delete_user(), admin_list_users(), admin_login() (+108 more)
 
 ### Community 5 - "AgentRunner"
-Cohesion: 0.02
-Nodes (41): Adding a new tool, CLAUDE.md — agent/, Security surface, Skills worth invoking here, Testing, Verification rule (mirrored from CLAUDE.md §2, binding on every agent), What this package does, AgentPhaseError (+33 more)
+Cohesion: 0.03
+Nodes (34): Security surface, AgentPhaseError, AgentRunner, _check_extra_kwargs(), _max_explore_calls(), _route_role_model(), _timed_phase(), AgentPlan (+26 more)
 
-### Community 6 - "tasks/service.py"
-Cohesion: 0.04
-Nodes (32): record_task_timeout_async(), classify_domain(), with_knowledge_base(), _owner_is_platform(), awaits_execution_approval(), notify_if_held(), request_token(), stale_reason() (+24 more)
+### Community 6 - "Task"
+Cohesion: 0.03
+Nodes (70): record_task_timeout_async(), classify_domain(), with_knowledge_base(), awaits_execution_approval(), nobody_was_told(), notify_if_held(), request_token(), stale_reason() (+62 more)
 
 ### Community 7 - "RuntimeManager"
 Cohesion: 0.04
-Nodes (9): Runtime Selection Policy, Feature maturity — what's stable vs. beta, collect_run_artifacts(), CircuitState, RuntimeHealthService, RuntimeManager, RuntimeCapabilityRegistry, RoutingPolicy (+1 more)
+Nodes (9): Runtime Selection Policy, Feature maturity — what's stable vs. beta, CircuitState, RuntimeHealthService, RuntimeManager, RuntimeCapabilityRegistry, _blocked_result(), RoutingDecision (+1 more)
 
-### Community 8 - "review_autopilot.py"
+### Community 8 - "task_binding.py"
 Cohesion: 0.05
-Nodes (42): nobody_was_told(), TaskComment, _answer(), _ask_a_person(), _ask_again(), AutopilotResult, _brief(), _build() (+34 more)
+Nodes (26): LeaseHeartbeat, pin(), active_bindings(), add_usage(), bind(), _event(), final_state(), guard() (+18 more)
 
 ### Community 9 - "model_retirement.py"
 Cohesion: 0.02
-Nodes (79): File-size exceptions, _brain_provider_status(), _keepalive_self_ping(), lifespan(), _deferred_startup_cleanup(), _migrate_brain_to_safe_default(), _model_retirement_probes(), _served_models() (+71 more)
+Nodes (65): File-size exceptions, set_agent_store(), _brain_provider_status(), get_brain_policy_route(), _get_provider_policy(), _keepalive_self_ping(), lifespan(), _deferred_startup_cleanup() (+57 more)
 
 ### Community 10 - "TaskSpec"
-Cohesion: 0.09
-Nodes (8): bedrock_safe_env(), TaskResult, TaskSpec, _blocked_result(), _primary_spec(), RoutingDecision, RuntimeRoutingPolicyEngine, may_run_tasks()
+Cohesion: 0.07
+Nodes (10): bedrock_safe_env(), _child_env(), _kill_and_reap(), PrimeAgentAdapter, RuntimeValidationIssue, TaskResult, TaskSpec, _primary_spec() (+2 more)
 
-### Community 11 - "FencedOut"
-Cohesion: 0.03
-Nodes (64): action_hash(), already_executed(), _CallFailed, _failed(), is_side_effecting(), _op_timeout(), _restored(), run_recorded() (+56 more)
+### Community 11 - "OperationRecord"
+Cohesion: 0.04
+Nodes (30): A composition, step by step, A task, when its run is cut short, Limits that bound every run, Long-running agents, Two entry points, one run layer, When things fail, B3. Put Telegram sends in the operation ledger when they run inside a run — DONE in PR #2146, B4. Wire `send_once` into the Telegram call sites (after B3, with human OK) — DONE in PR #2146 (approved by the owner 2026-12-18) (+22 more)
 
 ### Community 12 - "api.js"
 Cohesion: 0.02
-Nodes (48): UI-first — an API is not "done", approveGovernanceRequest(), decideRunApproval(), deleteGithubToken(), deleteModel(), denyGovernanceRequest(), downloadSeoExport(), exportSeoAudit() (+40 more)
+Nodes (54): UI-first — an API is not "done", Frontend changes, approveGovernanceRequest(), createMcpServer(), createQuickNote(), createTask(), deleteGithubToken(), deleteMcpServer() (+46 more)
 
 ### Community 13 - "CompanyGraphService"
-Cohesion: 0.02
-Nodes (4): Website, CompanyGraphService, set_company_graph_service(), CompanyGraphStore
+Cohesion: 0.03
+Nodes (8): purge_company_schedules(), CompanyGraphService, set_company_graph_service(), _as_aware_utc(), _company_alive(), _company_id_for_agent(), reap_expired_companies(), reap_orphaned_agents()
 
 ### Community 14 - "direct_chat.py"
 Cohesion: 0.05
-Nodes (44): PreflightIssue, PreflightReport, translate_error_to_conversational(), AgentJob, AgentJobManager, heartbeat(), make_isolated_workspace(), _now() (+36 more)
+Nodes (42): PreflightIssue, PreflightReport, translate_error_to_conversational(), AgentJob, AgentJobManager, heartbeat(), make_isolated_workspace(), _now() (+34 more)
 
 ### Community 15 - "WorkspaceTools"
 Cohesion: 0.02
-Nodes (82): WorkspaceTools, 1. The Rules, A. Prime directive, Activation, Agent: Implementer (Executor), Preferred Model, Responsibilities, Role (+74 more)
+Nodes (71): CLAUDE.md — agent/, Skills worth invoking here, Testing, Verification rule (mirrored from CLAUDE.md §2, binding on every agent), What this package does, WorkspaceTools, UserMemoryStore, 1. The Rules (+63 more)
 
 ### Community 16 - "RunRecord"
-Cohesion: 0.05
-Nodes (13): _build_result(), Composer, _Ctx, _gather_all_or_none(), _Group, _group_state(), SpawnRefused, child_run_id() (+5 more)
+Cohesion: 0.04
+Nodes (18): 6. Approvals, _build_result(), Composer, _Ctx, _gather_all_or_none(), _Group, _group_state(), _spawn_refusal() (+10 more)
 
 ### Community 17 - "composition_approvals.py"
-Cohesion: 0.04
-Nodes (31): B12. Bind plain approvals to the workflow too: DONE in PR #2146, B6. Bind a denial to the approval record too — DONE in PR #2146, 6. Approvals, durable_approvals_enabled(), ApprovalError, ApprovalRecord, ApprovalState, _record() (+23 more)
+Cohesion: 0.03
+Nodes (45): Durable runs (`/api/runs/*`, `packages/runs/api.py`, authenticated), 4.1 Rule 40 gates, B12. Bind plain approvals to the workflow too: DONE in PR #2146, durable_approvals_enabled(), ApprovalError, ApprovalRecord, _record(), RunApprovals (+37 more)
 
 ### Community 18 - "CEO Micro-Management"
-Cohesion: 0.10
-Nodes (18): A failed drive does not abandon the goal, CEO Micro-Management, Configuration reference, Escalation, and why it terminates, Five bounds, Operator surface, Tests, The 24x7 supervisor (+10 more)
+Cohesion: 0.14
+Nodes (14): CEO Micro-Management, Escalation, and why it terminates, Five bounds, Operator surface, Tests, The 24x7 supervisor, The anti-slop gate, The ledger (+6 more)
 
 ### Community 19 - "llm/router.py"
-Cohesion: 0.02
-Nodes (56): Modules, Changes, Not changed, needs evidence, Provider audit — 2026-11-14, Providers, Why "All 1 brain provider attempt(s) failed", _cache_read_fraction(), payload_key() (+48 more)
+Cohesion: 0.01
+Nodes (92): Modules, Preferring local, Writing a custom adapter, Choosing one, Latency got worse, Changes, Not changed, needs evidence, Provider audit — 2026-11-14 (+84 more)
 
 ### Community 20 - "runs/api.py"
 Cohesion: 0.04
-Nodes (49): 3. Reliability suite: scenario to PR, 4.1 Rule 40 gates, 4. Decisions, 5. Known limits of this plan, 6. Definition of done, Enterprise reliability and durable multi agent execution: implementation plan, B1. Show run storage durability in the Doctor — DONE in PR #2146, 4. Migrations and compatibility (+41 more)
+Nodes (53): 4. Decisions, B1. Show run storage durability in the Doctor — DONE in PR #2146, 4. Migrations and compatibility, 1. What a run is, build_runs_router(), Caller, _caller(), _cancel_descendants() (+45 more)
 
 ### Community 21 - "Agency"
-Cohesion: 0.08
-Nodes (12): Agency, AgencyCycleResult, AgentDirective, AgentRole, _build_ceo_prompt(), _build_quick_note_instruction(), _collect_recent_git_context(), _company_repo_url() (+4 more)
+Cohesion: 0.07
+Nodes (16): Agency, AgencyCycleResult, AgentDirective, AgentRole, _build_ceo_prompt(), _build_quick_note_instruction(), _collect_recent_git_context(), _company_repo_url() (+8 more)
 
-### Community 22 - "failover_client.py"
+### Community 22 - "brain_failover.py"
 Cohesion: 0.02
-Nodes (84): call_with_capacity_retry(), capacity_backoff_s(), is_capacity_error(), _no_provider_configured(), retry_delay_s(), 8. Backwards compatibility by shim, not by rewrite, Compatibility, What changes for callers (+76 more)
+Nodes (74): call_with_capacity_retry(), capacity_backoff_s(), is_capacity_error(), _no_provider_configured(), retry_delay_s(), build_provider_keys_router(), build_report(), _default_report() (+66 more)
 
 ### Community 23 - "llm/config.py"
 Cohesion: 0.02
-Nodes (85): with_cloudflare_account(), BrainFailoverExhausted, BudgetTracker, Counter, _Dimensions, get_budget(), _month(), reset() (+77 more)
+Nodes (75): with_cloudflare_account(), BudgetTracker, Counter, _Dimensions, get_budget(), _month(), reset(), _today() (+67 more)
 
 ### Community 24 - "demo_durable_qa.py"
-Cohesion: 0.15
-Nodes (18): default_worker_id(), _approve(), _child(), _event(), _executions(), _finished(), _in_root_cause(), _kill_and_take_over() (+10 more)
+Cohesion: 0.13
+Nodes (19): RunLease, default_worker_id(), _approve(), _child(), _event(), _executions(), _finished(), _in_root_cause() (+11 more)
 
 ### Community 25 - "HermesAdapter"
 Cohesion: 0.15
 Nodes (5): N2. Surface Hermes (and all runtimes) status in the Doctor/Runtimes UI ⬜  (size: S, risk: low), resolve_hermes_base_url(), _env_float(), HermesAdapter, _safe_detail()
 
 ### Community 26 - "TaskStatus"
-Cohesion: 0.06
-Nodes (37): read_source(), _company_attr(), company_stack_tags(), extract_stack_tags(), fan_out_trend(), fan_out_trends(), is_code_change_trend(), map_trend_to_company_task() (+29 more)
+Cohesion: 0.08
+Nodes (30): read_source(), record_task_timeout(), _needs_human_decision(), _norm_title(), Roadmap Items (from `docs/roadmap-killer-todos.md`), _cannot_start(), _committed(), dedupe_portfolio_tasks() (+22 more)
 
 ### Community 27 - "DurableLedger"
-Cohesion: 0.04
-Nodes (9): lease_renew_s(), lease_ttl_s(), run_lease_key(), build_job(), Claimed, DurableLedger, one(), RecordOutcome (+1 more)
+Cohesion: 0.03
+Nodes (24): app_disk_limit_mb(), disk_guard_enabled(), disk_guard_interval_s(), task_disk_budget_mb(), composition_worker_enabled(), composition_worker_poll_s(), _flag(), lease_renew_s() (+16 more)
 
 ### Community 29 - "Glyph"
-Cohesion: 0.03
-Nodes (96): Docs / changelog, Frontend changes, Goal, Implementation Plan — Onboarding-Gate Admin Setting + Ephemeral Companies, Requirements → design, Tests, API, autoRecommendCompanySkills() (+88 more)
+Cohesion: 0.04
+Nodes (96): API, autoRecommendCompanySkills(), changeUserRole(), chatSend(), consultExecutives(), createApiKey(), delegateSeoFindings(), deleteApiKey() (+88 more)
 
 ### Community 31 - "runtimes/api.py"
 Cohesion: 0.06
-Nodes (31): B. Make runtime activation non-blocking (`runtimes/control.py`,, _enrich_runtimes(), get_decision_log(), get_policy(), get_runtime(), list_runtimes(), _load_rich_policy(), PolicyUpdateBody (+23 more)
+Nodes (30): B. Make runtime activation non-blocking (`runtimes/control.py`,, _enrich_runtimes(), get_decision_log(), get_policy(), get_runtime(), list_runtimes(), _load_rich_policy(), PolicyUpdateBody (+22 more)
 
 ### Community 32 - "activation_api.py"
 Cohesion: 0.07
-Nodes (29): activate_instance(), ActivateRequest, ActivateResponse, activation_audit_log(), activation_status(), ActivationStatusResponse, _append_audit(), AuditLogEntry (+21 more)
+Nodes (34): activate_instance(), ActivateRequest, ActivateResponse, activation_audit_log(), activation_status(), ActivationStatusResponse, _append_audit(), AuditLogEntry (+26 more)
 
 ### Community 33 - "step_files.py"
 Cohesion: 0.04
-Nodes (45): build_reformat_prompt(), _advice(), _after_quotes(), Answer, apply_answer(), _apply_edits(), _changed(), changed_this_run() (+37 more)
+Nodes (47): build_reformat_prompt(), build_target_prompt(), _advice(), _after_quotes(), Answer, apply_answer(), _apply_edits(), _changed() (+39 more)
 
 ### Community 34 - "portfolio_intelligence.py"
-Cohesion: 0.05
-Nodes (30): _bullets(), generate_backlog_retro(), generate_standup(), retrospective_to_markdown(), SprintPlan, StandupReport, Initiative, InitiativeStatus (+22 more)
+Cohesion: 0.04
+Nodes (39): generate_backlog_retro(), generate_standup(), plan_next_sprint(), SprintPlan, StandupReport, AgileManager, Initiative, InitiativeStatus (+31 more)
 
 ### Community 35 - "canary.py"
 Cohesion: 0.20
@@ -1473,23 +1488,23 @@ Nodes (5): canary_value(), CanaryTripped, contains_canary(), ensure_payload_clea
 
 ### Community 36 - "e2b.py"
 Cohesion: 0.04
-Nodes (30): _brain(), e2b_status(), clear(), is_e2b_account_refusal(), quarantined(), waiting_result(), e2b_enabled(), E2BConfig (+22 more)
+Nodes (42): tasks_only_in_sandbox(), resolve(), e2b_status(), is_e2b_account_refusal(), quarantine(), quarantined(), waiting_result(), e2b_enabled() (+34 more)
 
 ### Community 37 - "tasks/api.py"
-Cohesion: 0.06
-Nodes (52): build_scheduled_tasks_router(), admin_user(), stop_run(), add_comment(), approve_checkpoint(), approve_execution(), _bulk_retry(), clarify_task() (+44 more)
+Cohesion: 0.07
+Nodes (50): build_scheduled_tasks_router(), admin_user(), stop_run(), add_comment(), approve_checkpoint(), approve_execution(), _bulk_retry(), clarify_task() (+42 more)
 
-### Community 38 - "sys"
-Cohesion: 0.02
-Nodes (78): _abort(), bound_verdict(), _changed_files(), decide(), Gate, _gh(), main(), protected_hits() (+70 more)
+### Community 38 - "refresh_agent_built_proof.py"
+Cohesion: 0.07
+Nodes (20): _capture(), _login(), main(), _start_server(), _wait_up(), evaluate_burn_in(), fetch_status_json(), main() (+12 more)
 
 ### Community 39 - "useSafeData"
-Cohesion: 0.06
-Nodes (53): changeUserRole(), createAgent(), createApiKey(), createSchedule(), createTask(), deleteApiKey(), getTask(), pauseSchedule() (+45 more)
+Cohesion: 0.08
+Nodes (36): createAgent(), createSchedule(), pauseSchedule(), resumeSchedule(), triggerSchedule(), cacheKey(), useSafeData(), AgentCard() (+28 more)
 
 ### Community 40 - "services/self_company.py"
-Cohesion: 0.03
-Nodes (48): autonomy_status(), _redact_dispatch(), (4): Agent provisioning "loading forever" — blocking subprocess in async path, admin_email(), public_site_url(), self_company_consolidate_enabled(), _schedule_self_bootstrap(), CompanyAgencyService (+40 more)
+Cohesion: 0.05
+Nodes (22): autonomy_status(), (4): Agent provisioning "loading forever" — blocking subprocess in async path, _schedule_self_bootstrap(), CompanyAgencyService, get_company_agency_service(), _is_runtime_available_sync(), _pick_available_runtime(), schedule_instruction() (+14 more)
 
 ### Community 41 - "control_bands.py"
 Cohesion: 0.16
@@ -1497,35 +1512,35 @@ Nodes (8): _beyond(), classify(), daily_failure_rates(), Decision, evaluate(), l
 
 ### Community 42 - "sam_tools.py"
 Cohesion: 0.04
-Nodes (57): fetch_alerts(), fix_alerts(), _plural(), SamAlert, summarize_alerts(), _to_alert(), build_brief(), delegate_task() (+49 more)
+Nodes (59): fetch_alerts(), fix_alerts(), _plural(), SamAlert, summarize_alerts(), _to_alert(), build_brief(), delegate_task() (+51 more)
 
 ### Community 43 - "RunRecord"
-Cohesion: 0.06
-Nodes (18): 1. What is already durable?, 2. Which execution paths actually use the durable run engine?, 3. Which workflows still use process-local state?, 4. Which worker processes can recover work after restart?, 5. Which provider integrations are genuinely local?, 6. Which provider integrations require external API access?, 7. Free tier, promotional credit or paid?, 9. Which runtime adapters run without paid third-party services? (+10 more)
+Cohesion: 0.05
+Nodes (20): 10. Which existing features could be broken by these changes?, 1. What is already durable?, 2. Which execution paths actually use the durable run engine?, 3. Which workflows still use process-local state?, 4. Which worker processes can recover work after restart?, 5. Which provider integrations are genuinely local?, 6. Which provider integrations require external API access?, 7. Free tier, promotional credit or paid? (+12 more)
 
 ### Community 44 - "Specialist"
-Cohesion: 0.04
-Nodes (8): Specialist, build_matrix(), _families(), main(), render_markdown(), _test_evidence_index(), set_specialist_service(), SpecialistService
+Cohesion: 0.02
+Nodes (9): Specialist, build_matrix(), _families(), main(), render_markdown(), _test_evidence_index(), CompanyGraphStore, set_specialist_service() (+1 more)
 
 ### Community 46 - "verification.py"
-Cohesion: 0.06
-Nodes (42): enabled(), evidence_line(), apply_evidence(), approval_reason(), _automatic_failures(), _checked_lines(), _claims(), _clip() (+34 more)
+Cohesion: 0.05
+Nodes (47): capture(), enabled(), _is_test(), _pages(), ui_files(), apply(), evidence_line(), apply_evidence() (+39 more)
 
 ### Community 47 - "Artifact"
 Cohesion: 0.09
-Nodes (8): _extract_slices_from_plan(), reset_engine(), Artifact, CheckRun, ModelRoutingConfig, Slice, PhaseRunner, _resolve_model()
+Nodes (7): AgentSwarm, Artifact, CheckRun, ModelRoutingConfig, Slice, PhaseRunner, _resolve_model()
 
 ### Community 48 - "build_governance_router"
-Cohesion: 0.09
-Nodes (34): ApproveBody, _audit_grant_event(), build_governance_router(), approve(), _decide(), deny(), destroy_sandbox(), get_audit() (+26 more)
+Cohesion: 0.12
+Nodes (25): _audit_grant_event(), build_governance_router(), approve(), _decide(), deny(), get_audit(), get_budget(), get_metrics() (+17 more)
 
 ### Community 49 - "MCPUnavailableError"
-Cohesion: 0.07
-Nodes (11): MCPFileNotFoundError, MCPUnavailableError, ★5 — Sandboxed Agent Execution (E2B / Docker micro-VM) [P1] [CHM] ✅ Delivered 2026-07-04, E2BAdapter, quarantine(), E2BSandboxSession, maybe_attach_e2b(), _resolve_sandbox_path() (+3 more)
+Cohesion: 0.06
+Nodes (14): MCPFileNotFoundError, MCPUnavailableError, ★5 — Sandboxed Agent Execution (E2B / Docker micro-VM) [P1] [CHM] ✅ Delivered 2026-07-04, _brain(), E2BSandboxSession, _resolve_sandbox_path(), _scrub_token(), _credential_line() (+6 more)
 
 ### Community 50 - "agent/workspace.py"
-Cohesion: 0.05
-Nodes (24): _get_workspace_lock(), get_workspace_manager(), _hash_component(), _iso_now(), _iso_offset_hours(), _load_workspace(), _parse_iso(), _read_manifest() (+16 more)
+Cohesion: 0.11
+Nodes (13): _get_workspace_lock(), _hash_component(), _iso_now(), _iso_offset_hours(), _load_workspace(), _read_manifest(), _validate_id(), Workspace (+5 more)
 
 ### Community 51 - "CEOLedger"
 Cohesion: 0.07
@@ -1533,15 +1548,19 @@ Nodes (8): Attempt, _backend(), CEOLedger, GoalRecord, _now(), _selection_timeou
 
 ### Community 52 - "operational_incidents.py"
 Cohesion: 0.04
-Nodes (29): _note_phase_end(), _note_phase_start(), _altare_configured(), _diagnose_and_file(), _file_incident(), _format_incident(), gather_altare_evidence(), gather_render_evidence() (+21 more)
+Nodes (31): IssueCategory, IssueSeverity, _note_phase_end(), _note_phase_start(), _altare_configured(), _diagnose_and_file(), _file_incident(), _format_incident() (+23 more)
+
+### Community 53 - "config/__init__.py"
+Cohesion: 0.05
+Nodes (14): 2. States, 3. Recovery, 3a. Durable orchestrator queue, 3b. Compositions (multi-step workflows), 3b. Who can see a run, 4. Cancel, kill switch, caps, 5. Budgets, 7. Artifacts and redaction (+6 more)
 
 ### Community 54 - "ProvidersScreen.jsx"
-Cohesion: 0.04
-Nodes (75): Phase 2 — Per-surface assignment in the UI (the "one place"), Modified files, createMcpServer(), createProvider(), deleteMcpServer(), deleteProvider(), getBrainConfig(), getBrainProviders() (+67 more)
+Cohesion: 0.05
+Nodes (50): Phase 2 — Per-surface assignment in the UI (the "one place"), Files touched, Modified files, createProvider(), deleteModel(), deleteProvider(), getBrainConfig(), getBrainProviders() (+42 more)
 
 ### Community 55 - "seo_code_audit.py"
-Cohesion: 0.06
-Nodes (32): run_seo_fixes(), SeoAuditReport, SeoFixRequest, SeoFixResult, git_network_env(), _code(), crawl(), OrderError (+24 more)
+Cohesion: 0.07
+Nodes (28): SeoCheckDefinition, git_network_env(), _code(), auto_fixable_checks(), _c(), get_check(), list_checks(), _adds_unseen() (+20 more)
 
 ### Community 56 - "api.ts"
 Cohesion: 0.08
@@ -1552,132 +1571,132 @@ Cohesion: 0.06
 Nodes (35): is_user_onboarding_allowed(), audit(), clear_wizard_state_cache(), complete_wizard(), _delete_wizard_state(), detect_configured_providers(), detect_hardware_for_wizard(), detect_models_for_wizard() (+27 more)
 
 ### Community 58 - "services/background.py"
-Cohesion: 0.05
-Nodes (28): set_improvement_loop(), get_log_monitor(), LogMonitor, set_log_monitor(), get_trend_watcher(), set_trend_watcher(), altare_ops_loop(), _await_hermes_ready() (+20 more)
+Cohesion: 0.04
+Nodes (30): set_improvement_loop(), get_log_monitor(), LogMonitor, set_log_monitor(), set_self_healing_agent(), get_trend_watcher(), set_trend_watcher(), plant_canary() (+22 more)
 
 ### Community 59 - "egress_meter.py"
-Cohesion: 0.10
-Nodes (16): set_scheduler(), _host(), install_httpx_meter(), metered_async_send(), metered_send(), install_mongo_meter(), _mongo_listener(), started() (+8 more)
+Cohesion: 0.11
+Nodes (15): _host(), install_httpx_meter(), metered_async_send(), metered_send(), install_mongo_meter(), _mongo_listener(), started(), record() (+7 more)
 
-### Community 60 - "portfolio_intelligence.py"
-Cohesion: 0.04
-Nodes (22): plan_next_sprint(), AgileManager, CapacityAllocation, PortfolioManager, PortfolioMetrics, build_seo_roadmap(), delegation_plan_to_initiatives(), plan_seo_sprint() (+14 more)
+### Community 60 - "Skill: Agentic Portfolio Management"
+Cohesion: 0.07
+Nodes (11): CapacityAllocation, InitiativeProgress, PortfolioMetrics, Key Classes, Purpose, Related, Skill actions (via SkillBindings), Skill: Agentic Portfolio Management (+3 more)
 
 ### Community 61 - "facade.py"
-Cohesion: 0.06
-Nodes (23): _user_or_service_token(), create_access_token(), create_refresh_token(), get_current_user(), get_optional_user(), github_exchange_code(), github_fetch_user(), google_exchange_code() (+15 more)
+Cohesion: 0.05
+Nodes (33): _get_optional_user_thunk(), _callback_redirect(), create_access_token(), create_refresh_token(), get_current_user(), get_optional_user(), github_callback(), github_repo_callback() (+25 more)
 
 ### Community 62 - "get_store"
 Cohesion: 0.05
-Nodes (42): _answer(), build_audit_orders_router(), admin(), checkout(), create(), pay(), report(), rerun() (+34 more)
+Nodes (35): _answer(), build_audit_orders_router(), admin(), checkout(), create(), pay(), report(), rerun() (+27 more)
 
 ### Community 63 - "enforcement.py"
-Cohesion: 0.06
-Nodes (14): ApprovalStatus, BudgetExceeded, BudgetTracker, classify(), evaluate_call(), GovernanceGate, guard_tool_call(), GuardResult (+6 more)
+Cohesion: 0.07
+Nodes (12): ApprovalStatus, BudgetExceeded, classify(), evaluate_call(), GovernanceGate, guard_tool_call(), GuardResult, _host_of() (+4 more)
 
 ### Community 64 - "secrets_store.py"
 Cohesion: 0.06
-Nodes (26): Finding A — `list_for_user` Mongo query diverges from the `_can_read` policy, Finding B — `/api/secrets` router is mounted with no authentication dependency, Minor, non-security, Part 1 — The audit, Suggested fixes (not applied here), The chain, What was checked and is sound, UserRole (+18 more)
+Nodes (26): Finding A — `list_for_user` Mongo query diverges from the `_can_read` policy, Finding B — `/api/secrets` router is mounted with no authentication dependency, Minor, non-security, Part 1 — The audit, Suggested fixes (not applied here), The chain, What was checked and is sound, _get_github_token_for_user() (+18 more)
 
-### Community 65 - "inference_policy.py"
+### Community 65 - "DetectedSystem"
 Cohesion: 0.05
-Nodes (29): billing_rows(), Classification, classify(), decide(), Decision, describe(), filter_providers(), free_models() (+21 more)
+Nodes (25): P1 — Close the remaining product gaps, Task 6 — Deeper website/repo scanning (more than "2 systems"), Task 7 — Knowledge base auto-reflect (ECC / Obsidian / graphify-style), Task 8 — Vector retrieval for the knowledge base (self-learn), DetectedSystem, Evidence, fetch_repo_systems(), _get_text() (+17 more)
 
 ### Community 66 - "SamAgent"
-Cohesion: 0.07
-Nodes (6): get_sam(), SamAgent, SamConversation, Fact, get_memory_kernel(), MemoryKernel
+Cohesion: 0.10
+Nodes (4): get_sam(), SamAgent, SamConversation, get_memory_kernel()
 
 ### Community 67 - "_Interpreter"
 Cohesion: 0.06
 Nodes (3): CodeModeError, _deep_size(), _Interpreter
 
-### Community 68 - "ceo_dispatcher.py"
-Cohesion: 0.04
-Nodes (32): touches_risky_module(), CEODispatcher, CEOResult, _complexity_rank(), _decompose_into_subtasks(), _harvest_changed_files(), _merge_changed_files(), _offload() (+24 more)
+### Community 68 - "ceo_micromanager.py"
+Cohesion: 0.06
+Nodes (23): Configuration reference, build_subtask_brief(), _coerce_subtasks(), decompose(), _env_flag(), _env_int(), _extract_json_object(), fallback_decomposition() (+15 more)
 
-### Community 69 - "strategies.py"
-Cohesion: 0.04
-Nodes (38): Preferring local, Writing a custom adapter, Choosing one, Latency got worse, Strategies, What is safe about switching one on, default_retry_config(), _post_once() (+30 more)
+### Community 69 - "RetryBudget"
+Cohesion: 0.15
+Nodes (7): default_retry_config(), _post_once(), post_with_retries(), _retry_after_seconds(), RetryConfig, RetryBudget, sleep_before_retry()
 
 ### Community 70 - "AgileSprint"
-Cohesion: 0.05
-Nodes (9): generate_sprint_retro(), AgileSprint, Retrospective, SprintHealth, SprintMetrics, SprintStatus, StoryStatus, UserStory (+1 more)
+Cohesion: 0.04
+Nodes (15): generate_sprint_retro(), AgileSprint, Retrospective, SprintHealth, SprintMetrics, SprintStatus, StoryStatus, UserStory (+7 more)
 
 ### Community 71 - "Any"
 Cohesion: 0.05
-Nodes (16): 1.11 Multi-Agent Governance (10 / 100 / 1000 agents), Failure behaviour, events_from_identity(), record_event(), build_docker_run_argv(), detect_backend(), DockerBackend, E2BBackend (+8 more)
+Nodes (18): destroy_sandbox(), list_sandboxes(), reap_sandboxes(), 1.11 Multi-Agent Governance (10 / 100 / 1000 agents), Failure behaviour, record_event(), build_docker_run_argv(), detect_backend() (+10 more)
 
 ### Community 72 - "WorkflowEngine"
-Cohesion: 0.10
-Nodes (3): WorkflowEngine, _now(), WorkflowRun
+Cohesion: 0.08
+Nodes (4): _extract_slices_from_plan(), WorkflowEngine, _now(), WorkflowRun
 
 ### Community 73 - "Any"
-Cohesion: 0.05
-Nodes (24): Decision, 10. Which existing features could be broken by these changes?, Runbook: provider failover and waiting, InferencePolicyBlockedError, DocTable, ensure_index(), _is_duplicate_key(), _memory_matches() (+16 more)
+Cohesion: 0.04
+Nodes (36): ADR-007: Storage backend duck-typing over formal ABC, Consequences, Context, Decision, Rationale, 2.1 Architecture in one picture, 2.2 Phases, 2.3 Recovery protocol (revision 3) (+28 more)
 
 ### Community 74 - "Troubleshooting"
 Cohesion: 0.22
 Nodes (9): Multiple simultaneous users cause slowdowns, Onboarding endpoints crash with 500, Performance Issues, Quick Diagnostics, Runtime endpoints return 500 errors (decisions, health, policy), Runtime & Onboarding Issues, Tokens-per-second is low, Troubleshooting (+1 more)
 
-### Community 75 - "kept_edits.py"
-Cohesion: 0.06
-Nodes (18): claim(), is_abandoned(), _lock(), release(), TaskDir, clone_repo_workspace(), _git(), parse_github_repo() (+10 more)
+### Community 75 - "sandbox_heartbeat.py"
+Cohesion: 0.16
+Nodes (6): _beat(), _refresh(), start(), stop(), _report_leak(), track_open()
 
 ### Community 76 - "SyncService"
 Cohesion: 0.06
 Nodes (19): require_power_user(), add_peer(), get_folder_index(), get_sync_file(), get_sync_service(), list_conflicts(), list_peers(), PeerCreateRequest (+11 more)
 
 ### Community 77 - "V5App.jsx"
-Cohesion: 0.08
-Nodes (43): ErrorBoundary, HubTabs(), Spinner(), C, STATUS_META, StatusPill(), TONE_BG(), TONE_BORDER() (+35 more)
+Cohesion: 0.06
+Nodes (58): ErrorBoundary, HubTabs(), Spinner(), C, STATUS_META, StatusPill(), TONE_BG(), TONE_BORDER() (+50 more)
 
 ### Community 78 - "ai/router.py"
-Cohesion: 0.02
-Nodes (82): serve_spa(), Completed Task Archive — October 2026, build_tool_calling_router(), router_without(), bedrock_disabled(), provider_base_url(), resolve_role_reasoning_effort(), cost_for_tokens() (+74 more)
+Cohesion: 0.01
+Nodes (125): serve_spa(), Completed Task Archive — October 2026, 8. Backwards compatibility by shim, not by rewrite, Compatibility, What changes for callers, build_tool_calling_router(), router_without(), bedrock_disabled() (+117 more)
 
 ### Community 79 - "feature_scout.py"
 Cohesion: 0.06
 Nodes (22): _already_built(), build_messages(), capability_summary(), _first_proposals_object(), gather_research(), GitHub, grounding_problem(), is_duplicate() (+14 more)
 
 ### Community 80 - "render_ops.py"
-Cohesion: 0.05
-Nodes (19): build_altare_router(), altare_health(), altare_ops_scan(), altare_ops_status(), get_altare_mcp(), AltareOpsMonitor, _finding(), get_altare_ops_monitor() (+11 more)
+Cohesion: 0.06
+Nodes (14): AltareOpsMonitor, _finding(), _file_issue(), _latest_metric_value(), _note_recurrence(), _parse_timestamp(), RenderFinding, RenderOpsMonitor (+6 more)
 
 ### Community 81 - "FeatureMatrix"
 Cohesion: 0.05
 Nodes (11): Enforcement, 18. Feature Maturity & Support Matrix, check_feature(), get_feature(), list_features(), FeatureEntry, FeatureMatrix, FeatureMaturity (+3 more)
 
-### Community 82 - "disk_guard.py"
-Cohesion: 0.08
-Nodes (15): app_disk_limit_mb(), disk_guard_enabled(), disk_guard_interval_s(), task_disk_budget_mb(), disk_guard_loop(), DiskFullError, DiskUse, folder_mb() (+7 more)
+### Community 82 - "_measure"
+Cohesion: 0.13
+Nodes (8): DiskUse, folder_mb(), health(), largest_folders(), limit_mb(), measure(), _measure(), sweep()
 
 ### Community 83 - "ai_runner.py"
 Cohesion: 0.09
 Nodes (22): NEXT_ACTION — 2026-11-12, append_checkpoint(), cmd_audit(), cmd_changelog_check(), cmd_logs(), cmd_manifest(), cmd_resume(), cmd_start() (+14 more)
 
 ### Community 84 - "agent/code_mode_connectors.py"
-Cohesion: 0.07
-Nodes (22): _api_entries(), ApiNamespace, build_url(), compact_catalog_enabled(), default_mcp_servers(), _denied(), governance_surface(), _guarded_get() (+14 more)
+Cohesion: 0.06
+Nodes (30): _api_entries(), ApiNamespace, build_namespaces(), build_url(), compact_catalog_enabled(), ConnectorContext, default_mcp_servers(), _denied() (+22 more)
 
 ### Community 85 - "write_gate.py"
 Cohesion: 0.05
-Nodes (31): has_notice(), is_partial(), _notice(), PlainRead, _positive(), read_limit(), read_offset(), read_window() (+23 more)
+Nodes (31): _summarise_tool_result(), has_notice(), is_partial(), _notice(), PlainRead, _positive(), read_limit(), read_offset() (+23 more)
 
 ### Community 86 - "PersistentMemoryStore"
-Cohesion: 0.07
-Nodes (14): MemoryCategory, MemoryEntry, MemoryScope, PersistentMemoryStore, cmd_autoload(), cmd_delete(), cmd_export(), cmd_import() (+6 more)
+Cohesion: 0.13
+Nodes (12): MemoryCategory, MemoryScope, cmd_autoload(), cmd_delete(), cmd_export(), cmd_import(), cmd_list(), cmd_recall() (+4 more)
 
 ### Community 87 - "pr_gate.py"
 Cohesion: 0.06
-Nodes (38): check_env(), changes_since(), _check_changelog(), _check_changes_something(), _check_destructive(), _check_frontend(), _check_protected(), _check_python() (+30 more)
+Nodes (41): check_env(), changes_since(), _check_changelog(), _check_changes_something(), _check_destructive(), _check_frontend(), _check_protected(), _check_python() (+33 more)
 
 ### Community 88 - "RunResume"
-Cohesion: 0.07
-Nodes (6): _apply(), _git(), _keep_fingerprints(), RunResume, _slim(), task_fingerprint()
+Cohesion: 0.09
+Nodes (5): _apply(), _git(), _keep_fingerprints(), RunResume, _slim()
 
 ### Community 89 - "workflow_orchestrator.py"
 Cohesion: 0.02
-Nodes (66): _scheduler_on_fire(), _scheduler_run_slot(), _startup_reliability_hooks(), _wfo_owned_run_or_404(), workflow_orchestrator_approve(), workflow_orchestrator_get_run(), workflow_orchestrator_status(), Completed Task Archive — June to August 2026 (+58 more)
+Nodes (62): _scheduler_on_fire(), _scheduler_run_slot(), _startup_reliability_hooks(), workflow_orchestrator_approve(), workflow_orchestrator_status(), Completed Task Archive — June to August 2026, NEXT_ACTION — updated 2026-12-05 (daily routine, branch `routine/daily-2026-12-05`), Open items (need the operator) (+54 more)
 
 ### Community 90 - "AgentSessionStore"
 Cohesion: 0.07
@@ -1688,16 +1707,16 @@ Cohesion: 0.11
 Nodes (21): _bin_exists(), _choose_local_brain(), _default_agency_url(), _default_machine_id_file(), _env_int(), _get_or_create_machine_id(), _http_json(), _log() (+13 more)
 
 ### Community 92 - "GitHubClient"
-Cohesion: 0.10
-Nodes (10): GitHubClient, write(), write(), _in_run(), _repo(), advance(), _bounty_gone(), load_records() (+2 more)
+Cohesion: 0.09
+Nodes (12): GitHubClient, write(), write(), GitHubError, GitHubRefused, _in_run(), _repo(), advance() (+4 more)
 
 ### Community 93 - "PolicyEngine"
-Cohesion: 0.05
-Nodes (19): _policy_denies(), _validate(), _egress_policy_reason(), governance_enabled(), _action_matches(), Decision, GroupPolicy, _host_matches() (+11 more)
+Cohesion: 0.08
+Nodes (4): _as_list(), PolicyEngine, verdict(), reset_policy_engine()
 
 ### Community 94 - "Completed Task Archive — November 2026"
-Cohesion: 0.16
-Nodes (4): Completed Task Archive — November 2026, CostAttributor, get_cost_attributor(), UsageRecord
+Cohesion: 0.09
+Nodes (6): CoordinatorTaskStatus, Completed Task Archive — November 2026, CostAttributor, CostReport, get_cost_attributor(), UsageRecord
 
 ### Community 95 - "Trajectory"
 Cohesion: 0.05
@@ -1708,36 +1727,36 @@ Cohesion: 0.05
 Nodes (14): CollaborationContext, ContributorState, CoworkSession, SessionPhase, SessionRole, SyncAgent, Branch, Components (+6 more)
 
 ### Community 97 - "user_token_quota.py"
-Cohesion: 0.08
-Nodes (18): Hard stops on autonomous work, AgentBudgetExceeded, _bucket(), current_agent(), ensure_agent_can_spend(), record_agent_spend(), reset(), _Spend (+10 more)
+Cohesion: 0.09
+Nodes (16): Hard stops on autonomous work, AgentBudgetExceeded, _bucket(), current_agent(), ensure_agent_can_spend(), record_agent_spend(), reset(), _Spend (+8 more)
 
 ### Community 98 - "RepoConnection"
-Cohesion: 0.09
-Nodes (21): Phase 0 — `RepoConnection` plumbing + delivery-policy detection, 6. Integration gaps to wire (follow-up implementation), Loop 3 — Agentic SDLC (the golden path), Acceptance criteria, Design, Objective, Part E — G5: `RepoConnection` + `DeliveryPolicy` (GitHub-only scope), Tech stack / touch points (+13 more)
+Cohesion: 0.08
+Nodes (23): Phase 0 — `RepoConnection` plumbing + delivery-policy detection, 6. Integration gaps to wire (follow-up implementation), Loop 3 — Agentic SDLC (the golden path), Acceptance criteria, Design, Objective, Part E — G5: `RepoConnection` + `DeliveryPolicy` (GitHub-only scope), Tech stack / touch points (+15 more)
 
 ### Community 99 - "render_mcp.py"
-Cohesion: 0.08
-Nodes (7): Write safety, _as_list(), _coerce_payload(), RenderDeploy, RenderMCPClient, _to_deploy(), _unwrap()
+Cohesion: 0.07
+Nodes (9): Write safety, _as_list(), _coerce_payload(), RenderDeploy, RenderMCPClient, RenderWriteBlockedError, reset_render_mcp(), _to_deploy() (+1 more)
 
 ### Community 100 - "pr_upkeep.py"
-Cohesion: 0.07
-Nodes (29): add_entry(), _ask_to_merge(), _bring_up_to_date(), _changed_files(), _ended(), _entries(), _finished_with_pr(), GitHub (+21 more)
+Cohesion: 0.08
+Nodes (28): add_entry(), _ask_to_merge(), _bring_up_to_date(), _changed_files(), _ended(), _entries(), _finished_with_pr(), GitHub (+20 more)
 
 ### Community 101 - "hoody_sandbox.py"
 Cohesion: 0.07
 Nodes (19): _Commands, _connect(), _ensure_image(), _exec(), _Files, _free_mb(), HoodyCommandResult, HoodySandbox (+11 more)
 
 ### Community 102 - "workspace_baseline.py"
-Cohesion: 0.10
-Nodes (13): copy_ignore(), _is_leftover(), _is_task_dir(), _keep_git_below(), _name_excluded(), _places_with_task_dirs(), remove_leftover_task_dirs(), remove_tree() (+5 more)
+Cohesion: 0.05
+Nodes (29): _may_show(), _add_ignored_templates(), copy_ignore(), _forget_worktrees(), _git(), git_baseline(), _git_exclude_lines(), is_excluded() (+21 more)
 
 ### Community 103 - "web_reach.py"
 Cohesion: 0.08
 Nodes (20): _domain_list_reason(), _domain_matches(), _get(), _html_links(), _non_public(), _parse_domain_list(), pinned_transport(), _PinnedAsyncBackend (+12 more)
 
 ### Community 104 - "SelfHealingAgent"
-Cohesion: 0.07
-Nodes (8): FailureCategory, heal_signature(), HealingEvent, HealState, _now(), SelfHealingAgent, _redispatch(), set_self_healing_agent()
+Cohesion: 0.09
+Nodes (5): heal_signature(), HealingEvent, _now(), SelfHealingAgent, _redispatch()
 
 ### Community 105 - "AgentDefinition"
 Cohesion: 0.12
@@ -1745,11 +1764,11 @@ Nodes (4): AgentDefinition, AgentStore, main(), register_runtimes()
 
 ### Community 106 - "NotificationDispatcher"
 Cohesion: 0.07
-Nodes (13): Acceptance criteria, Design, Objective, Part B — G2: Closed-loop self-heal feedback, Tech stack / touch points, Tests, To-dos (checklist), _notify() (+5 more)
+Nodes (14): send_daily_digest_endpoint(), Acceptance criteria, Design, Objective, Part B — G2: Closed-loop self-heal feedback, Tech stack / touch points, Tests, To-dos (checklist) (+6 more)
 
 ### Community 107 - "model_router.py"
 Cohesion: 0.07
-Nodes (20): drop_denied(), is_model_denied(), Testing, _apply_deny_list(), _build_builtin_model_map(), _default_model(), _default_reasoning_model(), _get_model_map() (+12 more)
+Nodes (18): drop_denied(), is_model_denied(), _apply_deny_list(), _build_builtin_model_map(), _default_model(), _default_reasoning_model(), _get_model_map(), _installed_in_ollama() (+10 more)
 
 ### Community 108 - "sam_livekit_worker.py"
 Cohesion: 0.13
@@ -1763,49 +1782,49 @@ Nodes (24): main(), ModelPrice, set_price(), token_cost(), Caveats, CLI, Cost-aw
 Cohesion: 0.12
 Nodes (35): BarChart(), Charts, Donut(), EmptyChart(), Sparkline(), CostBreakdownWidget(), CostWidget(), DashboardScreen() (+27 more)
 
-### Community 111 - "KnowledgeGraph"
-Cohesion: 0.07
-Nodes (3): EdgeType, KnowledgeGraph, KnowledgeNode
+### Community 111 - "_execute_skill_impl"
+Cohesion: 0.05
+Nodes (8): EdgeType, KnowledgeGraph, KnowledgeNode, ConsolidationPhase, DreamMemory, MemoryKind, PatternConsolidation, _execute_skill_impl()
 
 ### Community 112 - "local_inference.py"
 Cohesion: 0.08
 Nodes (30): build_local_inference_router(), local_status(), local_warm(), WarmRequest, WarmResult, _auth(), _checked(), EndpointStatus (+22 more)
 
-### Community 113 - "get_task_store"
-Cohesion: 0.03
-Nodes (38): queue_fix_task(), _retry(), _autonomy_bg_cycle(), _purge_backlog_core(), quick_notes_submit(), _brain_can_answer(), _candidates(), _heal_brain() (+30 more)
+### Community 113 - "ai/self_heal.py"
+Cohesion: 0.07
+Nodes (16): _brain_can_answer(), _candidates(), _heal_brain(), _ready_to_retry(), self_heal_brain_and_unblock_tasks(), _self_heal_tick(), _trace(), _unblock_tasks() (+8 more)
 
 ### Community 114 - "workflow/api.py"
 Cohesion: 0.08
 Nodes (21): _actor(), approve(), build(), cancel(), get_agent_team(), get_artifact_content(), get_events(), get_run() (+13 more)
 
 ### Community 115 - "empirical_verify.py"
-Cohesion: 0.06
-Nodes (29): check_documents(), docs_only(), instructs_agents(), _cannot_start(), CheckOutcome, enabled(), ensure_dependencies(), final_checks() (+21 more)
+Cohesion: 0.05
+Nodes (35): check_documents(), docs_only(), instructs_agents(), _cannot_start(), CheckOutcome, enabled(), ensure_dependencies(), final_checks() (+27 more)
 
 ### Community 116 - "AppShell.jsx"
-Cohesion: 0.06
-Nodes (53): createQuickNote(), getActivity(), listQuickNotes(), listTasks(), samAvatarConfig(), samChat(), getThemePreference(), setThemePreference() (+45 more)
+Cohesion: 0.07
+Nodes (45): getAccountLifecycle(), getActivity(), getTaskScreenshot(), samAvatarConfig(), samChat(), getThemePreference(), setThemePreference(), AgentStatus() (+37 more)
 
 ### Community 117 - "RunDetail.jsx"
-Cohesion: 0.10
-Nodes (40): getRun(), getRunArtifacts(), getRunCapabilities(), getRunEvents(), getRunWorkers(), listRuns(), sendWorkerCommand(), btn (+32 more)
+Cohesion: 0.09
+Nodes (45): decideRunApproval(), getRun(), getRunApprovals(), getRunArtifacts(), getRunCapabilities(), getRunEvents(), getRunWorkers(), listRuns() (+37 more)
 
 ### Community 118 - "activation.py"
 Cohesion: 0.10
 Nodes (16): activation_required(), ActivationResult, _b64url_decode(), _b64url_encode(), _decode_jwt_unverified(), _generate_token_for_owner(), get_or_create_instance_id(), instance_id() (+8 more)
 
 ### Community 120 - "GrantStore"
-Cohesion: 0.09
-Nodes (4): GrantStore, _is_anonymous(), reset_grant_store(), SessionGrant
+Cohesion: 0.08
+Nodes (6): GrantStore, _is_anonymous(), reset_grant_store(), SessionGrant, collection(), persistence_enabled()
 
 ### Community 121 - "agent_memory/service.py"
-Cohesion: 0.08
+Cohesion: 0.09
 Nodes (19): agent_dream_enabled(), agent_dream_interval_minutes(), agent_dream_max_agents(), agent_memory_enabled(), agent_memory_index_lines(), agent_memory_recall_k(), _flag(), _int() (+11 more)
 
 ### Community 122 - "chat_handlers.py"
-Cohesion: 0.07
-Nodes (34): _apply_chat_defaults(), _apply_reasoning_budget(), _emit_safely(), _estimated_completion(), _extract_exact_output(), _filter_complete_lines(), _filter_fragment(), _filter_openai_sse_line() (+26 more)
+Cohesion: 0.08
+Nodes (31): Layer 2 — Chat Handlers (`chat_handlers.py`, 710 lines), _apply_chat_defaults(), _apply_reasoning_budget(), _emit_safely(), _estimated_completion(), _extract_exact_output(), _filter_complete_lines(), _filter_fragment() (+23 more)
 
 ### Community 123 - "context_rules.py"
 Cohesion: 0.08
@@ -1816,24 +1835,24 @@ Cohesion: 0.07
 Nodes (19): code_mode_enabled(), holdout_percent(), _arm_stats(), assign_arm(), begin_step(), classify_error(), _clean(), current() (+11 more)
 
 ### Community 125 - "portfolio_api.py"
-Cohesion: 0.07
-Nodes (16): add_initiative(), AllocationOut, BoardOut, get_board(), get_service(), InitiativeIn, InitiativeOut, _materialize_and_log() (+8 more)
-
-### Community 126 - "seo_api.py"
 Cohesion: 0.06
-Nodes (25): build_seo_roadmap(), delegate_seo_findings(), _expire_stale_pending_report(), get_seo_audit(), list_seo_audits(), plan_seo_sprint(), run_seo_pipeline(), seo_check_catalog() (+17 more)
+Nodes (23): portfolio_counts(), _portfolio_line(), _facts(), normalise_screen(), screen_context(), screen_intent(), screen_label(), add_initiative() (+15 more)
+
+### Community 126 - "ceo_dispatcher.py"
+Cohesion: 0.06
+Nodes (15): touches_risky_module(), A failed drive does not abandon the goal, CEODispatcher, CEOResult, _complexity_rank(), _decompose_into_subtasks(), get_ceo_dispatcher(), _harvest_changed_files() (+7 more)
 
 ### Community 127 - "company_intel.py"
-Cohesion: 0.08
+Cohesion: 0.09
 Nodes (23): _bare_host(), build_company_profile(), _build_profile(), classify_links(), _clean(), CompanyProfile, _ctas(), _fetch_html() (+15 more)
 
 ### Community 128 - "README.md"
-Cohesion: 0.07
-Nodes (14): Direct Chat Evolution: Seamless Assistant Architecture, Failure Recovery, Overview, Highlights, Upgrading from v5, v6.0.0: the agency works on its own, Runbook: running the agency on local models, Client configs (+6 more)
+Cohesion: 0.11
+Nodes (4): Highlights, Upgrading from v5, v6.0.0: the agency works on its own, Runbook: running the agency on local models
 
 ### Community 129 - "llm_tracing.py"
 Cohesion: 0.18
-Nodes (8): NEXT_ACTION — updated 2026-12-18 (daily routine, branch `routine/daily-2026-12-18`), Open items, _end(), _mark_error(), result_attributes(), traced_chat_completion(), usage_attributes(), get_tracer()
+Nodes (8): NEXT_ACTION — updated 2026-12-18 (daily routine, branch `routine/daily-2026-12-18`), Open items, _end(), _mark_error(), result_attributes(), traced_chat_completion(), usage_attributes(), otel_status_error()
 
 ### Community 130 - "diagnostics.py"
 Cohesion: 0.07
@@ -1843,21 +1862,17 @@ Nodes (25): Open items found 2026-12-27 (by the independent verifier, not fixed)
 Cohesion: 0.06
 Nodes (19): batch_compatibility(), check_model_compatibility(), _detect_amd_gpus(), _detect_apple_silicon_gpu(), _detect_cpu(), detect_hardware(), _detect_intel_arc_gpu(), _detect_nvidia_gpus() (+11 more)
 
-### Community 132 - "unsafe_target_reason"
-Cohesion: 0.11
-Nodes (6): _unsafe_reason(), _identity_reason(), _load_script_module(), unsafe_target_reason(), WebReach, Connectors (`/api/connectors/*`, `backend/connectors_api.py`, admin-only)
-
 ### Community 133 - "MCPClient"
 Cohesion: 0.07
 Nodes (5): _content_text(), MCPClient, MCPToolResult, T11 — Governance bypass, _probe_http()
 
 ### Community 134 - "KeyStore"
-Cohesion: 0.06
-Nodes (29): 1. Authentication & Authorization, API Key Authentication, JWT / Token Auth, Category 2 — API Key Naming Confusion, TD-005 [MEDIUM] — Production Keys Have `test-key-` Prefix, `admin_auth.py` checklist, `agent/tools.py` checklist, `key_store.py` checklist (+21 more)
+Cohesion: 0.09
+Nodes (16): 1. Authentication & Authorization, API Key Authentication, JWT / Token Auth, Category 2 — API Key Naming Confusion, TD-005 [MEDIUM] — Production Keys Have `test-key-` Prefix, default_keys_path(), issue_new_api_key(), KeyRecord (+8 more)
 
 ### Community 135 - "audit_order_pdf.py"
 Cohesion: 0.07
-Nodes (32): _Fix, fix_for(), FixGroup, group_fixes(), group(), _split(), _clears(), _code_findings() (+24 more)
+Nodes (31): _Fix, fix_for(), FixGroup, group_fixes(), group(), _split(), _clears(), _code_findings() (+23 more)
 
 ### Community 136 - "monitor_lib.py"
 Cohesion: 0.08
@@ -1883,29 +1898,29 @@ Nodes (45): redact_secrets.sh script, name, permissions, runs-on, services, step
 Cohesion: 0.12
 Nodes (8): _BodyTooLarge, _declared_length(), GatewayHygieneMiddleware, send_wrapper(), _limit_receive(), limited(), sanitize_request_id(), _State
 
-### Community 143 - "AgentMemoryStore"
-Cohesion: 0.06
-Nodes (28): capture_notes(), parse_remember_lines(), record_episode(), similarity(), strip_remember_lines(), _tokens(), _apply_note_op(), _apply_one() (+20 more)
+### Community 143 - "MemoryNote"
+Cohesion: 0.14
+Nodes (11): enforce_index_cap(), MemoryNote, NoteLayer, NoteStatus, build_memory_block(), _fit(), _line(), _relevance() (+3 more)
 
 ### Community 144 - "delegation.py"
-Cohesion: 0.08
-Nodes (25): _register_delegation_tools(), _check_delegation_tool(), _delegate_tool(), _build_task(), check_delegation(), _clean_meta(), _create(), delegate_to_specialist() (+17 more)
+Cohesion: 0.09
+Nodes (24): _register_delegation_tools(), _check_delegation_tool(), _delegate_tool(), _build_task(), check_delegation(), _clean_meta(), _create(), delegate_to_specialist() (+16 more)
 
 ### Community 145 - "v4_api.py"
-Cohesion: 0.09
-Nodes (22): lessons_count(), get_self_healing_agent(), _get_cached_tasks(), _get_tasks_cache_lock(), _learning_loop_proof(), _load_improvement_state(), _require_admin_request(), _run_scan_background() (+14 more)
+Cohesion: 0.08
+Nodes (23): lessons_count(), get_self_healing_agent(), self_heal_stats(), _get_cached_tasks(), _get_tasks_cache_lock(), _learning_loop_proof(), _load_improvement_state(), _require_admin_request() (+15 more)
 
 ### Community 146 - "ImprovementLoop"
 Cohesion: 0.09
 Nodes (6): DetectedIssue, ImprovementLoop, ImprovementLoopState, _now(), _test_scan_enabled(), The monitoring loop
 
 ### Community 147 - "code_mode.py"
-Cohesion: 0.08
-Nodes (17): _as_load(), _Break, callable_tools(), code_mode_active(), compact_prompt(), _Continue, fill_tool_list(), current_arm() (+9 more)
+Cohesion: 0.05
+Nodes (27): _as_load(), _Break, callable_tools(), code_mode_active(), CodeModeLimits, CodeModeResult, compact_prompt(), _Continue (+19 more)
 
 ### Community 148 - "redact_secrets"
 Cohesion: 0.04
-Nodes (36): _legacy_signature(), MongoLessonStore, _normalise(), _open_mongo_store(), record_task_timeout(), _signature(), Roadmap Items (from `docs/roadmap-killer-todos.md`), NEXT_ACTION — updated 2026-12-27 (triage routine, branch `claude/nice-brahmagupta-53e9ex`) (+28 more)
+Nodes (36): _legacy_signature(), _normalise(), _signature(), NEXT_ACTION — updated 2026-12-27 (triage routine, branch `claude/nice-brahmagupta-53e9ex`), _redactor(), sanitize_payload(), _scrub_inner(), _scrub_text() (+28 more)
 
 ### Community 149 - "hybrid_reasoning.py"
 Cohesion: 0.07
@@ -1925,31 +1940,31 @@ Nodes (5): main(), OllamaManager, OsDetector, ScriptRunner, SetupChecker
 
 ### Community 153 - "seed_default_providers"
 Cohesion: 0.08
-Nodes (23): seed_default_providers(), _seed_sync_update(), Decisions (locked with the owner), Design: one UI-controlled Provider Policy (single source of truth), Free NVIDIA brain + UI-controlled provider policy + no silent spend, Implementation plan + TO-DO (check off as you go), Open-PR / issue disposition (read + acted on), Phase 1 — Stop the bleeding + paid kill switch (do first, ship alone if needed) (+15 more)
+Nodes (24): seed_default_providers(), _seed_sync_update(), Decisions (locked with the owner), Design: one UI-controlled Provider Policy (single source of truth), Free NVIDIA brain + UI-controlled provider policy + no silent spend, Implementation plan + TO-DO (check off as you go), Open-PR / issue disposition (read + acted on), Phase 1 — Stop the bleeding + paid kill switch (do first, ship alone if needed) (+16 more)
 
 ### Community 154 - "skill_bindings.py"
 Cohesion: 0.07
 Nodes (10): _get_portfolio_manager(), _run_council_review(), _run_graphify(), RuntimeSkill, set_skill_bindings(), SkillBindings, SkillCategory, SkillInput (+2 more)
 
 ### Community 155 - "directive_dedupe.py"
-Cohesion: 0.04
-Nodes (36): _activity_log(), cancel_company_tasks(), _cancel_task(), company_id_from_tags(), company_is_gone(), filter_orphaned_tasks(), _open_company_tasks(), _open_statuses() (+28 more)
+Cohesion: 0.05
+Nodes (22): _still_open(), _action(), _company(), _conflict(), _directives(), duplicate_reason(), handled_issue_units(), issue_unit_reason() (+14 more)
 
 ### Community 156 - "verification_contract.py"
-Cohesion: 0.08
-Nodes (21): AcceptanceCriterion, amend_contract(), build_contract(), classify_risk(), ContractAmendment, _has(), select_strategies(), _step_criteria() (+13 more)
+Cohesion: 0.12
+Nodes (9): build_contract(), ContractAmendment, _has(), select_strategies(), _step_criteria(), StrategySelection, VerificationContract, check_binding() (+1 more)
 
 ### Community 157 - "ModelCatalogStore"
 Cohesion: 0.09
 Nodes (6): CatalogActiveBrain, CatalogMirror, CatalogProviderEntry, get_model_catalog_store(), _include_router_providers(), ModelCatalogStore
 
 ### Community 158 - "SeoFixer"
-Cohesion: 0.11
-Nodes (5): SeoFixAction, _humanize_filename(), SeoFixer, repl(), _unified_diff()
+Cohesion: 0.08
+Nodes (10): run_seo_fixes(), _workspace_root(), SeoFixAction, SeoFixRequest, SeoFixResult, _humanize_filename(), run_fixes(), SeoFixer (+2 more)
 
 ### Community 159 - "PrimeAgentAdapter"
-Cohesion: 0.05
-Nodes (12): json_safe(), _accumulate_usage(), _assistant_messages(), _child_env(), _iter_events(), _kill_and_reap(), _message_text(), parse_event_stream() (+4 more)
+Cohesion: 0.06
+Nodes (10): json_safe(), _accumulate_usage(), _assistant_messages(), _iter_events(), _message_text(), parse_event_stream(), ParsedRun, _build_default_manager() (+2 more)
 
 ### Community 160 - "CodeGraph"
 Cohesion: 0.18
@@ -1968,12 +1983,12 @@ Cohesion: 0.08
 Nodes (14): build_admin_local_brain_router(), get_admin_local_brain_state(), post_admin_local_brain_toggle(), _require_admin(), _store(), get_local_brain_state(), HeartbeatBody, post_local_brain_heartbeat() (+6 more)
 
 ### Community 164 - "anthropic_compat.py"
-Cohesion: 0.06
-Nodes (21): _build_anthropic_response(), _content_block_to_text(), _emit_safely(), _estimated_output_tokens(), _finish_reason_to_stop_reason(), handle_anthropic_messages(), _message_end(), _message_start() (+13 more)
+Cohesion: 0.07
+Nodes (22): _build_anthropic_response(), _content_block_to_text(), _emit_safely(), _estimated_output_tokens(), _finish_reason_to_stop_reason(), get_local_model(), handle_anthropic_messages(), _message_end() (+14 more)
 
 ### Community 165 - "OnboardingScreen.jsx"
-Cohesion: 0.12
-Nodes (28): (5): Tailored questions are hardcoded today, A. Fix error-message masking (`frontend/src/api.js`), D. Wire AI-tailored questions to the frontend (`QuestionsStep`), Phase 4 — Onboarding fixes (#593, #619, PR #623) ⏳, createCompany(), generateOnboardingQuestions(), getOnboardingProgress(), scanRepo() (+20 more)
+Cohesion: 0.07
+Nodes (42): (1) & partly (4): "Something went wrong" masks the real error everywhere, (2) & (3): Company creation flow / non-admin gate placement, (5): Tailored questions are hardcoded today, A0. Fix live scanner crashes on real-world sites (`services/scanner.py`) — do first, A. Fix error-message masking (`frontend/src/api.js`), Agent Prompt (paste this to start the implementation session), Context — bugs reported during manual QA, D. Wire AI-tailored questions to the frontend (`QuestionsStep`) (+34 more)
 
 ### Community 166 - "_resume_approved_run"
 Cohesion: 0.11
@@ -1988,44 +2003,44 @@ Cohesion: 0.08
 Nodes (20): browse_page(), browser_cooling_down(), browserbase_quarantined(), _capture(), _fetch_fallback(), _is_funds_failure(), _mark_down(), PageState (+12 more)
 
 ### Community 169 - "prompts.py"
-Cohesion: 0.09
-Nodes (19): code_graph_enabled(), build_compaction_prompt(), build_execution_prompt(), build_planning_prompt(), build_target_prompt(), build_tool_prompt(), build_verification_prompt(), _change_for_review() (+11 more)
+Cohesion: 0.06
+Nodes (31): _register_builtin_tools(), _apply_diff_tool(), _edit_file_tool(), _list_files_tool(), _read_file_tool(), _search_code_tool(), _write_file_tool(), _ws() (+23 more)
 
 ### Community 170 - "mcp_registry.py"
-Cohesion: 0.10
-Nodes (19): get_mcp_client(), Playwright, The MCP registry — one catalogue, measured status, F8 (note): pre-existing direct env reads in `agent/mcp_client.py`, _code_graph_configured(), _code_graph_spec(), _internal_configured(), list_specs() (+11 more)
+Cohesion: 0.07
+Nodes (30): get_mcp_client(), _redact_params(), redact_url(), scrub_text(), Playwright, The MCP registry — one catalogue, measured status, F1 (fixed): endpoint-URL credentials leaked into exception messages, F2 (fixed): `notify()` logged the raw exception (+22 more)
 
-### Community 171 - "render_mcp.py"
-Cohesion: 0.10
-Nodes (13): _redact_params(), redact_url(), scrub_text(), F1 (fixed): endpoint-URL credentials leaked into exception messages, F2 (fixed): `notify()` logged the raw exception, F3 (fixed): a server that echoed the bearer token turned it into an exception message, F4 (fixed): the dashboard and health payloads showed the raw endpoint URL, F5 (not fixed, out of scope): httpx's own INFO log prints the full URL (+5 more)
+### Community 171 - "company_cleanup.py"
+Cohesion: 0.09
+Nodes (21): _activity_log(), cancel_company_tasks(), _cancel_task(), company_id_from_tags(), company_is_gone(), filter_orphaned_tasks(), _open_company_tasks(), _open_statuses() (+13 more)
 
 ### Community 172 - "docker"
 Cohesion: 0.13
 Nodes (15): cap_drop, cpus, description, env_allowlist, image, internet, memory, network (+7 more)
 
 ### Community 173 - "Persistent Memory System"
-Cohesion: 0.05
-Nodes (41): 1. **Semantic Memory Categorization**, 1. **Use Appropriate Scopes**, 2. **Prioritize Effectively**, 2. **Scope-Based Auto-Loading**, 3. **Priority-Based Retrieval**, 3. **Use Semantic Categories**, 4. **Cross-Tool Compatibility**, 4. **Tag Liberally** (+33 more)
+Cohesion: 0.06
+Nodes (35): 1. **Semantic Memory Categorization**, 1. **Use Appropriate Scopes**, 2. **Prioritize Effectively**, 2. **Scope-Based Auto-Loading**, 3. **Priority-Based Retrieval**, 3. **Use Semantic Categories**, 4. **Cross-Tool Compatibility**, 4. **Tag Liberally** (+27 more)
 
 ### Community 174 - "CompositionWorker"
 Cohesion: 0.04
-Nodes (29): ADR: Durable execution engine for long-running agent work, Context, Decision, Options, A1. Choose the privacy mode on the cloud deploy, A2. Decide CI autofix paid use, A3. Review default changes, A4. Git credentials on the operator's PC (+21 more)
+Nodes (18): ADR: Durable execution engine for long-running agent work, Consequences, Context, Decision, Options, B10. Re-check an uncertain operation at its deadline (review of PR #2146) — DONE in PR #2146, B9. A resolution path for runs parked with `uncertain_side_effect` (review of PR #2146) — DONE in PR #2146, 11. Canonical long-running execution path (+10 more)
 
 ### Community 175 - "ceo_playbook.py"
-Cohesion: 0.08
-Nodes (18): beliefs(), _bound(), _get_store(), learn(), learning_context(), _learn_and_read(), outcome_of(), PlaybookStore (+10 more)
+Cohesion: 0.09
+Nodes (16): beliefs(), _bound(), _get_store(), learn(), learning_context(), _learn_and_read(), outcome_of(), PlaybookStore (+8 more)
 
 ### Community 176 - "checkpoint.py"
-Cohesion: 0.09
-Nodes (12): Checkpoint, checkpoint_agent_state(), _checkpointing_enabled(), CheckpointStore, cleanup_checkpoints(), executed_action_hashes(), _get_checkpoint_store(), _load_mirrored() (+4 more)
+Cohesion: 0.10
+Nodes (12): already_executed(), Checkpoint, checkpoint_agent_state(), _checkpointing_enabled(), cleanup_checkpoints(), executed_action_hashes(), _get_checkpoint_store(), _load_mirrored() (+4 more)
 
 ### Community 177 - "switch_brain.py"
 Cohesion: 0.15
 Nodes (18): detect_ollama_models(), dim(), fail(), get_auth_headers(), get_brain_config(), get_ngrok_tunnel_url(), header(), info() (+10 more)
 
 ### Community 178 - "Workflow"
-Cohesion: 0.06
-Nodes (5): Task, Workflow, dfs(), WorkflowEngine, WorkflowTaskStatus
+Cohesion: 0.05
+Nodes (8): AgentCoordinator, Task, Workflow, dfs(), WorkflowEngine, WorkflowTaskStatus, 1.1 The headline finding, 1. What the audit found
 
 ### Community 179 - "gsap.min.js"
 Cohesion: 0.06
@@ -2044,8 +2059,8 @@ Cohesion: 0.12
 Nodes (12): analyze_qualitative(), _classify_sentiment(), QualAnalysis, QualQuote, QualTheme, QuantSegment, ResearchBrief, ResearchHypothesis (+4 more)
 
 ### Community 183 - "triage.py"
-Cohesion: 0.11
-Nodes (16): agent_for_language(), AgentPnL, AgentProfile, allocate(), compute_pnl(), fitness(), render_ledger(), _age_days() (+8 more)
+Cohesion: 0.10
+Nodes (17): agent_for_language(), AgentPnL, AgentProfile, allocate(), compute_pnl(), fitness(), render_ledger(), _age_days() (+9 more)
 
 ### Community 184 - "FreestyleApi"
 Cohesion: 0.08
@@ -2060,8 +2075,8 @@ Cohesion: 0.10
 Nodes (16): AgentJobError, AgentJobRequest, AgentJobResult, Acceptance check, Agency Core — Ruthless Architecture Audit & Migration Plan, Root causes (not symptoms), Section 1 — The Brutal Truth, Section 2 — Keep / Salvage / Replace / Remove (+8 more)
 
 ### Community 187 - "independent_verifier.py"
-Cohesion: 0.05
-Nodes (40): _resolve_role_model(), add_pr_comment(), _find_existing_pr(), get_branch_sha(), get_default_branch(), get_pull_request(), _headers(), safe_create_branch() (+32 more)
+Cohesion: 0.07
+Nodes (25): _resolve_role_model(), add_pr_comment(), _find_existing_pr(), get_branch_sha(), get_default_branch(), get_pull_request(), _headers(), safe_create_branch() (+17 more)
 
 ### Community 188 - "env"
 Cohesion: 0.05
@@ -2076,20 +2091,20 @@ Cohesion: 0.10
 Nodes (3): GroqProvider, OllamaProvider, RateLimit
 
 ### Community 191 - "math"
-Cohesion: 0.05
-Nodes (25): keep_change(), KeepDecision, _mean(), noise_floor(), _valid(), _prefer_relevant(), check_liveness(), Liveness (+17 more)
+Cohesion: 0.07
+Nodes (19): _prefer_relevant(), ContextResult, Document, _extractive_compress(), hybrid_rank(), _keyword_search(), MemoryTurn, RAGContextBuilder (+11 more)
 
 ### Community 192 - "TrendWatcher"
-Cohesion: 0.12
-Nodes (5): _is_test_version(), _ollama_notes_actionable(), TrendAlert, TrendWatcher, fetch_research_alerts()
+Cohesion: 0.11
+Nodes (6): _is_test_version(), _ollama_notes_actionable(), TrendAlert, TrendWatcher, fetch_research_alerts(), _run_coro_sync()
 
 ### Community 193 - "generate_context.py"
 Cohesion: 0.11
 Nodes (17): _build_caller_chain(), _build_context_doc(), _build_pr_description(), _build_todos_md(), _call_cerebras(), _call_claude(), _call_groq(), _call_mistral() (+9 more)
 
-### Community 194 - "runs/budget.py"
-Cohesion: 0.12
-Nodes (14): _add(), _advance(), BudgetExhausted, charge(), _charge_mark(), cost_cap_micro(), exceeded(), _limit() (+6 more)
+### Community 194 - "policy.py"
+Cohesion: 0.07
+Nodes (18): _policy_denies(), _validate(), _egress_policy_reason(), governance_enabled(), _action_matches(), _baseline_always_enforced(), Decision, GroupPolicy (+10 more)
 
 ### Community 195 - "env"
 Cohesion: 0.05
@@ -2104,8 +2119,8 @@ Cohesion: 0.08
 Nodes (5): _auto_file_enabled(), ErrorFingerprint, LogEntry, LogWatcher, _redact_sensitive()
 
 ### Community 198 - "hunt.py"
-Cohesion: 0.10
-Nodes (15): candidate_from_item(), extract_amount(), _parse_time(), repo_from_item(), _to_usd(), discover(), _expand(), _is_bot() (+7 more)
+Cohesion: 0.07
+Nodes (22): candidate_from_item(), extract_amount(), _parse_time(), repo_from_item(), _to_usd(), discover(), _expand(), _is_bot() (+14 more)
 
 ### Community 199 - "HealthTracker"
 Cohesion: 0.11
@@ -2115,9 +2130,9 @@ Nodes (3): HealthTracker, _Outcome, ProviderHealth
 Cohesion: 0.09
 Nodes (8): _Counter, _escape(), _Gauge, _Histogram, _labels(), MetricsRegistry, _render_labels(), _render_value()
 
-### Community 201 - "run_task"
-Cohesion: 0.10
-Nodes (9): _check_auth(), health(), _json_safe(), _log_task_failure(), _one_line(), _resolve_model_preference(), _returned_metadata(), run_task() (+1 more)
+### Community 201 - "math"
+Cohesion: 0.06
+Nodes (18): keep_change(), KeepDecision, _mean(), noise_floor(), _valid(), check_liveness(), Liveness, pid_alive() (+10 more)
 
 ### Community 202 - "get_trend_watcher"
 Cohesion: 0.14
@@ -2133,7 +2148,7 @@ Nodes (6): Admin Authentication, AdminAuthManager, AdminSession, AdminSessionSto
 
 ### Community 205 - "services/seo_audit.py"
 Cohesion: 0.05
-Nodes (26): _run_audit_in_background(), run_seo_audit(), SeoAuditRequest, SeoIssueInstance, SeoIssueReportRow, SeoPageAudit, SeoSiteFindings, analyze_page() (+18 more)
+Nodes (30): _run_audit_in_background(), SeoAuditReport, SeoAuditRequest, SeoAuditSummary, SeoDelegationTask, SeoIssueInstance, SeoIssueReportRow, SeoPageAudit (+22 more)
 
 ### Community 206 - "get_ceo_ledger"
 Cohesion: 0.11
@@ -2153,27 +2168,23 @@ Nodes (11): configure(), get_status(), health(), serve_ui(), ServiceConfig, Serv
 
 ### Community 210 - "CEOSupervisor"
 Cohesion: 0.07
-Nodes (6): get_ceo_dispatcher(), CEOSupervisor, _load_open_goals(), reset_ceo_supervisor(), set_ceo_supervisor(), SweepReport
+Nodes (5): CEOSupervisor, _load_open_goals(), reset_ceo_supervisor(), set_ceo_supervisor(), SweepReport
 
 ### Community 212 - "spec_store.py"
-Cohesion: 0.14
-Nodes (19): build_spec_router(), approve_spec(), _decide(), get_spec_artifact(), list_spec_artifacts(), reject_spec(), amend_spec_contract(), _contract_markdown() (+11 more)
+Cohesion: 0.12
+Nodes (22): AcceptanceCriterion, amend_contract(), build_spec_router(), approve_spec(), _decide(), get_spec_artifact(), list_spec_artifacts(), reject_spec() (+14 more)
 
 ### Community 213 - "verification_evidence.py"
-Cohesion: 0.08
-Nodes (29): VerificationContract, _advisory_gaps(), build_report(), check_binding(), _check_findings(), CheckResult, _classify_step_failure(), _clean() (+21 more)
+Cohesion: 0.14
+Nodes (19): _advisory_gaps(), build_report(), _check_findings(), CheckResult, _collect_checks(), _coverage(), _criteria_results(), CriterionResult (+11 more)
 
 ### Community 214 - "WorkflowEngine"
 Cohesion: 0.09
 Nodes (5): _append_transition(), WorkflowEngine, WorkflowPhase, WorkflowTransition, _get_workflow_engine()
 
-### Community 215 - "_execute_skill_impl"
-Cohesion: 0.06
-Nodes (7): HarnessAdapter, HarnessSpec, ConsolidationPhase, DreamMemory, MemoryKind, PatternConsolidation, _execute_skill_impl()
-
-### Community 216 - "sqlite_atomic.py"
-Cohesion: 0.22
-Nodes (10): _all_of(), atomic_increment(), _checked(), compare_and_set(), _condition(), increment_and_get(), _indexed(), insert_if_absent() (+2 more)
+### Community 216 - "services/self_company.py"
+Cohesion: 0.10
+Nodes (22): admin_email(), public_site_url(), self_company_consolidate_enabled(), _activate(), _adopt_priorities(), _connect_repo(), _consolidate(), consolidate_self_companies() (+14 more)
 
 ### Community 217 - "keys"
 Cohesion: 0.06
@@ -2205,7 +2216,7 @@ Nodes (5): DistributedRateLimiter, get_persistent_queue(), _LocalBucket, Persist
 
 ### Community 224 - "REWRITE_PLAN.md — Phased Migration Strategy"
 Cohesion: 0.06
-Nodes (35): Already completed (pre-migration fixes), Current Status, Inventory of suspected dead code, Migration Safety Checklist, Phase 1: Foundation (Weeks 1-2), Phase 2: Provider Abstraction (Weeks 3-4), Phase 3: Auth Consolidation (Week 5), Phase 4: Scheduler Redesign (Week 6) (+27 more)
+Nodes (30): Already completed (pre-migration fixes), Current Status, Inventory of suspected dead code, Migration Safety Checklist, Phase 1: Foundation (Weeks 1-2), Phase 3: Auth Consolidation (Week 5), Phase 4: Scheduler Redesign (Week 6), Phase 5: Storage Abstraction (Week 7) (+22 more)
 
 ### Community 225 - "tts.py"
 Cohesion: 0.22
@@ -2215,17 +2226,17 @@ Nodes (8): _convert(), _convert_to_mp3(), _convert_to_ogg(), _select_backend(), 
 Cohesion: 0.07
 Nodes (4): CacheEntry, CacheStats, get_prompt_cache(), PromptCacheManager
 
-### Community 227 - "run_code"
-Cohesion: 0.09
-Nodes (15): CodeModeLimits, CodeModeResult, build_namespaces(), ConnectorContext, _snippet_runner(), run(), tool_catalogue(), run_code() (+7 more)
+### Community 227 - "autonomy_merge.py"
+Cohesion: 0.10
+Nodes (19): bound_verdict(), _changed_files(), decide(), Gate, _gh(), load_policy(), main(), protected_hits() (+11 more)
 
 ### Community 228 - "AGENTS.md — Codebase Map & Operations Reference"
-Cohesion: 0.07
-Nodes (27): Agent roles, AGENTS.md — Codebase Map & Operations Reference, Architecture, Claude Code subagents (cost-aware routing), Codebase map, Deployment, Further reading, Git hooks (+19 more)
+Cohesion: 0.06
+Nodes (31): Agent roles, AGENTS.md — Codebase Map & Operations Reference, Architecture, Claude Code subagents (cost-aware routing), Codebase map, Deployment, Further reading, Git hooks (+23 more)
 
 ### Community 229 - "SessionBudget"
-Cohesion: 0.22
-Nodes (4): 5. What was implemented, Measurable improvements, T4 — Runaway loop / cost exhaustion, SessionBudget
+Cohesion: 0.12
+Nodes (5): 5. What was implemented, Measurable improvements, T4 — Runaway loop / cost exhaustion, BudgetTracker, SessionBudget
 
 ### Community 230 - "agent_runtime.py"
 Cohesion: 0.09
@@ -2236,24 +2247,24 @@ Cohesion: 0.10
 Nodes (16): Autonomous SDLC Loop (Agency Core, repo-agnostic), Companies without a connected repo (URL-only onboarding), Design principle: repo-agnostic, not GitHub-Actions-bound, Detect & respect each repo's delivery policy, Integrations & intake sources (honest tiers), Phase 1 — Plan-PR → Implementation  *(highest leverage; closes the live gap)*, Phase 2 — Review-comment resolution (Codex / CodeRabbit), Phase 3 — Quality gate + policy-conformant landing (+8 more)
 
 ### Community 232 - "Platform Guide — the full tour"
-Cohesion: 0.06
-Nodes (36): Agent runtimes, Agile, portfolio & product, Architecture, Backfilling existing issues, Business & domain specialists (auto-provisioned from the URL scan), Cloud deployment (Altare + GitHub Pages), Configuration reference, Content & knowledge (+28 more)
+Cohesion: 0.05
+Nodes (41): Agent runtimes, Agile, portfolio & product, Architecture, Backfilling existing issues, Business & domain specialists (auto-provisioned from the URL scan), Cloud deployment (Altare + GitHub Pages), Configuration reference, Content & knowledge (+33 more)
 
 ### Community 233 - "dry_run"
 Cohesion: 0.06
 Nodes (34): concurrency, cancel-in-progress, group, default, description, options, required, type (+26 more)
 
 ### Community 235 - "AgentScheduler"
-Cohesion: 0.09
-Nodes (4): AgentScheduler, _done(), _now(), ScheduledJob
+Cohesion: 0.06
+Nodes (7): _age_seconds(), AgentScheduler, _done(), _now(), ScheduledJob, _store_call(), _top_prefixes()
 
 ### Community 236 - "Screens"
 Cohesion: 0.06
 Nodes (35): 🛡 Admin — users & access, 🤖 Agents — autonomous team, An AI company that runs itself, on your servers., Architecture and security, Autonomous AI Agency, Autonomy with a leash, 💬 Chat — unified assistant, 🏢 Company — operating context (+27 more)
 
 ### Community 237 - "brain_config.py"
-Cohesion: 0.04
-Nodes (30): build_provider_keys_router(), build_report(), _default_report(), ProviderKeysReport, ProviderKeyState, spec_key_present(), _build_base_url_env_from_yaml(), _build_candidates_from_yaml() (+22 more)
+Cohesion: 0.05
+Nodes (23): _build_base_url_env_from_yaml(), _build_candidates_from_yaml(), _build_default_base_url_from_yaml(), _build_display_names_from_yaml(), _build_key_env_from_yaml(), _build_presets_from_yaml(), _build_tier_from_yaml(), _env_int() (+15 more)
 
 ### Community 238 - "⚙️ Operations Manager Agent"
 Cohesion: 0.06
@@ -2264,24 +2275,24 @@ Cohesion: 0.05
 Nodes (37): NEXT_ACTION — 2026-11-11, NEXT_ACTION — updated 2026-11-12 (retired-model auto-replacement, same branch), NEXT_ACTION — updated 2026-11-12 (task failure rate, branch `claude/epic-hopper-mwe63w`), NEXT_ACTION — updated 2026-11-14 (daily routine), NEXT_ACTION — updated 2026-11-14 (enterprise reliability plan, branch `claude/enterprise-reliability-plan`), NEXT_ACTION — updated 2026-11-16 (daily routine, branch `routine/daily-2026-11-16`), NEXT_ACTION — updated 2026-11-30 (daily routine), NEXT_ACTION — updated 2026-11-30 (daily routine, branch `routine/daily-2026-11-30`) (+29 more)
 
 ### Community 240 - "Docker AI Governance Audit — Final Report"
-Cohesion: 0.06
-Nodes (25): 1. Executive summary, 2. Architecture review, 3. Risk assessment, 4. Security review, 6. Explicitly not implemented, 7. Remaining recommendations, 8. Future enhancements, 9. Bottom line (+17 more)
+Cohesion: 0.05
+Nodes (29): simulate_policy(), 1. Executive summary, 2. Architecture review, 3. Risk assessment, 4. Security review, 6. Explicitly not implemented, 7. Remaining recommendations, 8. Future enhancements (+21 more)
 
 ### Community 241 - "ProviderConsole.jsx"
 Cohesion: 0.08
 Nodes (41): discoverLlmModels(), getBrainFailoverStatus(), getBrainProviderKeys(), getLlmProviders(), getLlmStatus(), getObservabilityMetrics(), probeLlmProviders(), reloadLlmConfig() (+33 more)
 
 ### Community 242 - "authoring.py"
-Cohesion: 0.11
-Nodes (13): validate_policy(), _audit_proposal(), _baseline_loosened(), _baseline_patterns(), diff_policy(), _GitHub, parse_policy_text(), _pr_body() (+5 more)
+Cohesion: 0.10
+Nodes (13): ApproveBody, validate_policy(), _audit_proposal(), _baseline_loosened(), _baseline_patterns(), diff_policy(), _GitHub, parse_policy_text() (+5 more)
 
 ### Community 243 - "portfolio-refresh.yml"
 Cohesion: 0.06
 Nodes (33): concurrency, cancel-in-progress, group, GITHUB_TOKEN, PORTFOLIO_REPO, PORTFOLIO_RESEARCH, research, jobs (+25 more)
 
 ### Community 245 - "get_improvement_loop"
-Cohesion: 0.11
-Nodes (18): get_improvement_loop(), IssueCategory, IssueSeverity, _match_family(), run_triage_cycle(), _severity_for(), triage_enabled(), triage_one() (+10 more)
+Cohesion: 0.20
+Nodes (9): cluster_friction(), clusters_to_issues(), collect_friction_events(), FrictionCluster, FrictionEvent, judge_cluster(), retro_enabled(), run_retro_cycle() (+1 more)
 
 ### Community 246 - "TokenBudget"
 Cohesion: 0.07
@@ -2293,23 +2304,19 @@ Nodes (6): _analyse_text(), _extract_tags(), _extract_tech_relevance(), _extract
 
 ### Community 249 - "SetupWizardPage.js"
 Cohesion: 0.06
-Nodes (52): lucide-react@^1.96.0, completeSetup(), createSecret(), detectHardwareForSetup(), detectModelsForSetup(), getAccessToken(), getApiUrl(), getAuthHeaders() (+44 more)
+Nodes (51): completeSetup(), createSecret(), detectHardwareForSetup(), detectModelsForSetup(), getAccessToken(), getApiUrl(), getAuthHeaders(), getBackendUrl() (+43 more)
 
 ### Community 250 - "steps"
 Cohesion: 0.06
 Nodes (33): concurrency, cancel-in-progress, group, name, runs-on, steps, CI, CLOUDFLARE_ACCOUNT_ID (+25 more)
 
-### Community 252 - "operator_brain_live.py"
+### Community 252 - "trend_scoping.py"
 Cohesion: 0.13
-Nodes (11): _answers(), _api_root(), _auth_headers(), _has_model(), live_operator_brain(), live_operator_endpoint(), local_brain_serving(), operator_brain_status() (+3 more)
-
-### Community 253 - "AgentScheduler"
-Cohesion: 0.09
-Nodes (4): _age_seconds(), _run_once_max_age_sec(), _store_call(), _top_prefixes()
+Nodes (12): _company_attr(), company_stack_tags(), extract_stack_tags(), fan_out_trend(), fan_out_trends(), is_code_change_trend(), map_trend_to_company_task(), score_trend_for_company() (+4 more)
 
 ### Community 254 - "get_doctor_report"
-Cohesion: 0.09
-Nodes (19): DirectChatDoctor, _disk_doctor_check(), _doctor_blocked_label(), _doctor_brain_outage(), _doctor_off_label(), _DoctorCheck, _DoctorReport, get_doctor_diagnostics() (+11 more)
+Cohesion: 0.08
+Nodes (21): DirectChatDoctor, get_skill_registry_safe(), _disk_doctor_check(), _doctor_blocked_label(), _doctor_brain_outage(), _doctor_off_label(), _DoctorCheck, _DoctorReport (+13 more)
 
 ### Community 255 - "Decision"
 Cohesion: 0.11
@@ -2340,28 +2347,28 @@ Cohesion: 0.06
 Nodes (28): Go deeper, Quick start, Routes, Sol Advisor, Updating, What happens automatically, What you do, Maintainer verification (+20 more)
 
 ### Community 262 - "status_types.py"
-Cohesion: 0.16
-Nodes (6): inspect(), problems(), reports(), resolve(), StatusTypeReport, values_of()
+Cohesion: 0.19
+Nodes (5): inspect(), problems(), reports(), StatusTypeReport, values_of()
 
 ### Community 263 - "company_api.py"
 Cohesion: 0.01
-Nodes (115): get_skill_registry_safe(), account_lifecycle(), AccountLifecycleResponse, _ask_llm_for_tasks(), auto_recommend_skills(), cancel_onboarding(), CompanyProfileSummary, create_company() (+107 more)
+Nodes (124): account_lifecycle(), AccountLifecycleResponse, _ask_llm_for_questions(), _ask_llm_for_tasks(), auto_recommend_skills(), cancel_onboarding(), CompanyProfileSummary, create_company() (+116 more)
 
-### Community 264 - ".__init__"
-Cohesion: 0.07
-Nodes (15): AdaptiveHalter, _register_builtin_tools(), _apply_diff_tool(), _edit_file_tool(), _list_files_tool(), _read_file_tool(), _search_code_tool(), _write_file_tool() (+7 more)
+### Community 264 - "StuckDetector"
+Cohesion: 0.21
+Nodes (3): _signature(), StuckDetector, StuckThresholds
 
 ### Community 265 - "ExecutiveAdvisory"
-Cohesion: 0.09
-Nodes (7): AdviceResult, _compose_context(), ExecOpinion, Executive, ExecutiveAdvisory, _format_company_context(), Grounding
+Cohesion: 0.11
+Nodes (6): AdviceResult, _compose_context(), ExecOpinion, ExecutiveAdvisory, _format_company_context(), Grounding
 
 ### Community 266 - "SparkProvider"
 Cohesion: 0.07
 Nodes (5): get_spark_provider(), NotarizeResult, SparkAgentIdentity, SparkProvider, VerifyResult
 
 ### Community 267 - ".check"
-Cohesion: 0.13
-Nodes (5): _call_hook(), deploy_catchup_loop(), DeployCatchup, _master_commit(), deployed_commit()
+Cohesion: 0.12
+Nodes (7): deploy_catchup_enabled(), deploy_hook_url(), is_on(), _call_hook(), DeployCatchup, _master_commit(), _switch_is_on()
 
 ### Community 268 - "Platform Engineer Agent"
 Cohesion: 0.06
@@ -2380,8 +2387,8 @@ Cohesion: 0.06
 Nodes (32): billing, billing, billing, billing, notes, billing, billing, billing (+24 more)
 
 ### Community 272 - "allow_paid"
-Cohesion: 0.08
-Nodes (23): 1. Mission & operating principles, 2. Brain policy (free cloud LLMs), 3. The Gate Matrix (core artifact), 4. Telegram gate protocol, 5. The five autonomous loops, 7. Definition of "fully autonomous" — acceptance criteria, 8. Safety invariants (carried from `agent/CLAUDE.md`), 🟢 Autonomous — run, then notify-only (+15 more)
+Cohesion: 0.06
+Nodes (26): 1. Mission & operating principles, 2. Brain policy (free cloud LLMs), 3. The Gate Matrix (core artifact), 4. Telegram gate protocol, 5. The five autonomous loops, 7. Definition of "fully autonomous" — acceptance criteria, 8. Safety invariants (carried from `agent/CLAUDE.md`), 🟢 Autonomous — run, then notify-only (+18 more)
 
 ### Community 273 - "TaskDispatcher"
 Cohesion: 0.07
@@ -2400,8 +2407,8 @@ Cohesion: 0.06
 Nodes (30): 10. FINAL PRE-FLIGHT CHECK, 1. ACTIVE BASELINE CONFIGURATION, 2. DEFAULT ARCHITECTURE & CONVENTIONS, 3. DESIGN ENGINEERING DIRECTIVES (Bias Correction), 4. CREATIVE PROACTIVITY (Anti-Slop Implementation), 5. PERFORMANCE GUARDRAILS, 6. TECHNICAL REFERENCE (Dial Definitions), 7. AI TELLS (Forbidden Patterns) (+22 more)
 
 ### Community 277 - "Workspace"
-Cohesion: 0.09
-Nodes (11): _basic_auth(), _child_env(), _git_auth_env(), _github_token(), _is_secret_env_name(), _run(), _safe_path(), _scrub() (+3 more)
+Cohesion: 0.12
+Nodes (7): _child_env(), _is_secret_env_name(), _run(), _safe_path(), _validate_workspace_id(), Workspace, workspace_path()
 
 ### Community 278 - "bounty/sandbox.py"
 Cohesion: 0.23
@@ -2417,23 +2424,23 @@ Nodes (6): CacheManager, cosine_similarity(), _Entry, LRUCache, CacheConfig, Cac
 
 ### Community 281 - "FetchResult"
 Cohesion: 0.07
-Nodes (11): _build_curl_cffi_fetcher(), get(), get_text(), head(), _sess(), BrowserFetcher, FetchResult, HttpxFetcher (+3 more)
+Nodes (10): _build_curl_cffi_fetcher(), get(), get_text(), head(), _sess(), BrowserFetcher, FetchResult, HttpxFetcher (+2 more)
 
 ### Community 282 - "app.py"
 Cohesion: 0.20
 Nodes (8): chat_completions(), ChatCompletionRequest, _content_to_str(), _ContentPart, health(), list_models(), _Message, _verify_token()
 
-### Community 283 - "runs_settings.py"
-Cohesion: 0.04
-Nodes (33): Agent governance — identity, policy, approvals, audit, sandboxes, Durable runs (`packages/runs/`), Sandbox isolation in production, 1.12 Cost Governance, Tuning limits, Cost and runaway governance, deploy_catchup_enabled(), deploy_hook_url() (+25 more)
+### Community 283 - "action_hash"
+Cohesion: 0.06
+Nodes (27): action_hash(), _CallFailed, _failed(), is_side_effecting(), _op_timeout(), _restored(), run_recorded(), _stored() (+19 more)
 
-### Community 284 - "pr_cleanup.py"
-Cohesion: 0.22
-Nodes (9): _close(), close_one(), _is_its_own(), _opened_by(), _red_for_a_day(), _replaced_by(), _reported(), _was_reopened() (+1 more)
+### Community 284 - "OutputFilter"
+Cohesion: 0.15
+Nodes (3): filter_output(), FilterResult, OutputFilter
 
 ### Community 285 - "config/code_mode_connectors.py"
-Cohesion: 0.13
-Nodes (16): openapi_connectors_from_config(), send(), connector_token(), _get(), _headers(), _load_yaml(), merge_parameters(), openapi_connectors() (+8 more)
+Cohesion: 0.15
+Nodes (14): connector_token(), _get(), _headers(), _load_yaml(), merge_parameters(), openapi_connectors(), OpenApiConnectorSpec, _p() (+6 more)
 
 ### Community 286 - "Application Security Engineer"
 Cohesion: 0.07
@@ -2441,39 +2448,39 @@ Nodes (29): 🚀 Advanced Capabilities, Advanced Secure Code Review, Application
 
 ### Community 287 - "Component Map"
 Cohesion: 0.12
-Nodes (16): Architecture Audit — local-llm-server, Architecture Diagram, Component Map, Layer 10 — WebUI (`webui/`), Layer 11 — Infrastructure, Layer 1 — API Proxy (`proxy.py`, 1719 lines), Layer 2 — Chat Handlers (`chat_handlers.py`, 710 lines), Layer 4 — Agent System (`agent/`) (+8 more)
+Nodes (15): Architecture Audit — local-llm-server, Architecture Diagram, Component Map, Layer 10 — WebUI (`webui/`), Layer 11 — Infrastructure, Layer 1 — API Proxy (`proxy.py`, 1719 lines), Layer 4 — Agent System (`agent/`), Layer 5 — Backend Server (`backend/server.py`) (+7 more)
 
 ### Community 288 - "TaskDetailPanel.jsx"
-Cohesion: 0.06
-Nodes (54): Key files, addTaskComment(), approveTaskCheckpoint(), approveTaskExecution(), clarifyTask(), createSprint(), escalateTask(), fetchSprints() (+46 more)
+Cohesion: 0.07
+Nodes (46): Key files, addTaskComment(), approveTaskCheckpoint(), approveTaskExecution(), clarifyTask(), createSprint(), escalateTask(), fetchSprints() (+38 more)
 
-### Community 289 - "is_protected"
-Cohesion: 0.14
-Nodes (9): _may_show(), is_excluded(), is_protected(), is_special(), _git_tracked(), list_seed_files(), pack_seed(), _unwanted() (+1 more)
+### Community 289 - "BrainConfig"
+Cohesion: 0.13
+Nodes (6): Hard constraints (from the plan) — all met, New files, BrainConfig, BrainConfigStore, default_brain_config(), recommended_brain_config()
 
 ### Community 290 - "output_filter.py"
 Cohesion: 0.07
 Nodes (12): _count_remaining(), _filter_curl(), _filter_docker(), _filter_generic(), _filter_git(), _filter_ls(), _filter_npm(), _filter_pip() (+4 more)
 
 ### Community 291 - "providers.py"
-Cohesion: 0.15
-Nodes (12): invalidate_brain_cache(), JsonConfigStore, _now(), invalidate_brain_cache(), _normalize_base_url(), _now(), ProviderCreate, ProviderManager (+4 more)
+Cohesion: 0.20
+Nodes (10): invalidate_brain_cache(), invalidate_brain_cache(), _normalize_base_url(), _now(), ProviderCreate, ProviderManager, ProviderRecord, ProviderSecret (+2 more)
 
 ### Community 292 - "internal_agent.py"
 Cohesion: 0.05
-Nodes (17): task_meta(), _is_report(), mark(), mark_text(), 3b. Hermes — **our own** Hermes server (in-repo), UI-wired ✅  (size: M), resolve_ollama_base_url(), _normalize_nvidia_base_url(), assess_delivery() (+9 more)
+Nodes (19): task_meta(), _is_report(), mark(), mark_text(), 3b. Hermes — **our own** Hermes server (in-repo), UI-wired ✅  (size: M), resolve_ollama_base_url(), _normalize_nvidia_base_url(), assess_delivery() (+11 more)
 
 ### Community 293 - "ContextWindowManager"
-Cohesion: 0.11
-Nodes (4): ContextWindowManager, get_context_window_manager(), TruncationResult, TruncationStrategy
+Cohesion: 0.12
+Nodes (3): ContextWindowManager, TruncationResult, TruncationStrategy
 
 ### Community 294 - "register_webui"
-Cohesion: 0.07
-Nodes (35): allow_paid_brain(), get_brain_preference(), _admin_out(), _anthropic_chat_payload(), _anthropic_text(), _provider_headers(), _provider_kind(), _refuse_bedrock() (+27 more)
+Cohesion: 0.08
+Nodes (31): _admin_out(), _anthropic_chat_payload(), _anthropic_text(), _provider_headers(), _provider_kind(), _refuse_bedrock(), register_webui(), _admin_app_index() (+23 more)
 
 ### Community 295 - "openai_finish_reason"
-Cohesion: 0.16
-Nodes (8): FilteredResponseError, is_truncated(), require_complete(), TruncatedResponseError, is_filtered_reason(), is_truncated_reason(), _normalised(), openai_finish_reason()
+Cohesion: 0.11
+Nodes (9): FilteredResponseError, is_truncated(), require_complete(), TruncatedResponseError, is_filtered_reason(), is_truncated_reason(), _normalised(), openai_finish_reason() (+1 more)
 
 ### Community 297 - "CommandDispatcher"
 Cohesion: 0.09
@@ -2492,16 +2499,16 @@ Cohesion: 0.12
 Nodes (14): AgencyNamespace, build_code_mode_mcp_router(), code_mode_mcp(), compact_spec(), _dispatch(), _in_process_sender(), send(), JsonRpcRequest (+6 more)
 
 ### Community 301 - "Conflicts and Stale Facts"
-Cohesion: 0.07
-Nodes (24): C1 — The bill of materials is wrong in both directions, C2 — Three different answers to "where do I read env vars?", C3 — Two different file-size limits, C4 — The frontend does not deploy to Vercel, C5 — The documented P0 escape hatch does not exist, C6 — `CLAUDE.md` §14.11 conflicts with §14.9, C7 — Two `§10` headings in `CLAUDE.md`, C8 — Duplicated rule sets that have already drifted (+16 more)
-
-### Community 302 - "_get_backend"
 Cohesion: 0.05
-Nodes (23): 1.3 What already works and should not be rebuilt, claim(), clear_all_locks(), cooldown_clear(), cooldown_get(), cooldown_set(), _get_backend(), incr_window() (+15 more)
+Nodes (35): C1 — The bill of materials is wrong in both directions, C2 — Three different answers to "where do I read env vars?", C3 — Two different file-size limits, C4 — The frontend does not deploy to Vercel, C5 — The documented P0 escape hatch does not exist, C6 — `CLAUDE.md` §14.11 conflicts with §14.9, C7 — Two `§10` headings in `CLAUDE.md`, C8 — Duplicated rule sets that have already drifted (+27 more)
+
+### Community 302 - "run_lease.py"
+Cohesion: 0.10
+Nodes (15): 1.3 What already works and should not be rebuilt, claim(), release(), _reset_backend(), _claim_durable(), claim_task_run(), claim_task_run_token(), _durable() (+7 more)
 
 ### Community 303 - "frontend/package.json"
-Cohesion: 0.11
-Nodes (26): dependencies, axios@^1.23.0, fast-uri@^4.2.4, livekit-client@^2.26.3, react@^19.3.1, react-dom@^19.3.1, react-markdown@^10.1.0, react-router-dom@^7.18.8 (+18 more)
+Cohesion: 0.10
+Nodes (28): dependencies, axios@^1.23.0, fast-uri@^4.2.4, livekit-client@^2.26.3, lucide-react@^1.96.0, react@^19.3.1, react-dom@^19.3.1, react-markdown@^10.1.0 (+20 more)
 
 ### Community 304 - "steps"
 Cohesion: 0.07
@@ -2544,16 +2551,16 @@ Cohesion: 0.09
 Nodes (3): get_synthetic_pipeline(), SyntheticDataPipeline, TrainingSample
 
 ### Community 314 - "executive_advisory_api.py"
-Cohesion: 0.13
-Nodes (13): _company_advisory_context(), default_executives(), get_executive_advisory(), AdvisoryConsultRequest, AdvisoryResponse, build_executive_advisory_router(), consult(), list_executives() (+5 more)
+Cohesion: 0.12
+Nodes (14): _company_advisory_context(), default_executives(), Executive, get_executive_advisory(), AdvisoryConsultRequest, AdvisoryResponse, build_executive_advisory_router(), consult() (+6 more)
 
 ### Community 316 - "AutonomyTracker"
 Cohesion: 0.11
 Nodes (3): AutonomyCounter, AutonomySnapshot, AutonomyTracker
 
 ### Community 317 - "LocalWorkspace"
-Cohesion: 0.10
-Nodes (16): get_repo(), _get_token(), _get_user(), init_workspace(), list_branches(), list_prs(), list_repos(), LocalWorkspace (+8 more)
+Cohesion: 0.19
+Nodes (13): get_repo(), _get_token(), _get_user(), init_workspace(), list_branches(), list_prs(), list_repos(), _uid() (+5 more)
 
 ### Community 318 - "UX Researcher Agent Personality"
 Cohesion: 0.07
@@ -2588,8 +2595,8 @@ Cohesion: 0.07
 Nodes (27): AI / LLM, AI Tooling, Browser Automation, Cloud / Infrastructure, Core Web Framework, Data Processing, DEP-001 [HIGH] — No Python Lockfile, DEP-002 [HIGH] — `playwright` as a Runtime Dependency (+19 more)
 
 ### Community 326 - "telegram_bot.py"
-Cohesion: 0.04
-Nodes (52): resolve_component_role_models(), in_run(), sanitize_paste_for_preview(), should_big_paste(), _admin_headers(), _answer_callback(), _api_headers(), _backend_get() (+44 more)
+Cohesion: 0.05
+Nodes (51): resolve_component_role_models(), in_run(), sanitize_paste_for_preview(), should_big_paste(), _admin_headers(), _answer_callback(), _api_headers(), _backend_get() (+43 more)
 
 ### Community 327 - "Lifecycles"
 Cohesion: 0.07
@@ -2612,12 +2619,12 @@ Cohesion: 0.13
 Nodes (15): _check_ollama(), _check_render(), _default_ollama_base(), _default_render_url(), _env_bool(), _loaded_ollama_prefixes(), _log(), _log_path() (+7 more)
 
 ### Community 332 - "instabox_sandbox.py"
-Cohesion: 0.09
-Nodes (7): _as_root(), _Commands, _Files, InstaboxCommandResult, InstaboxSandboxShim, open_instabox_sandbox(), _open_instabox()
+Cohesion: 0.10
+Nodes (6): _as_root(), _Commands, _Files, InstaboxCommandResult, InstaboxSandboxShim, open_instabox_sandbox()
 
 ### Community 333 - "workspace/manager.py"
-Cohesion: 0.31
-Nodes (9): InvalidJobIdError, InvalidSessionIdError, WorkspaceCleanupBlockedError, WorkspaceError, WorkspaceManifestCorruptionError, WorkspaceNotFoundError, WorkspaceNotResumableError, WorkspaceOutsideRootError (+1 more)
+Cohesion: 0.25
+Nodes (10): InvalidJobIdError, InvalidSessionIdError, WorkspaceCleanupBlockedError, WorkspaceError, WorkspaceManifestCorruptionError, WorkspaceNotFoundError, WorkspaceNotResumableError, WorkspaceOutsideRootError (+2 more)
 
 ### Community 334 - "UI Designer Agent Personality"
 Cohesion: 0.07
@@ -2631,13 +2638,13 @@ Nodes (26): Alignment Techniques, Capacity Planning, Continuous Improvement, Cor
 Cohesion: 0.08
 Nodes (25): Category 10 — Patch Files in Root, Category 1 — God Files, Category 3 — Dual App Architecture, Category 4 — Dual Storage Backend, Category 5 — Test File Sprawl, Category 6 — Environment Variable Documentation, Category 7 — Missing Type Annotations, Category 8 — Comments and Documentation Debt (+17 more)
 
-### Community 337 - "sandbox_providers.py"
-Cohesion: 0.18
-Nodes (7): _cooling_last(), get_opener(), _import_sdk(), _is_quota_refusal(), open_first_available(), register_sandbox_provider(), _warm_sdk()
+### Community 337 - "AnthropicStreamTranslator"
+Cohesion: 0.15
+Nodes (4): AnthropicStreamTranslator, _Block, Event, subscribe()
 
 ### Community 338 - "sandbox_push.py"
-Cohesion: 0.19
-Nodes (8): _address(), _bundle(), _env(), _git(), _max_text(), push(), PushTarget, _write()
+Cohesion: 0.09
+Nodes (14): branch_refusal(), is_own_repo(), is_plain_branch(), repo_slug(), tool_refusal(), deploy_files(), _address(), _bundle() (+6 more)
 
 ### Community 339 - "Claude Code + Qwen Local Setup"
 Cohesion: 0.07
@@ -2659,9 +2666,9 @@ Nodes (26): AGENCY_CEO_ENABLED, RUN_BACKGROUND_IN_WEB, TESTING, env, name, runs-
 Cohesion: 0.07
 Nodes (26): concurrency, cancel-in-progress, group, jobs, security-gate, name, on, pull_request (+18 more)
 
-### Community 344 - "outage.py"
-Cohesion: 0.12
-Nodes (11): is_outage_text(), BrainOutage, continue_later(), defer(), _defer_for_sandbox(), _entries(), is_continuation(), is_outage() (+3 more)
+### Community 344 - "_ts_to_float"
+Cohesion: 0.05
+Nodes (35): is_outage_text(), _blocked_retire_age_sec(), _heal_blocked_backlog(), _heal_brain_failover(), _heal_purge_backlog(), _heal_stuck_tasks(), _heal_task_duplicates(), _heal_telegram() (+27 more)
 
 ### Community 345 - "webui/frontend/package.json"
 Cohesion: 0.10
@@ -2672,8 +2679,8 @@ Cohesion: 0.15
 Nodes (18): _card_keyboard(), _card_text(), _dedupe_key(), default_run_sweep(), _gh_get(), _gh_token(), interval_sec(), load_notified() (+10 more)
 
 ### Community 347 - "sandbox_extract.py"
-Cohesion: 0.10
-Nodes (19): all_files(), blockers(), _delivered(), note(), side_files(), absent(), _changed(), copy_back() (+11 more)
+Cohesion: 0.11
+Nodes (17): blockers(), _delivered(), note(), absent(), _changed(), copy_back(), created(), deleted() (+9 more)
 
 ### Community 348 - "QuickNoteQueue"
 Cohesion: 0.12
@@ -2684,20 +2691,20 @@ Cohesion: 0.08
 Nodes (25): Accessibility and Inclusive Design, Accessibility Leadership, 🚀 Advanced Capabilities, Create Modern Web Applications, 🚨 Critical Rules You Must Follow, Editor Integration Engineering, Frontend Developer Agent Personality, 🔄 Learning & Memory (+17 more)
 
 ### Community 350 - "Performance Analysis — local-llm-server"
-Cohesion: 0.11
-Nodes (18): 1. Rate Limiter Performance, 3. Model Router Performance, 5. Backend Server Performance, 6. Frontend Performance, 7. Streaming Performance, PERF-001 [HIGH] — Synchronous Lock in Async Context, PERF-002 [MEDIUM] — Rate Bucket Key Eviction is O(n), PERF-005 [MEDIUM] — Health Check on Every Request (Without Cache Miss) (+10 more)
+Cohesion: 0.08
+Nodes (25): 1. Rate Limiter Performance, 2. Ollama Connection Handling, 3. Model Router Performance, 4. Agent Execution Performance, 5. Backend Server Performance, 6. Frontend Performance, 7. Streaming Performance, PERF-001 [HIGH] — Synchronous Lock in Async Context (+17 more)
 
 ### Community 351 - "daily_digest.py"
 Cohesion: 0.27
 Nodes (12): aggregate_last_24h(), build_daily_digest(), compute_cutoff(), DigestPayload, DigestSummary, format_digest_markdown(), _md_escape(), _now_utc() (+4 more)
 
 ### Community 352 - "get_render_mcp"
-Cohesion: 0.14
-Nodes (13): build_render_router(), render_deploys(), render_health(), render_logs(), render_metrics(), render_ops_scan(), render_ops_status(), render_services() (+5 more)
+Cohesion: 0.16
+Nodes (12): build_render_router(), render_deploys(), render_health(), render_logs(), render_metrics(), render_ops_scan(), render_ops_status(), render_services() (+4 more)
 
-### Community 353 - "github_client.py"
-Cohesion: 0.17
-Nodes (6): _created_ts(), GitHubError, GitHubRefused, _reconcile_client(), _reconcile_create_issue(), _register_reconcilers()
+### Community 353 - "_get_backend"
+Cohesion: 0.09
+Nodes (7): clear_all_locks(), cooldown_clear(), cooldown_get(), cooldown_set(), _get_backend(), incr_window(), _InMemoryBackend
 
 ### Community 354 - "Separate hosted dashboard backend (`backend/server.py`)"
 Cohesion: 0.07
@@ -2712,8 +2719,8 @@ Cohesion: 0.24
 Nodes (10): detect_ngrok_url(), dim(), fail(), header(), info(), main(), ok(), patch_platform_brain_via_switch_brain() (+2 more)
 
 ### Community 357 - "operator_brain_provider.py"
-Cohesion: 0.10
-Nodes (15): _disabled_from_mongo(), _mongo_db(), _mongo_enabled(), _mongo_unavailable(), _paid_allowed_mongo(), _write_disabled_mongo(), _is_self_hosted(), _on_event_loop() (+7 more)
+Cohesion: 0.07
+Nodes (23): _mongo_db(), _mongo_enabled(), _mongo_unavailable(), _paid_allowed_mongo(), _answers(), _api_root(), _auth_headers(), _has_model() (+15 more)
 
 ### Community 358 - "LoopStallWatchdog"
 Cohesion: 0.10
@@ -2724,16 +2731,12 @@ Cohesion: 0.09
 Nodes (3): Dream, ManagedAgentDreams, SessionMemory
 
 ### Community 360 - "WorkspaceManager"
-Cohesion: 0.14
-Nodes (10): default_store_paths(), get_data_dir(), JsonStorePaths, validate_git_ref(), _normalize_path(), _now(), WorkspaceCreate, WorkspaceManager (+2 more)
-
-### Community 361 - "check_changelog_parity.py"
-Cohesion: 0.15
-Nodes (12): jobs, name, on, pull_request, workflow_dispatch, permissions, contents, branches (+4 more)
+Cohesion: 0.11
+Nodes (12): default_store_paths(), get_data_dir(), JsonConfigStore, JsonStorePaths, _now(), validate_git_ref(), _normalize_path(), _now() (+4 more)
 
 ### Community 362 - "OutputFilter"
-Cohesion: 0.07
-Nodes (22): register_admin_gui(), dashboard(), diag_langfuse(), _guest_redirect(), login_page(), login_submit(), _redirect(), save_public_url() (+14 more)
+Cohesion: 0.11
+Nodes (19): register_admin_gui(), dashboard(), diag_langfuse(), _guest_redirect(), login_page(), login_submit(), _redirect(), save_public_url() (+11 more)
 
 ### Community 363 - "Backend Architect Agent Personality"
 Cohesion: 0.08
@@ -2748,16 +2751,12 @@ Cohesion: 0.14
 Nodes (12): _actor(), build_platform_controls_router(), _admin(), list_controls(), reset_control(), update_controls(), clear_override(), _restart_required() (+4 more)
 
 ### Community 366 - "knowledge_sources.py"
-Cohesion: 0.19
-Nodes (7): index_ingested_sources(), index_source(), _now(), render_source_markdown(), source_slug(), summarise_markdown(), sync_repo_source()
+Cohesion: 0.15
+Nodes (8): seed_knowledge_base(), seed_repo_docs(), index_ingested_sources(), index_source(), _now(), render_source_markdown(), summarise_markdown(), sync_repo_source()
 
 ### Community 367 - "backend"
 Cohesion: 0.09
 Nodes (24): build, condition, container_name, environment, healthcheck, ports, restart, context (+16 more)
-
-### Community 368 - "WorkspaceManager"
-Cohesion: 0.09
-Nodes (3): Metrics, WorkspaceManager, WorkspaceMetrics
 
 ### Community 369 - "Session Handoff — 2026-06-15"
 Cohesion: 0.08
@@ -2772,8 +2771,8 @@ Cohesion: 0.09
 Nodes (22): _langfuse_diag_probe(), _base_url(), _department_trace_tags(), emit_agency_observation(), emit_chat_observation(), _emit_in_background(), _emit_langfuse_http_sync(), _emit_sdk() (+14 more)
 
 ### Community 372 - "telegram_inbound_handlers.py"
-Cohesion: 0.17
-Nodes (7): get_decisions_store(), is_sensitive(), _build_execution_request(), _get_decisions_store(), _get_workflow_orchestrator(), _resolve_reply_to_decision(), _route_plain_text()
+Cohesion: 0.16
+Nodes (8): get_decisions_store(), is_sensitive(), _build_execution_request(), _get_decisions_store(), _get_workflow_orchestrator(), handle_redirect(), _resolve_reply_to_decision(), _route_plain_text()
 
 ### Community 373 - "AgentMessageBus"
 Cohesion: 0.11
@@ -2781,7 +2780,7 @@ Nodes (3): AgentMessageBus, decorator(), get_agent_bus()
 
 ### Community 374 - "daytona_sandbox.py"
 Cohesion: 0.11
-Nodes (6): _Commands, DaytonaCommandResult, DaytonaSandboxShim, _Files, open_daytona_sandbox(), _open_daytona()
+Nodes (5): _Commands, DaytonaCommandResult, DaytonaSandboxShim, _Files, open_daytona_sandbox()
 
 ### Community 376 - "capability_registry.py"
 Cohesion: 0.06
@@ -2832,8 +2831,8 @@ Cohesion: 0.08
 Nodes (23): 1. Clone and configure, 2. Start the stack (GPU), 3. Start the stack (CPU only), 4. Pull models (first run), 5. Access services, CPU Only, Data Persistence, Default (GPU) (+15 more)
 
 ### Community 388 - "Deploy: FreeBuff Telegram bot (24×7)"
-Cohesion: 0.05
-Nodes (32): free_nvidia_models(), FreeBuffAgent, _nvidia_api_key(), Agents, Environment variables, Free model set, FreeBuff — free-NVIDIA coding agent, `/freebuff <task>` (+24 more)
+Cohesion: 0.06
+Nodes (31): free_nvidia_models(), FreeBuffAgent, _nvidia_api_key(), Agents, Environment variables, Free model set, FreeBuff — free-NVIDIA coding agent, `/freebuff <task>` (+23 more)
 
 ### Community 389 - "Configuration Reference"
 Cohesion: 0.08
@@ -2852,15 +2851,15 @@ Cohesion: 0.08
 Nodes (23): GITHUB_TOKEN, jobs, trend-digest, name, on, schedule, workflow_dispatch, contents (+15 more)
 
 ### Community 393 - "mcp_server/server.py"
-Cohesion: 0.09
-Nodes (14): guard(), identity_from_headers(), record(), status(), Timer, _check_auth(), _check_origin(), _err() (+6 more)
+Cohesion: 0.15
+Nodes (9): _check_auth(), _check_origin(), _err(), _handle_tool(), health(), _loopback_only(), mcp_dispatch(), _ok() (+1 more)
 
-### Community 394 - "branch_guard.py"
-Cohesion: 0.12
-Nodes (9): agent_branch_name(), assert_agent_can_write(), is_protected_branch(), _protected_branches(), branch_refusal(), is_own_repo(), is_plain_branch(), repo_slug() (+1 more)
+### Community 394 - "autonomy_gate.py"
+Cohesion: 0.28
+Nodes (4): agent_branch_name(), assert_agent_can_write(), is_protected_branch(), _protected_branches()
 
 ### Community 395 - "OrchestratorCheckpointStore"
-Cohesion: 0.14
+Cohesion: 0.13
 Nodes (4): _document(), get_orchestrator_checkpoint_store(), _NoopDB, OrchestratorCheckpointStore
 
 ### Community 396 - "TemporalContextGraph"
@@ -2869,23 +2868,23 @@ Nodes (3): demo_agent_tracking(), TemporalContextGraph, TemporalFact
 
 ### Community 397 - "BackgroundAgent"
 Cohesion: 0.14
-Nodes (6): BackgroundAgent, heartbeat(), BackgroundTask, _now(), _fix_restart_background(), background_get()
+Nodes (5): BackgroundAgent, heartbeat(), BackgroundTask, _now(), _fix_restart_background()
 
 ### Community 399 - "github_source.py"
 Cohesion: 0.20
 Nodes (8): _decode_readme(), fetch_github_source(), is_github_source(), parse(), _q(), _readme(), _repo_summary(), _strip_readme_noise()
 
 ### Community 401 - "judge_brief.py"
-Cohesion: 0.16
-Nodes (11): _answer_limit(), _bounded(), changed_nothing(), clip(), conclusions(), findings(), findings_for_judge(), judge_system() (+3 more)
+Cohesion: 0.13
+Nodes (12): _answer_limit(), _bounded(), changed_nothing(), clip(), clip_content(), conclusions(), findings(), findings_for_judge() (+4 more)
 
 ### Community 402 - "handle_workflow_ide_chat"
 Cohesion: 0.15
 Nodes (8): _extract_last_user_message(), handle_workflow_ide_chat(), _json_response(), _single_token_stream(), _sse_chunk(), _sse_done(), _stream_workflow_progress(), emit()
 
 ### Community 403 - "AgentSwarm"
-Cohesion: 0.09
-Nodes (12): AgentProfile, _catalog_defaults(), _catalog_provider(), _get_defaults(), load_all_profiles(), make_architect_profile(), make_coder_profile(), make_reviewer_profile() (+4 more)
+Cohesion: 0.16
+Nodes (11): AgentProfile, _catalog_defaults(), _catalog_provider(), _get_defaults(), load_all_profiles(), make_architect_profile(), make_coder_profile(), make_reviewer_profile() (+3 more)
 
 ### Community 405 - "cache"
 Cohesion: 0.09
@@ -2919,17 +2918,17 @@ Nodes (22): default, description, required, type, concurrency, cancel-in-progres
 Cohesion: 0.16
 Nodes (10): classify_issue(), classify_pr(), collect(), current_branch(), gh_json(), is_in_flight(), main(), render() (+2 more)
 
-### Community 413 - "TaskStore"
-Cohesion: 0.04
-Nodes (27): 1.2 Gap matrix, _is_trend_code_change(), _norm_title(), _open_titles(), triage_gated_tasks(), _triage_may_decide(), TriageResult, _was_auto_promoted() (+19 more)
+### Community 413 - "get_task_store"
+Cohesion: 0.02
+Nodes (43): queue_fix_task(), _retry(), _autonomy_bg_cycle(), _purge_backlog_core(), quick_notes_submit(), 2026-12-05 — Knowledge base was write-only and fed by nobody, 2026-12-05 — The full pytest suite takes more than 25 minutes locally, 2026-12-05 — The pre-push hook does not run in a fresh clone (+35 more)
 
 ### Community 414 - "Request"
-Cohesion: 0.09
-Nodes (15): _estimate_tokens_for_messages(), verify_api_key(), admin_logout(), anthropic_messages(), check_rate_limit(), count_tokens(), _enforce_rate_limit(), _is_freebuff_unlimited() (+7 more)
+Cohesion: 0.13
+Nodes (12): Unlimited by default, verify_api_key(), check_rate_limit(), _enforce_rate_limit(), _is_freebuff_unlimited(), is_rate_limit_exempt(), ollama_api(), openai_compat() (+4 more)
 
-### Community 415 - "services/self_heal.py"
-Cohesion: 0.12
-Nodes (13): _blocked_retire_age_sec(), _heal_blocked_backlog(), _heal_brain_failover(), _heal_purge_backlog(), _heal_stuck_tasks(), _heal_task_duplicates(), _heal_telegram(), _heal_timestamps() (+5 more)
+### Community 415 - "checkpoints.py"
+Cohesion: 0.15
+Nodes (10): _checkpoints(), clear(), _digest(), health(), load_latest(), _normalized(), reset(), save() (+2 more)
 
 ### Community 416 - "467 Brutal Audit — File-by-File Status"
 Cohesion: 0.12
@@ -2956,8 +2955,8 @@ Cohesion: 0.09
 Nodes (21): concurrency, cancel-in-progress, group, BASE_URL, HERMES_URL, jobs, ping, name (+13 more)
 
 ### Community 422 - "control_overrides.py"
-Cohesion: 0.12
-Nodes (11): apply_from_db(), apply_overrides(), _as_int(), load_overrides(), _policy_updates(), read_overrides(), _refresh_runtime_policy(), _refresh_settings_singleton() (+3 more)
+Cohesion: 0.14
+Nodes (10): apply_from_db(), apply_overrides(), _as_int(), load_overrides(), _policy_updates(), read_overrides(), _refresh_runtime_policy(), _refresh_settings_singleton() (+2 more)
 
 ### Community 423 - "gemini_client_options"
 Cohesion: 0.29
@@ -2979,9 +2978,9 @@ Nodes (5): _now(), Playbook, PlaybookLibrary, PlaybookRun, PlaybookStep
 Cohesion: 0.09
 Nodes (10): first_party_imports(), import_names(), _installed_modules(), is_directly_imported(), _normalize(), _now(), _safety_finding(), SecurityFinding (+2 more)
 
-### Community 428 - "verify_change.py"
-Cohesion: 0.23
-Nodes (7): fingerprint_content(), _changed_since(), main(), _missing_checks(), _parse_checks(), run_plan(), snapshot()
+### Community 428 - "LocalWorkspace"
+Cohesion: 0.16
+Nodes (3): LocalWorkspace, Task 9 — Finish the autonomy-gate wiring (defense in depth), _embedded_run()
 
 ### Community 429 - "agile_api.py"
 Cohesion: 0.21
@@ -3009,7 +3008,7 @@ Nodes (20): adaptive *(default)*, automatic_failover, Candidate selection, conte
 
 ### Community 435 - "devDependencies"
 Cohesion: 0.10
-Nodes (21): devDependencies, autoprefixer@^10.7.1, jsdom@^31.3.0, tailwindcss@^4.3.3, @tailwindcss/postcss@^4.3.5, @testing-library/dom@^10.4.2, @testing-library/react@^16.3.3, @testing-library/user-event@^14.6.15 (+13 more)
+Nodes (21): devDependencies, autoprefixer@^10.7.1, jsdom@^31.3.0, postcss@^8.5.35, tailwindcss@^4.3.3, @tailwindcss/postcss@^4.3.5, @testing-library/dom@^10.4.2, @testing-library/user-event@^14.6.15 (+13 more)
 
 ### Community 436 - "env"
 Cohesion: 0.17
@@ -3033,11 +3032,11 @@ Nodes (6): _Circuit, _enabled(), _failure_threshold(), get_circuit_breaker(), Ol
 
 ### Community 441 - "brain.py"
 Cohesion: 0.10
-Nodes (13): BrainResolution, get_active_brain_sync(), get_provider_role_tags(), _host_is_openai_compatible(), is_anthropic_model(), _norm(), _pick_from_records(), _build() (+5 more)
+Nodes (18): 1. Render (production backend + worker), allow_paid_brain(), BrainResolution, get_active_brain_sync(), get_brain_preference(), get_provider_role_tags(), _host_is_openai_compatible(), is_anthropic_model() (+10 more)
 
 ### Community 442 - "._pr_blockers"
-Cohesion: 0.11
-Nodes (13): GateReport, render_pr_body(), Affected users and systems, Constraints, Intent: agent pull requests that are right before a human sees them, Open questions, Problem, Proposed outcome (+5 more)
+Cohesion: 0.15
+Nodes (11): Affected users and systems, Constraints, Intent: agent pull requests that are right before a human sees them, Open questions, Problem, Proposed outcome, Files that change, Order of work (+3 more)
 
 ### Community 444 - "step_repair.py"
 Cohesion: 0.17
@@ -3045,7 +3044,7 @@ Nodes (9): execute_with_repairs(), _failed_its_tests(), notes_for_judge(), _prov
 
 ### Community 445 - "gateway/context.py"
 Cohesion: 0.03
-Nodes (45): all_models(), best_model_for(), get(), ModelInfo, models_by_provider(), register(), _register_defaults(), _cache_key() (+37 more)
+Nodes (59): cost_for_tokens(), _cache_key(), get_cached(), is_cacheable(), put_cached(), build_router(), gateway_metrics(), _flag() (+51 more)
 
 ### Community 446 - "Findings"
 Cohesion: 0.10
@@ -3055,17 +3054,17 @@ Nodes (19): API Documentation, Architecture Documentation, DOC-001 [HIGH] — No
 Cohesion: 0.12
 Nodes (20): cpu, memory, nvidia.com/gpu, mongodb, enabled, persistence, resources, accelerator (+12 more)
 
-### Community 449 - "main"
-Cohesion: 0.20
-Nodes (3): ApplyReviewAgent, main(), _openai_tools_to_anthropic()
+### Community 449 - "Any"
+Cohesion: 0.21
+Nodes (6): _classify_step_failure(), _clean(), _clean_keys(), _clean_list(), _redact(), _step_findings()
 
 ### Community 450 - "4. Troubleshooting"
 Cohesion: 0.18
 Nodes (11): 1. Which sandbox backend applies where, 2. Container hardening, 3. Supply chain, 5. Scaling, Applying the overlay to the local stack, Deployment, Docker & Troubleshooting Guide, Never do this, Rootless daemon (self-hosted) (+3 more)
 
 ### Community 451 - "ControlSpec"
-Cohesion: 0.16
-Nodes (6): Adding a control, ControlGroup, ControlOption, ControlSpec, _number(), _toggle()
+Cohesion: 0.12
+Nodes (13): Adding a control, all_controls(), coerce(), _coerce_choice(), _coerce_number(), _coerce_text(), _coerce_toggle(), controls_by_group() (+5 more)
 
 ### Community 452 - "PortfolioScreen.jsx"
 Cohesion: 0.15
@@ -3100,11 +3099,11 @@ Cohesion: 0.13
 Nodes (7): get_status(), root(), ServiceManager, start_proxy(), start_tunnel(), stop_proxy(), stop_tunnel()
 
 ### Community 460 - "PhaseSequenceError"
-Cohesion: 0.14
-Nodes (11): Experimental, 0. The goal (unchanged), 1. Shipped in the previous pass ✅ (recap, do not redo), 2. Pending ⬜ — detailed implementation specs, 3. Deferred 🔭, 4. Operating notes (unchanged, for implementers), N1. Activate the reliability spine — wire the watchdog, schedule the digest ⬜  (size: M, risk: low), N4. Promote CRISPY from EXPERIMENTAL → stable after burn-in 🟡 (size: M, risk: medium — `risky-module-review`) (+3 more)
+Cohesion: 0.22
+Nodes (8): 0. The goal (unchanged), 1. Shipped in the previous pass ✅ (recap, do not redo), 2. Pending ⬜ — detailed implementation specs, 3. Deferred 🔭, 4. Operating notes (unchanged, for implementers), N1. Activate the reliability spine — wire the watchdog, schedule the digest ⬜  (size: M, risk: low), N5. Mutating Telegram control (switch brain / merge PR from the phone) ✅  (size: M, risk: high — `risky-module-review`), Next-Pass Roadmap — Detailed Implementation Specs
 
 ### Community 461 - "AuditLog"
-Cohesion: 0.11
+Cohesion: 0.12
 Nodes (4): AuditEvent, AuditLog, reset_audit_log(), _truncate()
 
 ### Community 462 - "env"
@@ -3192,8 +3191,8 @@ Cohesion: 0.16
 Nodes (9): build_chatml_system_prompt(), format_chatml_message(), format_tool_call(), format_tool_response(), messages_to_chatml(), model_supports_chatml(), parse_tool_call_from_chatml(), NEXT_ACTION — updated 2026-12-14 (daily routine, branch `routine/daily-2026-12-14`) (+1 more)
 
 ### Community 485 - "user_token_quota.py"
-Cohesion: 0.07
-Nodes (23): anthropic_usage_total(), _counted(), current_user(), _doc_id(), ensure_user_within_quota(), _local_locked(), _maybe_refresh(), _persist_tokens() (+15 more)
+Cohesion: 0.08
+Nodes (23): all_agent_token_usage(), my_agent_token_usage(), _usage(), _counted(), current_user(), _doc_id(), ensure_user_within_quota(), _local_locked() (+15 more)
 
 ### Community 486 - "KimiBrowserDriver"
 Cohesion: 0.15
@@ -3212,8 +3211,8 @@ Cohesion: 0.11
 Nodes (18): allowed_domains, cap_drop, cpus, description, env_allowlist, image, internet, memory (+10 more)
 
 ### Community 491 - "router/health.py"
-Cohesion: 0.21
-Nodes (8): _enabled(), get_available_models(), invalidate_cache(), _on_event_loop(), _probe(), _refresh_in_background(), _run(), _ttl()
+Cohesion: 0.26
+Nodes (7): _enabled(), get_available_models(), _on_event_loop(), _probe(), _refresh_in_background(), _run(), _ttl()
 
 ### Community 492 - "Architecture Overview — local-llm-server"
 Cohesion: 0.11
@@ -3260,12 +3259,8 @@ Cohesion: 0.14
 Nodes (4): KeyPool, _KeyState, _PoolState, reset()
 
 ### Community 503 - "Bounty"
-Cohesion: 0.14
-Nodes (5): Bounty, Verdict, issue_prompt(), solve(), SolveResult
-
-### Community 504 - "git"
-Cohesion: 0.12
-Nodes (9): _publish(), _slug(), _auth_env(), clone(), commit_and_push(), git(), GitResult, inspect_patch() (+1 more)
+Cohesion: 0.09
+Nodes (8): Bounty, Verdict, docker_available(), _fn(), issue_prompt(), solve(), SolveResult, _Tools
 
 ### Community 505 - "body_encoding.py"
 Cohesion: 0.15
@@ -3283,21 +3278,17 @@ Nodes (17): fromService, generateValue, key, sync, value, envVarKey, name, type 
 Cohesion: 0.18
 Nodes (4): HarnessMetrics, HarnessRegistry, HarnessSessionRecord, _NoopDB
 
-### Community 510 - "GitHubPolicyProbe"
-Cohesion: 0.20
-Nodes (3): delivery_branch(), GitHubPolicyProbe, RepoPolicyProbe
-
 ### Community 511 - "ScheduleStore"
-Cohesion: 0.15
-Nodes (4): _backend(), _json_default(), ScheduleStore, Live monitoring, self-supervision, and a knowledge base that writes itself
+Cohesion: 0.13
+Nodes (5): _backend(), _json_default(), ScheduleStore, Live monitoring, self-supervision, and a knowledge base that writes itself, _purge_durable_rows_sync()
 
 ### Community 512 - "TerminalPanel"
 Cohesion: 0.18
 Nodes (5): _is_command_not_found(), _powershell_quote(), _terminal_size(), TerminalPanel, TerminalSnapshot
 
-### Community 513 - "sam_screen.py"
-Cohesion: 0.24
-Nodes (7): portfolio_counts(), _portfolio_line(), _facts(), normalise_screen(), screen_context(), screen_intent(), screen_label()
+### Community 513 - "WorkspaceError"
+Cohesion: 0.11
+Nodes (7): WorkspaceAccessDeniedError, WorkspaceError, WorkspaceEscapeError, WorkspaceIDError, _claim_and_create_dirs(), WorkspaceManifestError, WorkspaceNotResumableError
 
 ### Community 514 - "Salesforce Architect"
 Cohesion: 0.12
@@ -3360,8 +3351,8 @@ Cohesion: 0.15
 Nodes (16): ADMIN_EMAIL, ADMIN_PASSWORD, API_KEYS, cleanup(), DB_NAME, fail(), LANGFUSE_HOST, LANGFUSE_PUBLIC_KEY (+8 more)
 
 ### Community 529 - "What to clean up"
-Cohesion: 0.18
-Nodes (10): 1. Render (production backend + worker), 2. Cloudflare Worker (frontend), 3. Local development machines, 4. GitHub secrets, 5. MongoDB collections, Post-Merge Environment Cleanup Guide, Post-merge verification checklist, Rollback (+2 more)
+Cohesion: 0.20
+Nodes (9): 2. Cloudflare Worker (frontend), 3. Local development machines, 4. GitHub secrets, 5. MongoDB collections, Post-Merge Environment Cleanup Guide, Post-merge verification checklist, Rollback, What changed (informational) (+1 more)
 
 ### Community 532 - "build_workflow.py"
 Cohesion: 0.30
@@ -3384,16 +3375,16 @@ Cohesion: 0.18
 Nodes (16): cb(), dc(), Fo(), gb(), hb(), jb(), kb(), ob() (+8 more)
 
 ### Community 537 - "classify_task"
-Cohesion: 0.12
-Nodes (14): Layer 3 — Model Router (`router/`), F. Router invariants (`router/`), F. Router invariants (`router/`), fallback_chain, fallback_chain(), classify_task(), _extract_recent_text(), Adding a model (+6 more)
+Cohesion: 0.10
+Nodes (16): Layer 3 — Model Router (`router/`), F. Router invariants (`router/`), F. Router invariants (`router/`), fallback_chain, fallback_chain(), classify_task(), _extract_recent_text(), Adding a model (+8 more)
 
 ### Community 538 - "coordinate.py"
-Cohesion: 0.06
-Nodes (21): AgentConfig, build_agent_specs(), build_swarm(), build_task_specs(), coordinate_v2(), CoordinateRequestV2, CoordinateResponse, SwarmSummary (+13 more)
+Cohesion: 0.09
+Nodes (15): AgentConfig, build_agent_specs(), build_swarm(), build_task_specs(), coordinate_v2(), CoordinateRequestV2, CoordinateResponse, SwarmSummary (+7 more)
 
 ### Community 539 - "worker.py"
 Cohesion: 0.03
-Nodes (53): _active_runs(), _in_flight(), InFlightRun, StopRequest, StopResult, _task(), kill_switch_engaged(), IllegalTransition (+45 more)
+Nodes (58): _active_runs(), list_scheduled_tasks(), _in_flight(), InFlightRun, _loops(), ScheduledTasksView, StopRequest, StopResult (+50 more)
 
 ### Community 540 - "._fetch_flat_skill_file"
 Cohesion: 0.24
@@ -3420,7 +3411,7 @@ Cohesion: 0.12
 Nodes (16): Architecture, Bug Reports, Changelog, Coding Standards, Commit Message Convention, Contributing to local-llm-server, Development Setup, Feature Requests (+8 more)
 
 ### Community 546 - "DirectChatSession"
-Cohesion: 0.17
+Cohesion: 0.19
 Nodes (3): detect_company_id(), DirectChatSession, handle_chat_message_with_context()
 
 ### Community 547 - "ollama"
@@ -3439,6 +3430,14 @@ Nodes (15): subnet, config, driver, ipam, container_name, environment, image, ne
 Cohesion: 0.15
 Nodes (11): auto_register(), As a Python library, As an agent tool, Auto-Registration, Files, Purpose, See Also, Skill: user-research (+3 more)
 
+### Community 551 - "PhaseSequenceError"
+Cohesion: 0.10
+Nodes (5): Experimental, N4. Promote CRISPY from EXPERIMENTAL → stable after burn-in 🟡 (size: M, risk: medium — `risky-module-review`), _engine(), get_engine(), PhaseSequenceError
+
+### Community 552 - "The 8-Step Golden Path"
+Cohesion: 0.11
+Nodes (19): 467 Golden Path — Locked Implementation Order, Agent Code (agent/ directory), Backend Code (backend/, handlers/), Golden Path Exceptions, Module-Specific Golden Paths, Skill Code (harness/skills/), Step 1: Scout — Understand the territory, Step 2: Plan — Define the change (+11 more)
+
 ### Community 553 - "attributes"
 Cohesion: 0.12
 Nodes (15): description, label, options, placeholder, value, body, attributes, id (+7 more)
@@ -3451,29 +3450,33 @@ Nodes (16): steps, steps, steps, RELAY_BASE_URL, env, if, name, run (+8 more)
 Cohesion: 0.12
 Nodes (15): Cross-Tool Compatibility, Quick Reference Card, Skill: session-planning — Mandatory Planning Workflow for All AI Agents, Step 10 — Close Out, Step 1 — Orient (free), Step 2 — Understand the Task, Step 3 — Load Relevant Skills, Step 4 — Research (if novel task) (+7 more)
 
+### Community 556 - "StreamingDeltaReconstructor"
+Cohesion: 0.08
+Nodes (3): create_streaming_reconstructor(), DeltaChunk, StreamingDeltaReconstructor
+
 ### Community 557 - "yaml"
-Cohesion: 0.16
-Nodes (7): load_policy(), _check_cross_catalogue(), _check_prefer_models(), _check_presets(), _llm_declared(), _load(), main()
+Cohesion: 0.21
+Nodes (6): _check_cross_catalogue(), _check_prefer_models(), _check_presets(), _llm_declared(), _load(), main()
 
 ### Community 558 - "WindowsServiceManager"
 Cohesion: 0.20
 Nodes (4): Tunnel — Permanent Static URL (ngrok), _creationflags(), ServiceState, WindowsServiceManager
 
-### Community 559 - "ephemeral_reaper.py"
-Cohesion: 0.18
-Nodes (7): _as_aware_utc(), _company_alive(), _company_id_for_agent(), _env_float(), ephemeral_reaper_loop(), reap_expired_companies(), reap_orphaned_agents()
+### Community 559 - "WorkspaceManager"
+Cohesion: 0.12
+Nodes (4): get_workspace_manager(), _parse_iso(), WorkspaceLockError, WorkspaceManager
 
-### Community 561 - "Implementation Plan"
-Cohesion: 0.15
-Nodes (12): (1) & partly (4): "Something went wrong" masks the real error everywhere, (2) & (3): Company creation flow / non-admin gate placement, A0. Fix live scanner crashes on real-world sites (`services/scanner.py`) — do first, Agent Prompt (paste this to start the implementation session), Context — bugs reported during manual QA, E. General bug sweep, Implementation Plan, NEW — (1)'s dominant real-world cause: live scanner crashes on `master` (found via CI on this PR, 2026-06-14) (+4 more)
+### Community 560 - ".get_workspace"
+Cohesion: 0.13
+Nodes (4): _derive_workspace_root(), _hash_component(), _safe_resolve(), validate_session_id()
 
 ### Community 562 - "microagents.py"
 Cohesion: 0.21
 Nodes (5): load_microagents(), match_microagents(), Microagent, microagents_block(), _parse_file()
 
 ### Community 563 - "plan_artifact"
-Cohesion: 0.13
-Nodes (12): plan_artifact(), Affected users and systems, Constraints, Intent: adopt the rest of the AI-native SDLC playbook, Open questions, Problem, Proposed outcome, Files that change (+4 more)
+Cohesion: 0.17
+Nodes (10): Affected users and systems, Constraints, Intent: adopt the rest of the AI-native SDLC playbook, Open questions, Problem, Proposed outcome, Order of work, Plan: adopt the rest of the AI-native SDLC playbook (+2 more)
 
 ### Community 565 - "admin_update_task_router.py"
 Cohesion: 0.22
@@ -3536,8 +3539,8 @@ Cohesion: 0.13
 Nodes (15): mcp-server, mongo, ollama, condition, condition, condition, container_name, depends_on (+7 more)
 
 ### Community 580 - "Agent Orchestration Design"
-Cohesion: 0.05
-Nodes (35): Agent Orchestration Design, Execution Pathway, Four-Agent Structure, Key Invariants, OSS Inspirations (Clean-Room), Overview, Plan-First Pathway, Release-Readiness Pathway (+27 more)
+Cohesion: 0.10
+Nodes (16): Agent Orchestration Design, Execution Pathway, Four-Agent Structure, Key Invariants, OSS Inspirations (Clean-Room), Overview, Plan-First Pathway, Release-Readiness Pathway (+8 more)
 
 ### Community 581 - "Attention Mechanisms Internals"
 Cohesion: 0.13
@@ -3552,8 +3555,8 @@ Cohesion: 0.17
 Nodes (12): A. Connection & credentials, B. Provider & host, C. Delivery / branch policy  *(detected — see DeliveryPolicy)*, D. CI / checks, E. Review automation & humans, F. Repo state & conflicts, G. Task origin, H. Governance / safety / HITL (+4 more)
 
 ### Community 584 - "parity"
-Cohesion: 0.17
-Nodes (12): parity, if, name, runs-on, steps, timeout-minutes, name, run (+4 more)
+Cohesion: 0.10
+Nodes (20): jobs, parity, name, on, pull_request, workflow_dispatch, if, name (+12 more)
 
 ### Community 585 - "steps"
 Cohesion: 0.13
@@ -3600,8 +3603,8 @@ Cohesion: 0.19
 Nodes (3): _Cursor, _match(), _safe_sort_key()
 
 ### Community 596 - "knowledge_base.py"
-Cohesion: 0.23
-Nodes (8): build_knowledge_block(), _page_filter(), _relevant_company_items(), _relevant_pages(), _slug_for(), _snippet(), _tokens(), _upsert_doc()
+Cohesion: 0.10
+Nodes (19): backfill_finished_tasks(), build_knowledge_block(), _page_filter(), _relevant_company_items(), _relevant_pages(), _slug_for(), _snippet(), _tokens() (+11 more)
 
 ### Community 597 - "compilerOptions"
 Cohesion: 0.13
@@ -3612,12 +3615,12 @@ Cohesion: 0.18
 Nodes (10): 1. PR Analysis Summary & Evaluation Rubric, 2. Critical Bugs & Exact Detection Signatures, 3. Architectural Refactoring Architecture, Applying the rubric to open PRs, 🔴 CRITICAL — Silent Error Propagation in Agent Loop & Tool Dispatch, 🔴 CRITICAL — Unhandled Rate Limits & State Checkpointing, 🔴 CRITICAL — Unsandboxed Tool Execution & SSRF Vulnerabilities, Evaluation Rubric (+2 more)
 
 ### Community 599 - "SnippetStore"
-Cohesion: 0.14
-Nodes (7): SnippetsNamespace, check(), get_snippet_store(), scope_for(), Snippet, SnippetStore, _save()
+Cohesion: 0.18
+Nodes (5): check(), get_snippet_store(), Snippet, SnippetStore, _save()
 
 ### Community 601 - "socket"
-Cohesion: 0.16
-Nodes (9): _pinned_address(), _is_blocked_host(), _is_safe_url(), _browser_ssrf_guard(), _is_metadata_ip(), _is_private_or_loopback(), _resolved_addresses(), _strict_mode() (+1 more)
+Cohesion: 0.24
+Nodes (7): _pinned_address(), _is_safe_url(), _is_metadata_ip(), _is_private_or_loopback(), _resolved_addresses(), _strict_mode(), validate_outbound_url()
 
 ### Community 602 - "ProjectScaffolder"
 Cohesion: 0.22
@@ -3626,6 +3629,10 @@ Nodes (3): ProjectScaffolder, ScaffoldResult, Template
 ### Community 603 - "Project Manager Agent Personality"
 Cohesion: 0.14
 Nodes (13): 1. Specification Analysis, 2. Task List Creation, 3. Technical Stack Requirements, 🚨 Critical Rules You Must Follow, Learning from Experience, 🔄 Learning & Improvement, Project Manager Agent Personality, Realistic Scope Setting (+5 more)
+
+### Community 604 - "ResearchTask"
+Cohesion: 0.09
+Nodes (4): ResearchAgent, ResearchOrchestrator, ResearchTask, Agent Specialties (not skills per se, but referenced in spec §B)
 
 ### Community 605 - "web_access_refusal"
 Cohesion: 0.27
@@ -3668,16 +3675,16 @@ Cohesion: 0.14
 Nodes (14): @tootallnate/once, overrides, bfj, css-select, http-proxy-agent, jsonpath, nth-check, postcss (+6 more)
 
 ### Community 615 - "verification_runtime.py"
-Cohesion: 0.29
-Nodes (5): finalize_verification(), _git_head(), _persist(), pr_blockers(), _ui_gap()
+Cohesion: 0.18
+Nodes (7): EvidenceReport, finalize_verification(), _git_head(), _persist(), pr_blockers(), _ui_gap(), Not yet supported
 
 ### Community 616 - "send_daily_digest_endpoint"
-Cohesion: 0.20
-Nodes (4): _build_payload_or_500(), preview_digest_endpoint(), register(), send_daily_digest_endpoint()
+Cohesion: 0.25
+Nodes (3): _build_payload_or_500(), preview_digest_endpoint(), register()
 
 ### Community 617 - "github_token"
-Cohesion: 0.12
-Nodes (10): 1.7 Audit Trail, T8 — Audit trail leaks the secrets it records, Agency Core — Operational Knowledge (verified live, 2026-06-10/11), Architecture truths, Open backlog (epic #504), Pros of linking the GitHub repo (vs running unlinked), Runbooks, 3a. Durable orchestrator queue (+2 more)
+Cohesion: 0.10
+Nodes (13): 1.7 Audit Trail, T8 — Audit trail leaks the secrets it records, Agency Core — Operational Knowledge (verified live, 2026-06-10/11), Architecture truths, Open backlog (epic #504), Pros of linking the GitHub repo (vs running unlinked), Runbooks, _created_ts() (+5 more)
 
 ### Community 618 - "env"
 Cohesion: 0.14
@@ -3687,9 +3694,9 @@ Nodes (14): ANTHROPIC_API_KEY, CEREBRAS_API_KEY, DRY_RUN, GH_TOKEN, GROQ_API_KEY
 Cohesion: 0.09
 Nodes (23): default, description, required, default, description, required, chat, filter (+15 more)
 
-### Community 621 - "1. Capability-by-capability"
-Cohesion: 0.18
-Nodes (11): 1.10 Least Privilege, 1.13 Compliance (SOC2 / ISO27001 / GDPR), 1.14 Local Development Experience, 1.2 Tool Governance, 1.3 Runtime Isolation, 1.4 Secret Management, 1.5 Policy Engine, 1.6 Approval Workflows (+3 more)
+### Community 621 - "Group B — code tasks (any agent)"
+Cohesion: 0.12
+Nodes (15): A1. Choose the privacy mode on the cloud deploy, A2. Decide CI autofix paid use, A3. Review default changes, A4. Git credentials on the operator's PC, B11. Make the demo's kill land inside a model request (review of PR #2146) — DONE in PR #2146 (option b), B13. Make a finished child's usage charge recoverable (review of PR #2146) — DONE in PR #2146, B2. Redact numeric secrets in composition dispatch payloads — DONE in PR #2146, B5. Bounty GitHub writes in the ledger — DONE in PR #2146 (+7 more)
 
 ### Community 622 - "TrafficDirector"
 Cohesion: 0.07
@@ -3727,9 +3734,13 @@ Nodes (13): 1. Round-trip Consistency, 2. Numeric Tokenization, 3. Whitespace Ha
 Cohesion: 0.14
 Nodes (13): Example Checks Performed, Gradient Norm Check, Integration Points, Key Lessons (from LLM-from-scratch practitioners), Loss Spike Detection, LR Warmup Validation, Notes, Output Format (+5 more)
 
-### Community 632 - "Migration Notes"
+### Community 631 - "navigation_metrics.py"
+Cohesion: 0.32
+Nodes (3): get_navigation_metrics(), NavigationMetrics, record_content_visible()
+
+### Community 632 - "ai/registry.py"
 Cohesion: 0.18
-Nodes (10): Compose secret scoping — shipped, opt-in, Container hardening overlay, Known limitations at merge, Migration Notes, Optional hardening (operator decisions), Protect the policy file from agents, Rollback, Rootless Docker daemon (+2 more)
+Nodes (7): all_models(), best_model_for(), get(), ModelInfo, models_by_provider(), register(), _register_defaults()
 
 ### Community 633 - "_Collection"
 Cohesion: 0.18
@@ -3739,13 +3750,13 @@ Nodes (3): _apply_projection(), _Collection, _DeleteResult
 Cohesion: 0.19
 Nodes (5): get_provider_policy(), _get_provider_policy(), ProviderPolicyUpdate, _set_provider_policy(), update_provider_policy()
 
-### Community 636 - "4. Threats"
-Cohesion: 0.18
-Nodes (11): 4. Threats, T10 — Supply-chain compromise via base image, T12 — Denial of service via the governance layer itself, T13 — Sticky approval grant abused or outliving its intent, T1 — Prompt injection → credential theft, T2 — Prompt injection → destructive action, T3 — SSRF → cloud metadata → credentials, T5 — Over-broad credential exposure (+3 more)
+### Community 636 - "unsafe_target_reason"
+Cohesion: 0.09
+Nodes (17): _unsafe_reason(), _identity_reason(), unsafe_target_reason(), Connectors (`/api/connectors/*`, `backend/connectors_api.py`, admin-only), 4. Threats, T10 — Supply-chain compromise via base image, T12 — Denial of service via the governance layer itself, T13 — Sticky approval grant abused or outliving its intent (+9 more)
 
 ### Community 638 - "implement_agent.py"
-Cohesion: 0.03
-Nodes (72): 3a. Apply the slop-gate to the sibling auto-PR scripts ✅  (size: S), N3. Real CI-failure autofix — close the "Agency: cannot fix tests" loop (issue #398) ✅  (size: L, risk: medium), build_review_context(), _gh(), _extract_mentioned_paths(), _read_grounding_files(), _decline(), _extract_pytest_failure() (+64 more)
+Cohesion: 0.02
+Nodes (107): 3a. Apply the slop-gate to the sibling auto-PR scripts ✅  (size: S), N3. Real CI-failure autofix — close the "Agency: cannot fix tests" loop (issue #398) ✅  (size: L, risk: medium), ApplyReviewAgent, build_review_context(), _gh(), main(), _openai_tools_to_anthropic(), _abort() (+99 more)
 
 ### Community 639 - "Software Architect Agent"
 Cohesion: 0.15
@@ -3759,9 +3770,9 @@ Nodes (12): concurrency, cancel-in-progress, group, if, runs-on, timeout-minutes
 Cohesion: 0.21
 Nodes (13): _assertThisInitialized(), Hc(), Ic(), jc(), t(), ta(), Timeline(), Tween() (+5 more)
 
-### Community 642 - "AltareScan"
-Cohesion: 0.29
-Nodes (3): AltareFinding, AltareHealth, AltareScan
+### Community 642 - "get_altare_mcp"
+Cohesion: 0.10
+Nodes (10): AltareFinding, AltareHealth, AltareScan, build_altare_router(), altare_health(), altare_ops_scan(), altare_ops_status(), RenderOpsStatus (+2 more)
 
 ### Community 643 - "Skill: platform-setup — Autonomous Agency Bootstrap"
 Cohesion: 0.15
@@ -3839,9 +3850,9 @@ Nodes (12): rules, import/no-anonymous-default-export, jsx-a11y/anchor-is-valid,
 Cohesion: 0.15
 Nodes (12): concurrency, cancel-in-progress, group, name, on, schedule, workflow_dispatch, permissions (+4 more)
 
-### Community 663 - "note_sweep"
-Cohesion: 0.33
-Nodes (3): memory_percent(), note_sweep(), _read_int()
+### Community 663 - "memory_guard.py"
+Cohesion: 0.14
+Nodes (6): _load_malloc_trim(), memory_percent(), note_sweep(), _read_int(), _resolve_interval_sec(), trim_now()
 
 ### Community 664 - "issue-context-generator.yml"
 Cohesion: 0.15
@@ -3999,6 +4010,10 @@ Nodes (11): 467 Public Site Truth Spec, Architecture Page Truth, Content Rules, 
 Cohesion: 0.27
 Nodes (6): fix_file(), fix_source(), iter_target_files(), main(), _replace_span(), _should_skip()
 
+### Community 708 - "review_threads.py"
+Cohesion: 0.24
+Nodes (7): finding(), findings_to_judge(), fingerprint(), _graphql(), only_bots(), open_threads(), settle()
+
 ### Community 709 - "e2e.yml"
 Cohesion: 0.17
 Nodes (11): concurrency, cancel-in-progress, group, if, name, runs-on, jobs, e2e (+3 more)
@@ -4079,6 +4094,10 @@ Nodes (4): mermaid(), render_markdown(), _state_id(), transition_table()
 Cohesion: 0.18
 Nodes (10): 💬 Communication Style, 🔧 Critical Rules, Golden Signals, 🔥 Incident Response Integration, 🔭 Observability Stack, 📋 SLO Framework, SRE (Site Reliability Engineer) Agent, The Three Pillars (+2 more)
 
+### Community 731 - "ControlsScreen.jsx"
+Cohesion: 0.21
+Nodes (14): getPlatformControls(), resetPlatformControl(), setPlatformControls(), BANNER(), ControlGroup(), ControlRow(), ControlsScreen(), FIELD (+6 more)
+
 ### Community 732 - "ECC Harness Patterns Skill"
 Cohesion: 0.18
 Nodes (10): 1. Harness Detection & Adaptation, 2. Session Lifecycle Hooks, 3. Cross-Harness Model Selection, 4. Persistent Harness Registry, ECC Harness Patterns Skill, Files to Create/Modify, Implementation Plan, Patterns to Adopt (+2 more)
@@ -4135,17 +4154,17 @@ Nodes (11): base_url, default_model, enabled, kind, max_concurrency, notes, prio
 Cohesion: 0.20
 Nodes (11): context, dockerfile, build, container_name, environment, networks, ports, restart (+3 more)
 
-### Community 746 - "MongoStore"
-Cohesion: 0.22
-Nodes (6): ADR-007: Storage backend duck-typing over formal ABC, Consequences, Context, Decision, Rationale, MongoStore
+### Community 746 - "gen_webui_screenshots.py"
+Cohesion: 0.23
+Nodes (9): main(), _out_dir(), build_gallery(), GallerySection, main(), replace_gallery_block(), Screenshot, sync_readme_gallery() (+1 more)
 
 ### Community 747 - "loop_registry.py"
 Cohesion: 0.07
-Nodes (21): audit_drift(), _cadence_mismatches(), _cmd_audit(), _cron_field(), cron_runs_per_day(), DriftReport, _grade(), load_registry() (+13 more)
+Nodes (18): audit_drift(), _cadence_mismatches(), _cmd_audit(), _cron_field(), cron_runs_per_day(), DriftReport, _grade(), load_registry() (+10 more)
 
 ### Community 748 - "Workspace Isolation Architecture"
-Cohesion: 0.18
-Nodes (10): Configuration, Directory Layout, Error Handling, Lifecycle States, Overview, Path Derivation, Path Safety, Workspace Isolation Architecture (+2 more)
+Cohesion: 0.11
+Nodes (12): Configuration, Directory Layout, Error Handling, Lifecycle States, Metrics, Overview, Path Derivation, Path Safety (+4 more)
 
 ### Community 749 - "Issue #467 — Section 1: Pulled State + PR Inventory"
 Cohesion: 0.18
@@ -4228,16 +4247,16 @@ Cohesion: 0.18
 Nodes (10): AI Tells Detected, Business Jargon, Emphasis Crutches (Banned Adverbs), Implementation, Integration Points, Meta-Commentary, References, Stop-Slop Quality Skill (+2 more)
 
 ### Community 769 - "Instructions"
-Cohesion: 0.22
-Nodes (8): Acceptance Checks, Escalation, Instructions, Risky Modules in This Repo, Skill: risky-module-review, Step 1 — Read the module's CLAUDE.md, Step 3 — Run targeted tests, Step 4 — Write a security note in the PR description
+Cohesion: 0.14
+Nodes (13): Acceptance Checks, `admin_auth.py` checklist, `agent/tools.py` checklist, Escalation, Instructions, `key_store.py` checklist, `proxy.py` auth middleware checklist, Risky Modules in This Repo (+5 more)
 
-### Community 770 - "AgentJobSnapshot"
-Cohesion: 0.21
-Nodes (4): AgentJobSnapshot, cancel_chat_agent_job(), get_chat_agent_job(), resume_agent_chat_job()
+### Community 770 - "dream.py"
+Cohesion: 0.25
+Nodes (7): _apply_note_op(), _apply_one(), build_brief(), _clip(), dream_agent(), _kind(), parse_ops()
 
-### Community 771 - "documentation"
-Cohesion: 0.05
-Nodes (38): cap_drop, cpus, description, image, internet, memory, network, read_only_rootfs (+30 more)
+### Community 771 - "review"
+Cohesion: 0.14
+Nodes (13): profiles, review, cap_drop, cpus, description, image, internet, memory (+5 more)
 
 ### Community 772 - "PaidAuditsScreen.jsx"
 Cohesion: 0.27
@@ -4252,32 +4271,32 @@ Cohesion: 0.31
 Nodes (4): _checked(), _pairs(), _parse_body(), parse_native_tool_call()
 
 ### Community 775 - "Feature Maturity / Support Matrix"
-Cohesion: 0.15
-Nodes (12): Beta, Config Overrides, Disabled (demoted per issue #467 Section I), Feature Maturity / Support Matrix, Maturity Tiers, Stable Core, Admin API, Config Overrides (+4 more)
+Cohesion: 0.33
+Nodes (6): Beta, Config Overrides, Disabled (demoted per issue #467 Section I), Feature Maturity / Support Matrix, Maturity Tiers, Stable Core
 
 ### Community 776 - "get_store"
-Cohesion: 0.14
-Nodes (12): all_settings(), _as_bool(), _as_int(), ephemeral_ttl_hours(), ephemeral_ttl_hours_cached(), get_setting(), _maybe_schedule_refresh(), onboarding_gate_enabled() (+4 more)
+Cohesion: 0.11
+Nodes (15): all_settings(), _as_bool(), _as_int(), ephemeral_ttl_hours(), ephemeral_ttl_hours_cached(), get_setting(), _maybe_schedule_refresh(), onboarding_gate_enabled() (+7 more)
 
 ### Community 778 - "persona_library.py"
 Cohesion: 0.29
 Nodes (5): _clean_heading(), distill(), _heading_key(), _load(), persona_for_family()
 
 ### Community 779 - "ResearchAgent"
-Cohesion: 0.18
-Nodes (8): ResearchAgent, 467 Skill Inventory — load / wire / test status, Agent Specialties (not skills per se, but referenced in spec §B), Core Agency Skills (load/wire/test), Gaps Summary, Named Skills Referenced in Spec §C, Skill Registry, Test Coverage Summary
+Cohesion: 0.29
+Nodes (6): 467 Skill Inventory — load / wire / test status, Core Agency Skills (load/wire/test), Gaps Summary, Named Skills Referenced in Spec §C, Skill Registry, Test Coverage Summary
 
-### Community 780 - "_Tools"
-Cohesion: 0.28
-Nodes (3): docker_available(), _fn(), _Tools
+### Community 780 - "Evidence-driven verification"
+Cohesion: 0.14
+Nodes (11): classify_risk(), stricter(), Check statuses, Configuration, Evidence-driven verification, Examples, Learning from failures, Running it yourself (+3 more)
 
-### Community 781 - "Architecture reference"
-Cohesion: 0.18
-Nodes (10): Agent loop, Architecture reference, Auth flows, Bill of materials, Deployment topology, Environment variables, Providers, Repository reference (+2 more)
+### Community 781 - "documentation"
+Cohesion: 0.15
+Nodes (13): cap_drop, cpus, description, image, internet, memory, network, read_only_rootfs (+5 more)
 
-### Community 782 - "git_baseline"
-Cohesion: 0.25
-Nodes (5): _add_ignored_templates(), _forget_worktrees(), _git(), git_baseline(), _git_exclude_lines()
+### Community 782 - "Implementation Plan — DB-persisted, UI-switchable Brain (no redeploy)"
+Cohesion: 0.15
+Nodes (12): 0. Why this exists (root cause this fixes), 1. Hard constraints (from the owner), 2. Provider strategy (the recommendation), 3. Architecture, 3a. Store — `services/brain_config_store.py` (new), 3b. Call-time resolution — `agent/loop.py`, 3c. Admin API — `backend/server.py`, 3d. UI — `webui/frontend/src/pages` (+ `webui/router.py` / `providers.py`) (+4 more)
 
 ### Community 783 - "Brag Plan: Autonomous AI Agency (feature tour, v2)"
 Cohesion: 0.20
@@ -4293,7 +4312,7 @@ Nodes (6): _find_unsafe_str_call(), find_unsafe_str_calls(), visit_ExceptHandler
 
 ### Community 786 - "inspect"
 Cohesion: 0.08
-Nodes (13): _enforce_signature(), _load(), main(), _write_summary(), _load(), main(), _code_fingerprint(), _const() (+5 more)
+Nodes (14): _enforce_signature(), _handler_params(), _load(), main(), _write_summary(), _load(), main(), _code_fingerprint() (+6 more)
 
 ### Community 787 - "Skill: Agentic Agile"
 Cohesion: 0.20
@@ -4391,9 +4410,9 @@ Nodes (10): name, outputs, runs-on, steps, guard, generated_only, id, uses (+2 m
 Cohesion: 0.20
 Nodes (10): ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_USER, AGENCY_BASE_URL, CI_ADMIN_PASSWORD, E2E_ARTIFACT_DIR, GH_TOKEN, LEGACY_ADMIN_PASSWORD (+2 more)
 
-### Community 812 - "4. Troubleshooting"
-Cohesion: 0.25
-Nodes (8): 4. Troubleshooting, Agents suddenly failing after enabling enforcement, An agent is stuck, Audit trail is empty, `backend: local` when you expected `docker`, `backend: local` when you expected `e2b`, Container exits immediately under the hardening overlay, Sandbox creation fails with "limit reached"
+### Community 812 - "capture.py"
+Cohesion: 0.23
+Nodes (7): capture_notes(), parse_remember_lines(), record_episode(), similarity(), strip_remember_lines(), _tokens(), NoteKind
 
 ### Community 813 - "security-scan.yml"
 Cohesion: 0.20
@@ -4427,10 +4446,6 @@ Nodes (9): Acceptance Checks, Instructions, Skill: insights, Step 1 — File cha
 Cohesion: 0.20
 Nodes (9): Acceptance Checks, Skill: wrap-up, Step 1 — Changes Audit, Step 2 — Quality Check, Step 3 — Learning Capture, Step 4 — Next Session Planning, Step 5 — One-Paragraph Summary, The 5-Step Wrap-Up Ritual (+1 more)
 
-### Community 822 - "onboarding_questions.py"
-Cohesion: 0.09
-Nodes (12): _ask_llm_for_questions(), apply_user_priorities(), build_questions_prompt(), CompanyUnderstanding, fallback_questions(), _is_rank(), _json_payload(), OnboardingQuestion (+4 more)
-
 ### Community 823 - "Altare MCP: the agency watching its own deploys"
 Cohesion: 0.33
 Nodes (6): Altare MCP: the agency watching its own deploys, Coding sessions, Dropped pushes, Security, Turn it on, What it does
@@ -4443,9 +4458,9 @@ Nodes (9): always_run, entry, id, language, name, pass_filenames, repos, hooks (
 Cohesion: 0.33
 Nodes (6): build_graph(), KnowledgeGraphEdge, KnowledgeGraphNode, KnowledgeGraphResponse, load_knowledge_graph(), _page_type()
 
-### Community 826 - "runs/store.py"
-Cohesion: 0.03
-Nodes (54): 1. Audit and gap matrix status, 2. Architecture (text), 3. Changed files (phase 7), 5. APIs and example requests, 6. Test results (real output), 7. Failure injection evidence, 8. Security and governance impact, 9. Known limitations and deferred work (+46 more)
+### Community 826 - "artifacts.py"
+Cohesion: 0.06
+Nodes (21): 1. Audit and gap matrix status, 2. Architecture (text), 3. Changed files (phase 7), 5. APIs and example requests, 6. Test results (real output), 7. Failure injection evidence, 9. Known limitations and deferred work, Reliability delivery report: durable multi agent execution (phases 1 to 7) (+13 more)
 
 ### Community 827 - "python"
 Cohesion: 0.15
@@ -4459,9 +4474,9 @@ Nodes (7): 1. Get LiveKit credentials, 2. Configure the backend (Render env vars
 Cohesion: 0.28
 Nodes (9): Aa(), Animation(), Ca(), Da(), la(), na(), Ua(), Va() (+1 more)
 
-### Community 831 - "Agent Governance Guide"
-Cohesion: 0.12
-Nodes (17): Agent Governance Guide, API, Approvals, Architecture, Audit trail, Backends, Configuration, Control surfaces (+9 more)
+### Community 831 - "._dispatch_tool"
+Cohesion: 0.03
+Nodes (59): 4. Troubleshooting, Agents suddenly failing after enabling enforcement, An agent is stuck, Audit trail is empty, `backend: local` when you expected `docker`, `backend: local` when you expected `e2b`, Container exits immediately under the hardening overlay, Sandbox creation fails with "limit reached" (+51 more)
 
 ### Community 832 - "Skill: video-context — read a video without watching it"
 Cohesion: 0.22
@@ -4596,8 +4611,8 @@ Cohesion: 0.33
 Nodes (3): span_context_from_request(), span_context_to_headers(), TraceContext
 
 ### Community 865 - "env"
-Cohesion: 0.06
-Nodes (39): ADMIN_EMAIL, ADMIN_PASSWORD, API_KEYS, CI, DB_NAME, LANGFUSE_HOST, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY (+31 more)
+Cohesion: 0.13
+Nodes (15): ADMIN_EMAIL, ADMIN_PASSWORD, API_KEYS, CI, DB_NAME, LANGFUSE_HOST, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY (+7 more)
 
 ### Community 866 - "jobs"
 Cohesion: 0.22
@@ -4639,25 +4654,25 @@ Nodes (14): A worked example, Adding capacity: multi-key rotation, Attribution, 
 Cohesion: 0.25
 Nodes (8): Gemini says "User location is not supported for the API use", Model and Response Issues, Model eviction between requests, "Model not found" or 404 on model requests, Responses are empty or very short, Responses get cut off mid-sentence, `<think>...</think>` appears in responses, Very slow first response (30–90 seconds)
 
-### Community 876 - "propose_entries"
-Cohesion: 0.33
-Nodes (3): _known_entry_texts(), _one_line(), propose_entries()
-
 ### Community 877 - "check_guidance_paths.py"
 Cohesion: 0.31
 Nodes (3): candidate_paths(), main(), missing_paths()
 
-### Community 878 - "Session Learnings"
-Cohesion: 0.29
-Nodes (6): 2026-12-05 — Knowledge base was write-only and fed by nobody, 2026-12-05 — The full pytest suite takes more than 25 minutes locally, 2026-12-05 — The pre-push hook does not run in a fresh clone, 2026-12-06 — The Verifier verdict gate reads a line that starts with `Verdict:`, Format, Session Learnings
+### Community 879 - "security"
+Cohesion: 0.17
+Nodes (12): security, cap_drop, cpus, description, image, internet, memory, network (+4 more)
+
+### Community 880 - "GuardrailEngine"
+Cohesion: 0.12
+Nodes (3): _deep_merge(), GuardrailEngine, GuardResult
 
 ### Community 881 - "scan_repo_with_user_research.py"
 Cohesion: 0.09
 Nodes (18): analyze_quantitative(), plan_research(), QuantAnalysis, register_user_research_tools(), user_research_plan_tool(), user_research_qual_tool(), user_research_quant_tool(), user_research_synthesize_tool() (+10 more)
 
-### Community 882 - "Threat Model — Autonomous Agent Execution"
-Cohesion: 0.29
-Nodes (7): 1. What makes this system different from a normal web app, 2. Assets, 3. Trust boundaries, 5. Why the engine fails open but approvals fail closed, 6. Honest limits, 7. Priority follow-ups, Threat Model — Autonomous Agent Execution
+### Community 882 - "Backend changes"
+Cohesion: 0.17
+Nodes (11): `activation_api.py`, Backend changes, `backend/company_api.py`, `db/sqlite_store.py`, Docs / changelog, Goal, Implementation Plan — Onboarding-Gate Admin Setting + Ephemeral Companies, `models/company_graph.py` (+3 more)
 
 ### Community 884 - "AdvisoryMemory"
 Cohesion: 0.33
@@ -4671,9 +4686,9 @@ Nodes (7): "Invalid session ID" or "Invalid job ID" error, "Workspace cleanup bl
 Cohesion: 0.20
 Nodes (10): default, description, required, type, fix_bandit, on, schedule, workflow_dispatch (+2 more)
 
-### Community 888 - "Skill: Agentic Portfolio Management"
-Cohesion: 0.25
-Nodes (7): Purpose, Related, Skill actions (via SkillBindings), Skill: Agentic Portfolio Management, Testing, Usage, WSJF
+### Community 888 - "McpCard.jsx"
+Cohesion: 0.24
+Nodes (11): getRenderHealth(), getRenderOpsStatus(), runRenderOpsScan(), BTN, McpCard(), NOTE(), Pill(), relTime() (+3 more)
 
 ### Community 889 - "/drill — clear the board, keep master green"
 Cohesion: 0.25
@@ -4981,7 +4996,7 @@ Nodes (7): ALiBi (Attention with Linear Biases), Comparison, Learned Positional 
 
 ### Community 965 - "httpx"
 Cohesion: 0.03
-Nodes (63): build_doctor_live_router(), doctor_live(), build_live_report(), _chain_detail(), _default_sources(), _finish(), LiveDoctorReport, LiveProbe (+55 more)
+Nodes (52): build_doctor_live_router(), doctor_live(), build_live_report(), _chain_detail(), _default_sources(), _finish(), LiveDoctorReport, LiveProbe (+44 more)
 
 ### Community 966 - "Unattended approval: deny-and-continue vs. park-and-wait"
 Cohesion: 0.25
@@ -4991,9 +5006,9 @@ Nodes (7): Invariants any implementation must keep, Open questions for a human, 
 Cohesion: 0.20
 Nodes (4): interface, default_prompt, display_name, short_description
 
-### Community 969 - "ADR: Local-first provider routing with explicit privacy modes"
-Cohesion: 0.40
-Nodes (4): ADR: Local-first provider routing with explicit privacy modes, Amendment (2026-12-19): default is `local_first_free_cloud`, Consequences, Context
+### Community 969 - "InferencePolicyBlockedError"
+Cohesion: 0.20
+Nodes (7): ADR: Local-first provider routing with explicit privacy modes, Amendment (2026-12-19): default is `local_first_free_cloud`, Consequences, Context, Decision, Runbook: provider failover and waiting, InferencePolicyBlockedError
 
 ### Community 970 - "Killer TODO Roadmap — local-llm-server"
 Cohesion: 0.25
@@ -5007,9 +5022,9 @@ Nodes (8): A1 — Hermes ChatML Prompt Format for Tool Calling [P0] [HRM], A2 �
 Cohesion: 0.25
 Nodes (8): C1 — Structured Output / JSON Mode [P0] [CBF / HRM], C2 — Function Calling / Tool Use (OpenAI-Compatible) [P0] [CBF / HRM], C3 — Streaming with Proper Delta Reconstruction [P1] [CBF], C4 — Chat History Persistence + Retrieval [P1] [AOS / HRM], C5 — Context Window Management + Smart Truncation [P1] [CBF / HRM], C6 — Prompt Caching (Anthropic-Compatible) [P1] [HRM], C7 — Embeddings Pipeline + Vector Search [P2] [AOS / CBF], SECTION C — Direct Chat Improvements (CBF / HRM)
 
-### Community 973 - "Runbook — Instance Activation"
-Cohesion: 0.25
-Nodes (7): Option A — disable the gate (self-hosted), Option B — self-mint a signed code with your own key, Option C — request a code (downstream user), Runbook — Instance Activation, Security notes, TL;DR — you are blocked at the activation screen, Why activation exists
+### Community 973 - "guard"
+Cohesion: 0.17
+Nodes (4): guard(), identity_from_headers(), status(), Timer
 
 ### Community 974 - "Prime Agent Runtime"
 Cohesion: 0.25
@@ -5019,9 +5034,9 @@ Nodes (8): Configuration, Deploying on Render, Installation, Prime Agent Runtime
 Cohesion: 0.25
 Nodes (7): Approvals, Demonstration (real processes), Runbook: composition workers and crash recovery, See and control workers, Troubleshooting, Turn it on, Verified on a real MongoDB
 
-### Community 976 - "control_registry.py"
-Cohesion: 0.27
-Nodes (7): all_controls(), coerce(), _coerce_choice(), _coerce_number(), _coerce_text(), _coerce_toggle(), controls_by_group()
+### Community 976 - ".clone"
+Cohesion: 0.24
+Nodes (4): _basic_auth(), _git_auth_env(), _github_token(), _scrub()
 
 ### Community 977 - "PULL_REQUEST_TEMPLATE.md"
 Cohesion: 0.25
@@ -5036,8 +5051,8 @@ Cohesion: 0.33
 Nodes (6): Cloudflare tunnel fails to start, Frontend dev server fails to start (Node 22+), Ollama fails to start, Proxy fails to start, Server starts but backend doesn't respond on port 8000, Startup Issues
 
 ### Community 980 - "test"
-Cohesion: 0.15
-Nodes (13): test, python-version, image, options, ports, mongodb, fail-fast, matrix (+5 more)
+Cohesion: 0.25
+Nodes (8): test, python-version, fail-fast, matrix, if, name, runs-on, strategy
 
 ### Community 981 - "e2e-mongodb"
 Cohesion: 0.25
@@ -5086,10 +5101,6 @@ Nodes (7): If you change this, Input → Movement → Output, {process-name}, Se
 ### Community 992 - "System map — audit a body of work so later agents can edit it"
 Cohesion: 0.25
 Nodes (8): Failure modes, Object card (required sections), System map — audit a body of work so later agents can edit it, Target tree (smallest that carries the work), Walk test (this form), What the map is, When to use it, Where it lives
-
-### Community 993 - "_fetch_policy"
-Cohesion: 0.33
-Nodes (3): _fetch_policy(), privacy_mode(), _valid_mode()
 
 ### Community 994 - "prompts/README.md"
 Cohesion: 0.04
@@ -5184,8 +5195,8 @@ Cohesion: 0.29
 Nodes (6): Accessibility checklist, Components, Design system, Principles, Tokens, Type
 
 ### Community 1020 - "LessonStore"
-Cohesion: 0.12
-Nodes (8): _evidence(), _get_store(), LessonStore, _both(), record_run_success(), record_step_failures(), Session Log, Flow
+Cohesion: 0.09
+Nodes (10): _evidence(), _get_store(), LessonStore, MongoLessonStore, _open_mongo_store(), _both(), record_run_success(), record_step_failures() (+2 more)
 
 ### Community 1021 - "Topics Covered"
 Cohesion: 0.29
@@ -5291,9 +5302,9 @@ Nodes (6): bottom(), divider(), pad_right(), row(), summarise.sh script, top()
 Cohesion: 0.29
 Nodes (6): Key Classes, Purpose, Related Issues, Skill: SuperClaude Slash Commands, Testing, Usage
 
-### Community 1048 - "Writing policy"
-Cohesion: 0.40
-Nodes (5): A tool call is judged twice, `[]` and absent mean opposite things, Evaluation order, Example: a read-only research agent, Writing policy
+### Community 1048 - "issue_triage.py"
+Cohesion: 0.33
+Nodes (5): _match_family(), run_triage_cycle(), _severity_for(), triage_enabled(), triage_one()
 
 ### Community 1049 - "Admin Dashboard Issues"
 Cohesion: 0.40
@@ -5319,6 +5330,10 @@ Nodes (4): build_screens(), page(), shot(), sidebar()
 Cohesion: 0.20
 Nodes (9): 2026-12-30 - Documentation, Backlog Item JSON Schema, Changelog, Examples, Field Descriptions, Schema Definition, Valid Backlog Item, Valid Backlog Item (Blocked Status) (+1 more)
 
+### Community 1056 - "Core Pillars"
+Cohesion: 0.22
+Nodes (8): 1. Unified Intent Orchestration, 2. Deep Sticky Memory, 3. Execution Cognition Flow, 4. Progress Humanization, Core Pillars, Direct Chat Evolution: Seamless Assistant Architecture, Failure Recovery, Overview
+
 ### Community 1057 - "LoopsScreen.jsx"
 Cohesion: 0.31
 Nodes (9): getLoops(), Badge(), COST_COLOR, fmtTokens(), GATE_META, GRADE_COLOR, LEVEL_META, LoopsScreen() (+1 more)
@@ -5340,8 +5355,8 @@ Cohesion: 0.40
 Nodes (5): Agent API Issues, Agent makes a change but doesn't verify correctly, Agent returns empty or incomplete plan, Agent workspace errors ("file not found"), Rollback command fails
 
 ### Community 1062 - "argparse"
-Cohesion: 0.08
-Nodes (19): export_seo_audit(), _build_pdf(), findings_block(), hr(), S(), section(), main(), _parse_args() (+11 more)
+Cohesion: 0.06
+Nodes (25): export_seo_audit(), _blocks(), main(), normalize_text(), scan_corruption(), _build_pdf(), findings_block(), hr() (+17 more)
 
 ### Community 1063 - "/fix-bug — Bug Fix Agent"
 Cohesion: 0.33
@@ -5350,6 +5365,10 @@ Nodes (5): Escalation, /fix-bug — Bug Fix Agent, Process, Rules, Usage
 ### Community 1064 - "Network and Tunnel Issues"
 Cohesion: 0.40
 Nodes (5): Can't find current tunnel URL, High latency from remote clients, Network and Tunnel Issues, Remote client gets "SSL certificate error", Tunnel URL changes on every restart
+
+### Community 1066 - "with"
+Cohesion: 0.22
+Nodes (9): with, cache, cache-dependency-path, name, node-version, path, persist-credentials, python-version (+1 more)
 
 ### Community 1067 - "Twitter Insights — Issue #228"
 Cohesion: 0.33
@@ -5370,10 +5389,6 @@ Nodes (6): extends, sandbox_profile, tool, browser, tool, allow
 ### Community 1071 - "groups"
 Cohesion: 0.33
 Nodes (6): extends, sandbox_profile, sandbox_profile, groups, coding, default
-
-### Community 1072 - "UserTokenUsage"
-Cohesion: 0.29
-Nodes (5): all_agent_token_usage(), my_agent_token_usage(), _usage(), UserTokenUsage, UserTokenUsageList
 
 ### Community 1073 - "autoscaling"
 Cohesion: 0.33
@@ -5439,9 +5454,9 @@ Nodes (5): ADR-004: Event bus for loosely coupled communication, Consequences, C
 Cohesion: 0.33
 Nodes (5): ADR-005: Merge Hermes into the main backend service, Consequences, Context, Decision, Status
 
-### Community 1090 - "Who is this for?"
-Cohesion: 0.40
-Nodes (5): The 5-person SaaS startup that can't afford a full team yet, The digital agency running 10 client accounts, The e-commerce shop with a 10-person ops team, The professional services firm that runs on documents and tribal knowledge, Who is this for?
+### Community 1090 - "render_env.py"
+Cohesion: 0.25
+Nodes (3): provider_env_names(), RenderEnvError, update_service_env_var()
 
 ### Community 1091 - "Pre-Mortem Analysis: Agency Core autonomy story (Cloudflare deployment)"
 Cohesion: 0.33
@@ -5535,6 +5550,10 @@ Nodes (5): Check, Inputs, {NN}_{stage-name} - {the job in five words}, Outputs, 
 Cohesion: 0.33
 Nodes (6): 1. Pipeline — the production line, 2. Record library — the unit is a record, 3. Knowledge bundle — the product is the knowledge, 4. Context map — the organization as a graph, 5. System map — a body of work as an edit graph, The forms
 
+### Community 1116 - "Issue #656: Bugs"
+Cohesion: 0.25
+Nodes (7): Architectural Notes, Context Plan — Issue #656: Bugs, Implementation Prompt, Issue #656: Bugs, Relevant Files to Read First, Risk Flags, TODO List
+
 ### Community 1118 - "Authentication Issues"
 Cohesion: 0.50
 Nodes (4): 401 Unauthorized, 403 Forbidden from remote machine, 429 Too Many Requests, Authentication Issues
@@ -5558,6 +5577,10 @@ Nodes (4): Bot doesn't respond to messages, Bot runs but service control command
 ### Community 1124 - "Completed Task Archive — October 2026"
 Cohesion: 0.20
 Nodes (5): register_webhook(), _warn_webhook_degraded_once(), webhook_mode_enabled(), webhook_public_base_url(), webhook_secret()
+
+### Community 1125 - "Implementation — DB-persisted, UI-switchable Brain (PR #824 follow-up)"
+Cohesion: 0.25
+Nodes (7): Architecture (per plan §3), Implementation — DB-persisted, UI-switchable Brain (PR #824 follow-up), Resolution precedence, Risks & mitigations (per plan §6), Rollout / verification (per plan §5), Tests, What this is NOT
 
 ### Community 1126 - "Trend evaluation: Ollama "v0.40.22-rc2""
 Cohesion: 0.25
@@ -5647,9 +5670,9 @@ Nodes (5): container_name, environment, ports, restart, jcode
 Cohesion: 0.40
 Nodes (5): task-harness, container_name, environment, ports, restart
 
-### Community 1150 - "4. Agent Execution Performance"
-Cohesion: 0.50
-Nodes (4): 4. Agent Execution Performance, PERF-007 [HIGH] — Sequential Plan Steps (No Parallelism), PERF-008 [MEDIUM] — Large Context Window Growth, PERF-009 [MEDIUM] — RepowiseIntelligence Reads Files on Every Call
+### Community 1150 - "steps"
+Cohesion: 0.39
+Nodes (8): steps, steps, if, name, run, uses, working-directory, steps
 
 ### Community 1151 - "Agent job lifecycle"
 Cohesion: 0.40
@@ -5723,6 +5746,10 @@ Nodes (6): Configuration, Continual Harness (`agent/harness_spec.py`), Reviewing
 Cohesion: 0.40
 Nodes (5): notify, if, name, needs, runs-on
 
+### Community 1172 - "This repository is maintained by its own agents"
+Cohesion: 0.21
+Nodes (7): Client configs, Connectors, MCP servers, A sample of what the agents shipped (all merged, all real), The numbers (verifiable via the GitHub API), This repository is maintained by its own agents, Why this matters if you're evaluating the platform
+
 ### Community 1173 - "Command: /review"
 Cohesion: 0.40
 Nodes (4): Command: /review, References, Usage, What It Does
@@ -5773,11 +5800,15 @@ Nodes (7): CEREBRAS_API_KEY, GROQ_API_KEY, ISSUE, LABEL, NVIDIA_API_KEY, TESTING
 
 ### Community 1188 - "harness_spec.py"
 Cohesion: 0.11
-Nodes (18): apply_delta(), build_block(), _flag(), _int_env(), is_contained(), _live_signatures(), read_entries(), _record_history() (+10 more)
+Nodes (19): apply_delta(), build_block(), _flag(), _int_env(), is_contained(), _known_entry_texts(), _live_signatures(), _one_line() (+11 more)
 
 ### Community 1189 - "ci.yml"
 Cohesion: 0.14
-Nodes (13): concurrency, cancel-in-progress, group, name, on, pull_request, push, permissions (+5 more)
+Nodes (13): concurrency, cancel-in-progress, group, name, runs-on, jobs, frontend, lint (+5 more)
+
+### Community 1194 - "on"
+Cohesion: 0.29
+Nodes (7): on, pull_request, push, branches, paths-ignore, branches, paths-ignore
 
 ### Community 1196 - ".claude/agents/codebase-explorer.md"
 Cohesion: 0.50
@@ -5839,9 +5870,9 @@ Nodes (3): OPENAI_API_BASE, OPENAI_API_KEY, aider_config.sh script
 Cohesion: 0.50
 Nodes (3): altr, altare, render
 
-### Community 1220 - "2. Ollama Connection Handling"
-Cohesion: 0.67
-Nodes (3): 2. Ollama Connection Handling, PERF-003 [MEDIUM] — New httpx Client Per Request, PERF-004 [MEDIUM] — No Connection Pooling for Langfuse
+### Community 1220 - "check_doc_images.py"
+Cohesion: 0.48
+Nodes (5): check_broken_links(), check_gallery_sync(), find_duplicate_images(), _local_refs(), main()
 
 ### Community 1221 - "image-scan"
 Cohesion: 0.67
@@ -5861,7 +5892,7 @@ Nodes (5): codeql_count(), dependabot_count(), main(), _repo_parts(), _request()
 
 ### Community 1234 - "terminate_process"
 Cohesion: 0.05
-Nodes (11): RuntimeReadinessReport, RuntimeValidationIssue, _tracked(), _tracked_stream(), wrapper(), wrapper(), _Entry, ExecutionTracker (+3 more)
+Nodes (10): RuntimeReadinessReport, _tracked(), _tracked_stream(), wrapper(), wrapper(), _Entry, ExecutionTracker, _leads_own_group() (+2 more)
 
 ### Community 1236 - "Local-first autonomy"
 Cohesion: 0.40
@@ -5899,6 +5930,10 @@ Nodes (3): H1 — Vision Input Support for Multimodal Models [P2] [NVD], H2 — 
 Cohesion: 0.67
 Nodes (3): browserslist, development, production
 
+### Community 1261 - "Client Tool Setup"
+Cohesion: 0.33
+Nodes (6): Aider, Claude Code, Client Tool Setup, Cursor, VSCode with Continue, Zed
+
 ### Community 1283 - "mistral"
 Cohesion: 0.33
 Nodes (6): billing, data_use, limits, source, verified_on, mistral
@@ -5931,13 +5966,17 @@ Nodes (4): Files that change, Order of work, Plan: Investigate hardcoded secret 
 Cohesion: 0.50
 Nodes (4): if, runs-on, timeout-minutes, hunt
 
-### Community 1300 - "_control_state"
-Cohesion: 0.29
-Nodes (4): _get_control(), _control_state(), effective_value(), value_source()
+### Community 1301 - "Feature Matrix"
+Cohesion: 0.33
+Nodes (6): Admin API, Config Overrides, Feature Matrix, Feature Support Matrix, Gating Behavior, Maturity Tiers
 
 ### Community 1302 - "Plan: Create docs/backlog_schema.md defining a JSON schema for routine backlog items, add a paired changelog entry under Documentation, and commit."
 Cohesion: 0.40
 Nodes (4): Files that change, Order of work, Plan: Create docs/backlog_schema.md defining a JSON schema for routine backlog items, add a paired changelog entry under Documentation, and commit., Risks
+
+### Community 1304 - "mongodb"
+Cohesion: 0.40
+Nodes (5): image, options, ports, mongodb, services
 
 ### Community 1305 - "cerebras"
 Cohesion: 0.40
@@ -5959,9 +5998,17 @@ Nodes (5): with, cache, fetch-depth, python-version, token
 Cohesion: 0.40
 Nodes (5): Adding to it, Agency Harness, How this repo uses it, Use it in your repo, What's inside
 
+### Community 1311 - "Phase 2: Provider Abstraction (Weeks 3-4)"
+Cohesion: 0.40
+Nodes (5): Phase 2: Provider Abstraction (Weeks 3-4), Step 2.1: Define Provider interface, Step 2.2: Migrate provider implementations, Step 2.3: Create ProviderManager, Step 2.4: Consolidate brain config
+
 ### Community 1369 - "huggingface"
 Cohesion: 0.50
 Nodes (4): aliases, billing, notes, huggingface
+
+### Community 1371 - "permissions"
+Cohesion: 0.50
+Nodes (4): permissions, contents, issues, pull-requests
 
 ### Community 1384 - "altare"
 Cohesion: 0.67
@@ -6005,23 +6052,23 @@ Nodes (3): vllm, billing, notes
 
 ## Knowledge Gaps
 - **31 isolated node(s):** `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008`, `OPENAI_API_BASE`, `OPENAI_API_KEY` (+26 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 15074 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **214 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 15075 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **232 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `AgentRunner`, `portfolio_intelligence.py`, `verification.py`, `NotificationDispatcher`, `get_task_store`, `seo_api.py`, `MCPClient`, `_resume_approved_run`, `prompts.py`, `probe_catalogues.py`, `KnowledgeScreen.jsx`, `company_api.py`, `telegram_bot.py`, `services/self_heal.py`, `Active Task Tracker`, `_env_int`, `Completed Task Archive — October 2026`?**
-  _High betweenness centrality (0.024) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `portfolio_intelligence.py`, `verification.py`, `NotificationDispatcher`, `MCPClient`, `_resume_approved_run`, `prompts.py`, `probe_catalogues.py`, `KnowledgeScreen.jsx`, `company_api.py`, `telegram_bot.py`, `_ts_to_float`, `get_task_store`, `gateway/context.py`, `._dispatch_tool`, `Active Task Tracker`, `_env_int`, `Completed Task Archive — October 2026`?**
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
-  _Cohesion score 0.009269484715336356 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `KnowledgeScreen.jsx` to `api.js`, `Glyph`, `ai/router.py`?**
-  _High betweenness centrality (0.023) - this node is a cross-community bridge._
+  _Cohesion score 0.009638075365774896 - nodes in this community are weakly interconnected._
+- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `RuntimeAdapter`, `backend/server.py`, `proxy.py`, `model_retirement.py`, `direct_chat.py`, `WorkspaceTools`, `e2b.py`, `build_governance_router`, `MCPUnavailableError`, `ai/router.py`, `agent/code_mode_connectors.py`, `write_gate.py`, `pr_gate.py`, `workflow_orchestrator.py`, `AgentSessionStore`, `RepoConnection`, `empirical_verify.py`, `ceo_dispatcher.py`, `code_mode.py`, `prompts.py`, `AgentJobRequest`, `policy.py`, `Autonomous SDLC Loop (Agency Core, repo-agnostic)`, `GitHubTools`, `TokenBudget`, `StuckDetector`, `internal_agent.py`, `openai_finish_reason`, `warn_limited`, `Deploy: FreeBuff Telegram bot (24×7)`, `HarnessEnrichment`, `judge_brief.py`, `LocalWorkspace`, `ContextPruner`, `verification_strategies.py`, `Security Analysis — local-llm-server`, `Section-by-Section Acceptance Criteria`, `coordinate.py`, `ReactScratchpad`, `Agency Core — Progress & Resume Log`, `Evidence-driven verification`, `Competitor Analysis — Autonomous AI Agency`, `._dispatch_tool`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `AdaptiveHalter`, `LessonStore`, `Issue #656: Bugs`?**
+  _High betweenness centrality (0.022) - this node is a cross-community bridge._
 - **Should `RuntimeAdapter` be split into smaller, more focused modules?**
-  _Cohesion score 0.04755453190624576 - nodes in this community are weakly interconnected._
-- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `backend/server.py`, `proxy.py`, `model_retirement.py`, `direct_chat.py`, `WorkspaceTools`, `llm/config.py`, `e2b.py`, `build_governance_router`, `MCPUnavailableError`, `ceo_dispatcher.py`, `Any`, `write_gate.py`, `pr_gate.py`, `workflow_orchestrator.py`, `AgentSessionStore`, `PolicyEngine`, `RepoConnection`, `empirical_verify.py`, `verification_contract.py`, `AgentJobRequest`, `run_code`, `Autonomous SDLC Loop (Agency Core, repo-agnostic)`, `GitHubTools`, `TokenBudget`, `.__init__`, `internal_agent.py`, `openai_finish_reason`, `LocalWorkspace`, `warn_limited`, `Deploy: FreeBuff Telegram bot (24×7)`, `HarnessEnrichment`, `judge_brief.py`, `brain.py`, `._pr_blockers`, `ContextPruner`, `verification_strategies.py`, `Security Analysis — local-llm-server`, `Section-by-Section Acceptance Criteria`, `coordinate.py`, `ReactScratchpad`, `Agency Core — Progress & Resume Log`, `RepowiseIntelligence`, `Architecture reference`, `Competitor Analysis — Autonomous AI Agency`, `Agent Governance Guide`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `LessonStore`, `._changed_content`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+  _Cohesion score 0.04636920384951881 - nodes in this community are weakly interconnected._
+- **Why does `listCompanies()` connect `KnowledgeScreen.jsx` to `api.js`, `Glyph`, `ai/router.py`?**
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **Should `Composer` be split into smaller, more focused modules?**
-  _Cohesion score 0.02975231960739207 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.029841702643338634 - nodes in this community are weakly interconnected._

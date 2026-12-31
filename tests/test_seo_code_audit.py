@@ -60,6 +60,11 @@ async def test_correct_or_unshipped_code_is_not_reported(tmp_path):
         "src/Ok.jsx": "// shown as <img src>\n{/* <img src='x'> */}\n<input accept=\"image/*\" />\n<img alt=\"\" src={x} />\n"
                       "<img {...props} />\n<a target=\"_blank\" rel={rel} href={u}>x</a>\n<Image src={x} />",
         "src/Ok.vue": "<img :alt=\"text\" src=\"/a.png\">", "src/Ok.test.jsx": "<img src='x'>",
+        "src/ng.html": "<img [attr.alt]=\"t\" src='a.png'>\n<img [alt]=\"n\" src='c.png'>",
+        "src/t.twig": "<img src='{{ product.url }}' {{ attributes }}>\n<img title='a > b' alt='x' src='y'>",
+        "src/comp.jsx": "<Img src={a} />\n<A target=\"_blank\" href={b}>x</A>",
+        "src/str.js": "const a = '<img>';\nconst b = `x <a target=\"_blank\" href='y'>`;",
+        "src/str.ts": "const a: string = `<img src='x'>`;",
         "tests/page.html": "<html><body><img src='x'></body></html>", "node_modules/x/a.html": "<img src='x'>",
         "package.json": '{"dependencies": {"next": "15"}}',
         "app.html": "<html lang='en'><title>x</title><body><div id='app'></div></body></html>",
@@ -78,16 +83,6 @@ def test_a_hostile_file_is_read_quickly(line):
     start = time.monotonic()
     list(code._tag_problems(code._without_comments(text)))
     assert time.monotonic() - start < 5
-
-
-@pytest.mark.asyncio
-async def test_patches_never_guess_an_address(tmp_path):
-    _write(tmp_path, {"site/index.html": "<html><head></head><body><img src='/team-photo.png'></body></html>"})
-    audit = code.scan(tmp_path, "a/b", await _live())
-    text = "\n".join(p.diff for p in audit.patches)
-    assert 'alt="Team photo"' in text and "Content-Security-Policy" in text
-    assert "canonical" not in text and "og:" not in text and "sitemap" not in text
-    assert "<html><head>" in (tmp_path / "site/index.html").read_text()  # nothing was written
 
 
 @pytest.mark.parametrize("url", ["https://github.com/a/..", "https://github.com/-a/b", "http://github.com/a/b",

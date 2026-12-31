@@ -92,7 +92,8 @@ def _is_paid(data: dict[str, Any], order_id: str, cents: int) -> bool:
 async def capture(paypal_id: str, order_id: str, cents: int) -> None:
     """Take an approved payment. Returns only when PayPal confirms it in full."""
     path = f"/v2/checkout/orders/{paypal_id}"
-    status, data = await _call("POST", f"{path}/capture", request_id=f"capture-{order_id}", body={})
+    # No request id: PayPal captures an order once anyway, and an id could replay an old refusal.
+    status, data = await _call("POST", f"{path}/capture", body={})
     issues = {d.get("issue") for d in data.get("details") or [] if isinstance(d, dict)}
     if "ORDER_NOT_APPROVED" in issues:
         raise NotApproved("The payment is not approved in PayPal yet.")

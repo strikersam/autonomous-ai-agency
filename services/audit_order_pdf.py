@@ -6,12 +6,11 @@ No revenue model: the audit has no revenue data.
 """
 from __future__ import annotations
 
-import textwrap
 from io import BytesIO
 
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import inch
-from reportlab.platypus import KeepTogether, PageBreak, Paragraph, Preformatted, SimpleDocTemplate, Spacer, Table
+from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table
 
 from models.seo_audit import SeoAuditReport
 from services.audit_fix_groups import EFFORT, FixGroup, group_fixes
@@ -25,7 +24,6 @@ _AREAS = {"technical": "Search engines can read and index the site", "content": 
 _PRIORITY = {"high": 0, "medium": 1, "low": 2}
 _MAX_ROWS = 80
 _MAX_PLACES = 5
-_MAX_DIFF_LINES = 30
 
 
 def render_order_pdf(report: SeoAuditReport, code: CodeAudit | None, business_name: str,
@@ -36,8 +34,6 @@ def render_order_pdf(report: SeoAuditReport, code: CodeAudit | None, business_na
     sections = [_summary(report, code, groups, business_name, note, styles), _fixes(groups, styles)]
     if code:
         sections.append(_code_findings(code, styles))
-        if code.patches:
-            sections.append(_patches(code, styles))
     flow: list = []
     for section in sections:
         flow += [*([PageBreak()] if flow else []), *section]
@@ -133,6 +129,8 @@ def _code_findings(code: CodeAudit, styles) -> list:
         + (" The list is cut to the first results of each check." if code.truncated else ""), styles)]
     if not code.findings:
         return flow
+    if len(code.findings) > _MAX_ROWS:
+        flow.append(_text(f"The table shows the {_MAX_ROWS} most urgent.", styles))
     flow += [_findings_table(code.findings[:_MAX_ROWS], styles), _text("How to fix them", styles, "H2")]
     for name, fix in {f.name: f.how_to_fix for f in code.findings}.items():
         flow.append(Paragraph(f"<b>{_esc(name)}.</b> {_esc(fix)}", styles["Body"]))
@@ -143,20 +141,3 @@ def _findings_table(findings: list[CodeFinding], styles) -> Table:
     return _table([["Priority", "Problem", "Where in the code", "Also on the live site"], *(
         [f.priority.capitalize(), f.name, f"{f.file}:{f.line}" if f.line else f.file, "Yes" if f.seen_live else "No"]
         for f in findings)], [0.7, 2.4, 2.8, 0.9], styles)
-
-
-def _patches(code: CodeAudit, styles) -> list:
-    flow: list = [_text("Proposed code changes", styles, "H1"),
-                  _text("Suggestions for your developer to review and test. Nothing was changed in your "
-                        "repository.", styles)]
-    for patch in code.patches:
-        lines = patch.diff.splitlines()
-        if len(lines) > _MAX_DIFF_LINES:
-            lines = [*lines[:_MAX_DIFF_LINES], f"... {len(lines) - _MAX_DIFF_LINES} more lines"]
-        wrapped = [part for line in lines for part in textwrap.wrap(
-            line, 105, subsequent_indent="        ", replace_whitespace=False,
-            drop_whitespace=False, break_on_hyphens=False) or [""]]
-        code_style = styles["Code"].clone("Diff", fontSize=6.5, leading=8, leftIndent=0)
-        flow += [_text(patch.file, styles, "H2"), _text(patch.description, styles),
-                 Preformatted("\n".join(wrapped), code_style), Spacer(1, 8)]
-    return flow

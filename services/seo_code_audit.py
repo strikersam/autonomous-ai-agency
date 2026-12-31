@@ -1,7 +1,7 @@
 """services/seo_code_audit.py — the deeper half of an audit: the site's source code.
 
-Given a public GitHub repository, this finds the files and lines behind what the crawl saw,
-problems the crawl cannot see, and proposes patches. The repository belongs to a customer, so
+Given a public GitHub repository, this finds the files and lines behind what the crawl saw, and
+problems the crawl cannot see. It proposes no patches: a wrong one would break a customer's site. The repository belongs to a customer, so
 it is untrusted input: it is cloned with no credentials, symlinks, hooks or submodules into a
 temporary directory, only read (nothing in it runs), and deleted afterwards. Reading happens in
 a separate process (this module's ``__main__``) with a time limit and an empty environment: a
@@ -21,10 +21,10 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel, Field
 
-from models.seo_audit import SeoAuditReport, SeoFixRequest
+from models.seo_audit import SeoAuditReport
 from packages.config.storefront_settings import git_network_env
 from services.seo_checks import list_checks
-from services.seo_fixer import _SKIP_DIRS, run_fixes
+from services.seo_fixer import _SKIP_DIRS
 
 log = logging.getLogger("qwen-proxy")
 
@@ -33,27 +33,17 @@ _MAX_REPO_MB = 300
 _MAX_FILES = 5000
 _MAX_BYTES = 512_000
 _MAX_PER_CHECK = 25
-_MAX_PATCHES = 12
 _CLONE_TIMEOUT_S = 120
 _READ_TIMEOUT_S = 60
 _NOT_SHIPPED = _SKIP_DIRS | {"test", "tests", "__tests__", "__mocks__", "e2e", "fixtures", "examples", ".github"}
 _MARKUP = {".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".php", ".erb", ".hbs", ".ejs",
-           ".liquid", ".twig", ".njk", ".mdx", ".js", ".ts", ".mjs"}
+           ".liquid", ".twig", ".njk", ".mdx", ".js"}
+_SCRIPTS = {".js", ".jsx", ".tsx"}
 _HEADER_FILES = {"_headers", "vercel.json", "netlify.toml", "nginx.conf", ".htaccess", "next.config.js",
                  "next.config.mjs", "next.config.ts"}
 _SERVER_RENDERED = re.compile(r'"(?:next|nuxt|astro|gatsby|@remix-run/[\w-]+|@sveltejs/kit|@angular/ssr)"\s*:')
 _SITE_FILES = {"robots.txt": "geo_missing_robots_txt", "sitemap.xml": "geo_missing_sitemap",
                "llms.txt": "geo_missing_llms_txt"}
-# Patches that are right without knowing how a file maps to a public address. Canonical links,
-# sitemaps and descriptions are left out: guessed from file paths, they can hurt a ranking.
-_SAFE_PATCHES = ["image_missing_alt_attribute", "image_missing_size_attributes",
-                 "security_unsafe_cross_origin_links", "security_protocol_relative_resources",
-                 "validation_missing_lang", "validation_missing_charset", "validation_missing_viewport",
-                 "security_missing_hsts", "security_missing_csp", "security_missing_x_content_type_options",
-                 "security_missing_x_frame_options", "security_missing_referrer_policy"]
-_HEADERS_NOTE = (
-    "Security headers for all responses. Test on a copy of the site first: Content-Security-Policy blocks "
-    "every script, font and embed it does not list, such as analytics or a booking widget.")
 # A block comment counts only at the start of a line or in JSX braces: accept="image/*" is not one.
 _COMMENT_OPEN = re.compile(r"<!--|(?:^[ \t]*|\{[ \t]*)/\*|^[ \t]*//", re.MULTILINE)
 _EXTRA = {
@@ -85,14 +75,6 @@ class CodeFinding(BaseModel):
     seen_live: bool = Field(description="The crawl of the live site reported the same check")
 
 
-class CodePatch(BaseModel):
-    """A proposed change. Nothing is written to the customer's repository."""
-
-    file: str
-    description: str
-    diff: str
-
-
 class CodeAudit(BaseModel):
     """What the source of one site showed."""
 
@@ -100,7 +82,6 @@ class CodeAudit(BaseModel):
     files_scanned: int
     truncated: bool = False
     findings: list[CodeFinding] = Field(default_factory=list)
-    patches: list[CodePatch] = Field(default_factory=list)
 
 
 def parse_repo(url: str) -> str:
@@ -212,8 +193,11 @@ def _files(root: Path) -> Iterator[Path]:
 
 
 def _tags(text: str, names: str) -> Iterator[tuple[int, str]]:
-    """Opening tags as ``(offset, source)``, with ``>`` inside JSX braces or quotes kept."""
-    opening, at = re.compile(rf"<(?:{names})(?=[\s/>])", re.IGNORECASE), 0
+    """Opening tags as ``(offset, source)``, with ``>`` inside JSX braces or quotes kept.
+
+    ``<Img>`` is a component with rules of its own, not the HTML tag.
+    """
+    opening, at = re.compile(rf"<(?:{names}|{names.upper()})(?=[\s/>])"), 0
     while match := opening.search(text, at):
         depth, quote, at = 0, "", match.end()
         for i in range(match.end(), min(len(text), match.end() + 3000)):
@@ -234,19 +218,30 @@ def _tags(text: str, names: str) -> Iterator[tuple[int, str]]:
 def _attr(tag: str, name: str) -> str | None:
     """An attribute's literal value; ``None`` when absent, ``"{"`` when it is an expression."""
     match = re.search(
-        rf"(?<=\s)(:|v-bind:)?{name}(?![\w-])(?:\s*=\s*(\"[^\"]*\"|'[^']*'|\{{))?", tag, re.IGNORECASE)
+        rf"(?<=\s)(:|v-bind:|\[(?:attr\.)?)?{name}(?![\w-])\]?(?:\s*=\s*(\"[^\"]*\"|'[^']*'|\{{))?",
+        tag, re.IGNORECASE)
     if not match:
         return None
     return "{" if match[1] or match[2] == "{" else (match[2] or "").strip("\"'")
 
 
+def _adds_unseen(tag: str) -> bool:
+    """A spread or template expression may add attributes that the source does not show."""
+    return bool(re.search(r"\s\{[{%.]", re.sub(r"\"[^\"]*\"|'[^']*'", "", tag)))
+
+
+def _not_markup(text: str, at: int) -> bool:
+    """In a script, ``<A>`` is a component, and HTML inside a string or template literal is data."""
+    return text[at + 1:at + 2].isupper() or text[at - 1:at] in {"'", '"'} or text.count("`", 0, at) % 2 == 1
+
+
 def _tag_problems(text: str) -> Iterator[tuple[int, str]]:
     for at, tag in _tags(text, "img"):
-        if "{..." not in tag and _attr(tag, "alt") is None:
+        if not _adds_unseen(tag) and _attr(tag, "alt") is None:
             yield at, "image_missing_alt_attribute"
     for at, tag in _tags(text, "a"):
         rel = _attr(tag, "rel")
-        if "{..." not in tag and _attr(tag, "target") == "_blank" and rel != "{" and not re.search(
+        if not _adds_unseen(tag) and _attr(tag, "target") == "_blank" and rel != "{" and not re.search(
                 "noopener|noreferrer", rel or "", re.IGNORECASE):
             yield at, "security_unsafe_cross_origin_links"
     for at, tag in _tags(text, "img|script|iframe|source|video|audio"):
@@ -318,7 +313,8 @@ def scan(root: Path, repo: str, live: SeoAuditReport) -> CodeAudit:
         text = _without_comments(path.read_text("utf-8", "replace"))
         rel = path.relative_to(root).as_posix()
         problems = _config_problems(text) if path.name in _HEADER_FILES else (
-            *_tag_problems(text), *(_document_problems(text, server_rendered)
+            *((at, code) for at, code in _tag_problems(text)
+              if path.suffix.lower() not in _SCRIPTS or not _not_markup(text, at)), *(_document_problems(text, server_rendered)
                                     if path.suffix.lower() in {".html", ".htm"} else ()))
         for at, code in problems:
             counts[code] = counts.get(code, 0) + 1
@@ -332,24 +328,7 @@ def scan(root: Path, repo: str, live: SeoAuditReport) -> CodeAudit:
     findings += _site_file_findings(site, live)
     order = {"high": 0, "medium": 1, "low": 2}
     findings.sort(key=lambda f: (order.get(f.priority, 3), not f.seen_live, f.check_code, f.file, f.line))
-    return CodeAudit(repo=repo, files_scanned=scanned, truncated=truncated, findings=findings,
-                     patches=_patches(root, live, live_codes | set(counts)))
-
-
-def _patches(root: Path, live: SeoAuditReport, found: set[str]) -> list[CodePatch]:
-    wanted = [code for code in _SAFE_PATCHES if code in found]
-    if not wanted:  # an empty list would mean every check
-        return []
-    result = run_fixes(SeoFixRequest(repo_path=str(root), base_url=live.website_url, apply=False,
-                                     include_checks=wanted))
-    # The header suggestions all carry the same full snippet, so equal diffs become one patch.
-    patches: dict[str, CodePatch] = {}
-    for a in result.actions:
-        if a.diff and not _NOT_SHIPPED & set(Path(a.file_path).parts):
-            key = a.diff if a.action == "suggested" else f"{a.file_path}\n{a.diff}"
-            text = _HEADERS_NOTE if a.action == "suggested" else a.description
-            patches[key] = CodePatch(file=a.file_path, description=text, diff=a.diff)
-    return list(patches.values())[:_MAX_PATCHES]
+    return CodeAudit(repo=repo, files_scanned=scanned, truncated=truncated, findings=findings)
 
 
 if __name__ == "__main__":
