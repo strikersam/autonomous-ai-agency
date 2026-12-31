@@ -108,7 +108,7 @@ async def test_a_pull_request_behind_master_is_updated(agency):
     lambda gh: gh.pr.update(draft=True),
     lambda gh: gh.pr.update(created_at="2001-01-01T00:00:00Z"),  # older than the task: only mentioned by it
     lambda gh: gh.pr.update(number=8),
-    lambda gh: gh.comments.clear(),
+    lambda gh: (gh.comments.clear(), gh.checks[0].update(conclusion="failure")),
     lambda gh: gh.comments.append(_verdict(verdict="REJECTED")),
     lambda gh: gh.comments.append({"user": {"login": "acme"}, "body": "Verdict: FAIL"}),
     lambda gh: gh.comments[0].update(user={"login": "stranger"}),
@@ -415,3 +415,18 @@ async def test_the_changelog_keeps_its_file_mode(agency, monkeypatch):
     monkeypatch.setattr(agency.gh, "call", executable)
     await agency()
     assert agency.gh.sent[0][2]["tree"][-1]["mode"] == "100755"
+
+
+@pytest.mark.parametrize("approved", [True, False])
+async def test_a_finished_pull_request_without_a_verdict_is_verified(agency, monkeypatch, approved):
+    asked = []
+
+    async def verify(task, result):
+        asked.append(task.task_id)
+        return {"judge": {"verdict": "APPROVED" if approved else "REJECTED", "notes": "n"}, "independent": True,
+                "steps": [{"status": "applied", "executed_checks": ["tests: passed"], "changed_files": ["app.py"]}]}
+
+    monkeypatch.setattr("tasks.independent_verifier.verify", verify)
+    agency.gh.comments.clear()
+    assert ("verified" if approved else "sent back") in await agency()
+    assert len(asked) == 1 and (await agency.now()).status is (TaskStatus.DONE if approved else TaskStatus.IN_PROGRESS)

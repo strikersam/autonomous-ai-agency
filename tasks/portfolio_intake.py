@@ -527,6 +527,10 @@ async def materialize_committed(
     await refresh_waiting_ideas(portfolio, index, store)
     sync_initiative_status(portfolio, index)
 
+    from tasks.pr_backlog import at_capacity
+    if await at_capacity():
+        return []
+
     from agents.portfolio import InitiativeStatus
     eligible_status = {InitiativeStatus.PROPOSED.value, InitiativeStatus.APPROVED.value}
     eligible = [

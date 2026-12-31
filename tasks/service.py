@@ -67,6 +67,18 @@ class TaskRuleError(ValueError):
 _SELF_REPO_SHIP_CODE_TASK_TYPES = {"portfolio_initiative", "issue", "quick_note", "general"}
 
 
+def _only_evaluates(task: Task) -> bool:
+    """An outside idea that nobody approved to build yet: its answer is the report.
+
+    The prompt says to change no files. With write access agents committed the report anyway,
+    and each one became a pull request nobody wanted.
+    """
+    from tasks.review_autopilot import BUILD, _logged, _own_idea
+
+    return (task.source == "portfolio" and "research" in (task.tags or [])
+            and _own_idea(task) and not _logged(task, BUILD))
+
+
 def _ships_code(task: Task, task_type: str) -> bool:
     """Whether *task*'s edits must become a pull request: in its company's repository, else the agency's own.
 
@@ -74,7 +86,7 @@ def _ships_code(task: Task, task_type: str) -> bool:
     A report-only job changes no files, so it gets no write access.
     """
     if task_type != "scheduled":
-        return task_type in _SELF_REPO_SHIP_CODE_TASK_TYPES
+        return task_type in _SELF_REPO_SHIP_CODE_TASK_TYPES and not _only_evaluates(task)
     return task.source == "scheduler" and REPORT_ONLY_TAG not in (task.tags or [])
 
 
