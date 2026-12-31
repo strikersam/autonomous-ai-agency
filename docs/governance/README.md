@@ -136,7 +136,7 @@ trail (`action=governance.policy.propose`) and the merge is a reviewed commit â€
 and a compromised admin session can only open a PR, not disable a control
 silently. That PR needs green CI and an independent verifier's pass to merge itself;
 a person can merge it with green CI alone unless `Verifier verdict` is a required
-status check. To always require a person, add `config/agent_policy.yaml` to `protected_paths` in `config/autonomy.yaml`. Proposing requires a GitHub credential (`GH_PAT`);
+status check. An agent's own pull request that changes it waits for a person: the file is in `protected_paths` of `config/autonomy.yaml`. Proposing requires a GitHub credential (`GH_PAT`);
 without one the propose route says so rather than pretending to queue a change.
 
 **The baseline can be tightened from the dashboard but never loosened.** A

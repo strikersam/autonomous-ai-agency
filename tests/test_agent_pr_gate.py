@@ -447,3 +447,48 @@ def test_only_a_missing_pytest_is_not_blamed_on_the_change(tmp_path, monkeypatch
     monkeypatch.setattr(pr_gate, "_guard_tests", lambda ctx: ["tests/test_a.py"])
     pr_gate._check_python(ctx)
     assert ["setup fault" in b for b in ctx.report.blockers] == [setup_fault]
+
+
+# 2026-12-31: 38 pull requests in four days with only a changelog line or a report
+
+_NOTES = {"CHANGELOG.md": "x", "docs/changelog.md": "x", "docs/guide.md": "old"}
+_NOTHING = "Nothing to merge"
+
+
+@pytest.mark.parametrize("files", [
+    ["CHANGELOG.md", "docs/changelog.md"],                      # 2302, 2338
+    ["issue-2301-research-report.md"],                          # 2303
+    ["documentation/ollama-compatibility.md"],                  # 2309
+    ["weekly-ecoscan-2301-2026-12-21-to-2026-12-28.md"],        # 2314
+    ["github/reports/issue-review-summary-2026-12-29.md"],      # 2315
+    ["docs/trends/weekly-ecoscan-2026-W53.md"],                 # 2316
+    ["evaluation_reports/paper_domain_overlap_20261215.md"],    # 2324
+    ["OmniRUA_Evaluation_Report.md"],                           # 2328
+    ["docs/plans/2301-routine-backlog-2026-W53.md"],            # 2329
+    ["docs/PLAN-2301.md", "CHANGELOG.md", "docs/changelog.md"],  # 2330
+    ["docs/spikes/drawerllm-evaluation.md"],                    # 2331
+    ["docs/portfolio_evaluations/omnirua_evaluation.md"],       # 2335
+    ["spike/REDKNOT-MLA-cross-prefix-deep-state-reuse.md"],     # 2342
+])
+def test_a_change_with_only_notes_or_reports_opens_no_pull_request(tmp_path, files):
+    files = [*files, "docs/plans/agent/2026-12-28-x.md"]
+    root, base = _based_repo(tmp_path, _NOTES, {f: "new" for f in files})
+    assert any(b.startswith(_NOTHING) for b in run_pr_gate(root, files, base_ref=base).blockers)
+
+
+@pytest.mark.parametrize("path", [
+    "docs/backlog_schema.md",             # 2334, merged
+    "docs/guide.md",                      # an existing document is corrected
+    "tests/test_state.py",                # 2284, merged
+    "frontend/public/home.html",          # 2270, merged
+    "harness/skills/deploy/SKILL.md", "packages/new/README.md", "docs/planet-guide.md",
+])
+def test_a_change_to_the_product_or_its_documents_may_open_one(tmp_path, path):
+    root, base = _based_repo(tmp_path, _NOTES, {path: "X = 1", "CHANGELOG.md": "y", "docs/changelog.md": "y"})
+    report = run_pr_gate(root, [path, "CHANGELOG.md", "docs/changelog.md"], base_ref=base)
+    assert not any(b.startswith(_NOTHING) for b in report.blockers)
+
+
+def test_another_projects_repository_may_ask_for_a_report(tmp_path):
+    root, base = _based_repo(tmp_path, _NOTES, {"audit-report.md": "new"})
+    assert run_pr_gate(root, ["audit-report.md"], base_ref=base, project_rules=False).ok

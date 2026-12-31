@@ -353,3 +353,24 @@ def test_the_switch_is_a_live_control(monkeypatch):
     finally:
         control_overrides.apply_overrides({})
     assert full_autonomy()
+
+
+@pytest.mark.parametrize("actor,automatic", [
+    ("agent:verifier", True), ("system:ceo-triage", True),
+    ("telegram_bot", False), ("sam:owner", False), ("6a12d8523615e29a646002cb", False),
+])
+def test_only_a_persons_approval_counts_for_hard_limits(actor, automatic):
+    from tasks.service import TaskWorkflowService, _approved_automatically
+
+    task = Task(owner_id="u", title="Rotate the API keys", requires_approval=True)
+    assert not _approved_automatically(task)
+    TaskWorkflowService(store=None).approve_execution(task, actor=actor, approved=True)
+    assert _approved_automatically(task) is automatic
+
+
+def test_the_files_that_judge_agents_wait_for_a_person():
+    import yaml
+
+    listed = yaml.safe_load(open("config/autonomy.yaml", encoding="utf-8"))["protected_paths"]
+    assert {"config/agent_policy.yaml", "agent/web_checks.py", "agent/doc_checks.py", "agent/empirical_verify.py",
+            "tasks/review_autopilot.py", "tasks/pr_upkeep.py"} <= set(listed)

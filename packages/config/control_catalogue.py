@@ -817,8 +817,9 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         "unless you added or commented on it. "
         "Off: those wait for you. Either way, changes to protected files (access, secrets, "
         "deployment, spending, the verifier itself; see config/autonomy.yaml) wait "
-        "for you, and tasks that look like they spend money, touch secrets or delete data are "
-        "held first. A pull request already queued "
+        "for you, and so do tasks that look like they spend money. Tasks that touch secrets or "
+        "delete data are decided by the reviewer while this is on, and by you while it is off. "
+        "A pull request already queued "
         "to merge when you turn this off still merges. To stop everything, use the kill switch.",
         live=True,
         risk=RISK_HIGH,
@@ -1529,8 +1530,9 @@ _GOVERNANCE: tuple[ControlSpec, ...] = (
         "few minutes. Tasks waiting to run are approved unless the reviewer finds them "
         "sloppy (vague, contradictory, invented names, destructive); those stay for you "
         "with the reason as a comment. Finished tasks are completed only when the "
-        "independent verifier passes them; others get one fresh run. Deploys, releases "
-        "and external writes always stay with you. Off: everything waits for you again.",
+        "independent verifier passes them; others get one fresh run. Deploys, releases, "
+        "external writes and anything that may spend money always stay with you; so does "
+        "anything that touches secrets or deletes data while full autonomy is off. Off: everything waits for you again.",
         live=True,
         risk=RISK_HIGH,
     ),

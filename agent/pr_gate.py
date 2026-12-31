@@ -59,6 +59,11 @@ _PROTECTED_ANYWHERE: tuple[str, ...] = (
 _NO_CHANGELOG = ("docs/*", ".claude/state/*", "graphify-out/*", "*.md")
 # Paths a plan does not have to name.
 _SCOPE_EXEMPT = (*CHANGELOGS, "graphify-out/*", ".claude/state/*", "docs/plans/agent/*")
+# A new document with one of these words in its path is what a run found out, not a part of the product.
+_REPORT_WORDS = re.compile(
+    r"(?<![a-z])(report|evaluation|assessment|spike|research|findings|summary|review|(eco)?scan|trend|plan)s?(?![a-z])",
+    re.I)
+_DOCUMENT_NAMES = frozenset({"README.md", "SKILL.md"})
 
 # Suites that must pass whenever these paths change, whether or not the agent
 # touched a test. The model catalogue tests are what caught #1695 and #1697
@@ -172,6 +177,33 @@ def _check_scope(ctx: _Ctx) -> None:
         )
     else:
         ctx.report.evidence.append(f"scope: all changes inside the {len(planned)} planned path(s)")
+
+
+def _is_new_report(ctx: _Ctx, path: str) -> bool:
+    """A document this run created that only says what the run found, or lies outside docs/."""
+    if not path.lower().endswith(".md") or Path(path).name in _DOCUMENT_NAMES:
+        return False
+    if _run(["git", "cat-file", "-e", f"{ctx.base_ref}:{path}"], ctx.root)[0] == 0:
+        return False
+    return not path.startswith("docs/") or bool(_REPORT_WORDS.search(path))
+
+
+def _check_changes_something(ctx: _Ctx) -> None:
+    """Findings belong in the task result: a pull request with only notes has nothing to merge.
+
+    From 2026-12-28 to 12-31 agents opened 38 pull requests with just a changelog line or a
+    report. Each passed every other check here, and a person had to close them.
+    """
+    if not ctx.base_ref:
+        return
+    if any(not _matches(f, _SCOPE_EXEMPT) and not _is_new_report(ctx, f) for f in ctx.changed):
+        ctx.report.evidence.append("content: changes more than notes and reports")
+        return
+    ctx.report.blockers.append(
+        "Nothing to merge: the change is only a changelog entry, a plan or a report. Make the change to "
+        "code, tests or existing documents that the task asks for. If it asks only for findings, or "
+        "nothing needs to change, remove these files and give the findings in the task result."
+    )
 
 
 def _numstat(ctx: _Ctx) -> dict[str, tuple[int, int]] | None:
@@ -356,6 +388,8 @@ def run_pr_gate(
         return ctx.report
     _check_protected(ctx)
     _check_scope(ctx)
+    if project_rules:
+        _check_changes_something(ctx)
     _check_destructive(ctx)
     _check_tests_not_weakened(ctx)
     if _check_python(ctx):

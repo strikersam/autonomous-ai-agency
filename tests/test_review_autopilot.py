@@ -570,3 +570,45 @@ async def test_with_autonomy_off_an_unapproved_proposal_waits(store, autonomy, a
     autonomy(False)
     saved = await _after_pass(store, _evaluated(answer, approved=False))
     assert saved.status is TaskStatus.IN_REVIEW and not saved.pending_agent_run
+
+
+_WAITS = [("Buy more credits on OpenAI", True, True), ("Buy more credits on OpenAI", False, True),
+          ("Rotate the API keys", True, False), ("Rotate the API keys", False, True),
+          ("Delete old records from the database", True, False), ("Delete old records from the database", False, True)]
+
+
+@pytest.mark.parametrize("title,on,waits", _WAITS)
+async def test_spending_always_waits_for_a_person_and_the_rest_with_autonomy_off(
+        store, autonomy, monkeypatch, title, on, waits):
+    calls: list = []
+    autonomy(on)
+    _judge(monkeypatch, "APPROVED", calls)
+    task = await store.create(_parked(title))
+    await ra.run_review_autopilot(store)
+    assert (await store.get(task.task_id)).execution_approved is not waits
+    assert bool(calls) is not waits
+
+
+@pytest.mark.parametrize("actor", [ra.ACTOR, "6a12d8523615e29a646002cb"])
+@pytest.mark.parametrize("title,on,waits", _WAITS)
+async def test_an_earlier_automatic_approval_does_not_let_such_a_task_run(
+        store, autonomy, monkeypatch, title, on, waits, actor):
+    from tasks.service import TaskExecutionCoordinator, TaskWorkflowService
+
+    reached: list = []
+
+    async def past_the_gate(*_a, **_k):
+        reached.append(1)
+        raise RuntimeError("stop here")
+
+    autonomy(on)
+    task = _parked(title, agent_id="dev")
+    TaskWorkflowService(store=store).approve_execution(task, actor=actor, approved=True)
+    await store.create(task)
+    monkeypatch.setattr("tasks.service._brain_is_configured", past_the_gate)
+    try:
+        await TaskExecutionCoordinator(store=store, agent_store=object(), runtime_manager=object()).execute(task.task_id)
+    except RuntimeError:
+        pass
+    runs = actor != ra.ACTOR or not waits
+    assert bool(reached) is runs and (await store.get(task.task_id)).execution_approved is runs

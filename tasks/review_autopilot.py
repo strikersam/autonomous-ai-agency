@@ -29,7 +29,8 @@ to the agent with the findings (up to twice), and an idea of the agency's own th
 reviewer declines is closed as Won't Do, unless a person added or commented on it. Off: a useful idea and a declined task wait.
 
 Outward-facing work (deploy, release, external writes) is never touched at
-either gate: those stay with a person. Every decision is logged on the task.
+either gate. Work that may spend money is never approved to run here, nor, while full
+autonomy is off, work that touches secrets or deletes data: those stay with a person. Every decision is logged on the task.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ from typing import Any, Callable
 
 from tasks.independent_verifier import full_autonomy
 from tasks.models import Task, TaskComment, TaskStatus, discussion
-from tasks.service import TaskWorkflowService, _is_hard_limit, _is_outward_facing
+from tasks.service import TaskWorkflowService, _is_hard_limit, _is_outward_facing, only_a_person_may_approve
 from tasks.store import TaskStore, get_task_store
 from tasks.verification import is_human_actor
 
@@ -209,7 +210,8 @@ async def _decide_gated(task: Task, workflow: TaskWorkflowService) -> tuple[str,
 
 async def _gate_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
     parked = await store.list_awaiting_approval(limit=_SCAN)
-    todo = [t for t in parked if not _is_outward_facing(t) and not _logged(t, DECLINED) and not _logged(t, HELD)]
+    todo = [t for t in parked if not _is_outward_facing(t) and not only_a_person_may_approve(t)
+            and not _logged(t, DECLINED) and not _logged(t, HELD)]
     for task in todo[:_PLAN_CHECKS_PER_PASS]:
         try:
             decision = await _decide_gated(task, workflow)

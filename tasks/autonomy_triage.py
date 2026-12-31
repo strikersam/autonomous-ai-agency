@@ -15,7 +15,8 @@ the parked tasks that don't need a human:
   (same normalised title) — it would only redo work already queued.
 
 Any other task created with ``requires_approval`` on purpose, and anything
-outward-facing (deploy/release/external write), is never touched.
+outward-facing (deploy/release/external write) or that may spend money, touch secrets or
+delete data, is never touched: no fixed rule can judge those.
 
 Decisions are rule-based on purpose: approving work must not hinge on a free-tier
 LLM's judgement, and every decision is written to the task's execution log.
@@ -29,7 +30,7 @@ import re
 from dataclasses import dataclass
 
 from tasks.models import Task
-from tasks.service import TaskWorkflowService, _is_outward_facing
+from tasks.service import TaskWorkflowService, _is_hard_limit, _is_outward_facing
 from tasks.store import TaskStore, _ts_to_float, get_task_store
 
 log = logging.getLogger("qwen-proxy")
@@ -68,7 +69,7 @@ def _triage_may_decide(task: Task) -> bool:
     """Whether this parked task is triage's to decide (else it waits for a human)."""
     from tasks.review_autopilot import HELD
 
-    if _is_outward_facing(task) or any(e.event_type == HELD for e in task.execution_log):
+    if _is_outward_facing(task) or _is_hard_limit(task) or any(e.event_type == HELD for e in task.execution_log):
         return False
     if _was_auto_promoted(task):
         return True

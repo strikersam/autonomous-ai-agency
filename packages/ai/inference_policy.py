@@ -19,7 +19,8 @@ The mode (``packages.config.inference_settings.privacy_mode``) then decides:
 * ``local_only``: local endpoint AND ``local_free``.
 * ``local_first_free_cloud``: ``local_free`` or ``cloud_free_tier``; local endpoints are
   tried first.
-* ``explicit_paid``: no filtering here; the existing paid gates (``ALLOW_PAID_BRAIN``,
+* ``explicit_paid``: no filtering here, except for providers marked ``needs_paid_access`` in
+  the billing file while paid access is off; the existing paid gates (``ALLOW_PAID_BRAIN``,
   the stored provider policy, ``allow_commercial_fallback``) still apply.
 
 A policy that cannot be read fails closed to ``local_only``.
@@ -193,10 +194,25 @@ def classify(provider_id: str, base_url: str = "", model: str | None = None) -> 
     return Classification(pid, row["billing"], local, host, "registry")
 
 
+def _lacks_paid_access(c: Classification) -> bool:
+    """Whether the billing file wants paid access for this provider and it is switched off.
+
+    The host counts too: a provider saved on the dashboard is keyed by the name typed there.
+    """
+    rows = [r for r in _load_registry().values() if r.get("needs_paid_access")]
+    if not any(c.provider_id == r["id"] or (c.host and c.host == r.get("host")) for r in rows):
+        return False
+    from services.brain_failover import paid_providers_allowed
+
+    return not paid_providers_allowed()
+
+
 def decide(c: Classification, mode: str | None = None) -> Decision:
     """Apply *mode* (default: the live one) to a classification."""
     mode = mode or cfg.privacy_mode()
     if mode == cfg.EXPLICIT_PAID:
+        if _lacks_paid_access(c):
+            return Decision(False, "needs paid access, which is switched off", c)
         return Decision(True, "explicit_paid permits every provider", c)
     if mode == cfg.LOCAL_FIRST_FREE_CLOUD:
         if c.billing in (LOCAL_FREE, CLOUD_FREE_TIER):
@@ -235,12 +251,10 @@ def filter_providers(
     kept provider can serve a model the mode forbids.
 
     Order is kept, except that under ``local_first_free_cloud`` local endpoints move to
-    the front. Under ``explicit_paid`` the list is returned untouched.
+    the front. Under ``explicit_paid`` only providers that lack paid access are left out.
     """
     items = list(providers)
     mode = cfg.privacy_mode()
-    if mode == cfg.EXPLICIT_PAID:
-        return items, []
     allowed: list[tuple[bool, T]] = []
     blocked: list[tuple[str, str]] = []
     for p in items:

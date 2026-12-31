@@ -730,8 +730,12 @@ _HARD_LIMIT_RE = re.compile(
     r"|\b(?:secret|secrets|credential|credentials|api[ _-]?keys?|password|passwords|rbac|"
     r"gh_pat|tokens?\W+(?:\w+\W+){0,2}?(?:env|render|vault)|"
     r"(?:grant|give|add|assign)\W+(?:\w+\W+){0,2}?(?:admin|owner|role|permissions?|access)|"
-    r"(?:rotate|revoke)\W+(?:\w+\W+){0,2}?(?:keys?|tokens?|access|secrets?))\b"
-    r"|\b(?:pay|pay for|purchase|buy|subscribe|top up|"
+    r"(?:rotate|revoke)\W+(?:\w+\W+){0,2}?(?:keys?|tokens?|access|secrets?))\b",
+    re.IGNORECASE,
+)
+_SPEND_TAGS = frozenset({"risk:spend", "spend", "billing"})
+_SPEND_RE = re.compile(
+    r"\b(?:pay|pay for|purchase|buy|subscribe|top up|"
     r"(?:change|update|add|set up|enable)\W+(?:\w+\W+){0,2}?(?:billing|payment)\W+(?:plan|method|account|details|card)|"
     r"(?:cancel|start|renew)\W+(?:\w+\W+){0,2}?subscription|"
     r"(?:add|buy|top up)\W+(?:\w+\W+){0,2}?credits?|"
@@ -743,17 +747,42 @@ _HARD_LIMIT_RE = re.compile(
 )
 
 
-def _is_hard_limit(task: Task) -> bool:
-    """True when a task spends money, touches secrets or access, or deletes data."""
-    for tag in (task.tags or []):
-        if str(tag).strip().lower() in _HARD_LIMIT_TAGS:
-            return True
+def _told_to_the_runtime(task: Task) -> str:
     # Everything the runtime can be told: title, description, prompt, and every
     # comment (_compose_instruction sends the last 10, _build_spec the last 20
     # as conversation history). Never truncated.
     comments = [str(getattr(c, "body", "") or "") for c in discussion(task)]
-    text = "\n".join(filter(None, (task.title, task.description, task.prompt, *comments)))
-    return bool(_HARD_LIMIT_RE.search(text))
+    return "\n".join(filter(None, (task.title, task.description, task.prompt, *comments)))
+
+
+def _has_tag(task: Task, tags: frozenset[str]) -> bool:
+    return any(str(tag).strip().lower() in tags for tag in (task.tags or []))
+
+
+def _is_spending(task: Task) -> bool:
+    """True when a task may spend the operator's money."""
+    return _has_tag(task, _SPEND_TAGS) or bool(_SPEND_RE.search(_told_to_the_runtime(task)))
+
+
+def _is_hard_limit(task: Task) -> bool:
+    """True when a task spends money, touches secrets or access, or deletes data."""
+    return (_has_tag(task, _HARD_LIMIT_TAGS) or _is_spending(task)
+            or bool(_HARD_LIMIT_RE.search(_told_to_the_runtime(task))))
+
+
+def only_a_person_may_approve(task: Task) -> bool:
+    """Spending always; secrets, access and deletions only while full autonomy is off (operator, 2026-12-31)."""
+    from tasks.independent_verifier import full_autonomy
+
+    return _is_spending(task) or (_is_hard_limit(task) and not full_autonomy())
+
+
+def _approved_automatically(task: Task) -> bool:
+    """True when the latest approval to run came from the agency itself, not from a person."""
+    for entry in reversed(task.execution_log):
+        if entry.event_type == "approval_decision":
+            return str(entry.actor or "").startswith(("agent:", "system:"))
+    return False
 
 
 async def _brain_is_configured() -> bool:
@@ -940,6 +969,8 @@ class TaskExecutionCoordinator:
         # parks at the gate and sends the Telegram Approve/Reject prompt. A task a
         # human already approved (execution_approved) is left alone.
         hard_limit = _is_hard_limit(task)
+        if hard_limit and _approved_automatically(task) and only_a_person_may_approve(task):
+            task.execution_approved = False
         if (
             not task.requires_approval
             and not task.execution_approved

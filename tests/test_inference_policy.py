@@ -495,3 +495,23 @@ def test_mistral_free_plan_serves_local_first_free_cloud():
     assert c.billing == ip.CLOUD_FREE_TIER
     assert ip.decide(c, LOCAL_FIRST_FREE_CLOUD).allowed
     assert not ip.decide(c, LOCAL_ONLY).allowed
+
+
+# ── DeepSeek charges for use: explicit_paid alone does not allow it (2026-12-31) ──
+
+DEEPSEEK = ProviderConfig(provider_id="deepseek", type="openai", base_url="https://api.deepseek.com/v1",
+                          api_key="test-key", default_model="deepseek-chat")
+RENAMED = ProviderConfig(provider_id="my deepseek", type="openai", base_url="https://api.deepseek.com",
+                         api_key="test-key", default_model="deepseek-chat")
+
+
+@pytest.mark.parametrize("mode,paid,allowed", [
+    ("explicit_paid", False, False), ("explicit_paid", True, True),
+    ("local_first_free_cloud", True, False), ("local_only", True, False),
+])
+def test_deepseek_needs_the_mode_and_paid_access(monkeypatch, mode, paid, allowed):
+    _mode(monkeypatch, mode)
+    monkeypatch.setattr("services.brain_failover.paid_providers_allowed", lambda: paid)
+    for provider in (DEEPSEEK, RENAMED):
+        assert ip.permits(provider.provider_id, provider.base_url, "deepseek-chat") is allowed
+        assert (provider in ip.filter_providers([provider, LOCAL])[0]) is allowed
