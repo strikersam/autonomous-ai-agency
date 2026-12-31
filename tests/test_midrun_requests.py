@@ -129,3 +129,61 @@ async def test_a_request_whose_run_died_only_waits(tmp_path):
         saved = await web.get(task.task_id)
         assert not saved.rerun_requested and saved.pending_agent_run
         assert await web.count_queued() == 1
+
+
+@pytest.mark.anyio
+async def test_closing_after_a_request_still_lets_a_later_comment_reopen_the_task(tmp_path):
+    from tasks.models import TaskUpdateRequest
+
+    async with sqlite_pair(tmp_path) as (worker, web):
+        task = await queued_task(worker)
+
+        async def work(spec):
+            await _follow_up(web, task.task_id)
+            await _call(web, api.update_task, task.task_id, TaskUpdateRequest(status="wont_do"),
+                        SimpleNamespace(), USER)
+            return ok_result(task.task_id)
+
+        await coordinator(worker, FakeRuntime(work)).execute(task.task_id)
+        closed = await web.get(task.task_id)
+        assert closed.status is TaskStatus.WONT_DO and not closed.pending_agent_run
+
+        await _follow_up(web, task.task_id)
+        reopened = await web.get(task.task_id)
+        assert reopened.status is TaskStatus.IN_PROGRESS and reopened.pending_agent_run
+        assert [t.task_id for t in await web.list_pending()] == [task.task_id]
+
+
+@pytest.mark.anyio
+async def test_a_comment_while_the_run_starts_reaches_the_agent(tmp_path, monkeypatch):
+    async with sqlite_pair(tmp_path) as (worker, web):
+        task = await queued_task(worker)
+        runner = coordinator(worker, runtime := FakeRuntime(None))
+        resolve = runner._resolve_agent
+
+        async def resolve_slowly(*args, **kwargs):
+            await _follow_up(web, task.task_id)
+            return await resolve(*args, **kwargs)
+
+        async def work(spec):
+            seen.append("Use the blue logo" in str(vars(spec)))
+            return ok_result(task.task_id)
+
+        seen: list[bool] = []
+        runtime._body = work
+        monkeypatch.setattr(runner, "_resolve_agent", resolve_slowly)
+        await runner.execute(task.task_id)
+        saved = await web.get(task.task_id)
+        assert seen == [True] and "Use the blue logo" in [c.body for c in saved.comments]
+        assert not saved.pending_agent_run  # that run already answered it
+
+
+@pytest.mark.anyio
+async def test_a_comment_on_a_task_at_the_gate_leaves_it_waiting():
+    store = TaskStore(db=None)
+    task = await queued_task(store)
+    task.status, task.pending_agent_run, task.requires_approval = TaskStatus.IN_PROGRESS, False, True
+    await store.update(task)
+    await _follow_up(store, task.task_id)
+    assert not (await store.get(task.task_id)).rerun_requested
+    assert await store.count_queued() == 1

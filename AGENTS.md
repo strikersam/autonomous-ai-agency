@@ -147,6 +147,8 @@ doing as a rider on a behaviour change. `tasks/store.py` divides along its query
 fetching (`_fetch_*`) versus the pure text-analysis helpers (`_extract_*`, `_analyse_text`),
 which need no registry state.
 
+**`tasks/api.py`** (836) was already past the limit on master (832) when `queued` was added to the task totals (2026-12-31). It divides along its read routes (lists, totals) versus the routes that change a task.
+
 **`packages/llm/router.py`** (1,268) and **`services/brain_failover.py`** (1,588) were already past the limit on master (1,246 and 1,539) when 2026-12-05's failover fixes added `_ready_first` and the timed auto-disable. The router divides along candidate building (`_candidates`, `_models_for`, `_limit`, `_ready_first`) versus dispatch; `brain_failover.py` along its kill-switch store versus the legacy `FailoverManager`. Both are standalone refactors, not riders on a production fix.
 
 **`services/e2b_sandbox.py`** (820) was at 815 when 2026-12-13's leak tracing added five lines to `open`/`close`; the tracker itself lives in `services/sandbox_leak_trace.py`. The file divides along the session lifecycle versus the per-tool handlers (`_write_file` … `_git_diff`). **`services/brain_failover.py`** (1,630) grew by the operator-brain hook in `_build_registry`; the lookup lives in `services/operator_brain_provider.py`, and the provider spec table is the natural first split.

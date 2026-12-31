@@ -19,9 +19,17 @@ _PENDING_SCAN = 200
 
 def arm_run(task: Task) -> None:
     """Queue *task*; when an agent has it now, for another run after this one."""
-    if task.status is TaskStatus.IN_PROGRESS and not task.pending_agent_run:
+    parked = task.requires_approval and not task.execution_approved  # no agent has it
+    if task.status is TaskStatus.IN_PROGRESS and not task.pending_agent_run and not parked:
         task.rerun_requested = True
     task.pending_agent_run = True
+
+
+async def save_start(store: Any, task: Task) -> None:
+    """A run's first save: keep comments added since it read the task. It is the run they ask for."""
+    if (stored := await _stored(store, task)) is not None:
+        _add_comments(task, stored)
+    await store.update(task)
 
 
 async def save_running(store: Any, task: Task) -> None:
@@ -33,7 +41,9 @@ async def save_running(store: Any, task: Task) -> None:
 async def finish(store: Any, workflow: Any, task: Task) -> None:
     """Before the run's last save: take over what was added and queue the run asked for."""
     await _take_over(store, task)
-    if task.rerun_requested and task.status is not TaskStatus.WONT_DO:
+    if task.status is TaskStatus.WONT_DO:
+        task.pending_agent_run = False  # closed meanwhile; left on, a later comment would not reopen it
+    elif task.rerun_requested:
         workflow.retry(task, actor="system:coordinator")
     task.rerun_requested = False
 
@@ -50,20 +60,28 @@ async def clear_dead(store: Any, active: set[str]) -> None:
             await store.update(current)
 
 
-async def _take_over(store: Any, task: Task) -> None:
-    from tasks.store import _ts_to_float
-
+async def _stored(store: Any, task: Task) -> Task | None:
     try:
-        stored = await store.get(task.task_id)
+        return await store.get(task.task_id)
     except Exception:
         log.warning("Task %s: could not read what was added during its run", task.task_id, exc_info=True)
-        return
-    if stored is None:
-        return
+        return None
+
+
+def _add_comments(task: Task, stored: Task) -> None:
+    from tasks.store import _ts_to_float
+
     known = {comment.comment_id for comment in task.comments}
     added = [comment for comment in stored.comments if comment.comment_id not in known]
     if added:
         task.comments = sorted([*task.comments, *added], key=lambda c: _ts_to_float(c.created_at))
+
+
+async def _take_over(store: Any, task: Task) -> None:
+    stored = await _stored(store, task)
+    if stored is None:
+        return
+    _add_comments(task, stored)
     if stored.rerun_requested:
         task.rerun_requested = task.pending_agent_run = True
         task.model_preference = stored.model_preference

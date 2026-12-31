@@ -1135,7 +1135,7 @@ class TaskExecutionCoordinator:
                     "model": task.model_preference or (agent.model if agent else None),
                 },
             )
-            await self.store.update(task)
+            await midrun.save_start(self.store, task)
             await _runs.mark(binding, RunState.RUNNING)
 
             may_ship = await _owner_may_ship_code(task.owner_id)
