@@ -7,7 +7,7 @@ checks `GET /api/ping` every minute, day and night.
 | What it sees | What it does |
 |---|---|
 | No good answer three times in a row | asks Altare to `start` the app |
-| Still down 10 minutes later | `restart`, then after 10 more minutes `kill`, then `start` again; slower after the first round |
+| Still down 10 minutes later | `restart`, then after 10 more minutes `kill`, then `start` again; slower after the first round if it never recovers in between |
 | Memory still above 90% after two cleanups | one clean `restart`, at most every 30 minutes |
 | Altare has no room | waits in Altare's line |
 | Altare says no (for example HTTP 401 or 403) | tells you why, and tries again every 30 minutes |
@@ -15,7 +15,7 @@ checks `GET /api/ping` every minute, day and night.
 | Altare is unreachable, overloaded or busy (5xx, 429) | tries every 5 minutes, and tells you after the third time |
 | The host refuses the check itself (403 or 429) for 30 minutes | tells you; it does not restart an app it cannot see |
 
-The same message is repeated at most every six hours. An app that falls over again within
+The same message is repeated at most every six hours, except when the app goes down again after it came back. An app that falls over again within
 10 minutes continues at the next step instead of starting over.
 
 Memory cleanup itself runs in the app (`services/memory_guard.py`), every 3 minutes.
