@@ -5,11 +5,12 @@ comments on most of the agency's pull requests and nothing in the agency read th
 so even a verified one with green checks stayed blocked for good (found 2026-12-31).
 
 The independent verifier now gets the open comments of bots with the change and has to judge
-them. tasks/pr_upkeep.py resolves those that were there when it passed the change. A comment
-made later is judged first. A thread in which anybody but a bot wrote is never touched.
+them. Its verdict names each thread it saw by a fingerprint of the text, and tasks/pr_upkeep.py
+resolves only those. A thread that is new or changed since then is judged first. A thread in which anybody but a bot wrote is never touched.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from typing import Any
@@ -23,8 +24,11 @@ pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage} nodes
 comments(first:50){pageInfo{hasNextPage} nodes{body createdAt author{__typename login}}}}}}}}"""
 _RESOLVE = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"
 _MAX_JUDGED = 20  # with more than this a person looks at the pull request
-_FINDING_CHARS = 700
-_MARKUP = re.compile(r"<!--.*?-->|<details>.*|<[^>]+>", re.DOTALL)
+_FINDING_CHARS = 1500
+# Only known tags: "List<str>" or "x < y" in a finding is text.
+_MARKUP = re.compile(
+    r"<!--.*?-->|</?(?:a|b|br|code|dd|details|div|dl|em|h[1-6]|i|img|p|picture|pre|source|span|strong|sub|summary|sup)"
+    r"(?:\s[^<>]*)?/?>", re.DOTALL | re.IGNORECASE)
 
 
 async def _graphql(token: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
@@ -55,33 +59,40 @@ def only_bots(thread: dict[str, Any]) -> bool:
         (c.get("author") or {}).get("__typename") == "Bot" for c in comments["nodes"])
 
 
+def fingerprint(thread: dict[str, Any]) -> str:
+    """Stands for *thread* with exactly the comments it has now: a reply or an edit changes it."""
+    said = [thread["id"], *(f"{c['createdAt']} {c['body']}" for c in thread["comments"]["nodes"])]
+    return hashlib.sha256("\0".join(said).encode("utf-8", "replace")).hexdigest()[:16]
+
+
 def finding(thread: dict[str, Any]) -> str:
-    """The first comment of *thread* as plain text on one line."""
-    text = " ".join(_MARKUP.sub(" ", thread["comments"]["nodes"][0]["body"] or "").split())
-    return f"{thread.get('path') or 'the change'}: {text[:_FINDING_CHARS]}"
+    """What the bots say in *thread*, as plain text on one line; empty when nothing readable is left."""
+    text = " ".join(_MARKUP.sub(" ", "\n".join(c["body"] or "" for c in thread["comments"]["nodes"])).split())
+    return f"{thread.get('path') or 'the change'}: {text[:_FINDING_CHARS]}" if text else ""
 
 
-async def findings_to_judge(repo: str, number: int, token: str | None) -> list[str]:
-    """The open comments of bots for the verifier; empty when there are none or they cannot be read."""
+async def findings_to_judge(repo: str, number: int, token: str | None) -> dict[str, str]:
+    """The open comments of bots for the verifier, by fingerprint; empty when they cannot all be read."""
     if not token:
-        return []
+        return {}
     try:
-        return [finding(t) for t in await open_threads(repo, number, token) if only_bots(t)][:_MAX_JUDGED]
+        threads = [t for t in await open_threads(repo, number, token) if only_bots(t)]
+        return {fingerprint(t): text for t in threads[:_MAX_JUDGED] if (text := finding(t))}
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         log.warning("Review comments of %s#%s could not be read: %s", repo, number, type(exc).__name__)
-        return []
+        return {}
 
 
-async def settle(repo: str, number: int, token: str, passed_at: str, judged: bool) -> str | None:
-    """Resolve what the passing verdict of *passed_at* covered.
+async def settle(repo: str, number: int, token: str, judged: set[str]) -> str | None:
+    """Resolve the open threads once every one of them is among those *judged* by the passing verdict.
 
-    Returns "resolved", "unjudged" when a bot commented after that verdict or the verdict did
-    not cover the comments, or None when there is nothing to do or a person has to look.
+    Returns "resolved", "unjudged" when the verifier did not see one of them as it is now, or
+    None when there is nothing to do or a person has to look.
     """
     threads = await open_threads(repo, number, token)
     if not threads or len(threads) > _MAX_JUDGED or not all(only_bots(t) for t in threads):
         return None
-    if not judged or any(c["createdAt"] >= passed_at for t in threads for c in t["comments"]["nodes"]):
+    if any(fingerprint(t) not in judged for t in threads):
         return "unjudged"
     for thread in threads:
         await _graphql(token, _RESOLVE, {"id": thread["id"]})

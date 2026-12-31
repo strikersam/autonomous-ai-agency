@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 
+import httpx
 import pytest
 
 from agent.loop import AgentRunner
@@ -36,6 +37,7 @@ class FakeGitHub:
         self.sent: list[tuple[str, str, dict]] = []
         self.others: dict[int, dict] = {}
         self.comments: list[dict] = []
+        self.fails = ""
         self.made = "2099-01-01T00:00:00Z"
         self.checks = {"sha7": "success", "master-sha": "success"}
 
@@ -44,6 +46,8 @@ class FakeGitHub:
 
     async def call(self, method, path, *, params=None, json=None):
         if method != "GET":
+            if self.fails == method:
+                raise httpx.ConnectError("down")
             self.sent.append((method, path, json))
             return {}
         if path.startswith("/pulls/"):
@@ -51,6 +55,8 @@ class FakeGitHub:
         if path == "/branches/master":
             return {"protection": {"required_status_checks": {"contexts": ["Test", "Only on pull requests"]}}}
         if path.endswith("/check-runs"):
+            if not self.checks[path.split("/")[2]]:
+                return {"check_runs": []}
             return {"check_runs": [{"id": 1, "name": "Test", "status": "completed",
                                     "conclusion": self.checks[path.split("/")[2]]}]
                     + ([{"id": 2, "name": "Only on pull requests", "status": "completed", "conclusion": "success"}]
@@ -84,8 +90,8 @@ async def test_only_a_given_up_task_closes_its_pull_request(status, idle, closed
     assert bool(done) is closed
     assert gh.closed == (["/pulls/7"] if closed else [])
     if closed:
-        assert gh.sent[0][1] == "/issues/7/comments" and "Reopen it" in gh.sent[0][2]["body"]
-        assert "verdict" not in gh.sent[0][2]["body"].lower()  # the merge gate reads comments
+        assert gh.sent[1][1] == "/issues/7/comments" and "Reopen it" in gh.sent[1][2]["body"]
+        assert "verdict" not in gh.sent[1][2]["body"].lower()  # the merge gate reads comments
 
 
 @pytest.mark.parametrize("newer, closed", [
@@ -102,6 +108,13 @@ async def test_a_newer_pull_request_of_the_same_task_replaces_the_older(newer, c
     assert not closed or "#9" in done
 
 
+async def test_a_failed_close_leaves_no_comment_behind():
+    gh = FakeGitHub()
+    gh.fails = "PATCH"
+    done, gh = await _close(TaskStatus.WONT_DO, gh=gh)
+    assert done is None and gh.sent == []  # so the next pass tries again
+
+
 async def test_one_that_somebody_reopened_stays_open():
     gh = FakeGitHub()
     gh.comments = [CLOSED]
@@ -112,6 +125,7 @@ async def test_one_that_somebody_reopened_stays_open():
 @pytest.mark.parametrize("on_pr, on_master, made, closed", [
     ("failure", "success", "2001-01-01T00:00:00Z", True),
     ("failure", "failure", "2001-01-01T00:00:00Z", False),  # master is red: not this change's fault
+    ("failure", "", "2001-01-01T00:00:00Z", False),  # nothing ran on master: nobody knows
     ("failure", "success", "2099-01-01T00:00:00Z", False),  # the repair workflows still have time
     ("success", "success", "2001-01-01T00:00:00Z", False),
 ])

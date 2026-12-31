@@ -7,7 +7,7 @@ is now closed, with the reason as a comment, when
 * its task was closed as Won't Do;
 * its task failed and nothing picked it up again for a day;
 * a later run of the same task opened a newer pull request that is open or merged;
-* a check that master requires has failed on it for a day, and does not fail on master too.
+* a check that master requires has failed on it for a day while master is fine.
 
 Which task opened a pull request is never guessed from a link: the task's own run report has to
 name it in its header, and the pull request has to state the same goal. One that somebody opened
@@ -68,7 +68,7 @@ async def _replaced_by(gh: Any, number: int, named: dict[int, set[str]]) -> int 
 
 
 async def _red_for_a_day(gh: Any, pr: dict[str, Any]) -> bool:
-    """Whether a required check has failed on *pr* for a day and does not fail on master too.
+    """Whether a required check has failed on *pr* for a day while master is fine.
 
     Some required checks only run on pull requests, so master never has all of them.
     """
@@ -83,7 +83,9 @@ async def _red_for_a_day(gh: Any, pr: dict[str, Any]) -> bool:
     if not red:
         return False
     master = await required_results(gh, base, (await gh.call("GET", f"/commits/{base}"))["sha"])
-    return any(master.get(name) != "failed" for name in red)
+    # Without a run on master the check is blamed only when the others say that master is fine.
+    only_on_prs = set(master.values()) == {"passed", "missing"}
+    return any(master[name] == "passed" or (master[name] == "missing" and only_on_prs) for name in red)
 
 
 async def _why_close(gh: Any, pr: dict[str, Any], task: Task, named: dict[int, set[str]]) -> str | None:
@@ -106,9 +108,10 @@ async def _was_reopened(gh: Any, number: int) -> bool:
 
 
 async def _close(gh: Any, number: int, why: str) -> None:
+    # Closed first: the comment on one that is still open would read as "somebody reopened it".
+    await gh.call("PATCH", f"/pulls/{number}", json={"state": "closed"})
     await gh.call("POST", f"/issues/{number}/comments", json={
         "body": f"{_CLOSED} {why}. The branch is kept. Reopen it and the agency will not close it again."})
-    await gh.call("PATCH", f"/pulls/{number}", json={"state": "closed"})
 
 
 async def close_one(gh: Any, store: Any, opened: list[dict[str, Any]]) -> str | None:

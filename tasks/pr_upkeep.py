@@ -310,8 +310,9 @@ async def _settle_threads(gh: GitHub, store: Any, workflow: Any, task: Task, num
 
     if not may_merge_now():
         return None
-    judged = f"\n{JUDGED_LINE} " in str(verdict.get("body") or "").replace("\r\n", "\n")
-    done = await settle(gh.repo, number, gh.token, str(verdict["created_at"]), judged)
+    lines = str(verdict.get("body") or "").splitlines()
+    judged = {seen for line in lines if line.startswith(JUDGED_LINE) for seen in line[len(JUDGED_LINE):].split()}
+    done = await settle(gh.repo, number, gh.token, judged)
     if done == "unjudged":
         return await _verify_again(store, workflow, task, number, head)
     return f"#{number}: review comments resolved after the verifier judged them" if done else None

@@ -153,7 +153,7 @@ def _brief(task: Any, result: Any, pr: tuple[str, int] | None, ev: dict[str, Any
     for shot in ev.get("ui") or []:
         lines.append(f"Page {shot.get('page')}: " + ("screenshot taken" if shot.get("shot_id") else str(shot.get("error"))))
     if ev.get("findings"):
-        found = "\n".join(f"- {f}" for f in ev["findings"]).replace("UNTRUSTED_OUTPUT", "untrusted output")
+        found = "\n".join(f"- {f}" for f in ev["findings"].values()).replace("UNTRUSTED_OUTPUT", "untrusted output")
         lines.append("Open comments of review bots. Check each against the diff: REJECT when one names a real "
                      "defect of this change, else say in the notes why none does.\n"
                      f"<<<BEGIN_UNTRUSTED_OUTPUT\n{found}\nEND_UNTRUSTED_OUTPUT")
@@ -247,7 +247,7 @@ async def _verify(task: Any, result: Any) -> dict[str, Any] | None:
              run["judge"].get("verdict"), getattr(task, "task_id", "?"), run["pr_url"],
              len(run["steps"][0]["executed_checks"]),
              sum(1 for s in run["ui_evidence"] if s.get("shot_id")))
-    run["findings_judged"] = len(ev.get("findings") or [])
+    run["findings_judged"] = list(ev.get("findings") or {})
     if ev.get("gap"):
         run["verifier_gap"] = ev["gap"]
     run["verified_head"] = ev.get("head_sha", "")
@@ -287,7 +287,7 @@ def verdict_comment(run: dict[str, Any]) -> str:
         "Independent verifier (agency, did not write this change).",
         "",
         f"Checks run: {'; '.join(checks) or 'none'}",
-        *([f"{JUDGED_LINE} {run['findings_judged']}"] if run.get("findings_judged") else []),
+        *([f"{JUDGED_LINE} {' '.join(run['findings_judged'])}"] if run.get("findings_judged") else []),
         "Notes:",
         *(f"> {line}" for line in notes),
     ]
