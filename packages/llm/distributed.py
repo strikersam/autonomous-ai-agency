@@ -132,7 +132,8 @@ class DistributedRateLimiter:
             self._script = client.register_script(_TOKEN_BUCKET_LUA)
             log.info("llm.distributed: shared rate limiting active")
         except Exception as exc:
-            log.warning("llm.distributed: Redis unavailable (%s) — pacing locally", exc)
+            # Type only: the URL parser's message can quote part of the password.
+            log.warning("llm.distributed: Redis unavailable (%s) — pacing locally", type(exc).__name__)
         return self._redis
 
     def _bucket(self, key: str, rate_per_sec: float, capacity: float) -> _LocalBucket:
@@ -269,7 +270,8 @@ class PersistentQueue:
             self._redis = client
             log.info("llm.distributed: persistent queue active")
         except Exception as exc:
-            log.info("llm.distributed: persistent queue in memory only (%s)", exc)
+            # Type only: the URL parser's message can quote part of the password.
+            log.info("llm.distributed: persistent queue in memory only (%s)", type(exc).__name__)
         return self._redis
 
     async def enqueue(self, request: PersistedRequest) -> str:

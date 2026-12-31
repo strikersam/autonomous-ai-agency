@@ -1,3 +1,7 @@
+# NEXT_ACTION — updated 2026-12-27 (triage routine, branch `claude/nice-brahmagupta-53e9ex`)
+
+**What shipped (PR open):** the Redis address is masked in the shared-state startup log, and `redact_connection_url` / `redact_secrets` cover database passwords holding `/` or `@`. Tests: `tests/test_company_graph_store_credential_redaction.py`. Known limit: `http(s)` addresses keep the narrower rule.
+
 # NEXT_ACTION — updated 2026-12-27 (daily routine, branch `claude/upbeat-goodall-wx94f4`)
 
 **What shipped (PR open):** the `provider_chain` and `company_graph` sections of the Doctor deep scan (`GET /api/diagnostics/deep`) always returned an import error; they now read the env-configured provider chain with real cooldowns, and the company store. Tests: `tests/test_doctor_provider_and_company_checks.py`. Open items: the 2026-12-26 list below (item 2 is now reduced to the two names it still lists).
@@ -9,7 +13,6 @@
 ## Open items found 2026-12-27 (by the independent verifier, not fixed)
 
 1. `handlers/diagnostics.py::_fix_clear_cooldowns` calls `asyncio.run` from the running server loop, so `POST /api/diagnostics/fix` with `clear_cooldowns` always fails, and it returns the exception text to the client.
-2. With a malformed `MONGO_URL` (an unescaped `/` in the password), `redact_connection_url` misses the password and the company store's startup INFO line logs it. Security-relevant (rule 6).
 
 ## Open items (found with `pylint --enable=E1101,E1120,E1123,E0611`, read but not fixed; one fix per run)
 

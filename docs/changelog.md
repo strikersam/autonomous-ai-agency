@@ -4,6 +4,7 @@
 
 ## [Unreleased]
 
+- **Database passwords no longer reach the server log** (2026-12-27). The shared-state startup line logged `REDIS_URL` with its password; it is now masked. Errors about an invalid `REDIS_URL` no longer quote part of it. The masking of database addresses (MongoDB, Redis, PostgreSQL, MySQL, AMQP) also missed a password, or part of one, when it held an unescaped `/` or `@`; both are now hidden, apart from a few unusual shapes such as a blank and a `/` together in free text. When a log text starts with such an address, a piece of the password that looks like a host is hidden too. An address with a named value before an `@` is hidden completely. The same masking covers the audit trail, agent memory and incident reports. If `REDIS_URL` holds a password and old logs were kept or shared, rotate it. Files: `packages/security/redact.py`, `services/shared_state.py`, `packages/llm/distributed.py`.
 - Test fixture comment in `tests/test_state_persistence_offload.py` now states that its fake credential values are not a real credential.
 ### Documentation
 - Add JSON schema definition for routine backlog items in `docs/backlog_schema.md`.
