@@ -224,3 +224,20 @@ async def test_a_failing_measurement_does_not_hide_the_cancellation(recorded):
         with context.record_if_abandoned("m", broken):
             raise asyncio.CancelledError
     assert _row(recorded) == (0, 0, "abandoned")
+
+
+@GENERATORS
+async def test_leaving_after_an_upstream_error_abandoned_nothing(recorded, monkeypatch, make, chunk, end):
+    transport = httpx.MockTransport(lambda _r: httpx.Response(500, content=b"broken"))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: _REAL_CLIENT(transport=transport, **kw))
+    stream = make()
+    async for part in stream:
+        if b"broken" in part or b"api_error" in part:
+            break
+    await stream.aclose()
+    assert recorded == []
+
+
+def test_the_end_marker_needs_no_space():
+    for end in (b"data:[DONE]", b"data: [DONE]", b"data: [DONE]\r"):
+        assert chat_handlers._openai_usage_so_far(_sse_chunk("abcd") + end + b"\n\n")[2] is True

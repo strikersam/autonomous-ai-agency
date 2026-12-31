@@ -545,7 +545,7 @@ def _estimated_completion(text: str, prompt_tokens: int, completion_tokens: int)
 
 def _openai_usage_so_far(buffer: bytes) -> tuple[int, int, bool]:
     """Usage of a stream its client closed, and whether the reply had arrived whole."""
-    whole = any(line.strip() == b"data: [DONE]" for line in buffer.split(b"\n"))
+    whole = any(line.startswith(b"data:") and line[5:].strip() == b"[DONE]" for line in buffer.split(b"\n"))
     text, pt, ct, _tot = _parse_openai_sse(buffer)
     if whole and _STRIP_THINK_TAGS:
         text = _strip_think_blocks(text)  # counted as a stream that was read to its end
@@ -589,10 +589,12 @@ async def _stream_openai_chat(
     buf = bytearray()
     line_buf = bytearray()
     in_think = False
-    with record_if_abandoned(model, lambda: _openai_usage_so_far(bytes(buf))):
+    refused = False
+    with record_if_abandoned(model, lambda: None if refused else _openai_usage_so_far(bytes(buf))):
         async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
             async with client.stream("POST", url, content=body, headers=headers) as resp:
                 if resp.status_code >= 400:
+                    refused = True
                     yield await resp.aread()
                     return
                 async for chunk in resp.aiter_bytes(chunk_size=1024):
@@ -715,10 +717,12 @@ async def _stream_ollama_chat(
     prompt_id: str | None = None,
 ) -> AsyncIterator[bytes]:
     buf = bytearray()
-    with record_if_abandoned(model, lambda: _ollama_usage_so_far(bytes(buf))):
+    refused = False
+    with record_if_abandoned(model, lambda: None if refused else _ollama_usage_so_far(bytes(buf))):
         async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
             async with client.stream("POST", url, content=body, headers=headers) as resp:
                 if resp.status_code >= 400:
+                    refused = True
                     yield await resp.aread()
                     return
                 async for chunk in resp.aiter_bytes(chunk_size=1024):

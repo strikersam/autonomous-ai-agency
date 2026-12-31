@@ -113,11 +113,12 @@ def finish_current(model: str, prompt_tokens: int, completion_tokens: int) -> No
 
 
 @contextmanager
-def record_if_abandoned(model: str, measure: Callable[[], tuple[int, int, bool]]) -> Iterator[None]:
+def record_if_abandoned(model: str, measure: Callable[[], tuple[int, int, bool] | None]) -> Iterator[None]:
     """Record the usage of a stream whose client leaves before the body of the ``with`` ends.
 
     *measure* returns the prompt tokens, the completion tokens, and whether the reply had
-    already arrived whole; that one was not abandoned. The exception always goes on, and
+    already arrived whole; that one was not abandoned. None means that the upstream refused the
+    request: leaving after that records nothing, like reading the error to its end. The exception always goes on, and
     nothing is awaited: this runs while the stream is being cancelled or closed.
 
     The active call is looked up at the start. An abandoned generator may be closed by the
@@ -132,9 +133,11 @@ def record_if_abandoned(model: str, measure: Callable[[], tuple[int, int, bool]]
         raise
 
 
-def _finish_abandoned(call: GatewayCall, model: str, measure: Callable[[], tuple[int, int, bool]]) -> None:
+def _finish_abandoned(call: GatewayCall, model: str, measure: Callable[[], tuple[int, int, bool] | None]) -> None:
     try:
-        prompt_tokens, completion_tokens, whole = measure()
+        if (measured := measure()) is None:
+            return
+        prompt_tokens, completion_tokens, whole = measured
     except Exception as exc:  # noqa: BLE001 - must not replace the exception that ends the stream
         log.warning("Could not measure an abandoned stream: %s", type(exc).__name__)
         prompt_tokens, completion_tokens, whole = 0, 0, False

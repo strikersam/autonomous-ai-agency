@@ -46,18 +46,13 @@ def read_window(text: str, offset: int = 0, limit: int = DEFAULT_LIMIT, seen: in
     """The part of *text* to show: unchanged when all of it fits, else with a notice before it.
 
     *seen* is what the model gets to see of one result (``AGENT_OBSERVATION_MAX_CHARS``). Text and
-    notice together stay within it by default; otherwise the end would be cut while the notice says
-    it was shown. Another *limit* is kept as it is: the edit preview reads whole files that way.
+    notice together stay within it; otherwise the end would be cut while the notice says it was shown.
     """
-    total = len(text)
-    if limit == DEFAULT_LIMIT:
-        limit = min(limit, seen)
+    total, limit = len(text), min(limit, seen)
     if not offset and total <= limit:
         return text
     start = min(offset, total)
-    room = limit
-    if limit in (DEFAULT_LIMIT, seen):
-        room = min(limit, seen - len(_notice(start, start + limit, total + limit)))
+    room = min(limit, seen - len(_notice(start, start + limit, total + limit)))
     end = min(start + room, total)
     return _notice(start, end, total) + text[start:end]
 

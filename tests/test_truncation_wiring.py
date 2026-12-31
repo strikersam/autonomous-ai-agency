@@ -197,3 +197,44 @@ def test_anthropic_sdk_refusal_is_not_swallowed(tmp_path: Path, monkeypatch) -> 
     runner = _sdk_runner(tmp_path, monkeypatch)
     with pytest.raises(FilteredResponseError):
         asyncio.run(runner._chat_text("claude-opus-5-5", [{"role": "user", "content": "plan"}]))
+
+
+def _filtered_role_runner(tmp_path: Path, role: str, replies: list[str]) -> tuple[AgentRunner, list[str | None]]:
+    """A runner that answers with *replies* in turn, except that a filter stops every call as *role*."""
+    from agent.truncation_guard import require_complete
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "notes.txt").write_text("old text\n", encoding="utf-8")
+    runner, roles, queue = AgentRunner(ollama_base="http://localhost:11434", workspace_root=root), [], iter(replies)
+
+    async def chat_text(model, messages, role_=None, **kwargs):
+        asked = kwargs.get("role", role_)
+        roles.append(asked)
+        if asked == role:
+            require_complete("content_filter")
+        return next(queue)
+
+    runner._chat_text = chat_text  # type: ignore[method-assign]
+    return runner, roles
+
+
+_PLAN = '{"goal":"Update notes","steps":[{"id":1,"description":"Replace notes","files":["notes.txt"],"type":"edit"}]}'
+_EDIT = [_PLAN, '{"tool":"finish","args":{"reason":"done"}}', "FILE: notes.txt\nACTION: replace\n```text\nnew text\n```"]
+
+
+def test_a_filtered_verifier_is_not_asked_again(tmp_path: Path) -> None:
+    runner, roles = _filtered_role_runner(tmp_path, "verifier", _EDIT)
+    result = asyncio.run(runner.run(instruction="Update notes", history=[], requested_model=None,
+                                    auto_commit=False, max_steps=3))
+    step = result["steps"][0]
+    assert step["status"] == "failed" and step["failure_phase"] == "verification"
+    assert "content_filter" in step["issues"][0] and roles.count("verifier") == 1
+
+
+def test_a_filtered_judge_is_not_asked_again_and_says_why(tmp_path: Path) -> None:
+    runner, roles = _filtered_role_runner(tmp_path, "judge", [*_EDIT, '{"status":"pass","issues":[]}'])
+    result = asyncio.run(runner.run(instruction="Update notes", history=[], requested_model=None,
+                                    auto_commit=False, max_steps=3))
+    assert result["judge"]["verdict"] == "BLOCKED" and "content_filter" in result["judge"]["notes"]
+    assert roles.count("judge") == 1

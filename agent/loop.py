@@ -1843,7 +1843,7 @@ class AgentRunner:
                         feedback_issues = syntax_issues + [f"verifier_output_invalid: {verif_exc}"]
                         # StopIteration (exhausted mock iterator) or persistent format failure → fail immediately
                         is_exhausted = isinstance(verif_exc, (StopIteration, RuntimeError)) and "StopIteration" in str(verif_exc)
-                        if retries > 2 or is_exhausted:
+                        if retries > 2 or is_exhausted or isinstance(verif_exc, FilteredResponseError):
                             return {
                                 "step_id": step["id"],
                                 "description": step["description"],
@@ -2229,9 +2229,11 @@ class AgentRunner:
 
         if tool == "read_file":
             offset, limit = read_offset(args.get("offset")), _read_limit(args.get("max_chars"))
+            from agent.write_gate import PREVIEW_MAX_CHARS
             from packages.config import settings
 
-            seen = settings.agent_observation_max_chars
+            # Only the edit preview (agent/write_gate.py) asks for more than this: it reads whole files.
+            seen = settings.agent_observation_max_chars if limit <= PREVIEW_MAX_CHARS else limit
             if self._mcp is not None:
                 try:
                     # The sandbox returns the whole file, which the context manager marks when it cuts it.
@@ -3507,10 +3509,13 @@ class AgentRunner:
             {"role": "system", "content": judge_system(step_results, plan)},
             {"role": "user", "content": brief},
         ]
-        outage = False
+        outage, why = False, "Judge produced no valid output after 3 attempts."
         for _ in range(3):
             try:
                 raw = await self._chat_json(judge_model, messages, role="judge")
+            except FilteredResponseError as exc:  # the same prompt would be stopped again
+                outage, why = False, f"Judge gave no verdict: {exc}"
+                break
             except Exception as exc:  # noqa: BLE001 - retried, then BLOCKED below
                 outage = run_resume.is_outage_error(exc)
                 continue
@@ -3520,7 +3525,7 @@ class AgentRunner:
                 return judge, False
         # BLOCKED lets callers surface a clear failure rather than an empty verdict.
         return {"verdict": "BLOCKED", "security": "FAIL", "correctness": "FAIL", "failure_phase": "judge",
-                "notes": "Judge produced no valid output after 3 attempts."}, outage
+                "notes": why}, outage
 
     async def _judge_and_revise(
         self, plan: AgentPlan, step_results: list[dict[str, Any]], commits: list[str],

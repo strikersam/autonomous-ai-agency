@@ -417,7 +417,8 @@ async def _stream_anthropic_sse(
     """Translate Ollama OpenAI SSE stream → Anthropic SSE stream."""
     state = AnthropicStreamTranslator(start_time)
     with record_if_abandoned(
-        local_model, lambda: (state.input_tokens, _estimated_output_tokens(state), state.whole)
+        local_model,
+        lambda: None if state.failed else (state.input_tokens, _estimated_output_tokens(state), state.whole),
     ):
         yield _message_start(msg_id, anthropic_model)
         # aclosing: a client that leaves must close the upstream connection now, not when the

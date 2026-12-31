@@ -119,3 +119,8 @@ def test_a_hostile_reply_is_rejected_quickly(unit):
             assert parse_native_tool_call(f"<tool_call>{tool}{unit * count}x</tool_call>") is None
             parse_native_tool_call(unit * count)
     assert time.perf_counter() - began < 2
+
+
+def test_a_long_files_offset_is_accepted():
+    call = parse_native_tool_call(_glm("read_file", path="a.txt", offset="1011841"))
+    assert call == {"tool": "read_file", "args": {"path": "a.txt", "offset": 1011841}}

@@ -74,10 +74,19 @@ def test_the_notice_survives_the_observation_cap(tmp_path):
 
 def test_an_explicit_max_chars_is_honoured(tmp_path):
     runner, _, text = _runner(tmp_path, 30_000)
-    for limit in (100, 20_000):
-        notice, _, body = _read(runner, max_chars=limit).partition("\n")
-        assert body == text[:limit] and f"{limit} of 30000 characters shown" in notice
-    assert _read(runner, max_chars=30_000) == text
+    notice, _, body = _read(runner, max_chars=100).partition("\n")
+    assert body == text[:100] and "100 of 30000 characters shown" in notice
+
+
+@pytest.mark.parametrize("cap, limit", [(12_000, 20_000), (12_000, 11_900), (12_000, 30_000), (1000, 5000)])
+def test_more_than_the_model_can_see_is_never_claimed(tmp_path, monkeypatch, cap, limit):
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "agent_observation_max_chars_raw", str(cap))
+    runner, _, text = _runner(tmp_path, 30_000)
+    result = _read(runner, max_chars=limit)
+    notice, _, body = result.partition("\n")
+    assert len(result) <= cap and body and text.startswith(body) and f'"offset": {len(body)}' in notice
 
 
 @pytest.mark.parametrize("bad", ["x", -5, None, 0, float("inf")])
