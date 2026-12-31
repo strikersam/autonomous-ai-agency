@@ -163,3 +163,25 @@ def test_the_prompt_names_the_offset(tmp_path):
     prompt = str(build_tool_prompt(goal="g", step={"id": 1, "description": "d", "files": []},
                                    observations=[], remaining_calls=3)[0]["content"])
     assert tool_signatures(prompt)["read_file"] == ["path", "offset"]
+
+
+@pytest.mark.parametrize("cap", [1000, 4000, 12_000, 50_000])
+def test_following_the_notice_skips_nothing_the_model_did_not_see(monkeypatch, cap):
+    import re
+
+    from agent.context_manager import ContextManager
+    from agent.partial_read import read_window
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "agent_observation_max_chars_raw", str(cap))
+    text, got, offset = "".join(f"{n:06d}é" for n in range(4300)), "", 0
+    while offset < len(text):
+        result = read_window(text, offset, seen=settings.agent_observation_max_chars)
+        shown = ContextManager()._cap_recent({"result": result})["result"]
+        assert shown == result  # the context manager had nothing left to cut
+        head, body = shown.split("\n", 1)
+        got += body
+        following = re.search(r'"offset": (\d+)', head)
+        offset = int(following[1]) if following else len(text)
+        assert offset == len(got)
+    assert got == text

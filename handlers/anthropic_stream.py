@@ -128,7 +128,7 @@ class AnthropicStreamTranslator:
     def _add_call(self, call: dict[str, Any]) -> None:
         function = call.get("function") or {}
         call_id, name = str(call.get("id") or ""), str(function.get("name") or "")
-        block = self._find_call(call.get("index"), call_id, name)
+        block = self._find_call(call.get("index"), call_id, name, bool(function.get("arguments")))
         if block is None:
             block = _Block("tool_use", key=call.get("index"))
             self._blocks.append(block)
@@ -138,7 +138,7 @@ class AnthropicStreamTranslator:
         if arguments is not None:
             block.text += arguments if isinstance(arguments, str) else json.dumps(arguments)
 
-    def _find_call(self, key: Any, call_id: str, name: str) -> _Block | None:
+    def _find_call(self, key: Any, call_id: str, name: str, more: bool) -> _Block | None:
         """The block this fragment continues, or None when it begins a new call.
 
         Some servers send whole parallel calls that all carry index 0, or no index;
@@ -151,7 +151,9 @@ class AnthropicStreamTranslator:
                 if call_id == block.call_id:
                     return block
                 continue
-            return None if key is None and name and block.name else block
+            # With an index, a repeated name alone may just accompany every fragment of one call.
+            finished = key is None or (more and bool(block.text.strip()) and block.complete)
+            return None if name and block.name and finished else block
         return None
 
     def _flush(self) -> list[Event]:

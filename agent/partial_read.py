@@ -42,17 +42,22 @@ def _notice(start: int, end: int, total: int) -> str:
             "This line is not part of the file.]\n")
 
 
-def read_window(text: str, offset: int = 0, limit: int = DEFAULT_LIMIT) -> str:
+def read_window(text: str, offset: int = 0, limit: int = DEFAULT_LIMIT, seen: int = DEFAULT_LIMIT) -> str:
     """The part of *text* to show: unchanged when all of it fits, else with a notice before it.
 
-    The default limit is also what one observation may hold, so there the notice is counted
-    in; otherwise its last characters would be cut while the notice says they were shown.
+    *seen* is what the model gets to see of one result (``AGENT_OBSERVATION_MAX_CHARS``). Text and
+    notice together stay within it by default; otherwise the end would be cut while the notice says
+    it was shown. Another *limit* is kept as it is: the edit preview reads whole files that way.
     """
     total = len(text)
+    if limit == DEFAULT_LIMIT:
+        limit = min(limit, seen)
     if not offset and total <= limit:
         return text
     start = min(offset, total)
-    room = limit - len(_notice(start, start + limit, total + limit)) if limit == DEFAULT_LIMIT else limit
+    room = limit
+    if limit in (DEFAULT_LIMIT, seen):
+        room = min(limit, seen - len(_notice(start, start + limit, total + limit)))
     end = min(start + room, total)
     return _notice(start, end, total) + text[start:end]
 

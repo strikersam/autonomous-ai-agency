@@ -230,7 +230,7 @@ def _tool_prompt_messages(
                 "- get_why(target): Architectural decisions from git history for target\n"
                 "- file_index(path='.', max_entries=100)\n"
                 "- head_file(path, lines=50)\n"
-                "- read_file(path, offset=0): A long file is shown in parts; the first line then says how to go on\n"
+                "- read_file(path, offset=0): A long file is shown in parts; go on with offset = the characters shown so far\n"
                 "- list_files(path='.', limit=200)\n"
                 "- search_code(query, limit=20)\n"
                 f"{_tool_output_tool_lines()}"

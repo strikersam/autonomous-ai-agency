@@ -204,3 +204,17 @@ def test_an_upstream_error_is_unchanged(gateway_env):
     message_id = json.loads(raw.splitlines()[1][6:])["message"]["id"]
     assert raw.replace(message_id, "ID") == _OPENING + (
         'event: error\ndata: {"type":"error","error":{"type":"api_error","message":"Upstream error 500"}}\n\n')
+
+
+def test_whole_calls_without_an_id_that_share_an_index_stay_apart(gateway_env):
+    def part(name: str | None, arguments: str) -> dict[str, Any]:
+        function = {"arguments": arguments} | ({"name": name} if name else {})
+        return {"tool_calls": [{"index": 0, "function": function}]}
+
+    def shown(deltas):
+        blocks, _ = _message(_events(gateway_env, deltas, "tool_calls"))
+        return [(name, arguments) for _, name, arguments in _tools(blocks)]
+
+    assert shown([part("R", '{"a":1}'), part("W", '{"a":2}')]) == [("R", {"a": 1}), ("W", {"a": 2})]
+    # A server that repeats the name with every fragment still sends one call.
+    assert shown([part("R", '{"a"'), part("R", ":1}"), part("R", "")]) == [("R", {"a": 1})]

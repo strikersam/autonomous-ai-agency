@@ -2229,15 +2229,18 @@ class AgentRunner:
 
         if tool == "read_file":
             offset, limit = read_offset(args.get("offset")), _read_limit(args.get("max_chars"))
+            from packages.config import settings
+
+            seen = settings.agent_observation_max_chars
             if self._mcp is not None:
                 try:
                     # The sandbox returns the whole file, which the context manager marks when it cuts it.
                     text = await self._mcp.call_tool("read_file", {k: v for k, v in args.items() if k != "offset"})
-                    return read_window(text, offset, limit) if offset else text
+                    return read_window(text, offset, limit, seen) if offset else text
                 except _MCPUnavail:
                     pass
             text = self.tools.read_file(str(args.get("path", "")), None)  # whole, to know its size
-            return read_window(text, offset, limit)
+            return read_window(text, offset, limit, seen)
         if tool == "head_file":
             # head_file is read_file + truncate; route through _mcp when attached.
             if self._mcp is not None:
