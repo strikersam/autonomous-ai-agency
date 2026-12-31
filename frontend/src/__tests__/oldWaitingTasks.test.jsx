@@ -6,7 +6,7 @@
  * said nothing needed the operator.
  */
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('../api', () => ({
   __esModule: true,
@@ -136,6 +136,35 @@ test('an approval the server refuses as unknown is not silent', async () => {
   render(<TaskBoardScreen />);
   fireEvent.click(await screen.findByText(/Approve & release/));
   expect(await screen.findByText(/Not approved/)).toBeTruthy();
+});
+
+describe('tasks in line for an agent are not shown as running', () => {
+  const lane = (label) => screen.getByText(label, { selector: 'span' }).closest('div[style*="min-width"]');
+  const reworked = task('reworked', 'in_progress', 2, { pending_agent_run: true });
+  const running = task('running', 'in_progress', 1, { pending_agent_run: false });
+
+  test.each([['with', 29, '29', '3'], ['without', undefined, '1', '31']])('%s the total from the server', async (_, queued, waiting, active) => {
+    serve([reworked, running], closed, { counts: { in_progress: 32 } });
+    const real = api.API.get.getMockImplementation();
+    api.API.get.mockImplementation((url) => real(url).then((r) => (
+      url === '/api/tasks/counts' ? { data: { ...r.data, queued } } : r)));
+    render(<TaskBoardScreen />);
+    await screen.findByText('Task reworked');
+    await waitFor(() => expect(within(lane('Waiting')).getByText(waiting)).toBeTruthy());
+    expect(within(lane('Waiting')).getByText('Task reworked')).toBeTruthy();
+    expect(within(lane('Waiting')).queryByText('Task running')).toBeNull();
+    expect(within(lane('Running')).getByText('Task running')).toBeTruthy();
+    expect(within(lane('Running')).getByText(active)).toBeTruthy();
+  });
+
+  test('a filter keeps them apart too', async () => {
+    serve([{ ...reworked, priority: 'urgent' }, running], closed);
+    render(<TaskBoardScreen />);
+    await screen.findByText('Task reworked');
+    fireEvent.click(screen.getByText('urgent', { selector: 'button' }));
+    expect(within(lane('Waiting')).getByText('Task reworked')).toBeTruthy();
+    expect(within(lane('Running')).getByText('Empty')).toBeTruthy();
+  });
 });
 
 test('the board never asks for the big page of mixed tasks', async () => {
