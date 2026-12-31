@@ -18,6 +18,14 @@ DEFAULT_LIMIT = 12_000
 _NOTICE = re.compile(r"\[partial read: \d+ of \d+ characters shown,")
 
 
+class PlainRead(int):
+    """A ``max_chars`` that means: exactly this many characters, without a notice.
+
+    The edit preview (agent/write_gate.py) reads whole files with it and refuses longer ones by
+    their length. A model's arguments come from JSON or markup, so it can never ask for this.
+    """
+
+
 def _positive(value: Any, default: int) -> int:
     try:
         number = int(value)
@@ -60,3 +68,8 @@ def read_window(text: str, offset: int = 0, limit: int = DEFAULT_LIMIT, seen: in
 def has_notice(content: str) -> bool:
     """Whether *content* holds a notice, so it was copied from a partial read."""
     return _NOTICE.search(content) is not None
+
+
+def is_partial(text: str) -> bool:
+    """Whether *text* is the answer to a read that showed only part of a file."""
+    return _NOTICE.match(text) is not None

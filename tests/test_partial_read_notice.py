@@ -194,3 +194,34 @@ def test_following_the_notice_skips_nothing_the_model_did_not_see(monkeypatch, c
         offset = int(following[1]) if following else len(text)
         assert offset == len(got)
     assert got == text
+
+
+@pytest.mark.parametrize("size, read", [
+    (999_999, True), (2_000_000, True), (2_000_001, False), (7_999_999, False), (8_400_000, False), (10_000_000, False)])
+def test_the_edit_preview_gets_the_whole_file_or_none(tmp_path, monkeypatch, size, read):
+    from agent.write_gate import PreviewUnavailable, _host_text
+    from packages.config import settings
+
+    for cap in ("1000", "12000", "50000"):
+        monkeypatch.setattr(settings, "agent_observation_max_chars_raw", cap)
+        runner = AgentRunner(ollama_base="http://localhost:1", workspace_root=str(tmp_path))
+        (tmp_path / "a.txt").write_text("x" * size, encoding="utf-8")
+        if read:
+            assert asyncio.run(_host_text(runner, "a.txt")) == "x" * size
+        else:
+            with pytest.raises(PreviewUnavailable):
+                asyncio.run(_host_text(runner, "a.txt"))
+
+
+@pytest.mark.parametrize("asked", [2_000_001, 5_000_000, "3000000"])
+def test_a_model_cannot_ask_for_more_than_it_can_see(tmp_path, asked):
+    runner, _, _ = _runner(tmp_path, 2_500_000)
+    assert len(_read(runner, max_chars=asked)) <= LIMIT
+
+
+def test_a_partial_text_is_never_a_whole_file():
+    from agent.partial_read import read_window
+    from agent.write_gate import PreviewUnavailable, _whole_text
+
+    with pytest.raises(PreviewUnavailable):
+        _whole_text(read_window("x" * 30_000))

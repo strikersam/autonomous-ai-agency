@@ -34,7 +34,7 @@ from agent.write_gate import (
     gated_write,
     queue_proposal,
 )
-from agent.partial_read import has_notice, read_limit as _read_limit, read_offset, read_window
+from agent.partial_read import PlainRead, has_notice, read_limit as _read_limit, read_offset, read_window
 from agent.token_budget import BudgetExceededError, TokenBudget
 from agent.truncation_guard import FilteredResponseError, TruncatedResponseError, is_truncated, require_complete
 from packages.governance.audit import scrub
@@ -2229,11 +2229,9 @@ class AgentRunner:
 
         if tool == "read_file":
             offset, limit = read_offset(args.get("offset")), _read_limit(args.get("max_chars"))
-            from agent.write_gate import PREVIEW_MAX_CHARS
             from packages.config import settings
 
-            # Only the edit preview (agent/write_gate.py) asks for more than this: it reads whole files.
-            seen = settings.agent_observation_max_chars if limit <= PREVIEW_MAX_CHARS else limit
+            seen = settings.agent_observation_max_chars
             if self._mcp is not None:
                 try:
                     # The sandbox returns the whole file, which the context manager marks when it cuts it.
@@ -2242,6 +2240,8 @@ class AgentRunner:
                 except _MCPUnavail:
                     pass
             text = self.tools.read_file(str(args.get("path", "")), None)  # whole, to know its size
+            if isinstance(args.get("max_chars"), PlainRead):
+                return text[:limit]
             return read_window(text, offset, limit, seen)
         if tool == "head_file":
             # head_file is read_file + truncate; route through _mcp when attached.

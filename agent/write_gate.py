@@ -21,6 +21,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from agent.partial_read import PlainRead, is_partial
+
 log = logging.getLogger("qwen-proxy")
 
 WRITE_TOOLS = frozenset({"edit_file", "write_file", "apply_diff"})
@@ -184,7 +186,7 @@ async def _current_text(runner: Any, path: str) -> str:
 async def _host_text(runner: Any, path: str) -> str:
     """The file's text through the governed dispatch; '' only when it is confirmed absent."""
     try:
-        text = await runner._dispatch_tool("read_file", {"path": path, "max_chars": PREVIEW_MAX_CHARS + 1})
+        text = await runner._dispatch_tool("read_file", {"path": path, "max_chars": PlainRead(PREVIEW_MAX_CHARS + 1)})
     except FileNotFoundError:
         return ABSENT
     except Exception as exc:  # noqa: BLE001 - any other failure is "cannot check", never "empty"
@@ -195,7 +197,7 @@ async def _host_text(runner: Any, path: str) -> str:
 def _whole_text(text: Any) -> str:
     if not isinstance(text, str) or text.startswith(("[governance]", "[tool error")):
         raise PreviewUnavailable(str(text)[:200])
-    if _CUT_READ.search(text):  # agent/mcp_client.py marks a result it had to shorten
+    if is_partial(text) or _CUT_READ.search(text):  # the latter: agent/mcp_client.py had to shorten it
         raise PreviewUnavailable("the file is too large to be read whole")
     if len(text) > PREVIEW_MAX_CHARS:
         raise PreviewUnavailable(f"the file is larger than {PREVIEW_MAX_CHARS} characters")
