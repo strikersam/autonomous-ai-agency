@@ -661,3 +661,102 @@ async def test_an_earlier_automatic_approval_does_not_let_such_a_task_run(
         pass
     runs = actor != ra.ACTOR or not waits
     assert bool(reached) is runs and (await store.get(task.task_id)).execution_approved is runs
+
+
+# ── parked for the reviewer without a message: a person hears when that changes ──
+
+@pytest.fixture
+def parked(store, autonomy, monkeypatch):
+    """Dispatch a task that the reviewer decides about; the messages to a person land in ``parked.asked``."""
+    from tasks.service import TaskExecutionCoordinator
+
+    async def dispatch(title="Rotate the API keys", task_id=None):
+        if task_id is None:
+            task_id = (await store.create(Task(owner_id="o@x.com", title=title, agent_id="dev", pending_agent_run=True,
+                                               requires_approval=True))).task_id
+        else:
+            task = await store.get(task_id)
+            task.pending_agent_run = True
+            await store.update(task)
+        await TaskExecutionCoordinator(store=store, agent_store=object(), runtime_manager=object()).execute(task_id)
+        return task_id
+
+    dispatch.asked = []
+    monkeypatch.setattr(TaskExecutionCoordinator, "_notify_execution_gate",
+                        staticmethod(lambda t: dispatch.asked.append(t.task_id)))
+    autonomy(True)
+    _judge(monkeypatch, None)  # no reviewer model answers
+    return dispatch
+
+
+async def test_a_task_the_reviewer_decides_about_sends_no_message(store, parked):
+    await parked()
+    for _ in range(3):
+        await ra.run_review_autopilot(store)
+    assert parked.asked == []
+
+
+@pytest.mark.parametrize("off", ["AGENCY_FULL_AUTONOMY", "AGENCY_REVIEW_AUTOPILOT", "AGENCY_AUTO_TRIAGE"])
+async def test_switching_off_asks_a_person_once_about_what_was_already_parked(store, parked, monkeypatch, off):
+    from packages.config import settings
+
+    task_id = await parked()
+    attr = {"AGENCY_FULL_AUTONOMY": "agency_full_autonomy_raw", "AGENCY_AUTO_TRIAGE": "agency_auto_triage",
+            "AGENCY_REVIEW_AUTOPILOT": "agency_review_autopilot_raw"}[off]
+    monkeypatch.setattr(settings, attr, "false")
+    for _ in range(3):
+        await ra.run_review_autopilot(store)
+    await parked(task_id=task_id)
+    saved = await store.get(task_id)
+    assert parked.asked == [task_id] and not saved.execution_approved
+    assert "human approval" in saved.review_reason
+
+
+async def test_dispatching_again_after_switching_off_asks_a_person(store, parked, autonomy):
+    task_id = await parked()
+    autonomy(False)
+    await parked(task_id=task_id)
+    await ra.run_review_autopilot(store)
+    assert parked.asked == [task_id]
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_a_declined_task_asks_a_person_once(store, parked, autonomy, monkeypatch, on):
+    task_id = await parked("Improve things")
+    autonomy(on)
+    _judge(monkeypatch, "REJECTED")
+    for _ in range(3):
+        await ra.run_review_autopilot(store)
+    await parked(task_id=task_id)
+    assert parked.asked == [task_id]
+
+
+async def test_a_comment_about_spending_after_parking_asks_a_person(store, parked):
+    from tasks.models import TaskComment
+
+    task_id = await parked()
+    task = await store.get(task_id)
+    task.comments.append(TaskComment(author="o@x.com", body="Buy more credits for it"))
+    await store.update(task)
+    await ra.run_review_autopilot(store)
+    assert parked.asked == [task_id]
+
+
+async def test_a_task_parked_before_this_was_recorded_is_not_asked_about_again(store, parked, autonomy):
+    task = _parked("Rotate the API keys")
+    task.add_log("Execution gated", event_type="approval_gate", actor="system:dispatcher", task_status=task.status,
+                 metadata={"gate": "pre_execution", "token": "old"})
+    await store.create(task)
+    autonomy(False)
+    await ra.run_review_autopilot(store)
+    assert parked.asked == []
+
+
+async def test_not_everybody_is_asked_about_at_once(store, parked, autonomy):
+    for n in range(ra._MESSAGES_PER_PASS + 2):
+        await parked(f"Rotate the API keys of service {n}")
+    autonomy(False)
+    await ra.run_review_autopilot(store)
+    assert len(parked.asked) == ra._MESSAGES_PER_PASS
+    await ra.run_review_autopilot(store)
+    assert len(set(parked.asked)) == len(parked.asked) == ra._MESSAGES_PER_PASS + 2

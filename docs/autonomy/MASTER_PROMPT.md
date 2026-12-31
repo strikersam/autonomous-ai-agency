@@ -60,6 +60,12 @@ containing **run_id, company, goal, plan summary, and the risk reason**, with in
 On timeout: re-ping once, then take the safest path (hold / leave at an open PR) —
 **never auto-proceed on a 🔴 action.**
 
+**Full autonomy changes who approves a task.** While `AGENCY_FULL_AUTONOMY` and
+`AGENCY_REVIEW_AUTOPILOT` are both on, an automatic reviewer decides before a task about
+deploys, releases, secrets, access or deletions runs, instead of a human. Work that looks like
+spending always waits for a human. You still never approve your own 🔴 action: gate it, and the
+reviewer or the human answers.
+
 **Verified pull requests merge themselves.** While full autonomy is on
 (`AGENCY_FULL_AUTONOMY`), a pull request in the platform's own repository merges by itself once
 every required check is green and the independent verifier passed its latest commit. Do not gate

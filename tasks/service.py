@@ -736,13 +736,14 @@ _HARD_LIMIT_RE = re.compile(
 _SPEND_TAGS = frozenset({"risk:spend", "spend", "billing"})
 _SPEND_RE = re.compile(
     r"\b(?:pay(?:s|ing)?(?!\W+(?:\w+\W+)?attention\b)(?!\W+(?:off|down|back)\W+(?:\w+\W+){0,3}?debt\b)|"
-    r"purchas(?:e|es|ing)|buy(?:s|ing)?|subscrib(?:e|es|ing)|top(?:ping)?\W+up|"
-    r"(?:spend|order|invest|donate|transfer|send|charge|bid)\b[^.\n]{0,40}?"
+    r"purchas(?:e|es|ing)|buy(?:s|ing)?|subscrib(?:e|es|ing)(?!\W+to\W+(?:\w+\W+){0,2}?(?:events?|topics?|channels?|queues?|webhooks?|streams?)\b)|top(?:ping)?\W+up|"
+    r"(?:spend|order|invest|donate|transfer|send|charge|bid|book)\b[^.\n]{0,40}?"
     r"(?:[$€£]\s?\d+|\d\s?(?:usd|eur|gbp|dollars|euros|pounds))|"
     r"spend\W+(?:\w+\W+){0,2}?money|"
-    r"(?:run|launch|start|boost)\W+(?:\w+\W+){0,3}?(?:ads|ad\W+campaigns?)|"
-    r"order(?:ing)?\W+(?:\w+\W+){0,3}?(?:licen[cs]es?|seats?|domains?|hardware|laptops?|computers?|servers?)|"
-    r"(?:renew|register)\W+(?:\w+\W+){0,3}?domains?|"
+    r"(?:run|launch|start|boost)\W+(?:\w+\W+){0,3}?(?:ads(?!\.txt)|ad\W+campaigns?)|"
+    r"sign(?:ing)?\W+up\W+(?:\w+\W+){0,4}?(?:pro|premium|paid|business|enterprise)\W+(?:plan|tier|account)|"
+    r"order(?:ing)?\W+(?:\w+\W+){0,3}?(?:licen[cs]es?|seats?|domains?(?!\W+(?:tables?|list|names?\W+by|by))|hardware|laptops?|computers?|servers?)|"
+    r"(?:renew|register)\W+(?:\w+\W+){0,3}?domains?(?!\W+(?:models?|events?|class(?:es)?|objects?|services?|handlers?|routes?|types?))|"
     r"charge\W+(?:\w+\W+){0,3}?card|"
     r"hire\W+(?:\w+\W+){0,2}?(?:freelancers?|contractors?|agency|writers?|designers?|developers?)|"
     r"allow_paid_brain\W+(?:to\W+)?(?:true|on|1)|"
@@ -755,7 +756,7 @@ _SPEND_RE = re.compile(
     r"(?!(?:\w+\W+){0,2}?(?:performance|token|time|error|latency|size|step|retry)\W+budget)"
     r"(?:\w+\W+){0,2}?(?:budget|spend|spending)|"
     r"upgrade\W+(?:\w+\W+){0,4}?(?:plan|tier)|"
-    r"paid\W+(?:\w+\W+){0,1}?(?:plan|tier|model|provider)|top up|"
+    r"paid\W+(?:\w+\W+){0,1}?(?:plan|tier|models?|providers?|access|subscription)|top up|"
     r"provision\W+(?:\w+\W+){0,2}?(?:gpu|server|instance|database|db))\b",
     re.IGNORECASE,
 )
@@ -1027,7 +1028,8 @@ class TaskExecutionCoordinator:
             for e in task.execution_log:
                 if e.event_type == "approval_gate":
                     # A changed request needs a new message: the old buttons refuse it.
-                    already_notified = (e.metadata or {}).get("token") == token
+                    seen = e.metadata or {}
+                    already_notified = seen.get("token") == token and seen.get("told", True)
                 elif (
                     e.event_type == "approval_decision"
                     and (e.metadata or {}).get("gate") == "pre_execution"
@@ -1043,7 +1045,7 @@ class TaskExecutionCoordinator:
                 event_type="approval_gate",
                 actor="system:dispatcher",
                 task_status=task.status,
-                metadata={"gate": "pre_execution", "token": token},
+                metadata={"gate": "pre_execution", "token": token, "told": already_notified or not by_reviewer},
             )
             await self.store.update(task)
             if not already_notified and not by_reviewer:

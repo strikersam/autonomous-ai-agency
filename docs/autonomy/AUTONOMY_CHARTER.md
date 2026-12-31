@@ -97,6 +97,11 @@ Three lanes. The orchestrator already exposes the machinery: a run can enter
 - The **first unattended merge on a newly onboarded repo** (until the operator
   confirms its detected delivery policy)
 
+**With full autonomy on** (`AGENCY_FULL_AUTONOMY` and `AGENCY_REVIEW_AUTOPILOT`), an automatic
+reviewer answers this gate before a task about deploys, releases, secrets, access or deletions
+runs. Work that looks like spending, and pull requests touching a protected path, still wait for
+a person. With either switch off a person answers all of them.
+
 ### 🔵 Notify-only FYI — no action required
 - Task started; autonomous-track plan ready
 - Routine completions; daily KPI / health digest

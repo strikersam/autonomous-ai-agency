@@ -222,6 +222,8 @@ def _task(title: str, description: str = "", tags: tuple[str, ...] = ()) -> Task
     "Renew the domain example.com for a year", "Charge the company card for the SEO tool",
     "Set ALLOW_PAID_BRAIN=true so paid models work", "Hire a freelance writer", "Order a laptop",
     "Buying a domain", "Purchasing credits", "Paying the invoice", "Subscribing to Pro", "Transfer 200 euros to the agency",
+    "Sign up for the Pro plan of Ahrefs", "Get a paid subscription to Semrush", "Enable paid access", "Turn on paid providers",
+    "Book a $300 sponsorship", "Subscribe to the newsletter tool",
 ])
 def test_hard_limit_tasks_are_gated(title):
     assert _is_hard_limit(_task(title))
@@ -232,6 +234,7 @@ def test_hard_limit_tasks_are_gated(title):
     "Remove unused import", "Fix flaky scheduler test", "Export billing report",
     "Add a payment reminder template test", "Pay attention to errors in the log", "Paying attention to retries", "Pay off tech debt",
     "Set the performance budget to 200ms", "Order tasks by priority", "Send 5 retries before failing",
+    "Register the domain model", "Order the domains table by name", "Run ads.txt check", "Subscribe to the event bus",
 ])
 def test_ordinary_tasks_are_not_gated(title):
     assert not _is_hard_limit(_task(title))

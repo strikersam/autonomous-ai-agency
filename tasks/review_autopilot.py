@@ -42,11 +42,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from tasks.approval_notice import nobody_was_told, request_token
 from tasks.directive_dedupe import LLM_DIRECTIVE_TAG
 from tasks.independent_verifier import full_autonomy
 from tasks.models import Task, TaskComment, TaskStatus, discussion
 from tasks.service import (
     TaskExecutionCoordinator, TaskWorkflowService, _is_hard_limit, _is_outward_facing, only_a_person_may_approve,
+    reviewer_decides,
 )
 from tasks.store import TaskStore, get_task_store
 from tasks.verification import is_human_actor
@@ -67,6 +69,7 @@ _MAX_UNANSWERED = 3
 _PLAN_CHECKS_PER_PASS = 20
 _RUN_CHECKS_PER_PASS = 2
 _REQUEUES_PER_PASS = 5
+_MESSAGES_PER_PASS = 5  # switching autonomy off must not send a hundred messages at once
 _SCAN = 200
 _PR_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 
@@ -101,10 +104,11 @@ class AutopilotResult:
 
 
 def enabled() -> bool:
-    """Read the live ``AGENCY_REVIEW_AUTOPILOT`` control."""
+    """Whether the autopilot decides: its live ``AGENCY_REVIEW_AUTOPILOT`` control, and the CEO triage that starts it."""
     from packages.config import settings
 
-    return bool(getattr(settings, "agency_review_autopilot", True))
+    return bool(settings.agency_review_autopilot and settings.is_agency_auto_triage_enabled
+                and settings.agency_auto_triage_every_polls > 0)
 
 
 def _logged(task: Task, event_type: str) -> bool:
@@ -227,10 +231,30 @@ async def _gate_pass(store: TaskStore, workflow: TaskWorkflowService, result: Au
             if decision and await _save_if_unchanged(store, task, decision[1]):
                 setattr(result, decision[0], getattr(result, decision[0]) + 1)
                 log.info("Review autopilot: %s %s", decision[0], task.task_id)
-                if decision[0] == "declined" and full_autonomy():  # nobody was asked before
-                    TaskExecutionCoordinator._notify_execution_gate(await store.get(task.task_id) or task)
         except Exception:
             log.exception("Review autopilot: gate decision failed for %s", task.task_id)
+
+
+def _ask_a_person(task: Task) -> None:
+    task.review_reason = "\u23f8 Awaiting human approval before execution (requires_approval)."
+    task.add_log("The reviewer does not decide about this; a person is asked.", event_type="approval_gate", actor=ACTOR,
+                 task_status=task.status, metadata={"gate": "pre_execution", "token": request_token(task), "told": True})
+
+
+async def _tell_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
+    """Ask a person about each task parked for the reviewer who declined it, or no longer decides about it.
+
+    A task is parked without a message while the reviewer decides. Switching full autonomy or this
+    autopilot off, or a new comment about spending, ends that, so this pass also runs with the control off.
+    """
+    parked = await store.list_awaiting_approval(limit=_SCAN)
+    waiting = [t for t in parked if nobody_was_told(t) and not reviewer_decides(t)]
+    for task in waiting[:_MESSAGES_PER_PASS]:
+        try:
+            if await _save_if_unchanged(store, task, _ask_a_person):
+                TaskExecutionCoordinator._notify_execution_gate(await store.get(task.task_id) or task)
+        except Exception:
+            log.exception("Review autopilot: could not ask a person about %s", task.task_id)
 
 
 class _RecordedRun:
@@ -439,13 +463,11 @@ async def _upkeep_pass(store: TaskStore, workflow: TaskWorkflowService, result: 
 
 
 async def run_review_autopilot(store: TaskStore | None = None) -> AutopilotResult:
-    """One pass over both queues. Never raises."""
+    """One pass over both queues; with the control off only the messages to a person. Never raises."""
     result = AutopilotResult()
-    if not enabled():
-        return result
     store = store or get_task_store()
     workflow = TaskWorkflowService(store=store)
-    for step in (_gate_pass, _review_pass, _upkeep_pass):
+    for step in (_gate_pass, _tell_pass, _review_pass, _upkeep_pass) if enabled() else (_tell_pass,):
         try:
             await step(store, workflow, result)
         except Exception:

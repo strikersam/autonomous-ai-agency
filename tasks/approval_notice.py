@@ -31,6 +31,20 @@ def request_token(task: Any) -> str:
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()[:12]
 
 
+def nobody_was_told(task: Any) -> bool:
+    """True when *task* was parked for the review autopilot alone and no person got a message about it.
+
+    Entries written before 2026-12-31 say nothing about it; back then a message was always sent.
+    """
+    told = not any(e.event_type == "review_autopilot_declined" for e in task.execution_log)  # declined, never parked
+    for entry in task.execution_log:
+        if entry.event_type == "approval_gate":
+            told = (entry.metadata or {}).get("told", True)
+        elif entry.event_type == "approval_decision" and (entry.metadata or {}).get("gate") == "pre_execution":
+            told = True
+    return not told
+
+
 def awaits_execution_approval(task: Any) -> bool:
     """True while a person still has to approve *task* before it runs."""
     from tasks.models import TaskStatus
