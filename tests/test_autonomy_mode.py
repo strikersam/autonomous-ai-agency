@@ -223,8 +223,10 @@ def _task(title: str, description: str = "", tags: tuple[str, ...] = ()) -> Task
     "Set ALLOW_PAID_BRAIN=true so paid models work", "Hire a freelance writer", "Order a laptop",
     "Buying a domain", "Purchasing credits", "Paying the invoice", "Subscribing to Pro", "Transfer 200 euros to the agency",
     "Sign up for the Pro plan of Ahrefs", "Get a paid subscription to Semrush", "Enable paid access", "Turn on paid providers",
-    "Do not skip paid providers", "Never avoid paid models", "Don't block paid models", "Stop blocking paid providers",
-    "Skip paid providers and buy credits", "Avoid paid models? No, enable paid models",
+    "Do not skip paid providers", "Don’t skip paid providers", "No longer skip paid models",
+    "Remove the code that blocks paid providers", "Turn off skip paid models", "Set skip paid providers to false",
+    "The router wrongly blocks paid models; allow them", "Do not run without paid models",
+    "Avoid paid models unless the free ones fail",
     "Book a $300 sponsorship", "Subscribe to the newsletter tool",
 ])
 def test_hard_limit_tasks_are_gated(title):
@@ -237,8 +239,6 @@ def test_hard_limit_tasks_are_gated(title):
     "Add a payment reminder template test", "Pay attention to errors in the log", "Paying attention to retries", "Pay off tech debt",
     "Set the performance budget to 200ms", "Order tasks by priority", "Send 5 retries before failing",
     "Register the domain model", "Order the domains table by name", "Run ads.txt check", "Subscribe to the event bus",
-    "Skip paid providers in the router", "Avoid paid models", "Skipping all paid models in the health check",
-    "Run the benchmark without paid models",
 ])
 def test_ordinary_tasks_are_not_gated(title):
     assert not _is_hard_limit(_task(title))

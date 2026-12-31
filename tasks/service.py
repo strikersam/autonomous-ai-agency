@@ -761,11 +761,6 @@ _SPEND_RE = re.compile(
     re.IGNORECASE,
 )
 
-# "Skip paid providers" saves money. Only that phrase is ignored, the rest of the text still counts.
-_NOT_SPENDING_RE = re.compile(
-    r"(?<!not )(?<!n't )(?<!never )(?<!stop )\b(?:skip|avoid|exclude|block|forbid|reject|without)(?:s|ping|ing|ed)? "
-    r"(?:the |all |any )?paid (?:models?|providers?)\b", re.IGNORECASE)
-
 
 def _told_to_the_runtime(task: Task) -> str:
     # Everything the runtime can be told: title, description, prompt, and every
@@ -781,8 +776,7 @@ def _has_tag(task: Task, tags: frozenset[str]) -> bool:
 
 def _is_spending(task: Task) -> bool:
     """True when a task may spend the operator's money."""
-    return _has_tag(task, _SPEND_TAGS) or bool(
-        _SPEND_RE.search(_NOT_SPENDING_RE.sub(" . ", _told_to_the_runtime(task))))
+    return _has_tag(task, _SPEND_TAGS) or bool(_SPEND_RE.search(_told_to_the_runtime(task)))
 
 
 def _is_hard_limit(task: Task) -> bool:

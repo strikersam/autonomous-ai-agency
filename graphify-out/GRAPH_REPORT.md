@@ -1,7 +1,7 @@
 # Graph Report - qwen-server-upkeep  (2026-12-31)
 
 ## Corpus Check
-- 1445 files · ~1,627,286 words
+- 1445 files · ~1,627,249 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 135 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `2d497f3a`
+- Built from commit: `40bd1721`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1289,16 +1289,16 @@
 10. `AuthContext` - 73 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Files that change` --references--> `GateReport`  [INFERRED]
-  docs/plans/2026-10-08-agent-pr-quality-plan.md → agent/pr_gate.py
 - `2.1 Architecture in one picture` --references--> `TaskExecutionCoordinator`  [INFERRED]
   docs/plans/2026-11-14-enterprise-reliability-durable-execution-plan.md → tasks/service.py
-- `Sandbox isolation in production` --references--> `max_depth()`  [INFERRED]
-  docs/configuration-reference.md → packages/config/runs_settings.py
-- `Prime Agent runtime — opt-in external executor` --references--> `RuntimeManager`  [INFERRED]
-  docs/configuration-reference.md → runtimes/manager.py
 - `9. Which runtime adapters run without paid third-party services?` --references--> `RuntimeCapability`  [INFERRED]
   docs/research/local-first-durable-agency-audit.md → runtimes/base.py
+- ``admin_auth.py` checklist` --references--> `AdminIdentity`  [INFERRED]
+  .claude/skills/risky-module-review/SKILL.md → packages/auth/admin.py
+- `Workspace Isolation` --references--> `AgentJobManager`  [INFERRED]
+  docs/architecture/overview.md → agent/job_manager.py
+- `1. Register Runtimes` --references--> `AgentDefinition`  [INFERRED]
+  docs/runbooks/agent-runtime-setup.md → agents/store.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5910,17 +5910,17 @@ Nodes (3): vllm, billing, notes
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `._dispatch_tool`, `_env_int`, `cost_tracker.py`, `urllib_parse`, `portfolio_intelligence.py`, `MCPClient`, `KnowledgeScreen.jsx`, `telegram_bot.py`, `verification.py`, `tasks/service.py`, `File-size exceptions`, `get_task_store`, `onboarding_questions.py`, `seo_api.py`, `register_webhook`, `prompts.py`, `company_api.py`?**
-  _High betweenness centrality (0.032) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `TaskSpec`, `direct_chat.py`, `empirical_verify.py`, `proxy.py`, `failover_client.py`, `ReactScratchpad`, `Agency Core — Progress & Resume Log`, `build_governance_router`, `Competitor Analysis — Autonomous AI Agency`, `._dispatch_tool`, `GitHubTools`, `_run_agent_loop`, `brain.py`, `WorkspaceTools`, `ContextPruner`, `write_gate.py`, `ContextManager`, `loop.py`, `RepoConnection`, `race`, `MCPUnavailableError`, `internal_agent.py`, `backend/server.py`, `prompts.py`, `pr_gate.py`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `policy.py`, `ceo_dispatcher.py`, `CEODispatcher`, `agent/code_mode_connectors.py`, `coordinator.py`, `TokenBudget`, `openai_finish_reason`, `AgentJobRequest`, `judge_brief.py`, `Deploy: FreeBuff Telegram bot (24×7)`, `workflow_orchestrator.py`, `Section-by-Section Acceptance Criteria`, `ContextPruner`, `Session Log`, `brain_liveness.py`, `Evidence-driven verification`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`, `AgentSessionStore`?**
+  _High betweenness centrality (0.030) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.012026726057906459 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `KnowledgeScreen.jsx` to `Glyph`, `ai/router.py`, `api.js`, `SkillsScreen.jsx`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+- **Why does `ScheduleStore` connect `ScheduleStore` to `typing`, `services/background.py`, `RuntimeManager`, `company_cleanup.py`?**
+  _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `TaskSpec` be split into smaller, more focused modules?**
   _Cohesion score 0.030964685615848406 - nodes in this community are weakly interconnected._
-- **Why does `AgentRunner` connect `AgentRunner` to `TaskSpec`, `direct_chat.py`, `empirical_verify.py`, `proxy.py`, `failover_client.py`, `ReactScratchpad`, `Agency Core — Progress & Resume Log`, `build_governance_router`, `Competitor Analysis — Autonomous AI Agency`, `._dispatch_tool`, `GitHubTools`, `_run_agent_loop`, `brain.py`, `WorkspaceTools`, `ContextPruner`, `write_gate.py`, `ContextManager`, `loop.py`, `RepoConnection`, `race`, `MCPUnavailableError`, `internal_agent.py`, `backend/server.py`, `prompts.py`, `pr_gate.py`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `policy.py`, `ceo_dispatcher.py`, `CEODispatcher`, `agent/code_mode_connectors.py`, `coordinator.py`, `TokenBudget`, `openai_finish_reason`, `AgentJobRequest`, `judge_brief.py`, `Deploy: FreeBuff Telegram bot (24×7)`, `workflow_orchestrator.py`, `Section-by-Section Acceptance Criteria`, `ContextPruner`, `Session Log`, `brain_liveness.py`, `Evidence-driven verification`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`, `AgentSessionStore`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `._dispatch_tool`, `_env_int`, `cost_tracker.py`, `urllib_parse`, `portfolio_intelligence.py`, `MCPClient`, `KnowledgeScreen.jsx`, `telegram_bot.py`, `verification.py`, `tasks/service.py`, `File-size exceptions`, `get_task_store`, `onboarding_questions.py`, `seo_api.py`, `register_webhook`, `prompts.py`, `company_api.py`?**
+  _High betweenness centrality (0.014) - this node is a cross-community bridge._
 - **Should `Task` be split into smaller, more focused modules?**
   _Cohesion score 0.035452485672397706 - nodes in this community are weakly interconnected._
