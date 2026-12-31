@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 - Test fixture comment in `tests/test_state_persistence_offload.py` now states that its fake credential values are not a real credential.
+- Fix deep scan provider chain and company graph reporting in `GET /api/diagnostics/deep`.
 ### Documentation
 - Add JSON schema definition for routine backlog items in `docs/backlog_schema.md`.
 
