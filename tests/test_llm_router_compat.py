@@ -248,3 +248,60 @@ def test_legacy_registry_models_are_visible_to_the_new_registry(monkeypatch):
         # Leave no loaded singleton behind for the next test module.
         llm_registry.reset()
         llm_config.reset()
+
+
+# ── Finish reasons ──────────────────────────────────────────────────────────
+
+NATIVE_REASONS = [
+    # native value, OpenAI value, OpenAI value when the reply holds a tool call
+    ("end_turn", "stop", "tool_calls"),
+    ("STOP", "stop", "tool_calls"),
+    ("stop", "stop", "tool_calls"),
+    ("stop_sequence", "stop", "tool_calls"),
+    ("tool_use", "tool_calls", "tool_calls"),
+    ("tool_calls", "tool_calls", "tool_calls"),
+    ("max_tokens", "length", "length"),
+    ("MAX_TOKENS", "length", "length"),
+    ("length", "length", "length"),
+    ("refusal", "content_filter", "content_filter"),
+    ("SAFETY", "content_filter", "content_filter"),
+    ("content_filter", "content_filter", "content_filter"),
+]
+_CALL = ToolCall(id="c1", name="search", arguments="{}")
+
+
+@pytest.mark.parametrize("native, plain, with_tool", [*NATIVE_REASONS, (None, "stop", "tool_calls")])
+def test_body_reports_an_openai_finish_reason(native, plain, with_tool):
+    for calls, expected in (([], plain), ([_CALL], with_tool)):
+        response = LLMResponse(text="x", model="m", provider="p", tool_calls=calls, finish_reason=native)
+        assert openai_body_from_response(response)["choices"][0]["finish_reason"] == expected
+        assert response.finish_reason == native  # the native value stays available
+
+
+async def _streamed_reasons(monkeypatch, chunks):
+    import json
+
+    from packages.llm import gateway
+
+    class FakeRouter:
+        async def stream(self, _request):
+            for chunk in chunks:
+                yield chunk
+
+    monkeypatch.setattr(gateway, "get_router", FakeRouter)
+    frames = [frame async for frame in gateway._stream_sse(request_from_openai_payload({"messages": []}))]
+    assert frames[-1] == "data: [DONE]\n\n"
+    return [json.loads(frame[6:])["choices"][0]["finish_reason"] for frame in frames[:-1]]
+
+
+@pytest.mark.parametrize("native, plain, with_tool", NATIVE_REASONS)
+async def test_stream_reports_an_openai_finish_reason(monkeypatch, native, plain, with_tool):
+    from packages.llm.types import StreamChunk
+
+    end = StreamChunk(finish_reason=native)
+    assert await _streamed_reasons(monkeypatch, [StreamChunk(text="hi"), end]) == [None, plain]
+    # The call arrives in its own chunk, before the one that ends the reply.
+    called = [StreamChunk(tool_calls=[_CALL]), StreamChunk(text="hi"), end]
+    assert await _streamed_reasons(monkeypatch, called) == [None, None, with_tool]
+    assert await _streamed_reasons(
+        monkeypatch, [StreamChunk(tool_calls=[_CALL], finish_reason=native)]) == [with_tool]

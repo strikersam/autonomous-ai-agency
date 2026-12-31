@@ -133,3 +133,8 @@ async def test_nothing_is_resolved_with_autonomy_off(agency, github, switch):  #
     _blocked(agency, github, judged=True)
     switch(False)
     assert await agency() is None and github["resolved"] == []
+
+
+@pytest.mark.timeout(5)
+def test_an_unclosed_tag_does_not_stall_the_server():
+    assert rt.finding(_thread(("Bot", BEFORE, "<a x=" + " " * 65000 + "end"))) == "app.py: <a x= end"

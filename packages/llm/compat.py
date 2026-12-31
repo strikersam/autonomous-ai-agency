@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from packages.ai.finish_reasons import openai_finish_reason
 from packages.llm.config import router_enabled
 from packages.llm.router import get_router
 from packages.llm.types import (
@@ -86,7 +87,9 @@ def openai_body_from_response(response: LLMResponse) -> dict[str, Any]:
         "choices": [{
             "index": 0,
             "message": message,
-            "finish_reason": response.finish_reason or "stop",
+            "finish_reason": openai_finish_reason(
+                response.finish_reason, has_tool_calls=bool(response.tool_calls)
+            ),
         }],
         "usage": response.usage.as_dict(),
         "x_router": {
