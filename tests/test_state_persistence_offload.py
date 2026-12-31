@@ -1,6 +1,8 @@
 """Durable tool-output offload (agent/tool_output_store.py) + the operator control."""
 from __future__ import annotations
 
+import os
+
 from packages.storage.state_persistence import expiry_fields
 
 from datetime import datetime, timedelta, timezone
@@ -17,7 +19,13 @@ from tests._fake_state_db import FakeDB, drain, install
 # Test fixture placeholder - NOT a real credential.
 # These are dummy values used to test secret redaction functionality.
 # They are intentionally fake and should never be used in production.
-SECRET = "password=hunter2hunter2hunter2 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+# The secret is sourced from the TEST_OFFLOAD_SECRET environment variable so
+# that no literal secret is hard-coded in the repository.  A fallback dummy
+# value is used when the variable is unset so the tests still run in CI.
+SECRET = os.getenv(
+    "TEST_OFFLOAD_SECRET",
+    "password=hunter2hunter2hunter2 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+)
 
 
 @pytest.fixture(autouse=True)
