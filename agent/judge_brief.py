@@ -65,7 +65,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset({
 # work because the evidence came later in the text (128 of 546 rejections on 2026-12-31 name clipped text).
 _MIN_RESULT_CHARS = 800
 _MAX_RESULT_CHARS = 12_000
-_FINDINGS_CHARS = 36_000  # shared; with the answers it fits the smallest window of a configured model (32k tokens)
+_FINDINGS_CHARS = 36_000  # shared; with the answers about 23,000 tokens of code, the smallest window is 32,000
 _CONCLUSION_CHARS = 6000  # a finish answer is what the person reads, so the judge gets as much of it
 _ANSWERS_CHARS = 24_000  # shared by all finish answers of a run
 _COMMAND_CHARS = 300
@@ -191,28 +191,31 @@ def _label(obs: dict[str, Any]) -> str:
     args = obs.get("args")
     asked = [f"{'' if key == 'cmd' else key + '='}{redact_secrets(_text(args[key]))}"
              for key in _SHOWN_ARGS if args.get(key)] if isinstance(args, dict) else []
-    return f"{obs.get('tool', '?')}" + (f" `{' '.join(asked)[:_COMMAND_CHARS]}`" if asked else "")
+    # On one line and without backticks, or a file name could pass for another result.
+    shown = " ".join(" ".join(asked).replace("`", "'").split())[:_COMMAND_CHARS]
+    return f"{obs.get('tool', '?')}" + (f" `{shown}`" if shown else "")
 
 
 def _results(step_results: list[dict[str, Any]]) -> list[list[tuple[bool, str, str]]]:
-    """Per step its results as (is an answer, label, redacted text); a repeated result only refers to the first."""
+    """Per step its results as (is an answer, label, redacted text); a repeated one refers to its newest copy."""
     from packages.security.redact import redact_secrets
 
     seen: set[tuple[str, str]] = set()
     steps = []
-    for step in step_results:
+    # Newest first: the oldest are dropped when there is no room, so the copy kept whole must be the newest.
+    for step in reversed(step_results):
         rows = []
-        for obs in step.get("observations") or []:
+        for obs in reversed(step.get("observations") or []):
             if not isinstance(obs, dict):
                 continue
             # Redacted before it is cut: half a key no longer looks like one.
             is_answer, label, body = obs.get("tool") == "finish", _label(obs), redact_secrets(_text(obs.get("result")))
             if not is_answer and len(body) > _MIN_RESULT_CHARS and (label, body) in seen:
-                body = "(the same result as before)"
+                body = "(the same result as a later one)"
             seen.add((label, body))
             rows.append((is_answer, label, body))
-        steps.append(rows)
-    return steps
+        steps.append(rows[::-1])
+    return steps[::-1]
 
 
 def findings(step_results: list[dict[str, Any]]) -> str:
