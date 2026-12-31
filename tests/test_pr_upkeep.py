@@ -430,3 +430,15 @@ async def test_a_finished_pull_request_without_a_verdict_is_verified(agency, mon
     agency.gh.comments.clear()
     assert ("verified" if approved else "sent back") in await agency()
     assert len(asked) == 1 and (await agency.now()).status is (TaskStatus.DONE if approved else TaskStatus.IN_PROGRESS)
+
+
+@pytest.mark.parametrize("on, by, checked", [(OLD, "acme", True), (H, "acme", False), (OLD, "stranger", False)])
+async def test_our_failed_verdict_counts_for_its_commit_only(agency, monkeypatch, on, by, checked):
+    asked = []
+
+    async def verify(task, result):
+        asked.append(task.task_id)
+    monkeypatch.setattr("tasks.independent_verifier.verify", verify)
+    agency.gh.comments[:] = [{**_verdict(on, "REJECTED"), "user": {"login": by}}]
+    await agency()
+    assert bool(asked) is checked

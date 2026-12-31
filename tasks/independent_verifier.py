@@ -41,6 +41,7 @@ PR_RE = re.compile(r"https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)")
 # These runtimes run the agent loop, which has its own judge and checks.
 SELF_JUDGED = frozenset({"internal_agent", "e2b"})
 VERIFIER = "agent:verifier"
+JUDGED_LINE = "Review comments judged:"  # tasks/pr_upkeep.py resolves them after a pass
 _OUTPUT_CHARS = 3000
 _TIMEOUT_S = 600.0
 
@@ -151,6 +152,11 @@ def _brief(task: Any, result: Any, pr: tuple[str, int] | None, ev: dict[str, Any
         lines += [f"Note: {n[:800]}" for n in checks.notes]
     for shot in ev.get("ui") or []:
         lines.append(f"Page {shot.get('page')}: " + ("screenshot taken" if shot.get("shot_id") else str(shot.get("error"))))
+    if ev.get("findings"):
+        found = "\n".join(f"- {f}" for f in ev["findings"]).replace("UNTRUSTED_OUTPUT", "untrusted output")
+        lines.append("Open comments of review bots. Check each against the diff: REJECT when one names a real "
+                     "defect of this change, else say in the notes why none does.\n"
+                     f"<<<BEGIN_UNTRUSTED_OUTPUT\n{found}\nEND_UNTRUSTED_OUTPUT")
     if ev.get("diff"):
         diff = ev["diff"].replace("UNTRUSTED_OUTPUT", "untrusted output")
         lines.append(f"Diff (may be cut):\n<<<BEGIN_UNTRUSTED_OUTPUT\n{diff}\nEND_UNTRUSTED_OUTPUT")
@@ -228,6 +234,11 @@ async def _verify(task: Any, result: Any) -> dict[str, Any] | None:
     if pr and ev.get("gap"):
         # Nobody has seen the change, so there is nothing to judge and no verdict to post.
         return {"judge": {}, "steps": [], "commits": [], "pr_url": f"{pr[0]}/pull/{pr[1]}", "verifier_gap": ev["gap"]}
+    if pr:
+        from tasks.review_threads import findings_to_judge
+
+        repo = pr[0].removeprefix("https://github.com/")
+        ev["findings"] = await findings_to_judge(repo, pr[1], _token_for(pr[0]))
     judge = await _judge(_brief(task, result, pr, ev))
     if judge is None:
         return None
@@ -236,6 +247,7 @@ async def _verify(task: Any, result: Any) -> dict[str, Any] | None:
              run["judge"].get("verdict"), getattr(task, "task_id", "?"), run["pr_url"],
              len(run["steps"][0]["executed_checks"]),
              sum(1 for s in run["ui_evidence"] if s.get("shot_id")))
+    run["findings_judged"] = len(ev.get("findings") or [])
     if ev.get("gap"):
         run["verifier_gap"] = ev["gap"]
     run["verified_head"] = ev.get("head_sha", "")
@@ -275,6 +287,7 @@ def verdict_comment(run: dict[str, Any]) -> str:
         "Independent verifier (agency, did not write this change).",
         "",
         f"Checks run: {'; '.join(checks) or 'none'}",
+        *([f"{JUDGED_LINE} {run['findings_judged']}"] if run.get("findings_judged") else []),
         "Notes:",
         *(f"> {line}" for line in notes),
     ]

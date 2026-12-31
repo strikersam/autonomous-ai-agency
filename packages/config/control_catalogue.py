@@ -997,7 +997,7 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         "5",
         "While this many of the agency's own pull requests are open, it queues no "
         "work that would open another one. Fixes for failing tests and security go "
-        "on. Pull requests that wait for you do not count. 0 = no limit.",
+        "on. Pull requests that wait for you or are older than three days do not count. 0 = no limit.",
         live=True,
         minimum=0,
         maximum=50,

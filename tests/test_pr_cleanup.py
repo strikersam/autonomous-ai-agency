@@ -5,17 +5,26 @@ import time
 
 import pytest
 
+from agent.loop import AgentRunner
+from agent.pr_gate import render_pr_body
 from tasks import pr_cleanup
 from tasks.models import Task, TaskComment, TaskStatus
 from tasks.store import TaskStore
 
 DAY = 24 * 3600
-LINE = "**PR:** https://github.com/acme/shop/pull/{}"
+GOAL = "Fix the cart"
+URL = "https://github.com/acme/shop/pull/{}"
+CLOSED = {"body": "Closed by the agency: its task failed. The branch is kept."}
 
 
-def _pr(number: int, **extra) -> dict:
+def _report(number: int, goal: str = GOAL) -> str:
+    """What a real run writes on its task."""
+    return AgentRunner.__new__(AgentRunner)._build_report(goal, [], ["c1"], URL.format(number))
+
+
+def _pr(number: int, *, goal: str = GOAL, **extra) -> dict:
     repo = {"full_name": "acme/shop"}
-    return {"number": number, "state": "open", "draft": False, "created_at": "2099-01-01T00:00:00Z", "labels": [],
+    return {"body": render_pr_body(goal, None, None, None, []), "number": number, "state": "open", "draft": False, "created_at": "2099-01-01T00:00:00Z", "labels": [],
             "head": {"ref": f"agent/task-{number}", "sha": f"sha{number}", "repo": repo},
             "base": {"ref": "master", "repo": repo}, **extra}
 
@@ -25,21 +34,27 @@ class FakeGitHub:
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, str, dict]] = []
-        self.merged: set[int] = set()
+        self.others: dict[int, dict] = {}
+        self.comments: list[dict] = []
         self.made = "2099-01-01T00:00:00Z"
         self.checks = {"sha7": "success", "master-sha": "success"}
+
+    async def pages(self, path, **params):
+        return self.comments
 
     async def call(self, method, path, *, params=None, json=None):
         if method != "GET":
             self.sent.append((method, path, json))
             return {}
         if path.startswith("/pulls/"):
-            return {"merged_at": "2099-01-02T00:00:00Z" if int(path.rsplit("/", 1)[1]) in self.merged else None}
+            return self.others[int(path.rsplit("/", 1)[1])]
         if path == "/branches/master":
-            return {"protection": {"required_status_checks": {"contexts": ["Test"]}}}
+            return {"protection": {"required_status_checks": {"contexts": ["Test", "Only on pull requests"]}}}
         if path.endswith("/check-runs"):
             return {"check_runs": [{"id": 1, "name": "Test", "status": "completed",
-                                    "conclusion": self.checks[path.split("/")[2]]}]}
+                                    "conclusion": self.checks[path.split("/")[2]]}]
+                    + ([{"id": 2, "name": "Only on pull requests", "status": "completed", "conclusion": "success"}]
+                       if "sha7" in path else [])}
         return {"sha": "master-sha", "commit": {"committer": {"date": self.made}}}
 
     @property
@@ -49,7 +64,7 @@ class FakeGitHub:
 
 async def _close(status: TaskStatus, *, gh=None, opened=None, lines=(7,), idle: float = 2 * DAY, **task):
     store, gh = TaskStore(), gh or FakeGitHub()
-    comments = [TaskComment(author="dev", body=LINE.format(n)) for n in lines]
+    comments = [TaskComment(author="dev", body=_report(n)) for n in lines]
     await store.create(Task(owner_id="system", title="T", status=status, comments=comments, **task))
     for doc in store._mem.values():
         doc["updated_at"] = time.time() - idle
@@ -69,17 +84,29 @@ async def test_only_a_given_up_task_closes_its_pull_request(status, idle, closed
     assert bool(done) is closed
     assert gh.closed == (["/pulls/7"] if closed else [])
     if closed:
-        assert gh.sent[0][1] == "/issues/7/comments" and "can be reopened" in gh.sent[0][2]["body"]
+        assert gh.sent[0][1] == "/issues/7/comments" and "Reopen it" in gh.sent[0][2]["body"]
         assert "verdict" not in gh.sent[0][2]["body"].lower()  # the merge gate reads comments
 
 
-@pytest.mark.parametrize("newer_open, newer_merged, closed", [(True, False, True), (False, True, True), (False, False, False)])
-async def test_a_newer_pull_request_of_the_same_task_replaces_the_older(newer_open, newer_merged, closed):
+@pytest.mark.parametrize("newer, closed", [
+    (_pr(9), True),
+    (_pr(9, state="closed", merged_at="2099-01-02T00:00:00Z"), True),
+    (_pr(9, state="closed"), False),
+    (_pr(9, goal="Something else"), False),
+])
+async def test_a_newer_pull_request_of_the_same_task_replaces_the_older(newer, closed):
     gh = FakeGitHub()
-    gh.merged = {9} if newer_merged else set()
-    done, gh = await _close(TaskStatus.DONE, gh=gh, lines=(7, 9), opened=[_pr(7)] + ([_pr(9)] if newer_open else []))
+    gh.others[9] = newer
+    done, gh = await _close(TaskStatus.DONE, gh=gh, lines=(7, 9))
     assert gh.closed == (["/pulls/7"] if closed else [])
     assert not closed or "#9" in done
+
+
+async def test_one_that_somebody_reopened_stays_open():
+    gh = FakeGitHub()
+    gh.comments = [CLOSED]
+    done, gh = await _close(TaskStatus.WONT_DO, gh=gh)
+    assert done is None and gh.sent == []
 
 
 @pytest.mark.parametrize("on_pr, on_master, made, closed", [
@@ -106,17 +133,33 @@ async def test_other_pull_requests_stay_open(pr):
     assert done is None and gh.sent == []
 
 
-async def test_a_task_that_only_mentions_a_pull_request_does_not_close_it():
+@pytest.mark.parametrize("text", [
+    f"Superseded by PR: {URL.format(7)}",
+    f"**PR:** {URL.format(7)}",
+    f"## Goal: Review **PR:** {URL.format(7)}\n**Applied steps:** 1/1",
+    f"## Goal: Review\n**Applied steps:** 1/1\n\n### Findings\n> {GOAL}\n**PR:** {URL.format(7)}",
+    _report(7, goal="Review the cart"),  # the pull request states another goal
+    _report(7).replace("acme/shop", "other/shop"),
+])
+@pytest.mark.parametrize("status", [TaskStatus.WONT_DO, TaskStatus.FAILED])
+async def test_a_task_that_only_mentions_a_pull_request_does_not_close_it(text, status):
     store, gh = TaskStore(), FakeGitHub()
-    await store.create(Task(owner_id="system", title="T", status=TaskStatus.WONT_DO,
-                            result="See https://github.com/acme/shop/pull/7 and PR: https://github.com/other/x/pull/7"))
+    task = Task(owner_id="system", title="T", status=status, result=text,
+                comments=[TaskComment(author="owner@example.com", body=text)])
+    await store.create(task)
+    store._mem[task.task_id]["updated_at"] = time.time() - 9 * DAY
     assert await pr_cleanup.close_one(gh, store, [_pr(7)]) is None and gh.sent == []
 
 
-def test_the_pattern_reads_what_a_run_reports():
-    from agent.loop import AgentRunner
+async def test_a_comment_naming_a_newer_pull_request_does_not_replace_a_verified_one():
+    store, gh = TaskStore(), FakeGitHub()
+    gh.others[9] = _pr(9)
+    await store.create(Task(owner_id="system", title="T", status=TaskStatus.DONE, result=_report(7),
+                            comments=[TaskComment(author="dev", body=f"Not the related PR: {URL.format(9)}")]))
+    assert await pr_cleanup.close_one(gh, store, [_pr(7)]) is None and gh.sent == []
 
-    url = "https://github.com/acme/shop/pull/7"
-    runner = AgentRunner.__new__(AgentRunner)
-    for text in (runner._build_summary("g", [], [], url), runner._build_report("g", [], [], url)):
-        assert pr_cleanup._opened_by(Task(owner_id="s", title="T", result=text), "acme/shop") == {7}
+
+def test_a_goal_of_several_lines_is_recognised():
+    goal = "Fix the cart\n\nand its tests"
+    task = Task(owner_id="s", title="T", result=_report(7, goal))
+    assert pr_cleanup._is_its_own(_pr(7, goal=goal), pr_cleanup._opened_by(task, "acme/shop")[7])

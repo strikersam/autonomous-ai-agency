@@ -96,7 +96,7 @@ def names_listed_issue(directive: Any, issues: list[dict[str, Any]]) -> bool:
     """Whether the CEO model wrote a directive for one of the open *issues*, which are queued on their own."""
     from tasks.directive_dedupe import LLM_DIRECTIVE_TAG
 
-    if LLM_DIRECTIVE_TAG not in (directive.tags or []):
-        return False
+    if LLM_DIRECTIVE_TAG not in (directive.tags or []) or directive.priority <= 2:
+        return False  # a broken test or a security fix may name the issue it came from
     named = set(re.findall(r"#(\d+)\b", f"{directive.title}\n{directive.instruction}"))
     return any(str(issue["number"]) in named for issue in issues)

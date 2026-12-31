@@ -5,12 +5,13 @@ alone 16 were opened and none merged. While ``AGENCY_MAX_OPEN_PRS`` (live contro
 of them are open, the CEO and the portfolio queue nothing that would open another one. Fixing
 failing tests and security problems goes on, as do reports, which open none.
 
-A pull request that waits for a person (draft, or labelled needs-human) does not count: it
-would stop the agency until somebody looks.
+A pull request that waits for a person (draft, or labelled needs-human) does not count, nor does
+one opened more than three days ago: either could stop the agency until somebody looks.
 """
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -19,6 +20,15 @@ log = logging.getLogger("qwen-proxy")
 
 _WAITS_FOR_A_PERSON = "needs-human"
 _PER_PAGE = 100
+_COUNTS_FOR_S = 3 * 24 * 3600.0
+
+
+def _counts(pr: dict[str, Any]) -> bool:
+    from tasks.store import _ts_to_float
+
+    return (str(pr["head"]["ref"]).startswith("agent/") and not pr.get("draft")
+            and _WAITS_FOR_A_PERSON not in {label["name"] for label in pr.get("labels") or []}
+            and time.time() - _ts_to_float(pr["created_at"]) < _COUNTS_FOR_S)
 
 
 async def _open_agency_prs(repo: str, token: str) -> int:
@@ -32,10 +42,7 @@ async def _open_agency_prs(repo: str, token: str) -> int:
             )
             resp.raise_for_status()
             found = resp.json()
-            count += sum(
-                1 for pr in found
-                if str(pr["head"]["ref"]).startswith("agent/") and not pr.get("draft")
-                and _WAITS_FOR_A_PERSON not in {label["name"] for label in pr.get("labels") or []})
+            count += sum(1 for pr in found if _counts(pr))
             if len(found) < _PER_PAGE:
                 break
     return count

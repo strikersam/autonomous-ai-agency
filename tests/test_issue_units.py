@@ -137,8 +137,10 @@ async def _cycle(monkeypatch, directives, *, full: bool = False) -> list[str]:
 
 async def test_the_model_cannot_queue_a_listed_issue_a_second_time(board, monkeypatch):
     sent = await _cycle(monkeypatch, [_directive("Review issue #2301 and document it"), _directive("Fix issue #23"),
-                                      _directive("Speed up the router")])
-    assert sent == ["issue #2301 item 1: Streaming drops tool calls", "Fix issue #23", "Speed up the router"]
+                                      _directive("Speed up the router"),
+                                      _directive("Fix the failing test from #2301", priority=1)])
+    assert sent == ["issue #2301 item 1: Streaming drops tool calls", "Fix issue #23", "Speed up the router",
+                    "Fix the failing test from #2301"]
 
 
 async def test_only_urgent_work_and_reports_go_out_while_pull_requests_pile_up(board, monkeypatch):
@@ -171,8 +173,10 @@ async def test_an_unreadable_count_does_not_stop_the_agency(monkeypatch):
 
 async def test_only_pull_requests_the_agency_can_move_count(monkeypatch):
     def pr(ref, draft=False, *labels):
-        return {"head": {"ref": ref}, "draft": draft, "labels": [{"name": n} for n in labels]}
-    prs = [pr("agent/a"), pr("agent/b", True), pr("agent/c", False, "needs-human"), pr("claude/d")]
+        return {"head": {"ref": ref}, "draft": draft, "labels": [{"name": n} for n in labels],
+                "created_at": "2027-01-14T08:00:00Z"}
+    monkeypatch.setattr(pr_backlog.time, "time", lambda: 1_800_000_000.0)  # 2027-01-15T08:00Z
+    prs = [{**pr("agent/old"), "created_at": "2027-01-11T08:00:00Z"}, pr("agent/a"), pr("agent/b", True), pr("agent/c", False, "needs-human"), pr("claude/d")]
     transport = pr_backlog.httpx.MockTransport(lambda _r: pr_backlog.httpx.Response(200, json=prs))
     real = pr_backlog.httpx.AsyncClient
     monkeypatch.setattr(pr_backlog.httpx, "AsyncClient", lambda **kw: real(transport=transport, **kw))
