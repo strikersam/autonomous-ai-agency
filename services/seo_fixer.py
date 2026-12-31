@@ -494,6 +494,20 @@ class SeoFixer:
     # site-level file generation (GEO)
     # ------------------------------------------------------------------
 
+    # AI search / answer-engine crawlers that must be explicitly allowed in the
+    # generated robots.txt (the "*" group alone is often rewritten by platforms).
+    _AI_CRAWLER_USER_AGENTS: Tuple[str, ...] = (
+        "GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot",
+        "Claude-SearchBot", "PerplexityBot", "Google-Extended",
+        "Applebot-Extended", "CCBot", "Amazonbot", "meta-externalagent",
+    )
+
+    def _ai_crawler_block(self) -> str:
+        """robots.txt group allowing the AI answer-engine crawlers."""
+        lines = [f"User-agent: {ua}" for ua in self._AI_CRAWLER_USER_AGENTS]
+        lines.append("Allow: /")
+        return "\n".join(lines)
+
     def _fix_site_files(self, html_files: List[Path]) -> None:
         site_name = self.request.site_name or (self.base_url or str(self.repo.name))
 
@@ -501,9 +515,10 @@ class SeoFixer:
         robots_path = self.web_root / "robots.txt"
         if self._enabled("geo_missing_robots_txt") and not robots_path.exists():
             sitemap_line = f"Sitemap: {self.base_url}/sitemap.xml\n" if self.base_url else ""
-            body = "User-agent: *\nAllow: /\n\n" + sitemap_line
+            body = "User-agent: *\nAllow: /\n\n" + self._ai_crawler_block() + "\n" + sitemap_line
             self._record("geo_missing_robots_txt", robots_path, "created",
-                         "generated robots.txt allowing all crawlers and declaring the sitemap",
+                         "generated robots.txt allowing all crawlers (incl. AI search "
+                         "crawlers) and declaring the sitemap",
                          body, new_content=body)
         elif self._enabled("geo_sitemap_not_in_robots") and robots_path.exists() and self.base_url:
             existing = robots_path.read_text(encoding="utf-8", errors="replace")

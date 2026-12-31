@@ -204,3 +204,75 @@ class TestScoping:
                                 include_checks=["image_missing_size_attributes"]))
         content = (tmp_path / "page.html").read_text()
         assert 'width="320" height="200"' in content
+
+
+
+class TestGeGenerators:
+    """Mechanical GEO/AEO generators added for the AI-crawler audit findings."""
+
+    def test_generated_robots_txt_allows_ai_crawlers(self, repo: Path):
+        run_fixes(SeoFixRequest(
+            repo_path=str(repo), base_url="https://example.com", apply=True,
+            include_checks=["geo_missing_robots_txt"],
+        ))
+        robots = (repo / "robots.txt").read_text()
+        assert "User-agent:" in robots
+        assert "Allow: /" in robots
+        assert "Sitemap: https://example.com/sitemap.xml" in robots
+        # AI search/answer-engine crawlers must not be blanket-blocked.
+        assert "Disallow: /" not in robots.replace("Disallow: /api/", "").replace(
+            "Disallow: /v1/", "")
+
+    def test_generated_sitemap_is_well_formed_xml(self, repo: Path):
+        import xml.etree.ElementTree as ET
+
+        run_fixes(SeoFixRequest(
+            repo_path=str(repo), base_url="https://example.com", apply=True,
+            include_checks=["geo_missing_sitemap"],
+        ))
+        root = ET.parse(repo / "sitemap.xml").getroot()
+        ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+        locs = [loc.text for loc in root.findall("sm:url/sm:loc", ns)]
+        assert "https://example.com" in locs
+        assert "https://example.com/about" in locs
+
+    def test_generated_llms_txt_links_pages(self, repo: Path):
+        run_fixes(SeoFixRequest(
+            repo_path=str(repo), base_url="https://example.com",
+            site_name="Example Store", apply=True,
+            include_checks=["geo_missing_llms_txt"],
+        ))
+        llms = (repo / "llms.txt").read_text()
+        assert llms.startswith("# Example Store")
+        assert "https://example.com/about" in llms
+
+    def test_structured_data_helper_emits_json_ld(self, tmp_path: Path):
+        (tmp_path / "index.html").write_text(
+            '<!DOCTYPE html><html><head><title>Example</title></head>'
+            "<body><p>Some copy here that is long enough to be used as a description.</p>"
+            "</body></html>",
+            encoding="utf-8",
+        )
+        run_fixes(SeoFixRequest(
+            repo_path=str(tmp_path), base_url="https://example.com", apply=True,
+            site_name="Example Store",
+            include_checks=["aio_no_structured_data"],
+        ))
+        import json
+        import re
+
+        content = (tmp_path / "index.html").read_text()
+        blocks = re.findall(
+            r'<script type="application/ld\+json">(.*?)</script>', content, re.DOTALL)
+        assert blocks
+        data = json.loads(blocks[0].replace("<\\/", "</"))
+        types = [node["@type"] for node in data["@graph"]]
+        assert "WebPage" in types
+        # a page that already has JSON-LD is never rewritten
+        run_fixes(SeoFixRequest(
+            repo_path=str(tmp_path), base_url="https://example.com", apply=True,
+            include_checks=["aio_no_structured_data"],
+        ))
+        after = (tmp_path / "index.html").read_text()
+        assert len(re.findall(
+            r'<script type="application/ld\+json">', after, re.DOTALL)) == len(blocks)
