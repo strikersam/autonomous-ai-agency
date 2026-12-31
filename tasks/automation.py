@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 from tasks.improvement_throttle import _OPEN
 from tasks.models import TaskStatus, _coerce_ts
-from tasks.models import Task
+from tasks.models import Task, TaskPriority
 from tasks.service import TaskWorkflowService
 from tasks.store import TaskStore, get_task_store
 
@@ -26,6 +27,16 @@ def _still_open(open_tasks: list[Task]) -> str | None:
         if time.time() - (_coerce_ts(task.updated_at) or 0) < _STALE_AFTER_SECONDS:
             return f"its earlier task {task.task_id} is still {task.status.value}"
     return None
+
+
+def _priority(tags: list[str]) -> TaskPriority:
+    """The task priority for the agency's own rank: failing tests are 1 and security is 2.
+
+    The rank was only a tag, so every scheduled task ran as "medium" (2026-12-31). The other
+    ranks stay medium: a low task would never run while new medium ones keep coming.
+    """
+    ranks = [int(t.removeprefix("priority-")) for t in tags if re.fullmatch(r"priority-\d{1,3}", str(t))]
+    return TaskPriority.HIGH if ranks and min(ranks) <= 2 else TaskPriority.MEDIUM
 
 
 def other_run_of_same_schedule(task: Task, other: Task) -> bool:
@@ -83,6 +94,7 @@ class TaskAutomationService:
             tags=job_tags,
             status=getattr(job, "initial_status", None) or getattr(job, "status", None) or TaskStatus.TODO,
             source="scheduler",
+            priority=_priority(job_tags),
             # The store keeps one task per source_id. Naming the previous run lets the schedule
             # go on, and two runs starting at the same moment still make one task.
             source_id=f"{job.job_id}@{last[0].task_id}" if last else job.job_id,

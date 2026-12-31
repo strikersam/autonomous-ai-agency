@@ -493,3 +493,36 @@ def test_a_gap_in_the_sandbox_is_still_not_the_agents_mistake(tmp_path, monkeypa
     assert asyncio.run(runner._empirical_verify_async(["mymod.py"])) == []
     unit = [r for r in runner._last_check_results if r["strategy"] == "unit"]
     assert [r["status"] for r in unit] == ["unavailable"]
+
+
+# ── the agent's own test command ──────────────────────────────────────────────
+
+@pytest.mark.parametrize("cmd, installs", [
+    ("pytest -x", True), ("python3 -m pytest tests/ -q", True), ("cd app && TESTING=true python -m pytest", True),
+    ("timeout 600 pytest -x", True), ("python -m unittest", True),
+    ("cat pytest.ini", False), ("pip install pytest", False), ("ls tests", False), ("python3 -m pip list", False),
+])
+def test_the_agents_own_test_command_finds_the_project_packages(tmp_path, monkeypatch, cmd, installs):
+    """2026-12-31: "verify all tests pass" failed for want of pytest and fastapi: only the later check installed them."""
+    monkeypatch.setattr(settings, "agent_sandbox_install_deps_raw", "true")
+    runner = _sandbox_runner(tmp_path, monkeypatch, [])
+    for _ in range(2):
+        asyncio.run(runner._dispatch_tool_unguarded("run_command", {"cmd": cmd}))
+    ran = runner._mcp.cmds
+    installed = [i for i, c in enumerate(ran) if "-r $f" in c or "pytest --version" in c]
+    assert len(installed) == (2 if installs else 0)  # packages and pytest, once per sandbox
+    assert ran.count(cmd) == 2 and all(i < ran.index(cmd) for i in installed)
+
+
+def test_a_failed_install_does_not_stop_the_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "agent_sandbox_install_deps_raw", "true")
+    runner = _sandbox_runner(tmp_path, monkeypatch, [("-r $f", 1, "no network"), ("pytest --version", 1, "no pip")])
+    asyncio.run(runner._dispatch_tool_unguarded("run_command", {"cmd": "pytest -x"}))
+    assert runner._mcp.cmds[-1] == "pytest -x"
+
+
+def test_nothing_is_installed_with_the_control_off(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "agent_sandbox_install_deps_raw", "false")
+    runner = _sandbox_runner(tmp_path, monkeypatch, [])
+    asyncio.run(runner._dispatch_tool_unguarded("run_command", {"cmd": "pytest -x"}))
+    assert runner._mcp.cmds == ["pytest -x"]

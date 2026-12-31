@@ -162,6 +162,33 @@ async def ensure_dependencies(session: Any) -> str | None:
     return note or None
 
 
+# A test runner where a command starts, so "cat pytest.ini" or "pip install pytest" installs nothing.
+_RUNS_TESTS = re.compile(
+    r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:timeout\s+\S+\s+)?(?:python[\d.]*\s+-m\s+)?(?:pytest|py\.test|unittest|tox)\b")
+
+
+async def _ensure_pytest(session: Any) -> None:
+    await _sh(session, "python3 -m pytest --version >/dev/null 2>&1 || python3 -m pip install -q pytest", 180)
+
+
+async def prepare_test_command(session: Any, cmd: str) -> None:
+    """Install what the project needs before the agent's own first test command in a sandbox.
+
+    Only the check after a change installed anything, so a task like "verify that all tests
+    pass" found no pytest and no project package and could never succeed (2026-12-31).
+    """
+    if not is_sandbox(session) or not _RUNS_TESTS.search(cmd) or not install_deps_enabled():
+        return
+    if getattr(session, "_test_tools_ready", False):
+        return
+    session._test_tools_ready = True  # once per sandbox, also when it fails: the agent sees the error
+    await ensure_dependencies(session)
+    try:
+        await _ensure_pytest(session)
+    except Exception as exc:  # noqa: BLE001 - the command itself then says what is missing
+        log.info("empirical verify: could not install pytest in the sandbox: %s", exc)
+
+
 # Everything changed since the sandbox was seeded, including commits made
 # inside the sandbox and new files the agent created. The base is the commit
 # recorded at seed time; never the root commit, which on a shallow clone is an
@@ -227,7 +254,7 @@ async def verify_in_sandbox(session: Any, py_files: list[str]) -> CheckOutcome:
     note = await ensure_dependencies(session)
     if note:
         result.notes.append(note)
-    await _sh(session, "python3 -m pytest --version >/dev/null 2>&1 || python3 -m pip install -q pytest", 180)
+    await _ensure_pytest(session)
     joined = " ".join(shlex.quote(t) for t in targets)
     cmd = f"TESTING=true python3 -m pytest -x -q {joined}"
     began = time.time()

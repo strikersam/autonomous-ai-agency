@@ -335,3 +335,47 @@ def test_marker_in_a_folder_with_a_colon_is_parsed(tmp_path: Path):
     with patch("agent.improvement_loop.subprocess.run", return_value=out):
         (found,) = ImprovementLoop(repo_root=tmp_path)._scan_todo_fixme()
     assert (found.file_path, found.line_number) == ("./a:b/c.py", 12)
+
+
+def _logged_error(title: str, hours_old: float, issue_id: str = "he_1") -> DetectedIssue:
+    import time
+
+    then = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours_old * 3600))
+    return DetectedIssue(issue_id=issue_id, category=IssueCategory.TODO_FIXME, severity=IssueSeverity.MEDIUM,
+                         title=title, description="From the log", detected_at=then)
+
+
+def test_a_logged_error_that_stayed_away_leaves_the_list(tmp_path: Path, monkeypatch):
+    """2026-12-31: a Telegram error fixed five days earlier was still listed, and had become some 30 tasks."""
+    from agent import self_healing
+
+    monkeypatch.setattr(self_healing, "get_self_healing_agent", lambda: None)
+    loop = ImprovementLoop(repo_root=tmp_path)
+    loop._register_issue(_logged_error("Backend ERROR: llm-wiki \u2014 TELEGRAM_WEBHOOK_ENABLED is set", 49))
+    loop._register_issue(_logged_error("Recurring operational failure (9x in 60m): timeout", 49, "ops-abc"))
+    loop._register_issue(_logged_error("Backend ERROR: llm-wiki \u2014 a new one", 47, "he_2"))
+    loop._register_issue(_logged_error("The login page is blank", 900, "he_3"))  # a person's report stays
+
+    loop._retire_solved_findings()
+
+    assert [i["title"] for i in loop.get_status()["active_issues"]] == [
+        "Backend ERROR: llm-wiki \u2014 a new one", "The login page is blank"]
+
+
+def test_a_logged_error_that_still_occurs_stays_listed(tmp_path: Path, monkeypatch):
+    from agent import self_healing
+
+    healer = self_healing.SelfHealingAgent()
+    monkeypatch.setattr(self_healing, "get_self_healing_agent", lambda: healer)
+    title = "Backend ERROR: llm-wiki \u2014 still broken"
+    healer._make_event(source="manual", title=title, description="", severity="medium", signature="s")
+    healer._events[0].created_at = "2026-01-01T00:00:00Z"
+    loop = ImprovementLoop(repo_root=tmp_path)
+    loop._register_issue(_logged_error(title, 900))
+    healer.note_recurrence("s")
+    loop._retire_solved_findings()
+    assert len(loop.get_status()["active_issues"]) == 1
+
+    healer._events[0].last_recurrence_at = None
+    loop._retire_solved_findings()
+    assert loop.get_status()["active_issues"] == []

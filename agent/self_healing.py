@@ -274,6 +274,12 @@ class SelfHealingAgent:
                 self._regress(event)
             return True
 
+    def last_seen(self, title: str) -> str:
+        """When the problem called *title* last occurred, as far as this process knows; else ``""``."""
+        with self._lock:
+            return max((max(e.created_at, e.last_recurrence_at or "") for e in self._events if e.title == title),
+                       default="")
+
     def mark_fix_landed(self, signature: str) -> bool:
         """Signal that the fix for *signature* has been applied/merged.
 
@@ -469,7 +475,10 @@ class SelfHealingAgent:
             title=event.title,
             description=event.description,
         )
-        loop._register_issue(issue)
+        # The heal is new after every restart; the list is not. One entry per problem:
+        # the CEO reads that list and wrote a "fix the duplicates" task for each copy.
+        if loop._filter_new_issues([issue]):
+            loop._register_issue(issue)
         loop._schedule_fix(issue)
         log.info(
             "SelfHealingAgent: fix dispatched for %s (attempt %d/%d)",

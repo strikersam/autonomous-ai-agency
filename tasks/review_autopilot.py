@@ -22,6 +22,7 @@ by the live ``AGENCY_REVIEW_AUTOPILOT`` control (default on):
 
    An idea from outside whose approved report ends in "NOT USEFUL: <why>" is
    closed as Won't Do with that reason; it is never marked done.
+3. **After a failure.** ``tasks/failed_retry.py`` queues a failed task again, up to three times.
 
 With ``AGENCY_FULL_AUTONOMY`` on (operator, 2026-12-26) nothing here waits for a person:
 an idea judged USEFUL is sent back to be built, a pull request the verifier fails goes back
@@ -39,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -70,6 +72,7 @@ _PLAN_CHECKS_PER_PASS = 20
 _RUN_CHECKS_PER_PASS = 2
 _REQUEUES_PER_PASS = 5
 _MESSAGES_PER_PASS = 5  # switching autonomy off must not send a hundred messages at once
+_GATE_SECONDS = 300  # one plan check can take three minutes; finished work must not wait for twenty of them
 _SCAN = 200
 _PR_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 
@@ -100,6 +103,7 @@ class AutopilotResult:
     wont_do: int = 0
     waiting: int = 0
     not_useful: int = 0
+    retried: int = 0
     notes: list[str] = field(default_factory=list)
 
 
@@ -109,6 +113,14 @@ def enabled() -> bool:
 
     return bool(settings.agency_review_autopilot and settings.is_agency_auto_triage_enabled
                 and settings.agency_auto_triage_every_polls > 0)
+
+
+def agency_reviews(task: Task) -> bool:
+    """Whether this autopilot decides about finished work in review, so nobody has to approve it.
+
+    The same rules as ``_review_pass`` and ``_review_one``.
+    """
+    return enabled() and (full_autonomy() or not (_is_outward_facing(task) or _proposal(task)))
 
 
 def _logged(task: Task, event_type: str) -> bool:
@@ -225,7 +237,10 @@ async def _gate_pass(store: TaskStore, workflow: TaskWorkflowService, result: Au
     parked = await store.list_awaiting_approval(limit=_SCAN)
     todo = [t for t in parked if not only_a_person_may_approve(t)
             and not _logged(t, DECLINED) and not _logged(t, HELD)]
+    started = time.monotonic()
     for task in todo[:_PLAN_CHECKS_PER_PASS]:
+        if time.monotonic() - started > _GATE_SECONDS:
+            break
         try:
             decision = await _decide_gated(task, workflow)
             if decision and await _save_if_unchanged(store, task, decision[1]):
@@ -336,11 +351,25 @@ def _failed_verdict_reason(task: Task) -> str:
     return f"Verification failed: {defects or (v.notes if v else '') or 'no detail given'}"
 
 
-def _requeue(workflow: TaskWorkflowService) -> Apply:
+_FOR_A_PERSON = re.compile(r"(?:,? or|\.)? check the (?:result|page) yourself(?=\.)", re.IGNORECASE)
+
+
+def _why_unproven(task: Task) -> str:
+    """Why the approval of the latest run did not count, as logged when it ended; else ``""``."""
+    for entry in reversed(task.execution_log):
+        if entry.event_type == "verification_unbacked":
+            return _FOR_A_PERSON.sub("", entry.message)
+        if entry.event_type == "execution_context":
+            break
+    return ""
+
+
+def _requeue(workflow: TaskWorkflowService, why: str = "") -> Apply:
     """One fresh run, verified by the agent loop's judge.
 
     An approval to evaluate an idea is not one to build it: something risky goes back to the gate. When the report names something to build
     only a person may approve (``only_a_person_may_approve``), the task waits for one (``HELD``).
+    *why* is what the last run left unproven; the next run reads it as a comment.
     """
     def apply(task: Task) -> None:
         task.add_log("Review autopilot sent this back for one fresh, verified run", event_type=REQUEUED,
@@ -352,6 +381,10 @@ def _requeue(workflow: TaskWorkflowService) -> Apply:
         if _proposal(task) and only_a_person_may_approve(task):
             task.add_log("Building this may spend money, touch secrets or delete data: a person has to approve it",
                          event_type=HELD, actor=ACTOR, task_status=task.status)
+        if why:  # last: _proposal() reads the newest comment
+            task.comments.append(TaskComment(author=ACTOR, body=(
+                "The last run did not prove the work, so it does not count yet. Do the work that is missing and show "
+                f"the proof: run the tests or checks and include their output.\nWhy it did not count: {why[:1500]}")))
     return apply
 
 
@@ -436,7 +469,7 @@ async def _review_one(task: Task, workflow: TaskWorkflowService,
         if budget["requeues"] <= 0:
             return None
         budget["requeues"] -= 1
-        return "requeued", _requeue(workflow)
+        return "requeued", _requeue(workflow, _why_unproven(task))
     why = "still unverified after a fresh run" if _logged(task, REQUEUED) else "nothing the verifier can check"
     return "failed", _fail(workflow, f"Could not be verified: {why}")
 
@@ -456,6 +489,12 @@ async def _review_pass(store: TaskStore, workflow: TaskWorkflowService, result: 
             log.exception("Review autopilot: review decision failed for %s", task.task_id)
 
 
+async def _retry_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
+    from tasks.failed_retry import retry_failed_tasks
+
+    result.retried += await retry_failed_tasks(store, workflow)
+
+
 async def _upkeep_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
     from tasks.pr_upkeep import keep_mergeable
 
@@ -467,7 +506,8 @@ async def run_review_autopilot(store: TaskStore | None = None) -> AutopilotResul
     result = AutopilotResult()
     store = store or get_task_store()
     workflow = TaskWorkflowService(store=store)
-    for step in (_gate_pass, _tell_pass, _review_pass, _upkeep_pass) if enabled() else (_tell_pass,):
+    # Finished work first: it used to wait until every new idea had been judged.
+    for step in (_review_pass, _retry_pass, _gate_pass, _tell_pass, _upkeep_pass) if enabled() else (_tell_pass,):
         try:
             await step(store, workflow, result)
         except Exception:

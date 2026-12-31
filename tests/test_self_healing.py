@@ -114,3 +114,15 @@ async def test_dispatch_with_improvement_loop(tmp_path):
 
     # Restore
     set_improvement_loop(get_improvement_loop())
+
+
+@pytest.mark.asyncio
+async def test_a_problem_already_on_the_list_is_not_listed_twice(tmp_path, monkeypatch):
+    """Each restart starts with a new healer and filed every recurring log error once more."""
+    from agent import improvement_loop
+
+    loop = improvement_loop.ImprovementLoop(repo_root=tmp_path, scan_interval_hours=24)
+    monkeypatch.setattr(improvement_loop, "get_improvement_loop", lambda: loop)
+    for _ in range(3):
+        await SelfHealingAgent().on_manual_report("Backend ERROR: llm-wiki", "same line", signature="s")
+    assert len(loop.get_status()["active_issues"]) == 1
