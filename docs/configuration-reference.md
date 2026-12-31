@@ -459,6 +459,8 @@ the 512MB free-instance OOM ceiling.
 | `MEMORY_GUARD_INTERVAL_SEC` | `180` | How often the memory guard sweeps, floored at 30s so a bad value cannot busy-loop. A trim is microseconds, so the cost is negligible. |
 | `WATCHDOG_ENABLED` | `true` | The [uptime watchdog](runbooks/uptime-watchdog.md) on Cloudflare may start or restart the app. Turn it off a few minutes before you stop the app on purpose. Also in Settings → Platform controls. |
 | `MEMORY_RESTART_PERCENT` | `90` | When memory is still above this share of the container's limit after two cleanups in a row, the watchdog restarts the app. 0 = never. Needs `MEMORY_GUARD_ENABLED`. |
+| `ALTARE_POWER_TOKEN` | — | **Cloudflare Worker secret, not a backend variable.** Altare token with only `servers:power`, used by the uptime watchdog. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` on the Worker switch on its messages. |
+| `ALTARE_TEAM_ID`, `ALTARE_APP_ID`, `BACKEND_ORIGIN` | in `wrangler.jsonc` | Which app the watchdog checks and starts. Worker variables. |
 | `DISK_GUARD_ENABLED` | `true` | Deletes task folders whose run has ended, at startup and regularly, and refuses a new task while the disk is nearly full (task folders over budget, app above 85% of the plan, or under 500 MB free). Off: only the startup cleanup runs. Also in Settings → Platform controls. |
 | `DISK_GUARD_INTERVAL_SEC` | `600` | Seconds between two cleanups (60–86400). |
 | `TASK_DISK_BUDGET_MB` | `5120` | The most all task folders together may use (at least 256). |

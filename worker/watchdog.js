@@ -9,9 +9,10 @@
  */
 const MINUTE = 60_000;
 const PROBE_TIMEOUT_MS = 25_000;
-const CONFIRM_FAILURES = 3;      // about three minutes; a normal deploy restart is shorter
-const BLOCKED_WAIT = 30 * MINUTE; // Altare refused: asking faster does not help
-const MEMORY_WAIT = 30 * MINUTE;
+const CONFIRM = 3;                 // checks in a row; a normal deploy restart is shorter
+const STABLE = 10 * MINUTE;        // up this long: the incident is over
+const RETRY_WAIT = 5 * MINUTE;
+const LONG_WAIT = 30 * MINUTE;
 const REMIND_EVERY = 6 * 60 * MINUTE;
 // Tried in this order while the app stays down. `start` first: it is harmless when the
 // app is only slow. `kill` is for a process that ignores a clean stop.
@@ -21,13 +22,16 @@ const STEPS = [
   { signal: 'kill', wait: 2 * MINUTE },
 ];
 
-export const freshState = () => ({ failures: 0, downSince: 0, attempts: 0, nextAt: 0, paused: false, toldAt: 0, blocked: '' });
+// One incident lasts from the first failed check until the app was up for STABLE, so an
+// app that keeps falling over climbs the steps instead of starting at the first one again.
+const NO_INCIDENT = { failures: 0, good: 0, upSince: 0, downSince: 0, attempts: 0, retries: 0, nextAt: 0, told: '', toldAt: 0, saidBack: false };
+export const freshState = () => ({ ...NO_INCIDENT, paused: false, unknown: 0, memoryAt: 0, memoryTold: '', memoryToldAt: 0 });
 
 /** What the backend's answer means: up, down, or unknown (its edge refused this request). */
 export async function probe(origin, fetcher = fetch) {
   try {
     const r = await fetcher(origin + '/api/ping', { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-    if (r.status === 403 || r.status === 429) return { status: 'unknown' };
+    if (r.status === 403 || r.status === 429) return { status: 'unknown', detail: `HTTP ${r.status}` };
     if (r.status !== 200) return { status: 'down', detail: `HTTP ${r.status}` };
     const body = await r.json();
     if (body.pong !== true) return { status: 'down', detail: 'unexpected answer' };
@@ -37,46 +41,69 @@ export async function probe(origin, fetcher = fetch) {
   }
 }
 
+/** Adds a message, unless the same one was sent in the last six hours. */
+function tell(state, key, message, now, slot = 'told') {
+  if (state[slot] === key && now - state[`${slot}At`] < REMIND_EVERY) return { state, message: null };
+  return { state: { ...state, [slot]: key, [`${slot}At`]: now }, message };
+}
+
+function whenUp(state, seen, now) {
+  let next = { ...state, failures: 0, unknown: 0, good: state.good + 1, upSince: state.upSince || now, paused: seen.paused };
+  let message = null;
+  if (next.told && !next.saidBack && next.good >= CONFIRM) {
+    next.saidBack = true;
+    message = `The agency is back. It was unstable or down for ${Math.max(1, Math.round((next.upSince - next.downSince) / MINUTE))} minutes.`;
+  }
+  if (now - next.upSince >= STABLE) next = { ...next, ...NO_INCIDENT, good: next.good, upSince: next.upSince };
+  const restart = seen.restart && !seen.paused && now >= next.memoryAt;
+  return { state: next, signal: restart ? 'restart' : null, reason: 'memory', message };
+}
+
 /** Pure decision: the next state, the power signal to send (or null) and what to tell. */
 export function decide(state, seen, now) {
-  if (seen.status === 'unknown') return { state, signal: null, message: null };
-  if (seen.status === 'up') {
-    const recovered = state.failures >= CONFIRM_FAILURES
-      ? `The agency is back after ${Math.max(1, Math.round((now - state.downSince) / MINUTE))} minutes.` : null;
-    const next = { ...freshState(), paused: seen.paused, nextAt: recovered ? 0 : state.nextAt };
-    if (seen.restart && !seen.paused && now >= next.nextAt) {
-      return { state: next, signal: 'restart', reason: 'memory', message: recovered };
-    }
-    return { state: next, signal: null, message: recovered };
+  if (seen.status === 'up') return whenUp(state, seen, now);
+  if (seen.status === 'unknown') {
+    const next = { ...state, unknown: state.unknown + 1 };
+    if (next.unknown < 30) return { state: next, signal: null, message: null };
+    return { signal: null, ...tell(next, 'blind', `The watchdog cannot see the agency: its host refuses the check (${seen.detail}).`, now) };
   }
-  const next = { ...state, failures: state.failures + 1, downSince: state.downSince || now };
-  // nextAt may still hold the pause after a memory restart. That must not delay recovery.
-  if (state.failures === 0) next.nextAt = 0;
-  if (next.paused || next.failures < CONFIRM_FAILURES || now < next.nextAt) return { state: next, signal: null, message: null };
+  const next = { ...state, unknown: 0, good: 0, upSince: 0, failures: state.failures + 1, downSince: state.downSince || now };
+  if (next.paused || next.failures < CONFIRM || now < next.nextAt) return { state: next, signal: null, message: null };
   return { state: next, signal: STEPS[next.attempts % STEPS.length].signal, reason: 'down', message: null };
+}
+
+function settleMemory(state, result, now) {
+  const next = { ...state, memoryAt: now + (result.kind === 'retry' ? RETRY_WAIT : LONG_WAIT) };
+  if (result.kind === 'sent') return tell(next, 'sent', 'Memory stayed nearly full after a cleanup, so the agency was restarted.', now, 'memoryTold');
+  if (result.kind === 'queued' || result.kind === 'retry') return { state: next, message: null };
+  return tell(next, result.detail, `Memory is nearly full and Altare refused the restart: ${result.detail}.`, now, 'memoryTold');
 }
 
 /** State after Altare answered a signal, and what to tell. */
 export function settle(state, signal, reason, result, now) {
-  const tell = (text, next) => (now - state.toldAt >= REMIND_EVERY || state.blocked !== next.blocked
-    ? { state: { ...next, toldAt: now }, message: text } : { state: next, message: null });
-  if (result.kind === 'sent') {
-    if (reason === 'memory') {
-      return { state: { ...state, nextAt: now + MEMORY_WAIT }, message: 'Memory stayed nearly full after a cleanup, so the agency was restarted.' };
-    }
-    const wait = STEPS[state.attempts % STEPS.length].wait * (state.attempts >= STEPS.length && signal !== 'kill' ? 3 : 1);
-    const next = { ...state, attempts: state.attempts + 1, nextAt: now + wait, blocked: '' };
-    return state.attempts === 0 ? tell('The agency stopped answering. The watchdog asked Altare to start it.', next) : { state: next, message: null };
-  }
+  if (reason === 'memory') return settleMemory(state, result, now);
+  const minutes = Math.round((now - state.downSince) / MINUTE);
   if (result.kind === 'queued') {
     // Another signal could lose the place in Altare's line, so only `start` is repeated.
-    return tell('Altare has no room to start the agency right now. It is waiting in line.',
-      { ...state, attempts: 0, nextAt: now + BLOCKED_WAIT, blocked: 'queued' });
+    return tell({ ...state, attempts: 0, retries: 0, nextAt: now + LONG_WAIT }, 'queued',
+      'The agency is down. Altare has no room to start it right now, so it is waiting in line.', now);
   }
-  if (result.kind === 'retry') return { state: { ...state, nextAt: now + 5 * MINUTE }, message: null };
-  const what = reason === 'memory' ? 'needs a restart (memory nearly full)' : 'is down';
-  return tell(`The agency ${what} and Altare refused the watchdog: ${result.detail}. A person has to look at the Altare console.`,
-    { ...state, nextAt: now + BLOCKED_WAIT, blocked: result.detail });
+  if (result.kind === 'refused') {
+    return tell({ ...state, retries: 0, nextAt: now + LONG_WAIT }, result.detail,
+      `The agency is down and Altare refused the watchdog: ${result.detail}. A person has to look at the Altare console.`, now);
+  }
+  if (result.kind === 'retry') {
+    const next = { ...state, retries: state.retries + 1, nextAt: now + RETRY_WAIT };
+    if (next.retries < CONFIRM) return { state: next, message: null };
+    return tell(next, 'unreachable', `The agency is down for ${minutes} minutes and Altare does not accept commands (${result.detail}). The watchdog keeps trying.`, now);
+  }
+  // Sent, or not possible in the app's current state (conflict): go on to the next step.
+  const slow = state.attempts >= STEPS.length && signal !== 'kill' ? 3 : 1;
+  const wait = result.kind === 'conflict' ? RETRY_WAIT : STEPS[state.attempts % STEPS.length].wait * slow;
+  const next = { ...state, retries: 0, attempts: state.attempts + 1, nextAt: now + wait };
+  return minutes < 30
+    ? tell(next, 'down', 'The agency stopped answering. The watchdog is starting it again.', now)
+    : tell(next, 'still down', `The agency is still down after ${minutes} minutes, although the watchdog keeps restarting it. A person has to look at it.`, now);
 }
 
 /** Send one power signal. Never throws and never returns the token. */
@@ -92,11 +119,13 @@ export async function sendPower(env, signal, fetcher = fetch) {
     const body = await r.json().catch(() => ({}));
     if (r.status === 202 || body.queued) return { kind: 'queued' };
     if (r.ok) return { kind: 'sent' };
-    if (r.status === 429 || r.status === 409 || r.status >= 500) return { kind: 'retry' };
     const why = typeof body.error === 'string' ? ` ${body.error.slice(0, 160)}` : '';
-    return { kind: 'refused', detail: `HTTP ${r.status}${why}` };
+    const detail = `HTTP ${r.status}${why}`;
+    if (r.status === 429 || r.status >= 500) return { kind: 'retry', detail };
+    if (r.status === 400 || r.status === 409) return { kind: 'conflict', detail };
+    return { kind: 'refused', detail };
   } catch {
-    return { kind: 'retry' };
+    return { kind: 'retry', detail: 'no answer' };
   }
 }
 
@@ -105,11 +134,12 @@ async function notify(env, text, fetcher = fetch) {
   console.warn('watchdog:', text);
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return;
   try {
-    await fetcher(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    const r = await fetcher(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text }),
       signal: AbortSignal.timeout(10_000),
     });
+    if (!r.ok) console.warn('watchdog: Telegram refused the message, HTTP', r.status);
   } catch {
     console.warn('watchdog: the Telegram message was not sent');
   }
