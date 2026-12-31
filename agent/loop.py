@@ -34,8 +34,9 @@ from agent.write_gate import (
     gated_write,
     queue_proposal,
 )
+from agent.partial_read import PlainRead, has_notice, read_limit as _read_limit, read_offset, read_window
 from agent.token_budget import BudgetExceededError, TokenBudget
-from agent.truncation_guard import TruncatedResponseError, is_truncated, require_complete
+from agent.truncation_guard import FilteredResponseError, TruncatedResponseError, is_truncated, require_complete
 from packages.governance.audit import scrub
 from packages.ai.user_token_quota import (
     anthropic_usage_total,
@@ -312,15 +313,6 @@ _REASONING_BUDGET_DEFAULT = os.environ.get("AGENT_REASONING_BUDGET", "high").str
 MAX_SUBAGENT_DEPTH: int = int(os.environ.get("MAX_SUBAGENT_DEPTH", "5"))
 
 
-
-
-def _read_limit(value: Any) -> int:
-    """``read_file``'s ``max_chars``: the 12,000 default unless a sane positive integer is given."""
-    try:
-        limit = int(value)
-    except (TypeError, ValueError):
-        return 12000
-    return limit if limit > 0 else 12000
 
 
 def _summarise_tool_result(result: Any) -> str:
@@ -1522,7 +1514,8 @@ class AgentRunner:
                     "_execute_step tool selection error on attempt %d/%d (remaining=%d): %s",
                     tool_retry_count, max_tool_retries + 1, remaining, exc,
                 )
-                if tool_retry_count > max_tool_retries - 1:
+                # A filter stops the same prompt again, so a filtered reply is not retried.
+                if tool_retry_count > max_tool_retries - 1 or isinstance(exc, FilteredResponseError):
                     # Exhausted retries — fail the step gracefully rather than
                     # consuming the remaining iteration budget with repeated errors
                     return {
@@ -1530,7 +1523,7 @@ class AgentRunner:
                         "description": step["description"],
                         "status": "failed",
                         "failure_phase": "tool_selection",
-                        "issues": [f"Tool selection failed after {max_tool_retries} attempts: {exc}"],
+                        "issues": [f"Tool selection failed after {tool_retry_count} attempts: {exc}"],
                         "outage": run_resume.is_outage_error(exc),
                         "changed_files": changed_files,
                         "observations": observations,
@@ -1850,7 +1843,7 @@ class AgentRunner:
                         feedback_issues = syntax_issues + [f"verifier_output_invalid: {verif_exc}"]
                         # StopIteration (exhausted mock iterator) or persistent format failure → fail immediately
                         is_exhausted = isinstance(verif_exc, (StopIteration, RuntimeError)) and "StopIteration" in str(verif_exc)
-                        if retries > 2 or is_exhausted:
+                        if retries > 2 or is_exhausted or isinstance(verif_exc, FilteredResponseError):
                             return {
                                 "step_id": step["id"],
                                 "description": step["description"],
@@ -2235,12 +2228,21 @@ class AgentRunner:
         from agent.mcp_client import MCPUnavailableError as _MCPUnavail
 
         if tool == "read_file":
+            offset, limit = read_offset(args.get("offset")), _read_limit(args.get("max_chars"))
+            from packages.config import settings
+
+            seen = settings.agent_observation_max_chars
             if self._mcp is not None:
                 try:
-                    return await self._mcp.call_tool("read_file", args)
+                    # The sandbox returns the whole file, which the context manager marks when it cuts it.
+                    text = await self._mcp.call_tool("read_file", {k: v for k, v in args.items() if k != "offset"})
+                    return read_window(text, offset, limit, seen) if offset else text
                 except _MCPUnavail:
                     pass
-            return self.tools.read_file(str(args.get("path", "")), _read_limit(args.get("max_chars")))
+            text = self.tools.read_file(str(args.get("path", "")), None)  # whole, to know its size
+            if isinstance(args.get("max_chars"), PlainRead):
+                return text[:limit]
+            return read_window(text, offset, limit, seen)
         if tool == "head_file":
             # head_file is read_file + truncate; route through _mcp when attached.
             if self._mcp is not None:
@@ -3218,6 +3220,9 @@ class AgentRunner:
 
     def _local_safety_check(self, path: str, content: str) -> list[str]:
         issues: list[str] = []
+        if has_notice(content):
+            issues.append("The content holds read_file's partial-read line, which is not part of the file. "
+                          "Read the rest of the file and leave that line out.")
         if not path.endswith(".py"):
             return issues
 
@@ -3504,10 +3509,13 @@ class AgentRunner:
             {"role": "system", "content": judge_system(step_results, plan)},
             {"role": "user", "content": brief},
         ]
-        outage = False
+        outage, why = False, "Judge produced no valid output after 3 attempts."
         for _ in range(3):
             try:
                 raw = await self._chat_json(judge_model, messages, role="judge")
+            except FilteredResponseError as exc:  # the same prompt would be stopped again
+                outage, why = False, f"Judge gave no verdict: {exc}"
+                break
             except Exception as exc:  # noqa: BLE001 - retried, then BLOCKED below
                 outage = run_resume.is_outage_error(exc)
                 continue
@@ -3517,7 +3525,7 @@ class AgentRunner:
                 return judge, False
         # BLOCKED lets callers surface a clear failure rather than an empty verdict.
         return {"verdict": "BLOCKED", "security": "FAIL", "correctness": "FAIL", "failure_phase": "judge",
-                "notes": "Judge produced no valid output after 3 attempts."}, outage
+                "notes": why}, outage
 
     async def _judge_and_revise(
         self, plan: AgentPlan, step_results: list[dict[str, Any]], commits: list[str],

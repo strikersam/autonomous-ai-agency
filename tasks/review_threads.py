@@ -28,7 +28,7 @@ _FINDING_CHARS = 6000  # a longer one is left to a person: the verifier would se
 # Only known tags: "List<str>" or "x < y" in a finding is text.
 _MARKUP = re.compile(
     r"<!--.*?-->|</?(?:a|b|br|code|dd|details|div|dl|em|h[1-6]|i|img|p|picture|pre|source|span|strong|sub|summary|sup)"
-    r"(?:\s+[\w:-]+\s*=[^<>]*)?\s*/?>", re.DOTALL | re.IGNORECASE)
+    r"(?:\s+[\w:-]+\s*=[^<>]*|\s*/?)>", re.DOTALL | re.IGNORECASE)
 
 
 async def _graphql(token: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:

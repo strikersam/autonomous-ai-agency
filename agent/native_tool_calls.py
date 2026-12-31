@@ -21,7 +21,7 @@ from typing import Any
 
 # Every accepted tool, its arguments with their types, and the ones it cannot do without.
 _TOOLS: dict[str, tuple[dict[str, type], frozenset[str]]] = {
-    "read_file": ({"path": str}, frozenset({"path"})),
+    "read_file": ({"path": str, "offset": int}, frozenset({"path"})),
     "head_file": ({"path": str, "lines": int}, frozenset({"path"})),
     "list_files": ({"path": str, "limit": int}, frozenset()),
     "file_index": ({"path": str, "max_entries": int}, frozenset()),
@@ -32,7 +32,7 @@ _OPEN, _CLOSE = "<tool_call>", "</tool_call>"
 _MAX_BODY = 4000  # look-only arguments are short; also bounds the work done below
 _THINKING = re.compile(r"\s*<(reasoning|think)>.*?</\1>", re.S)
 _MARKUP = re.compile(r"</?(?:tool_call|arg_key|arg_value|function|parameter|think|reasoning)\b")
-_NUMBER = re.compile(r"\d{1,6}")
+_NUMBER = re.compile(r"\d{1,9}")
 
 
 def _pairs(body: str, start: str, middle: str, end: str) -> list[tuple[str, str]] | None:
