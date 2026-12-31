@@ -39,12 +39,14 @@ import json
 import logging
 import time
 import uuid
+from contextlib import aclosing
 from typing import Any, AsyncIterator
 
 import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from handlers.anthropic_stream import AnthropicStreamTranslator
 from langfuse_obs import emit_chat_observation
 from packages.gateway import token_quota as _gw_quota
 from packages.gateway.context import begin_call, finish_current
@@ -335,26 +337,9 @@ def _sse_event(event_type: str, data: dict[str, Any]) -> bytes:
     ).encode("utf-8")
 
 
-async def _stream_anthropic_sse(
-    target_url: str,
-    forward_headers: dict[str, str],
-    forward_body: bytes,
-    anthropic_model: str,
-    local_model: str,
-    msg_id: str,
-    email: str,
-    department: str,
-    key_id: str | None,
-    openai_messages: list[dict[str, Any]],
-    start_time: float,
-    routing_meta: dict[str, Any] | None = None,
-    session_id: str | None = None,
-    prompt_id: str | None = None,
-) -> AsyncIterator[bytes]:
-    """Translate Ollama OpenAI SSE stream → Anthropic SSE stream."""
-
-    # ── Preamble events ────────────────────────────────────────────────────────
-    yield _sse_event("message_start", {
+def _message_start(msg_id: str, anthropic_model: str) -> bytes:
+    """The first event of every stream; the token counts follow at the end."""
+    return _sse_event("message_start", {
         "type": "message_start",
         "message": {
             "id": msg_id,
@@ -372,92 +357,81 @@ async def _stream_anthropic_sse(
             },
         },
     })
-    yield _sse_event("content_block_start", {
-        "type": "content_block_start",
-        "index": 0,
-        "content_block": {"type": "text", "text": ""},
-    })
-    yield _sse_event("ping", {"type": "ping"})
 
-    # ── Stream from Ollama ─────────────────────────────────────────────────────
-    text_parts: list[str] = []
-    input_tokens = 0
-    output_tokens = 0
-    ttft_ms: int | None = None
-    line_buf = bytearray()
 
+def _estimated_output_tokens(state: AnthropicStreamTranslator) -> int:
+    """What the upstream reported, else an estimate from the text received."""
+    if state.output_tokens or not state.full_text:
+        return state.output_tokens
+    return max(len(state.full_text) // 4, 1)
+
+
+def _message_end(state: AnthropicStreamTranslator) -> list[bytes]:
+    """The remaining blocks, the stop reason with the output tokens, and the last event."""
+    closing = [_sse_event(name, data) for name, data in state.finish()]
+    return [*closing, _sse_event("message_delta", {
+        "type": "message_delta",
+        "delta": {"stop_reason": _finish_reason_to_stop_reason(state.finish_reason), "stop_sequence": None},
+        "usage": {"output_tokens": _estimated_output_tokens(state)},
+    }), _sse_event("message_stop", {"type": "message_stop"})]
+
+
+async def _upstream_events(
+    url: str, headers: dict[str, str], body: bytes, state: AnthropicStreamTranslator,
+) -> AsyncIterator[bytes]:
+    """Read the upstream stream and yield it translated; an error status ends in an ``error`` event."""
     async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
-        async with client.stream("POST", target_url, content=forward_body, headers=forward_headers) as resp:
+        async with client.stream("POST", url, content=body, headers=headers) as resp:
             if resp.status_code >= 400:
                 error_body = await resp.aread()
                 log.error("Ollama returned %d: %s", resp.status_code, error_body[:500])
+                state.failed = True
+                for name, data in state.open_empty():
+                    yield _sse_event(name, data)
                 yield _sse_event("error", {
                     "type": "error",
                     "error": {"type": "api_error", "message": f"Upstream error {resp.status_code}"},
                 })
                 return
-
             async for chunk in resp.aiter_bytes(chunk_size=512):
-                line_buf.extend(chunk)
-                # Parse complete SSE lines from the buffer
-                while True:
-                    nl = bytes(line_buf).find(b"\n")
-                    if nl == -1:
-                        break
-                    raw_line = bytes(line_buf[:nl])
-                    del line_buf[:nl + 1]
+                for name, data in state.feed(chunk):
+                    yield _sse_event(name, data)
 
-                    if not raw_line.startswith(b"data:"):
-                        continue
-                    payload_bytes = raw_line[5:].strip()
-                    if payload_bytes == b"[DONE]":
-                        continue
 
-                    try:
-                        obj = json.loads(payload_bytes)
-                    except json.JSONDecodeError:
-                        continue
+async def _stream_anthropic_sse(
+    target_url: str,
+    forward_headers: dict[str, str],
+    forward_body: bytes,
+    anthropic_model: str,
+    local_model: str,
+    msg_id: str,
+    email: str,
+    department: str,
+    key_id: str | None,
+    openai_messages: list[dict[str, Any]],
+    start_time: float,
+    routing_meta: dict[str, Any] | None = None,
+    session_id: str | None = None,
+    prompt_id: str | None = None,
+) -> AsyncIterator[bytes]:
+    """Translate Ollama OpenAI SSE stream → Anthropic SSE stream."""
+    state = AnthropicStreamTranslator(start_time)
+    yield _message_start(msg_id, anthropic_model)
+    # aclosing: a client that leaves must close the upstream connection now, not when the
+    # inner generator happens to be garbage-collected.
+    async with aclosing(_upstream_events(target_url, forward_headers, forward_body, state)) as events:
+        async for event in events:
+            yield event
+    if state.failed:
+        return
+    for event in _message_end(state):
+        yield event
 
-                    # Extract usage from final chunk
-                    u = obj.get("usage")
-                    if isinstance(u, dict):
-                        input_tokens = int(u.get("prompt_tokens") or 0)
-                        output_tokens = int(u.get("completion_tokens") or 0)
-
-                    # Extract text deltas and emit as Anthropic content_block_delta
-                    for ch in (obj.get("choices") or []):
-                        delta = ch.get("delta") or {}
-                        text = delta.get("content")
-                        if isinstance(text, str) and text:
-                            if ttft_ms is None:
-                                ttft_ms = int((time.perf_counter() - start_time) * 1000)
-                            text_parts.append(text)
-                            yield _sse_event("content_block_delta", {
-                                "type": "content_block_delta",
-                                "index": 0,
-                                "delta": {"type": "text_delta", "text": text},
-                            })
-
-    # ── Epilogue events ────────────────────────────────────────────────────────
-    full_text = "".join(text_parts)
-    if not output_tokens and full_text:
-        output_tokens = max(len(full_text) // 4, 1)
-
-    yield _sse_event("content_block_stop", {"type": "content_block_stop", "index": 0})
-    yield _sse_event("message_delta", {
-        "type": "message_delta",
-        "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-        "usage": {"output_tokens": output_tokens},
-    })
-    yield _sse_event("message_stop", {"type": "message_stop"})
-
-    # ── Langfuse observation ───────────────────────────────────────────────────
-    latency_ms = int((time.perf_counter() - start_time) * 1000)
     await _emit_safely(
-        email, department, key_id, local_model, openai_messages, full_text,
-        input_tokens, output_tokens,
-        latency_ms=latency_ms,
-        ttft_ms=ttft_ms or 0,
+        email, department, key_id, local_model, openai_messages, state.full_text,
+        state.input_tokens, _estimated_output_tokens(state),
+        latency_ms=int((time.perf_counter() - start_time) * 1000),
+        ttft_ms=state.ttft_ms or 0,
         routing_meta=routing_meta,
         session_id=session_id,
         prompt_id=prompt_id,
