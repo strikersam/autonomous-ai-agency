@@ -128,13 +128,14 @@ class AnthropicStreamTranslator:
     def _add_call(self, call: dict[str, Any]) -> None:
         function = call.get("function") or {}
         call_id, name = str(call.get("id") or ""), str(function.get("name") or "")
-        block = self._find_call(call.get("index"), call_id, name, bool(function.get("arguments")))
+        arguments = function.get("arguments")
+        more = isinstance(arguments, dict) or bool(str(arguments or "").strip())
+        block = self._find_call(call.get("index"), call_id, name, more)
         if block is None:
             block = _Block("tool_use", key=call.get("index"))
             self._blocks.append(block)
         block.call_id = block.call_id or call_id
         block.name = block.name or name
-        arguments = function.get("arguments")
         if arguments is not None:
             block.text += arguments if isinstance(arguments, str) else json.dumps(arguments)
 
@@ -151,9 +152,9 @@ class AnthropicStreamTranslator:
                 if call_id == block.call_id:
                     return block
                 continue
-            # With an index, a repeated name alone may just accompany every fragment of one call.
-            finished = key is None or (more and bool(block.text.strip()) and block.complete)
-            return None if name and block.name and finished else block
+            # With an index, the same name may just accompany every fragment of one call.
+            begins = key is None or name != block.name or (more and block.complete)
+            return None if name and block.name and begins else block
         return None
 
     def _flush(self) -> list[Event]:
