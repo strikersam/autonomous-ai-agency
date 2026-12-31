@@ -412,6 +412,8 @@ export const listCompanies = (params = {}) => API.get('/api/company', { params }
 export const createCompany = (data) => API.post('/api/company', data);
 export const getCompany = (id) => API.get(`/api/company/${id}`);
 export const updateCompany = (id, data) => API.patch(`/api/company/${id}`, data);
+export const getMarket = (id) => API.get(`/api/company/${id}/market`);
+export const refreshMarket = (id) => API.post(`/api/company/${id}/market/refresh`);
 export const getCompanyGraph = (id) => API.get(`/api/company/${id}/graph`);
 export const syncCompanyGraph = (id) => API.post(`/api/company/${id}/graph/sync`);
 export const scanWebsite = (id, url) => API.post(`/api/company/${id}/scan/website`, { website_url: url });
