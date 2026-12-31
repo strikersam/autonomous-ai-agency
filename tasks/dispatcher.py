@@ -8,6 +8,7 @@ import os
 import sys
 import time
 
+from tasks.midrun import clear_dead
 from tasks.models import Task, TaskStatus
 from tasks.service import TaskExecutionCoordinator
 from tasks.store import TaskStore, get_task_store
@@ -173,6 +174,7 @@ class TaskDispatcher:
                 log.info(
                     "TaskDispatcher reconciler: recovered %d stranded task(s)", recovered
                 )
+            await clear_dead(self.store, active)
         except Exception as exc:  # pragma: no cover
             log.error("TaskDispatcher reconciler error: %s", exc, exc_info=True)
 

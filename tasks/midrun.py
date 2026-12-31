@@ -14,6 +14,8 @@ from tasks.models import Task, TaskStatus
 
 log = logging.getLogger("qwen-proxy")
 
+_PENDING_SCAN = 200
+
 
 def arm_run(task: Task) -> None:
     """Queue *task*; when an agent has it now, for another run after this one."""
@@ -34,6 +36,18 @@ async def finish(store: Any, workflow: Any, task: Task) -> None:
     if task.rerun_requested and task.status is not TaskStatus.WONT_DO:
         workflow.retry(task, actor="system:coordinator")
     task.rerun_requested = False
+
+
+async def clear_dead(store: Any, active: set[str]) -> None:
+    """Tasks whose run died (a restart) with a request to run again only wait now."""
+    for task in await store.list_pending(limit=_PENDING_SCAN):
+        if not task.rerun_requested or task.task_id in active or await store._run_lease_live(task.task_id):
+            continue
+        # Read again: the run may have ended, and saved the task, since it was listed.
+        current = await store.get(task.task_id)
+        if current is not None and current.rerun_requested:
+            current.rerun_requested = False
+            await store.update(current)
 
 
 async def _take_over(store: Any, task: Task) -> None:

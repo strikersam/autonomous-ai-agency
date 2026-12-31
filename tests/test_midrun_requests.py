@@ -104,3 +104,28 @@ async def test_a_request_before_the_agent_starts_working_is_kept():
     await midrun.save_running(store, running)
     saved = await store.get(task.task_id)
     assert saved.rerun_requested and [c.body for c in saved.comments] == ["Use the blue logo"]
+
+
+@pytest.mark.anyio
+async def test_a_request_whose_run_died_only_waits(tmp_path):
+    """After a restart no agent has the task, so the board must not say it is running."""
+    from tasks.dispatcher import TaskDispatcher
+    from tasks.run_lease import claim_task_run, release_task_run
+
+    async with sqlite_pair(tmp_path) as (worker, web):
+        task = await queued_task(worker)
+        task.status, task.rerun_requested = TaskStatus.IN_PROGRESS, True
+        await worker.update(task)
+        dispatcher = TaskDispatcher(store=web, workspace_root=str(tmp_path))
+        dispatcher.coordinator._active_task_ids.clear()
+
+        assert await claim_task_run(worker, task.task_id)
+        dispatcher.coordinator._active_task_ids.clear()  # claimed by another process
+        await dispatcher._reconcile()
+        assert (await web.get(task.task_id)).rerun_requested  # that run is alive
+
+        await release_task_run(worker, task.task_id)
+        await dispatcher._reconcile()
+        saved = await web.get(task.task_id)
+        assert not saved.rerun_requested and saved.pending_agent_run
+        assert await web.count_queued() == 1
