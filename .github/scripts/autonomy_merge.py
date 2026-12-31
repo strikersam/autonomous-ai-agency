@@ -6,12 +6,13 @@ and the independent verifier passed it. Called from two places, so a PR merges
 whichever finishes last:
 
 * auto-merge.yml, after the CI workflow succeeds;
-* verifier-verdict.yml, after it publishes a passing "Verifier verdict" status.
+* verifier-verdict.yml, on every push and comment, whatever the verdict is.
 
 The merge itself is ``gh pr merge --squash --auto --match-head-commit``: GitHub
 still waits for every required check, and a later untested push never merges.
 A PR touching a protected path (config/autonomy.yaml) is labelled needs-human
-and left alone: spending, secrets and access, and data deletion stay human.
+and never merges itself: spending, secrets and access, and data deletion stay
+human. If it was queued before a push added the protected file, it leaves the queue.
 """
 from __future__ import annotations
 
@@ -50,6 +51,7 @@ class Gate:
     merge: bool
     reason: str
     needs_human: bool = False
+    unqueue: bool = False
 
 
 def load_policy(path: Path = ROOT / "config" / "autonomy.yaml") -> dict:
@@ -112,7 +114,7 @@ def decide(pr: dict, files: list[str], verdict_state: str | None, policy: dict,
         return Gate(False, "verifier-exempt PRs are merged by a human", needs_human=True)
     hits = protected_hits(files, policy.get("protected_paths") or [])
     if hits:
-        return Gate(False, "touches protected paths: " + ", ".join(hits[:5]), needs_human=True)
+        return Gate(False, "touches protected paths: " + ", ".join(hits[:5]), needs_human=True, unqueue=True)
     if verdict_state != "success":
         return Gate(False, f"verifier verdict is {verdict_state or 'missing'}")
     if bound == HELD:
@@ -174,6 +176,8 @@ def run(repo: str, number: str, sha: str | None) -> Gate:
                   bound_verdict(comments, head_sha, trusted))
     if gate.merge and not switched_on():
         gate = Gate(False, "full autonomy is off, or the server could not be asked; a person merges it")
+    if gate.unqueue and pr.get("auto_merge"):  # first: a failing label must not leave it queued
+        _gh("pr", "merge", number, "--repo", repo, "--disable-auto")
     if gate.needs_human:
         label = policy.get("needs_human_label", "needs-human")
         _gh("pr", "edit", number, "--repo", repo, "--add-label", label)
@@ -191,7 +195,7 @@ def main() -> int:
         gate = run(repo, number, os.environ.get("HEAD_SHA") or None)
     except subprocess.CalledProcessError as exc:
         log.warning("Autonomy merge gate could not act on #%s: %s", number, (exc.stderr or "")[:300])
-        return 0
+        return 1 if "--disable-auto" in exc.cmd else 0  # still queued: somebody has to see it
     log.info("PR #%s: %s (%s)", number, "queued for merge" if gate.merge else "not merged", gate.reason)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
