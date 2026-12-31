@@ -61,6 +61,14 @@ def _held(monkeypatch, module) -> None:
     monkeypatch.setattr(module, "approval_reason", lambda raw: "High-risk change verified")
 
 
+@pytest.fixture(autouse=True)
+def a_person_decides(monkeypatch):
+    """With full autonomy on the review autopilot decides, and nobody is asked."""
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "agency_full_autonomy_raw", "false")
+
+
 def _held_task(title: str = "t", **fields) -> Task:
     return Task(owner_id="o", title=title, status=TaskStatus.IN_REVIEW, tags=[tv.HIGH_RISK_TAG],
                 review_reason="High-risk change verified",
@@ -228,3 +236,19 @@ def test_an_unusable_limit_falls_back_to_ten_minutes(monkeypatch, bad):
 
     monkeypatch.setenv("TASK_EXECUTION_TIMEOUT_SEC", bad)
     assert Settings().task_execution_timeout_sec == 600
+
+
+async def test_with_full_autonomy_nobody_is_asked_about_work_the_reviewer_decides(monkeypatch, notices):
+    from packages.config import settings
+
+    monkeypatch.setattr(settings, "agency_full_autonomy_raw", "true")
+    asked: list[str] = []
+    monkeypatch.setattr(TaskExecutionCoordinator, "_notify_execution_gate", staticmethod(lambda t: asked.append(t.title)))
+    notify_if_held(_held_task())
+    store = TaskStore()
+    for title in ("Deploy", "Buy more credits"):
+        task = await store.create(Task(owner_id="o", title=title, task_type="deploy", pending_agent_run=True))
+        await TaskExecutionCoordinator(store=store, runtime_manager=_Runtime()).execute(task.task_id)
+        saved = await store.get(task.task_id)
+        assert saved.requires_approval and not saved.execution_approved
+    assert notices == [] and asked == ["Buy more credits"]

@@ -134,9 +134,9 @@ The change then reaches production exactly like any other: review, CI, merge.
 "Who changed the rules" stays answerable — the proposer is written to the audit
 trail (`action=governance.policy.propose`) and the merge is a reviewed commit —
 and a compromised admin session can only open a PR, not disable a control
-silently. That PR needs green CI and an independent verifier's pass to merge itself;
-a person can merge it with green CI alone unless `Verifier verdict` is a required
-status check. To always require a person, add `config/agent_policy.yaml` to `protected_paths` in `config/autonomy.yaml`. Proposing requires a GitHub credential (`GH_PAT`);
+silently. That PR, like an agent's own that changes the file, never merges itself: the
+file is in `protected_paths` of `config/autonomy.yaml`. A person merges it, with green CI
+(and a passing verdict where `Verifier verdict` is a required status check). Proposing requires a GitHub credential (`GH_PAT`);
 without one the propose route says so rather than pretending to queue a change.
 
 **The baseline can be tightened from the dashboard but never loosened.** A

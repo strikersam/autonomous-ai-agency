@@ -731,30 +731,83 @@ _HARD_LIMIT_RE = re.compile(
     r"|\b(?:secret|secrets|credential|credentials|api[ _-]?keys?|password|passwords|rbac|"
     r"gh_pat|tokens?\W+(?:\w+\W+){0,2}?(?:env|render|vault)|"
     r"(?:grant|give|add|assign)\W+(?:\w+\W+){0,2}?(?:admin|owner|role|permissions?|access)|"
-    r"(?:rotate|revoke)\W+(?:\w+\W+){0,2}?(?:keys?|tokens?|access|secrets?))\b"
-    r"|\b(?:pay|pay for|purchase|buy|subscribe|top up|"
+    r"(?:rotate|revoke)\W+(?:\w+\W+){0,2}?(?:keys?|tokens?|access|secrets?))\b",
+    re.IGNORECASE,
+)
+_SPEND_TAGS = frozenset({"risk:spend", "spend", "billing"})
+_SPEND_RE = re.compile(
+    r"\b(?:pay(?:s|ing)?(?!\W+(?:\w+\W+)?attention\b)(?!\W+(?:off|down|back)\W+(?:\w+\W+){0,3}?debt\b)|"
+    r"purchas(?:e|es|ing)|buy(?:s|ing)?|subscrib(?:e|es|ing)(?!\W+to\W+(?:\w+\W+){0,2}?(?:events?|topics?|channels?|queues?|webhooks?|streams?)\b)|top(?:ping)?\W+up|"
+    r"(?:spend|order|invest|donate|transfer|send|charge|bid|book)\b[^.\n]{0,40}?"
+    r"(?:[$€£]\s?\d+|\d\s?(?:usd|eur|gbp|dollars|euros|pounds))|"
+    r"spend\W+(?:\w+\W+){0,2}?money|"
+    r"(?:run|launch|start|boost)\W+(?:\w+\W+){0,3}?(?:ads(?!\.txt)|ad\W+campaigns?)|"
+    r"sign(?:ing)?\W+up\W+(?:\w+\W+){0,4}?(?:pro|premium|paid|business|enterprise)\W+(?:plan|tier|account)|"
+    r"order(?:ing)?\W+(?:\w+\W+){0,3}?(?:licen[cs]es?|seats?|domains?(?!\W+(?:tables?|list|names?\W+by|by))|hardware|laptops?|computers?|servers?)|"
+    r"(?:renew|register)\W+(?:\w+\W+){0,3}?domains?(?!\W+(?:models?|events?|class(?:es)?|objects?|services?|handlers?|routes?|types?))|"
+    r"charge\W+(?:\w+\W+){0,3}?card|"
+    r"hire\W+(?:\w+\W+){0,2}?(?:freelancers?|contractors?|agency|writers?|designers?|developers?)|"
+    r"allow_paid_brain\W+(?:to\W+)?(?:true|on|1)|"
+    r"(?:enable|(?:turn|switch)\W+on)\W+allow_paid_brain|"
+    r"(?:set|switch|change|use)\W+(?:\w+\W+){0,4}?explicit_paid|"
     r"(?:change|update|add|set up|enable)\W+(?:\w+\W+){0,2}?(?:billing|payment)\W+(?:plan|method|account|details|card)|"
     r"(?:cancel|start|renew)\W+(?:\w+\W+){0,2}?subscription|"
     r"(?:add|buy|top up)\W+(?:\w+\W+){0,2}?credits?|"
-    r"(?:increase|raise|set|double)\W+(?:\w+\W+){0,2}?(?:budget|spend|spending)|"
+    r"(?:increase|raise|set|double)\W+"
+    r"(?!(?:\w+\W+){0,2}?(?:performance|token|time|error|latency|size|step|retry)\W+budget)"
+    r"(?:\w+\W+){0,2}?(?:budget|spend|spending)|"
     r"upgrade\W+(?:\w+\W+){0,4}?(?:plan|tier)|"
-    r"paid\W+(?:\w+\W+){0,1}?(?:plan|tier|model|provider)|top up|"
+    r"paid\W+(?:\w+\W+){0,1}?(?:plan|tier|models?|providers?|access|subscription)|top up|"
     r"provision\W+(?:\w+\W+){0,2}?(?:gpu|server|instance|database|db))\b",
     re.IGNORECASE,
 )
 
 
-def _is_hard_limit(task: Task) -> bool:
-    """True when a task spends money, touches secrets or access, or deletes data."""
-    for tag in (task.tags or []):
-        if str(tag).strip().lower() in _HARD_LIMIT_TAGS:
-            return True
+def _told_to_the_runtime(task: Task) -> str:
     # Everything the runtime can be told: title, description, prompt, and every
     # comment (_compose_instruction sends the last 10, _build_spec the last 20
     # as conversation history). Never truncated.
     comments = [str(getattr(c, "body", "") or "") for c in discussion(task)]
-    text = "\n".join(filter(None, (task.title, task.description, task.prompt, *comments)))
-    return bool(_HARD_LIMIT_RE.search(text))
+    return "\n".join(filter(None, (task.title, task.description, task.prompt, *comments)))
+
+
+def _has_tag(task: Task, tags: frozenset[str]) -> bool:
+    return any(str(tag).strip().lower() in tags for tag in (task.tags or []))
+
+
+def _is_spending(task: Task) -> bool:
+    """True when a task may spend the operator's money."""
+    return _has_tag(task, _SPEND_TAGS) or bool(_SPEND_RE.search(_told_to_the_runtime(task)))
+
+
+def _is_hard_limit(task: Task) -> bool:
+    """True when a task spends money, touches secrets or access, or deletes data."""
+    return (_has_tag(task, _HARD_LIMIT_TAGS) or _is_spending(task)
+            or bool(_HARD_LIMIT_RE.search(_told_to_the_runtime(task))))
+
+
+def only_a_person_may_approve(task: Task) -> bool:
+    """Spending always; other hard limits and outward-facing work while full autonomy is off (operator, 2026-12-31)."""
+    from tasks.independent_verifier import full_autonomy
+
+    return _is_spending(task) or ((_is_hard_limit(task) or _is_outward_facing(task)) and not full_autonomy())
+
+
+def reviewer_decides(task: Task) -> bool:
+    """True when the review autopilot decides about *task*, so a person is not asked."""
+    from tasks.independent_verifier import full_autonomy
+    from tasks.review_autopilot import DECLINED, HELD, enabled
+
+    return (enabled() and full_autonomy() and not only_a_person_may_approve(task)
+            and not any(e.event_type in (DECLINED, HELD) for e in task.execution_log))
+
+
+def _approved_automatically(task: Task) -> bool:
+    """True when the latest approval to run came from the agency itself, not from a person."""
+    for entry in reversed(task.execution_log):
+        if entry.event_type == "approval_decision" and (entry.metadata or {}).get("gate") == "pre_execution":
+            return str(entry.actor or "").startswith(("agent:", "system:"))
+    return False
 
 
 async def _brain_is_configured() -> bool:
@@ -941,6 +994,8 @@ class TaskExecutionCoordinator:
         # parks at the gate and sends the Telegram Approve/Reject prompt. A task a
         # human already approved (execution_approved) is left alone.
         hard_limit = _is_hard_limit(task)
+        if _approved_automatically(task) and only_a_person_may_approve(task):
+            task.execution_approved = False
         if (
             not task.requires_approval
             and not task.execution_approved
@@ -974,23 +1029,27 @@ class TaskExecutionCoordinator:
             for e in task.execution_log:
                 if e.event_type == "approval_gate":
                     # A changed request needs a new message: the old buttons refuse it.
-                    already_notified = (e.metadata or {}).get("token") == token
+                    seen = e.metadata or {}
+                    already_notified = seen.get("token") == token and seen.get("told", True)
                 elif (
                     e.event_type == "approval_decision"
                     and (e.metadata or {}).get("gate") == "pre_execution"
                 ):
                     already_notified = False
             task.pending_agent_run = False
-            task.review_reason = "⏸ Awaiting human approval before execution (requires_approval)."
+            by_reviewer = reviewer_decides(task)
+            task.review_reason = ("⏸ The reviewer decides about this in a few minutes." if by_reviewer
+                                  else "⏸ Awaiting human approval before execution (requires_approval).")
             task.add_log(
-                "Execution gated — awaiting human approval before the agent runs.",
+                "Execution gated — the reviewer decides before the agent runs." if by_reviewer
+                else "Execution gated — awaiting human approval before the agent runs.",
                 event_type="approval_gate",
                 actor="system:dispatcher",
                 task_status=task.status,
-                metadata={"gate": "pre_execution", "token": token},
+                metadata={"gate": "pre_execution", "token": token, "told": already_notified or not by_reviewer},
             )
             await self.store.update(task)
-            if not already_notified:
+            if not already_notified and not by_reviewer:
                 self._notify_execution_gate(task)
             self._active_task_ids.discard(task_id)
             await self._release_task(task_id)

@@ -31,7 +31,7 @@ https://yourcompany.com
   running 24x7 on your server
        ↓
   Bug fixes · PRs · blog posts · CVE scans · SEO · support replies
-  — verified work merges itself; spending, secrets, access and deletions are held for approval first
+  — verified work merges itself; anything that looks like spending waits for your approval
 ```
 
 No config files. No integration wiring. No per-seat pricing. Local models first; free cloud providers only step in if you add their keys.
@@ -107,7 +107,7 @@ With Autonomous AI Agency:
 4. **Specialists are auto-provisioned.** A fleet of agents is assembled from 35 specialist families — exactly the ones your business needs, with the right runtimes and skills bound.
 5. **Schedules activate.** Health scans, security audits, code quality checks, SEO monitoring, graph sync — all running on their own cadence without manual setup.
 6. **You talk to the CEO in plain English.** "Fix the memory leak in issue #142." "Write the Q3 launch post." "Plan next sprint." The CEO decomposes the job, delegates to the right specialist, and returns a result with evidence — PR link, test output, diff, reasoning trace.
-7. **Risky work is held first.** Agent pull requests merge themselves only when CI is green and an independent verifier passed their latest commit; PRs touching protected paths (`config/autonomy.yaml`) wait for you. Deploy tasks and external messages ask first by default (a merge still goes live by itself where your hosting deploys the main branch), and spending, secrets, access and deletions are held first, for you or the review autopilot (`AGENCY_REVIEW_AUTOPILOT`, on by default) to decide. Low-risk tasks (formatting docs) can be auto-approved. High-stakes decisions (production deployments) pause for you by default.
+7. **Risky work is held first.** Agent pull requests merge themselves only when CI is green and an independent verifier passed their latest commit; PRs touching protected paths (`config/autonomy.yaml`) wait for you. Deploy tasks and external messages are checked by a reviewer first, or by you with full autonomy off (a merge still goes live by itself where your hosting deploys the main branch), and anything that looks like spending waits for your approval. Work on secrets, access and deletions is held until the automatic reviewer allows it, or until you do while full autonomy or that reviewer is off. Low-risk tasks (formatting docs) can be auto-approved. With either switch off, production deployments pause for you.
 
 ---
 
@@ -261,7 +261,7 @@ The **Skill Registry** discovers new skills automatically from GitHub repositori
 
 ## HITL approval gates — you stay in control
 
-Verified pull requests merge themselves (green CI plus an independent verifier's pass on the latest commit). PRs touching protected paths wait for your sign-off, and so do deploy tasks and external messages by default. A merge itself goes live without asking where your hosting deploys the main branch. Anything that spends money, touches secrets or access, or deletes data is held before it runs; while the review autopilot is on (`AGENCY_REVIEW_AUTOPILOT`, the default), its reviewing model may approve it.
+Verified pull requests merge themselves (green CI plus an independent verifier's pass on the latest commit). PRs touching protected paths wait for your sign-off; deploy tasks and external messages are checked by a reviewer first, or by you with full autonomy off. A merge itself goes live without asking where your hosting deploys the main branch. Work that looks like it spends money, touches secrets or access, or deletes data is held before it runs. Spending waits for you; the review autopilot decides on the rest while it and `AGENCY_FULL_AUTONOMY` are on, and you do otherwise.
 
 1. **Agent reaches a decision gate** → pauses, surfaces exactly what will happen (the diff, the deploy command, the email body)
 2. **You choose**: Approve · Deny · Redirect (send back with comments)

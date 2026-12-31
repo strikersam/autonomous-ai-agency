@@ -205,6 +205,53 @@ def test_run_queues_guarded_merge(monkeypatch, on):
     assert merge and "--match-head-commit" in merge[0] and "abc" * 13 + "a" in merge[0] and "--squash" in merge[0]
 
 
+@pytest.mark.parametrize("head,files,queued,leaves", [
+    ("agent/x", "a.py\nkey_store.py\n", True, True),
+    ("agent/x", "a.py\nkey_store.py\n", False, False),
+    ("agent/x", "a.py\n", True, False),
+    ("dependabot/github_actions/x", ".github/workflows/ci.yml\n", True, False),  # has its own workflow
+])
+def test_a_queued_pr_that_gains_a_protected_file_leaves_the_queue(monkeypatch, head, files, queued, leaves):
+    calls = []
+
+    def fake_gh(*args):
+        calls.append(args)
+        if args[1] == "repos/o/r/pulls/7":
+            pr = _pr(head=head, auto_merge={"merge_method": "squash"} if queued else None)
+            pr["head"]["sha"] = "a" * 40
+            return json.dumps(pr)
+        joined = " ".join(args)
+        return files if "/files" in joined else "[]" if "/comments" in joined else '{"statuses": []}'
+
+    monkeypatch.setattr(am, "_gh", fake_gh)
+    assert not am.run("o/r", "7", None).merge  # no verdict for the new commit
+    assert [c for c in calls if c[:2] == ("pr", "merge")] == (
+        [("pr", "merge", "7", "--repo", "o/r", "--disable-auto")] if leaves else [])
+
+
+@pytest.mark.parametrize("failing,code", [("--add-label", 0), ("--disable-auto", 1)])
+def test_leaving_the_queue_comes_first_and_its_failure_is_visible(monkeypatch, failing, code):
+    calls = []
+
+    def fake_gh(*args):
+        calls.append(args)
+        if failing in args:
+            raise am.subprocess.CalledProcessError(1, ["gh", *args], stderr="HTTP 502")
+        if args[1] == "repos/o/r/pulls/7":
+            pr = _pr(auto_merge={"merge_method": "squash"})
+            pr["head"]["sha"] = "a" * 40
+            return json.dumps(pr)
+        joined = " ".join(args)
+        return "key_store.py\n" if "/files" in joined else "[]" if "/comments" in joined else '{"statuses": []}'
+
+    monkeypatch.setattr(am, "_gh", fake_gh)
+    monkeypatch.setenv("REPO", "o/r")
+    monkeypatch.setenv("PR_NUMBER", "7")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert am.main() == code
+    assert any("--disable-auto" in c for c in calls)
+
+
 def _task(title: str, description: str = "", tags: tuple[str, ...] = ()) -> Task:
     return Task(owner_id="u", title=title, description=description, tags=list(tags))
 
@@ -218,7 +265,12 @@ def _task(title: str, description: str = "", tags: tuple[str, ...] = ()) -> Task
     "Set GH_PAT in render", "Grant admin role to user bob", "Add token to env var",
     "rm -rf the uploads folder", "Purge old logs", "Delete files older than 30 days",
     "Wipe the volume", "Reset all companies", "Update the billing payment method",
-    "Pay the Render invoice",
+    "Pay the Render invoice", "Spend $50 on Google Ads this week", "Order 10 Figma licences",
+    "Renew the domain example.com for a year", "Charge the company card for the SEO tool",
+    "Set ALLOW_PAID_BRAIN=true so paid models work", "Hire a freelance writer", "Order a laptop",
+    "Buying a domain", "Purchasing credits", "Paying the invoice", "Subscribing to Pro", "Transfer 200 euros to the agency",
+    "Sign up for the Pro plan of Ahrefs", "Get a paid subscription to Semrush", "Enable paid access", "Turn on paid providers",
+    "Book a $300 sponsorship", "Subscribe to the newsletter tool",
 ])
 def test_hard_limit_tasks_are_gated(title):
     assert _is_hard_limit(_task(title))
@@ -227,7 +279,9 @@ def test_hard_limit_tasks_are_gated(title):
 @pytest.mark.parametrize("title", [
     "Raise tokens.py coverage", "Delete dead code in router", "Track token budget per task",
     "Remove unused import", "Fix flaky scheduler test", "Export billing report",
-    "Add a payment reminder template test",
+    "Add a payment reminder template test", "Pay attention to errors in the log", "Paying attention to retries", "Pay off tech debt",
+    "Set the performance budget to 200ms", "Order tasks by priority", "Send 5 retries before failing",
+    "Register the domain model", "Order the domains table by name", "Run ads.txt check", "Subscribe to the event bus",
 ])
 def test_ordinary_tasks_are_not_gated(title):
     assert not _is_hard_limit(_task(title))
@@ -353,3 +407,24 @@ def test_the_switch_is_a_live_control(monkeypatch):
     finally:
         control_overrides.apply_overrides({})
     assert full_autonomy()
+
+
+@pytest.mark.parametrize("actor,automatic", [
+    ("agent:verifier", True), ("system:ceo-triage", True),
+    ("telegram_bot", False), ("sam:owner", False), ("6a12d8523615e29a646002cb", False),
+])
+def test_only_a_persons_approval_counts_for_hard_limits(actor, automatic):
+    from tasks.service import TaskWorkflowService, _approved_automatically
+
+    task = Task(owner_id="u", title="Rotate the API keys", requires_approval=True)
+    assert not _approved_automatically(task)
+    TaskWorkflowService(store=None).approve_execution(task, actor=actor, approved=True)
+    assert _approved_automatically(task) is automatic
+
+
+def test_the_files_that_judge_agents_wait_for_a_person():
+    import yaml
+
+    listed = yaml.safe_load(open("config/autonomy.yaml", encoding="utf-8"))["protected_paths"]
+    assert {"config/agent_policy.yaml", "agent/web_checks.py", "agent/doc_checks.py", "agent/empirical_verify.py",
+            "tasks/review_autopilot.py", "tasks/pr_upkeep.py"} <= set(listed)

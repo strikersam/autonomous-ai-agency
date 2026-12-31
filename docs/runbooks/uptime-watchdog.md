@@ -10,7 +10,8 @@ checks `GET /api/ping` every minute, day and night.
 | Still down 10 minutes later | `restart`, then after 10 more minutes `kill`, then `start` again; slower after the first round if it never recovers in between |
 | Memory still above 90% after two cleanups | one clean `restart`, at most every 30 minutes |
 | Altare has no room | waits in Altare's line |
-| Altare says no (for example HTTP 401 or 403) | tells you why when it refuses `start`; tries `start` again after 30 minutes |
+| Altare says no (for example HTTP 401 or 403) | tells you why when it refuses `start`, and what is wrong with the key; tries `start` again after 30 minutes |
+| The app runs, but the Altare key would not work (unknown, no `servers:power`, another app or team, or ends within 14 days) | tells you once a day, so you can replace it before an outage |
 | Altare answers 400 or 409 (not possible right now) | goes on to the next step after 5 minutes |
 | Altare is unreachable, overloaded or busy (5xx, 429) | tries every 5 minutes, and tells you after the third time |
 | The host refuses the check itself (403 or 429) for 30 minutes | tells you; it does not restart an app it cannot see |

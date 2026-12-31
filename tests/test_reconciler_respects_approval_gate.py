@@ -78,6 +78,7 @@ async def test_stranded_pass_skips_gate_parked_in_progress_tasks(store):
 
 @pytest.mark.asyncio
 async def test_gate_notifies_only_on_first_park(store, monkeypatch):
+    monkeypatch.setattr("packages.config.settings.agency_full_autonomy_raw", "false")
     notified: list[str] = []
     monkeypatch.setattr(
         TaskExecutionCoordinator, "_notify_execution_gate",
@@ -109,6 +110,7 @@ async def test_gate_notifies_only_on_first_park(store, monkeypatch):
 @pytest.mark.asyncio
 async def test_gate_renotifies_after_reject_and_retry(store, monkeypatch):
     """A reject + human Retry starts a NEW approval cycle → fresh notification."""
+    monkeypatch.setattr("packages.config.settings.agency_full_autonomy_raw", "false")
     notified: list[str] = []
     monkeypatch.setattr(
         TaskExecutionCoordinator, "_notify_execution_gate",

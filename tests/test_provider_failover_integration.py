@@ -66,6 +66,7 @@ async def test_failover_skips_local_uses_windows_server(monkeypatch) -> None:
 
 @pytest.mark.anyio
 async def test_failover_chain_local_windows_hf_deepseek_anthropic(monkeypatch) -> None:
+    monkeypatch.setenv("ALLOW_PAID_BRAIN", "true")  # DeepSeek is paid
     """Full chain: local → windows → hf → deepseek → anthropic."""
     attempts: list[str] = []
 
