@@ -8,7 +8,7 @@
 
 **Paste a website URL and get a CTO-grade audit in minutes. Then a CEO agent and a fleet of
 specialists get to work: they plan, write code, test it, and open PRs, around the clock.
-Verified work merges itself; spending, secrets and deletions are held for approval first.**
+Verified work merges itself; anything that looks like spending waits for your approval.**
 
 Self-hosted · MIT · Your servers, your models, your data
 
@@ -124,7 +124,7 @@ flowchart LR
     V -->|pass| PR[Pull request]
     PR -->|CI green + verifier pass| SHIP([Shipped])
     V -.lessons.-> P
-    Q -.outward-facing.-> G{{Your approval}}
+    Q -.spending.-> G{{Your approval}}
     G --> P
 ```
 
@@ -133,7 +133,7 @@ flowchart LR
 3. **Specialists execute** through the plan → execute → verify loop, on whichever of a dozen runtimes fits (internal agent, Hermes, goose, aider, OpenHands, OpenCode, Claude Code, E2B, Docker, and more).
 4. **Every LLM call** goes through one router. It tries local models first and fails over only to the providers your privacy mode allows: local first then free cloud tiers (default), local only, or explicit paid. When nothing allowed is reachable, durable work waits instead of reaching for a paid model.
 5. **Long work is durable.** Every unit of work is a run record in SQLite or MongoDB. Multi-step workflows run under a lease with a fencing token, side effects are recorded in an operation ledger, and when a worker dies another one can take the run over, reusing finished steps (off by default: `RUNS_RECOVERY_ENABLED`). An outcome it cannot confirm is parked for you, never guessed, and you resolve it from the API once you have checked. Messages and GitHub writes made inside a run are recorded too, so a recovered run does not send them twice. See [long-running agents](docs/architecture/long-running-agents.md).
-6. **Verified work merges itself.** A PR merges when CI is green and the independent verifier passed its latest commit; PRs touching protected paths (`config/autonomy.yaml`) are labelled `needs-human`. Deploy tasks ask first by default, but a merge goes live by itself where your hosting deploys the main branch. Work that spends money, touches secrets or access, or deletes data is held before it runs. While the review autopilot is on (the default), its reviewing model may approve held work; turn it off (`AGENCY_REVIEW_AUTOPILOT`) to decide yourself.
+6. **Verified work merges itself.** A PR merges when CI is green and the independent verifier passed its latest commit; PRs touching protected paths (`config/autonomy.yaml`) are labelled `needs-human`. A reviewer checks deploy tasks first (you do with full autonomy off), but a merge goes live by itself where your hosting deploys the main branch. Work that looks like it spends money, touches secrets or access, or deletes data is held before it runs. Spending waits for you; the review autopilot decides on the rest while it and `AGENCY_FULL_AUTONOMY` are on, and you do otherwise.
 
 The full change history is in [docs/changelog.md](docs/changelog.md).
 
@@ -193,7 +193,7 @@ PYTHONPATH=. python scripts/run_seo_audit.py --website-url https://yourcompany.c
 
 ## Autonomy with a leash
 
-No agent PR merges itself without green CI and an independent verifier's pass on its latest commit, PRs touching protected paths wait for a human, deploy tasks and external messages ask first by default (a merge still goes live by itself where your hosting deploys the main branch), and spending, secrets, access and deletions are held first, for you or the review autopilot to decide. On top of that:
+No agent PR merges itself without green CI and an independent verifier's pass on its latest commit, PRs touching protected paths wait for a human, deploy tasks and external messages are checked by a reviewer first, or by you with full autonomy off (a merge still goes live by itself where your hosting deploys the main branch), and anything that looks like spending waits for your approval. Work on secrets, access and deletions is held until the automatic reviewer allows it, or until you do while full autonomy or that reviewer is off. On top of that:
 
 | Guardrail | Where |
 |---|---|

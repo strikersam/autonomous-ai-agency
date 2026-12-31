@@ -16,6 +16,12 @@ from tasks.store import TaskStore
 from tasks.approval_notice import request_token
 
 
+@pytest.fixture(autouse=True)
+def a_person_decides(monkeypatch):
+    """With full autonomy on the reviewer decides, and no buttons are sent."""
+    monkeypatch.setattr("packages.config.settings.agency_full_autonomy_raw", "false")
+
+
 class _Recorder:
     def __init__(self) -> None:
         self.answers: list[str | None] = []
