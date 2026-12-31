@@ -24,8 +24,8 @@ const STEPS = [
 
 // One incident lasts from the first failed check until the app was up for STABLE, so an
 // app that keeps falling over climbs the steps instead of starting at the first one again.
-const NO_INCIDENT = { failures: 0, good: 0, upSince: 0, downSince: 0, attempts: 0, retries: 0, nextAt: 0, told: '', toldAt: 0, saidBack: false };
-export const freshState = () => ({ ...NO_INCIDENT, paused: false, unknown: 0, memoryAt: 0, memoryTold: '', memoryToldAt: 0 });
+const NO_INCIDENT = { failures: 0, good: 0, upSince: 0, downSince: 0, attempts: 0, retries: 0, nextAt: 0, told: '', toldAt: 0, saidBack: false, relapsed: false };
+export const freshState = () => ({ ...NO_INCIDENT, paused: false, unknown: 0, memoryAt: 0, memoryRetries: 0, memoryTold: '', memoryToldAt: 0 });
 
 /** What the backend's answer means: up, down, or unknown (its edge refused this request). */
 export async function probe(origin, fetcher = fetch) {
@@ -50,11 +50,13 @@ function tell(state, key, message, now, slot = 'told') {
 function whenUp(state, seen, now) {
   let next = { ...state, failures: 0, unknown: 0, good: state.good + 1, upSince: state.upSince || now, paused: seen.paused };
   let message = null;
-  if (next.told && !next.saidBack && next.good >= CONFIRM) {
+  // After a relapse the good news waits until it lasts, or a flapping app floods the chat.
+  const proven = state.relapsed ? now - next.upSince >= STABLE : next.good >= CONFIRM;
+  if (next.downSince && next.told && !next.saidBack && proven) {
     next.saidBack = true;
     message = `The agency is back. It was unstable or down for ${Math.max(1, Math.round((next.upSince - next.downSince) / MINUTE))} minutes.`;
   }
-  if (now - next.upSince >= STABLE) next = { ...next, ...NO_INCIDENT, good: next.good, upSince: next.upSince };
+  if (seen.paused || now - next.upSince >= STABLE) next = { ...next, ...NO_INCIDENT, good: next.good, upSince: next.upSince };
   const restart = seen.restart && !seen.paused && now >= next.memoryAt;
   return { state: next, signal: restart ? 'restart' : null, reason: 'memory', message };
 }
@@ -67,16 +69,21 @@ export function decide(state, seen, now) {
     if (next.unknown < 30) return { state: next, signal: null, message: null };
     return { signal: null, ...tell(next, 'blind', `The watchdog cannot see the agency: its host refuses the check (${seen.detail}).`, now) };
   }
+  // A planned stop is not an outage, so it does not count as one afterwards.
+  if (state.paused) return { state: { ...state, ...NO_INCIDENT, unknown: 0 }, signal: null, message: null };
   const next = { ...state, unknown: 0, good: 0, upSince: 0, failures: state.failures + 1, downSince: state.downSince || now };
-  if (next.paused || next.failures < CONFIRM || now < next.nextAt) return { state: next, signal: null, message: null };
+  if (state.good >= CONFIRM) next.nextAt = 0; // it had recovered: act without the old pause
+  if (state.saidBack) Object.assign(next, { saidBack: false, relapsed: true, told: '', toldAt: 0 });
+  if (next.failures < CONFIRM || now < next.nextAt) return { state: next, signal: null, message: null };
   return { state: next, signal: STEPS[next.attempts % STEPS.length].signal, reason: 'down', message: null };
 }
 
 function settleMemory(state, result, now) {
-  const next = { ...state, memoryAt: now + (result.kind === 'retry' ? RETRY_WAIT : LONG_WAIT) };
+  const failed = result.kind === 'retry';
+  const next = { ...state, memoryAt: now + (failed ? RETRY_WAIT : LONG_WAIT), memoryRetries: failed ? state.memoryRetries + 1 : 0 };
   if (result.kind === 'sent') return tell(next, 'sent', 'Memory stayed nearly full after a cleanup, so the agency was restarted.', now, 'memoryTold');
-  if (result.kind === 'queued' || result.kind === 'retry') return { state: next, message: null };
-  return tell(next, result.detail, `Memory is nearly full and Altare refused the restart: ${result.detail}.`, now, 'memoryTold');
+  if (result.kind === 'queued' || (failed && next.memoryRetries < CONFIRM)) return { state: next, message: null };
+  return tell(next, failed ? 'unreachable' : result.detail, `Memory is nearly full and Altare refused the restart: ${result.detail}.`, now, 'memoryTold');
 }
 
 /** State after Altare answered a signal, and what to tell. */
@@ -101,9 +108,10 @@ export function settle(state, signal, reason, result, now) {
   const slow = state.attempts >= STEPS.length && signal !== 'kill' ? 3 : 1;
   const wait = result.kind === 'conflict' ? RETRY_WAIT : STEPS[state.attempts % STEPS.length].wait * slow;
   const next = { ...state, retries: 0, attempts: state.attempts + 1, nextAt: now + wait };
+  const why = result.kind === 'conflict' ? ` Altare answered: ${result.detail}.` : '';
   return minutes < 30
-    ? tell(next, 'down', 'The agency stopped answering. The watchdog is starting it again.', now)
-    : tell(next, 'still down', `The agency is still down after ${minutes} minutes, although the watchdog keeps restarting it. A person has to look at it.`, now);
+    ? tell(next, 'down', `The agency stopped answering. The watchdog is starting it again.${why}`, now)
+    : tell(next, 'still down', `The agency is still down or unstable, ${minutes} minutes after it first failed, although the watchdog keeps restarting it. A person has to look at it.${why}`, now);
 }
 
 /** Send one power signal. Never throws and never returns the token. */

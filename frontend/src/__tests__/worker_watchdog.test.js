@@ -103,6 +103,34 @@ describe('uptime watchdog', () => {
     const { signals, told } = await run(60, (m) => (m % 5 < 3 ? reply(502) : UP), { env: TELEGRAM });
     expect(signals.slice(0, 3).map(([, s]) => s)).toEqual(['start', 'restart', 'kill']);
     expect(told.length).toBeLessThanOrEqual(3);
+    const slower = await run(480, (m) => (m % 6 < 3 ? reply(502) : UP), { env: TELEGRAM });
+    expect(slower.told.length).toBeLessThanOrEqual(6);
+  });
+
+  test('a relapse after the good news is told and handled at once', async () => {
+    const { signals, told } = await run(75, (m) => (m >= 60 && m < 65 ? UP : reply(502)), { env: TELEGRAM });
+    expect(told.at(-2)).toContain('is back');
+    expect(told.at(-1)).toContain('still down');
+    expect(signals.map(([m]) => m)).toContain(67);
+    const refused = await run(25, (m) => (m >= 10 && m < 15 ? UP : reply(502)), { env: TELEGRAM, power: () => reply(403) });
+    expect(refused.told).toHaveLength(3);
+    expect(refused.signals.map(([m]) => m)).toEqual([2, 17]);
+  });
+
+  test('a planned stop does not count as an outage afterwards', async () => {
+    const off = reply(200, { pong: true, watchdog: false });
+    const { told } = await run(70, (m) => (m < 2 ? off : m < 60 ? reply(502) : m < 64 ? UP : reply(502)), { env: TELEGRAM });
+    expect(told).toEqual(['The agency stopped answering. The watchdog is starting it again.']);
+  });
+
+  test('a memory restart that Altare keeps failing is told', async () => {
+    const full = reply(200, { pong: true, watchdog: true, restart_wanted: true });
+    expect((await run(120, () => full, { env: TELEGRAM, power: () => reply(500) })).told).toHaveLength(1);
+  });
+
+  test('seeing the agency again after a blind period claims no outage', async () => {
+    const { told } = await run(50, (m) => (m < 35 ? reply(403) : UP), { env: TELEGRAM });
+    expect(told).toHaveLength(1);
   });
 
   test('a host that hides the agency from the watchdog is reported', async () => {
