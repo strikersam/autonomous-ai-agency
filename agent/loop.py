@@ -34,6 +34,7 @@ from agent.write_gate import (
     gated_write,
     queue_proposal,
 )
+from agent.partial_read import has_notice, read_limit as _read_limit, read_offset, read_window
 from agent.token_budget import BudgetExceededError, TokenBudget
 from agent.truncation_guard import FilteredResponseError, TruncatedResponseError, is_truncated, require_complete
 from packages.governance.audit import scrub
@@ -312,15 +313,6 @@ _REASONING_BUDGET_DEFAULT = os.environ.get("AGENT_REASONING_BUDGET", "high").str
 MAX_SUBAGENT_DEPTH: int = int(os.environ.get("MAX_SUBAGENT_DEPTH", "5"))
 
 
-
-
-def _read_limit(value: Any) -> int:
-    """``read_file``'s ``max_chars``: the 12,000 default unless a sane positive integer is given."""
-    try:
-        limit = int(value)
-    except (TypeError, ValueError):
-        return 12000
-    return limit if limit > 0 else 12000
 
 
 def _summarise_tool_result(result: Any) -> str:
@@ -2236,12 +2228,16 @@ class AgentRunner:
         from agent.mcp_client import MCPUnavailableError as _MCPUnavail
 
         if tool == "read_file":
+            offset, limit = read_offset(args.get("offset")), _read_limit(args.get("max_chars"))
             if self._mcp is not None:
                 try:
-                    return await self._mcp.call_tool("read_file", args)
+                    # The sandbox returns the whole file, which the context manager marks when it cuts it.
+                    text = await self._mcp.call_tool("read_file", {k: v for k, v in args.items() if k != "offset"})
+                    return read_window(text, offset, limit) if offset else text
                 except _MCPUnavail:
                     pass
-            return self.tools.read_file(str(args.get("path", "")), _read_limit(args.get("max_chars")))
+            text = self.tools.read_file(str(args.get("path", "")), None)  # whole, to know its size
+            return read_window(text, offset, limit)
         if tool == "head_file":
             # head_file is read_file + truncate; route through _mcp when attached.
             if self._mcp is not None:
@@ -3219,6 +3215,9 @@ class AgentRunner:
 
     def _local_safety_check(self, path: str, content: str) -> list[str]:
         issues: list[str] = []
+        if has_notice(content):
+            issues.append("The content holds read_file's partial-read line, which is not part of the file. "
+                          "Read the rest of the file and leave that line out.")
         if not path.endswith(".py"):
             return issues
 

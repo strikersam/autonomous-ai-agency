@@ -21,7 +21,7 @@ from typing import Any
 
 # Every accepted tool, its arguments with their types, and the ones it cannot do without.
 _TOOLS: dict[str, tuple[dict[str, type], frozenset[str]]] = {
-    "read_file": ({"path": str}, frozenset({"path"})),
+    "read_file": ({"path": str, "offset": int}, frozenset({"path"})),
     "head_file": ({"path": str, "lines": int}, frozenset({"path"})),
     "list_files": ({"path": str, "limit": int}, frozenset()),
     "file_index": ({"path": str, "max_entries": int}, frozenset()),
