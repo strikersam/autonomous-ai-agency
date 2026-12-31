@@ -31,6 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from packages.ai.finish_reasons import openai_finish_reason
 from packages.llm.budget import get_budget
 from packages.llm.cache import get_cache
 from packages.llm.compat import openai_body_from_response, request_from_openai_payload
@@ -333,8 +334,11 @@ def build_llm_router(
 async def _stream_sse(request: LLMRequest) -> Any:
     """Render router chunks as OpenAI-compatible SSE."""
     index = 0
+    has_tool_calls = False  # providers send the calls and the end of the reply in separate chunks
     try:
         async for chunk in get_router().stream(request):
+            has_tool_calls = has_tool_calls or bool(chunk.tool_calls)
+            finish = chunk.finish_reason
             payload = {
                 "id": f"chatcmpl-stream-{index}",
                 "object": "chat.completion.chunk",
@@ -342,7 +346,9 @@ async def _stream_sse(request: LLMRequest) -> Any:
                 "choices": [{
                     "index": 0,
                     "delta": ({"content": chunk.text} if chunk.text else {}),
-                    "finish_reason": chunk.finish_reason,
+                    "finish_reason": (
+                        openai_finish_reason(finish, has_tool_calls=has_tool_calls) if finish else None
+                    ),
                 }],
             }
             if chunk.tool_calls:
