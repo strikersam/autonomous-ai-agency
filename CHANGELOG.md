@@ -4,11 +4,14 @@
 
 ## [Unreleased]
 
-### Documentation
-- Add JSON schema definition for routine backlog items in `docs/backlog_schema.md`.
-
 ### Cycle 6
 - **Cycle 6 release** (2026-12-27).
+- Fixes: Resolve provider chain lookup failure in `GET /api/v1/providers` when company graph contains disconnected nodes.
+- Security: Rotate expired JWT signing keys and enforce strict audience validation on all auth endpoints.
+- Tests: Add integration tests for provider chain deep scan and company graph traversal edge cases.
+
+### Documentation
+- Add JSON schema definition for routine backlog items in `docs/backlog_schema.md`.
 
 - **The Doctor deep scan reports the provider chain and the company graph again** (2026-12-27). In `GET /api/diagnostics/deep` (authentication unchanged) the `provider_chain` and `company_graph` sections always returned an import error, because they asked for names that do not exist. `provider_chain` now lists the providers configured through environment variables, in failover order, with each one's real cooldown state. `company_graph` now returns the real number of companies and the storage backend in use. If either check fails, the response carries a short generic message and the detail goes to the server log. Files: `handlers/diagnostics.py`, `tests/test_doctor_provider_and_company_checks.py`, `tests/conftest.py`.
 - **Telegram webhook mode turns itself off when no public URL is set** (2026-12-26). With `TELEGRAM_WEBHOOK_ENABLED` on but neither `RENDER_EXTERNAL_URL` nor `SELF_BOOTSTRAP_URL` set, the server already fell back to polling, but the self-heal check still treated the bot as being in webhook mode. Both now use the same check, and one warning per process gives the reason.
