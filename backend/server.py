@@ -7982,8 +7982,12 @@ async def platform_info(user: dict = Depends(get_current_user)):
 
 @app.get("/api/ping")
 async def ping() -> dict[str, object]:
-    """Lightweight liveness probe — no external I/O."""
-    return {"status": "ok", "pong": True}
+    """Lightweight liveness probe — no external I/O. The watchdog reads the last two."""
+    from packages.config.uptime_settings import watchdog_enabled
+    from services.memory_guard import restart_wanted
+
+    return {"status": "ok", "pong": True,
+            "watchdog": watchdog_enabled(), "restart_wanted": restart_wanted()}
 
 
 @app.get("/api/brain/failover/status")

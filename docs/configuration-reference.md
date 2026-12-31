@@ -457,6 +457,8 @@ the 512MB free-instance OOM ceiling.
 | `MALLOC_TRIM_THRESHOLD_` | `100000` (Dockerfile/render.yaml) | Bytes of free space at the top of the heap before glibc returns it to the OS. Low value keeps the baseline down; mid-arena fragmentation is handled by the memory guard's explicit `malloc_trim(0)`. |
 | `MEMORY_GUARD_ENABLED` | `true` | In-process loop that periodically runs `gc.collect()` + glibc `malloc_trim(0)` to hand freed pages back to the kernel — the piece automatic top-of-heap trimming misses. Fail-soft; skips the trim on non-glibc libc. |
 | `MEMORY_GUARD_INTERVAL_SEC` | `180` | How often the memory guard sweeps, floored at 30s so a bad value cannot busy-loop. A trim is microseconds, so the cost is negligible. |
+| `WATCHDOG_ENABLED` | `true` | The [uptime watchdog](runbooks/uptime-watchdog.md) on Cloudflare may start or restart the app. Turn it off a few minutes before you stop the app on purpose. Also in Settings → Platform controls. |
+| `MEMORY_RESTART_PERCENT` | `90` | When memory is still above this share of the container's limit after two cleanups in a row, the watchdog restarts the app. 0 = never. Needs `MEMORY_GUARD_ENABLED`. |
 | `DISK_GUARD_ENABLED` | `true` | Deletes task folders whose run has ended, at startup and regularly, and refuses a new task while the disk is nearly full (task folders over budget, app above 85% of the plan, or under 500 MB free). Off: only the startup cleanup runs. Also in Settings → Platform controls. |
 | `DISK_GUARD_INTERVAL_SEC` | `600` | Seconds between two cleanups (60–86400). |
 | `TASK_DISK_BUDGET_MB` | `5120` | The most all task folders together may use (at least 256). |
