@@ -2,6 +2,20 @@
 
 > A self-hosted, OpenAI-compatible AI proxy and multi-agent platform. Paste a website URL to get an audit; a CEO agent and a fleet of specialist agents then plan, write code, test it and open pull requests that merge once CI and an independent verifier pass them. MIT licensed, runs on your own servers and models.
 
+Short answer: Autonomous AI Agency is an open-source (MIT), self-hosted, OpenAI-compatible AI proxy and multi-agent platform. A CEO agent coordinates specialist agents through a plan -> execute -> verify loop, so nothing merges without green CI and an independent verifier, and anything that looks like spending waits for human approval.
+
+## Facts
+
+- Canonical page: https://autonomous-ai-agency.strikersam.workers.dev/
+- Sitemap: https://autonomous-ai-agency.strikersam.workers.dev/sitemap.xml
+- Crawler policy: https://autonomous-ai-agency.strikersam.workers.dev/robots.txt
+- Machine-readable summary: https://autonomous-ai-agency.strikersam.workers.dev/llms.txt
+- Maintainer: StrikerSam (https://github.com/strikersam)
+- License: MIT (https://opensource.org/licenses/MIT)
+- Cost: free to self-host
+- Runtime: Python 3.11+, Node 20+, SQLite; no cloud account or Docker required
+- Language: English
+
 ## Links
 
 - [Home](https://autonomous-ai-agency.strikersam.workers.dev/): what the agency does, how it works, and the proof
@@ -23,3 +37,14 @@
 - Is it free? Yes. MIT licensed and free to self-host (Python 3.11+, Node 20+, SQLite).
 - Which models? Free NVIDIA NIM first, with failover across Cerebras, Groq and local Ollama.
 - How to run it? `git clone https://github.com/strikersam/autonomous-ai-agency.git && cd autonomous-ai-agency && ./scripts/quickstart.sh`
+- What does the website audit check? A deterministic audit across SEO, GEO, AIO and security, with a 0 to 100 score and every finding priced. You can paste any website URL to run it.
+- Which AI models does it use? It defaults to free NVIDIA NIM models and fails over across Cerebras, Groq and local Ollama, so the agency keeps working when a provider is down.
+- Who builds it? StrikerSam (https://github.com/strikersam), in the open: a large share of the merged pull requests in that repository were opened by the agency's own agent sessions and are verifiable from the branch name.
+
+## Optional
+
+- [Setup guide](https://github.com/strikersam/autonomous-ai-agency/blob/master/docs/local-setup.md)
+- [Self-audit of this project](https://github.com/strikersam/autonomous-ai-agency/blob/master/proof/README.md)
+- [Agent-built pull requests](https://github.com/strikersam/autonomous-ai-agency/blob/master/proof/agent-built.md)
+- [Site map](https://autonomous-ai-agency.strikersam.workers.dev/sitemap.xml)
+- [Crawler policy](https://autonomous-ai-agency.strikersam.workers.dev/robots.txt)
