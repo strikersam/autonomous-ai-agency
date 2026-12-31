@@ -95,7 +95,9 @@ export function settle(state, signal, reason, result, now) {
     return tell({ ...state, attempts: 0, retries: 0, nextAt: now + LONG_WAIT }, 'queued',
       'The agency is down. Altare has no room to start it right now, so it is waiting in line.', now);
   }
-  if (result.kind === 'refused') {
+  // Altare may refuse `restart` or `kill` just because the app is stopped, so go back to `start`.
+  const notNow = result.kind === 'refused' && signal !== 'start';
+  if (result.kind === 'refused' && !notNow) {
     return tell({ ...state, retries: 0, nextAt: now + LONG_WAIT }, result.detail,
       `The agency is down and Altare refused the watchdog: ${result.detail}. A person has to look at the Altare console.`, now);
   }
@@ -105,10 +107,11 @@ export function settle(state, signal, reason, result, now) {
     return tell(next, 'unreachable', `The agency is down for ${minutes} minutes and Altare does not accept commands (${result.detail}). The watchdog keeps trying.`, now);
   }
   // Sent, or not possible in the app's current state (conflict): go on to the next step.
+  const blocked = notNow || result.kind === 'conflict';
   const slow = state.attempts >= STEPS.length && signal !== 'kill' ? 3 : 1;
-  const wait = result.kind === 'conflict' ? RETRY_WAIT : STEPS[state.attempts % STEPS.length].wait * slow;
-  const next = { ...state, retries: 0, attempts: state.attempts + 1, nextAt: now + wait };
-  const why = result.kind === 'conflict' ? ` Altare answered: ${result.detail}.` : '';
+  const wait = notNow ? LONG_WAIT : blocked ? RETRY_WAIT : STEPS[state.attempts % STEPS.length].wait * slow;
+  const next = { ...state, retries: 0, attempts: notNow ? 0 : state.attempts + 1, nextAt: now + wait };
+  const why = blocked ? ` Altare answered: ${result.detail}.` : '';
   return minutes < 30
     ? tell(next, 'down', `The agency stopped answering. The watchdog is starting it again.${why}`, now)
     : tell(next, 'still down', `The agency is still down or unstable, ${minutes} minutes after it first failed, although the watchdog keeps restarting it. A person has to look at it.${why}`, now);

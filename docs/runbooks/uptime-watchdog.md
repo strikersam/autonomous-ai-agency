@@ -10,7 +10,7 @@ checks `GET /api/ping` every minute, day and night.
 | Still down 10 minutes later | `restart`, then after 10 more minutes `kill`, then `start` again; slower after the first round if it never recovers in between |
 | Memory still above 90% after two cleanups | one clean `restart`, at most every 30 minutes |
 | Altare has no room | waits in Altare's line |
-| Altare says no (for example HTTP 401 or 403) | tells you why, and tries again every 30 minutes |
+| Altare says no (for example HTTP 401 or 403) | tells you why when it refuses `start`; tries `start` again after 30 minutes |
 | Altare answers 400 or 409 (not possible right now) | goes on to the next step after 5 minutes |
 | Altare is unreachable, overloaded or busy (5xx, 429) | tries every 5 minutes, and tells you after the third time |
 | The host refuses the check itself (403 or 429) for 30 minutes | tells you; it does not restart an app it cannot see |
@@ -44,6 +44,7 @@ the Worker, never in the repository.
 
 ## Limits
 
+- Only failures in a row count. An app that answers once between two failures, again and again, is not restarted or reported.
 - It repairs an outage, it does not prevent one. Expect about 3 minutes plus the app's start time.
 - It cannot help while Altare itself, or the machine the app runs on, is down.
 - Its log is in the Cloudflare dashboard (Worker → Logs); search for `watchdog:`.

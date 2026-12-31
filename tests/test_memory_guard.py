@@ -108,7 +108,7 @@ async def test_the_trim_runs_off_the_event_loop(monkeypatch):
 def _cgroup(tmp_path, monkeypatch, used: int, limit: str, cache: int = 0):
     (tmp_path / "memory.current").write_text(f"{used}\n")
     (tmp_path / "memory.max").write_text(f"{limit}\n")
-    (tmp_path / "memory.stat").write_text(f"anon 1\ninactive_file {cache}\n")
+    (tmp_path / "memory.stat").write_text(f"anon 1\ninactive_file {cache // 5}\nactive_file {cache - cache // 5}\n")
     monkeypatch.setattr(memory_guard, "_CGROUP", tmp_path)
     monkeypatch.setattr(memory_guard, "_full_sweeps", 0)
 
@@ -126,7 +126,7 @@ def test_memory_that_stays_full_asks_for_a_restart(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("used,limit,cache,expected", [
-    (950, "1000", 500, 45.0),   # file cache is not a reason to restart
+    (950, "1000", 500, 45.0),   # file cache, most of it in active use, is not a reason to restart
     (950, "max", 0, None),      # no limit: nothing to protect
 ])
 def test_memory_percent(tmp_path, monkeypatch, used, limit, cache, expected):
@@ -139,7 +139,7 @@ def test_memory_percent_reads_cgroup_v1(tmp_path, monkeypatch):
     base.mkdir()
     (base / "memory.usage_in_bytes").write_text("900")
     (base / "memory.limit_in_bytes").write_text("1000")
-    (base / "memory.stat").write_text("total_inactive_file 100\n")
+    (base / "memory.stat").write_text("total_inactive_file 40\ntotal_active_file 60\n")
     monkeypatch.setattr(memory_guard, "_CGROUP", tmp_path)
     assert memory_guard.memory_percent() == 80.0
     (base / "memory.limit_in_bytes").write_text("9223372036854771712")

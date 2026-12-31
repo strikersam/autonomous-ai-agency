@@ -117,6 +117,16 @@ describe('uptime watchdog', () => {
     expect(refused.signals.map(([m]) => m)).toEqual([2, 17]);
   });
 
+  test('a refused restart goes back to start, without a message each time', async () => {
+    const seen = [];
+    const { signals, told } = await run(12 * 60, () => reply(502), {
+      env: TELEGRAM, onSignal: (_m, s) => seen.push(s),
+      power: () => (seen.at(-1) === 'start' ? reply(200, { ok: true }) : reply(422, { error: 'app is stopped' })),
+    });
+    expect(signals.slice(0, 4)).toEqual([[2, 'start'], [12, 'restart'], [42, 'start'], [52, 'restart']]);
+    expect(told.length).toBeLessThanOrEqual(3);
+  });
+
   test('a planned stop does not count as an outage afterwards', async () => {
     const off = reply(200, { pong: true, watchdog: false });
     const { told } = await run(70, (m) => (m < 2 ? off : m < 60 ? reply(502) : m < 64 ? UP : reply(502)), { env: TELEGRAM });
