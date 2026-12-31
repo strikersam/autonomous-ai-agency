@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import runpy
 import subprocess
+import threading
 import time
 from pathlib import Path
 from unittest import mock
@@ -24,6 +25,12 @@ import pytest
 
 import setup_local_models
 from setup_local_models import LocalLLMSetup
+
+
+def _record_sleeps(monkeypatch, into: list) -> None:
+    """Record this thread's sleeps. A loop another test left running still sleeps, or it would spin and fill the memory."""
+    real, me = time.sleep, threading.get_ident()
+    monkeypatch.setattr(time, "sleep", lambda s: into.append(s) if threading.get_ident() == me else real(s))
 
 
 @pytest.fixture
@@ -176,7 +183,7 @@ def test_start_services_times_out_after_20_probes(setup_obj, monkeypatch, capsys
     """The loop is `for i in range(20)` -> 20 probes, 20 sleeps of 0.5."""
     make_venv_python(setup_obj.repo_path)
     sleeps = []
-    monkeypatch.setattr(time, "sleep", lambda s: sleeps.append(s))
+    _record_sleeps(monkeypatch, sleeps)
 
     with mock.patch.object(subprocess, "Popen") as popen, \
             mock.patch.object(subprocess, "run", side_effect=OSError("down")) as run:
@@ -314,7 +321,7 @@ def test_start_services_is_not_ready_while_nothing_answers(setup_obj, monkeypatc
     """curl returns 7 when it cannot connect; that was reported as ready."""
     make_venv_python(setup_obj.repo_path)
     waits = []
-    monkeypatch.setattr(time, "sleep", waits.append)
+    _record_sleeps(monkeypatch, waits)
     probes = [completed(7), completed(7), completed(0)]
     with mock.patch.object(subprocess, "Popen"), \
             mock.patch.object(subprocess, "run", side_effect=probes) as run:
