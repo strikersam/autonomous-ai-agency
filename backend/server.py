@@ -10625,6 +10625,20 @@ class _DoctorCheck(BaseModel):
     explanation: Optional[str] = None
 
 
+def _main_model_check(main: dict, others: int) -> _DoctorCheck:
+    """The operator's chosen model on its own: an empty fallback says nothing about it."""
+    ok = main["ok"]
+    instead = "a fallback answers" if others else "no fallback can answer either"
+    return _DoctorCheck(
+        id="main_model",
+        category="Provider",
+        label="Main AI model",
+        status="pass" if ok else "warn",
+        detail=f"{main['id']} takes requests" if ok else f"{main['id']} takes no requests now; {instead}",
+        explanation=None if ok else "See the brain failover chain for what can answer instead.",
+    )
+
+
 class _DoctorReport(BaseModel):
     ready: bool
     summary: str
@@ -11035,6 +11049,8 @@ async def get_public_doctor() -> _DoctorReport:
             detail=brain_detail,
             explanation=brain_fix,
         ))
+        if brain.get("main"):
+            checks.append(_main_model_check(brain["main"], usable))
     except Exception as exc:  # noqa: BLE001 — a diagnostic must never 500
         log.exception("Doctor check query failed")
         checks.append(_DoctorCheck(
