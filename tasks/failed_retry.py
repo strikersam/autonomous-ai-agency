@@ -18,7 +18,6 @@ import time
 
 from tasks.models import Task, TaskStatus
 from tasks.store import TaskStore, _ts_to_float
-from tasks.verification import is_human_actor
 
 log = logging.getLogger("qwen-proxy")
 
@@ -29,10 +28,10 @@ _PER_PASS = 3
 
 
 def _failed_by_a_person(task: Task) -> bool:
-    from tasks.review_autopilot import _AGENT_ID
+    from tasks.service import by_a_person
 
     moved = next((e for e in reversed(task.execution_log) if e.event_type == "status_changed"), None)
-    return moved is not None and is_human_actor(moved.actor) and not _AGENT_ID.fullmatch(moved.actor or "")
+    return moved is not None and by_a_person(moved.actor, task)
 
 
 def due(task: Task, now: float) -> bool:

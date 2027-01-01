@@ -52,6 +52,7 @@ class DigestSummary:
     recent_wins: list[dict[str, Any]] = field(default_factory=list)
     pending_decisions: list[dict[str, Any]] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
+    delivery: list[str] = field(default_factory=list)  # agent/ceo_supervision.py::digest_lines
 
 
 @dataclass
@@ -184,6 +185,12 @@ def aggregate_last_24h(
     )
 
 
+def _delivery_block(summary: DigestSummary) -> list[str]:
+    if not summary.delivery:
+        return []
+    return ["", "*Delivery:*", *(f"• {_md_escape(line)}" for line in summary.delivery)]
+
+
 def format_digest_markdown(summary: DigestSummary, *, generated_utc: Optional[str] = None) -> str:
     gen = generated_utc or _now_utc().isoformat()
     counts = summary.counts
@@ -198,6 +205,7 @@ def format_digest_markdown(summary: DigestSummary, *, generated_utc: Optional[st
         ),
     ]
 
+    lines += _delivery_block(summary)
     if summary.recent_wins:
         lines += ["", "*Recent wins (last 24h):*"]
         for win in summary.recent_wins[:5]:
@@ -237,6 +245,7 @@ def build_daily_digest(
     cutoff_utc: Optional[datetime] = None,
     workspace_root: Optional[str] = None,
     now_utc: Optional[datetime] = None,
+    delivery: Optional[list[str]] = None,
 ) -> DigestPayload:
     """Top-level entry. Returns DigestPayload ready for Telegram dispatch."""
     gen_now = now_utc or _now_utc()
@@ -247,6 +256,7 @@ def build_daily_digest(
         workflow_orchestrator=workflow_orchestrator,
         cutoff_utc=cutoff,
     )
+    summary.delivery = list(delivery or [])
     md = format_digest_markdown(summary, generated_utc=gen_now.isoformat())
 
     truncated_path: Optional[str] = None
@@ -280,7 +290,8 @@ def _short_digest(summary: DigestSummary, gen_now: datetime, truncated_path: Opt
         f"*Daily Review Digest* — {gen_now.isoformat()}\n"
         f"\nAwaiting={counts.get('awaiting_review', 0)} | "
         f"Pending={counts.get('pending_decisions', 0)} | "
-        f"Wins(24h)={counts.get('recent_wins_24h', 0)}."
+        f"Wins(24h)={counts.get('recent_wins_24h', 0)}.\n"
+        + "\n".join(_delivery_block(summary))
         + (f"\nFull digest: `{truncated_path}`" if truncated_path else "")
         + "\nReply `/approve dec_xxxx` or `/redirect dec_xxxx <text>`."
     )

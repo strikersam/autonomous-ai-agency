@@ -167,3 +167,15 @@ test('the cost cards show the stored calls of the last day', async () => {
   expect((await screen.findByText('Est. spend (24h)')).parentElement).toHaveTextContent('$0.0042');
   expect(screen.getByRole('region', { name: 'Spend by task type' })).not.toHaveTextContent('No model calls recorded');
 });
+
+test('a parked task the reviewer decides about is not for a person', async () => {
+  answers['/api/tasks/awaiting-approval'] = { tasks: [
+    { task_id: 'g1', title: 'agency: Buy a domain', status: 'todo', approval_by: 'person' },
+    { task_id: 'g2', title: 'agency: Tidy the docs', status: 'todo', approval_by: 'agency' }] };
+  answers['/api/tasks/counts'] = { queued: 1, counts: { in_progress: 3, todo: 9, blocked: 1 }, awaiting_approval: { todo: 2 } };
+  render(<DashboardScreen onNavigate={vi.fn()} />);
+  const needs = await region('Needs you');
+  expect(await within(needs).findByText('Buy a domain')).toBeInTheDocument();
+  expect(within(needs).queryByText('Tidy the docs')).not.toBeInTheDocument();
+  expect(screen.getByText(/2 things need your decision/)).toBeInTheDocument();
+});

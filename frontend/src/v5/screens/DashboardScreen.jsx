@@ -1,7 +1,7 @@
 import React from 'react';
 import { useSafeData } from '../hooks/useSafeData';
 import { usd } from '../utils/usd';
-import { HOME_PAGES, NEWEST_TASKS, agencyReviews, listState, tasksFrom, waitsForAgent } from '../taskPages';
+import { HOME_PAGES, NEWEST_TASKS, agencyDecides, agencyReviews, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Icon } from '../AppShell';
 import {
@@ -287,7 +287,7 @@ function DashboardScreen({ onNavigate } = {}) {
     .slice(0, 5)
     .map(t => ({ id: idOf(t), title: t.title, status: waitsForAgent(t) ? 'queued' : t.status }));
   const needsYou = [
-    ...gatedTasks.map(t => ({ id: idOf(t), title: t.title, status: 'awaiting_approval', why: reason(t), updated: t.updated_at })),
+    ...gatedTasks.filter(t => !agencyDecides(t)).map(t => ({ id: idOf(t), title: t.title, status: 'awaiting_approval', why: reason(t), updated: t.updated_at })),
     ...boardTasks.filter(t => NEEDS_HUMAN.has(t.status) && !agencyReviews(t)).map(t => ({ id: idOf(t), title: t.title, status: t.status, why: reason(t), updated: t.updated_at })),
   ];
 
@@ -296,7 +296,7 @@ function DashboardScreen({ onNavigate } = {}) {
   // Work the agency checks itself asks nothing of a person.
   const waiting = Math.max(needsYou.length, sumOf(gatedBy)
     + ['in_review', 'needs_clarification', 'blocked'].reduce((n, s) => n + (Number(counts?.[s]) || 0), 0)
-    - (automatic ?? boardTasks.filter(agencyReviews).length));
+    - (automatic ?? boardTasks.filter(agencyReviews).length) - gatedTasks.filter(agencyDecides).length);
   const systems = systemsFrom(data.doctor);
   const [line, tone] = statusOf({ data, states, lists, waiting, systems });
   const today = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
