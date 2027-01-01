@@ -204,3 +204,69 @@ async def test_self_heal_does_not_overwrite_what_the_worker_just_saved(step, mon
     monkeypatch.setattr("agent.agency._gh_repo", lambda: "o/r")
     await getattr(self_heal, step)()
     assert [doc["status"] for doc in store._mem.values()] == ["done"]
+
+
+@_RULES
+@pytest.mark.parametrize("copies", [2, 3, 5])
+async def test_two_clean_ups_at_once_never_delete_every_copy(more, copies, tmp_path, monkeypatch):
+    """By source_id the oldest stays, by title the newest: together they once deleted both."""
+    import asyncio
+
+    from packages.storage import sqlite
+
+    monkeypatch.setattr(sqlite, "_SQLITE_DB_PATH", str(tmp_path / "t.db"))
+    stores = [TaskStore(db=sqlite.SQLiteStore()) for _ in range(2)]
+    for _ in range(10):
+        for age in range(copies):
+            doc = _task(created_at=1_000.0 + age, **more).model_dump(mode="json")
+            await stores[0]._collection.insert_one({**doc, "_id": doc["task_id"]})
+        await asyncio.gather(*(delete_repeated_tasks(store) for store in stores))
+        assert await stores[0].list_all(limit=99)
+
+
+async def test_a_waiting_copy_goes_although_an_agent_holds_the_running_one():
+    from tasks.run_lease import claim_task_run, release_task_run
+
+    store = TaskStore()
+    running = _task(TaskStatus.IN_PROGRESS, title="a", source_id="o/r#1")
+    _stored(store, running, _task(title="b", source_id="o/r#1"))
+    assert await claim_task_run(store, running.task_id)
+    try:
+        assert await delete_repeated_tasks(store) == (1, 2)
+        assert not await claim_task_run(store, running.task_id)  # the agent's claim is still there
+    finally:
+        await release_task_run(store, running.task_id)
+
+
+async def test_a_better_copy_that_someone_has_just_claimed_keeps_both():
+    from tasks.run_lease import claim_task_run, release_task_run
+
+    store = TaskStore()
+    older, newer = _task(), _task()
+    _stored(store, older, newer)
+    assert await claim_task_run(store, newer.task_id)
+    try:
+        assert await delete_repeated_tasks(store) == (0, 2)
+    finally:
+        await release_task_run(store, newer.task_id)
+
+
+async def test_a_stop_between_the_two_claims_gives_the_first_one_back(monkeypatch):
+    import asyncio
+
+    from tasks import run_lease
+
+    store, claimed, real = TaskStore(), [], run_lease.claim_task_run
+    _stored(store, _task(), _task())
+
+    async def _stops(store_, task_id):
+        if claimed:
+            raise asyncio.CancelledError
+        claimed.append(task_id)
+        return await real(store_, task_id)
+
+    monkeypatch.setattr("tasks.startup_dedupe.claim_task_run", _stops)
+    with pytest.raises(asyncio.CancelledError):
+        await delete_repeated_tasks(store)
+    assert await real(store, claimed[0])
+    await run_lease.release_task_run(store, claimed[0])

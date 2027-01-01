@@ -6,7 +6,7 @@
 
 - **The clean-up of repeated tasks is safe next to a separate worker** (2027-01-01). It read a list and then deleted
   from it, so a task that another process had just started could go, as could an open task whose better copy
-  had been declined meanwhile. It now holds the task's run claim, reads both copies again, and deletes only the
+  had been declined meanwhile. Two clean-ups at once could even delete every copy. It now holds the run claims of both copies, reads both copies again, and deletes only the
   version it read. The self-heal steps save a task only when nobody else saved it since. Files:
   `tasks/startup_dedupe.py`, `tasks/store.py`, `services/self_heal.py`, `tests/test_startup_dedupe.py`.
 - **A restart no longer deletes open tasks because of a closed copy** (2027-01-01). At every start the server deletes waiting tasks that were made twice. It also counted copies that were already done, failed or declined, so moving repeats to Won't Do deleted the one task that was meant to stay at the next restart. Only an open newer copy counts now. Of several tasks for the same issue, an open one wins over a failed or declined one, also in the regular self-repair, and a task that an agent has started stays. Files: `tasks/startup_dedupe.py`, `backend/server.py`, `services/self_heal.py`.

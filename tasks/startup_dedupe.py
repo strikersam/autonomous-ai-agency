@@ -22,18 +22,26 @@ async def _delete_repeat(store: TaskStore, task: Task, better: Task,
                          still_better: Callable[[Task], bool]) -> bool:
     """Delete *task*, unless an agent works on it or either copy changed since the list was read.
 
-    The run claim is held meanwhile, so no process, the separate worker included, starts it.
+    The run claims of both copies are held meanwhile, so no process, the separate worker included,
+    starts *task*, and no other clean-up deletes *better* because of *task*. Only a running *better*
+    may be claimed by someone else: its agent holds that claim, and no clean-up deletes it.
     """
-    if not await claim_task_run(store, task.task_id):
-        return False
+    pair = sorted((task.task_id, better.task_id))  # one order, so one of two clean-ups gets both
+    held: list[str] = []
     try:
+        for task_id in pair:
+            if await claim_task_run(store, task_id):
+                held.append(task_id)
         kept = await store.get(better.task_id)
-        if kept is None or not still_better(kept):
+        if task.task_id not in held or kept is None or not still_better(kept):
+            return False
+        if better.task_id not in held and kept.status != TaskStatus.IN_PROGRESS:
             return False
         now, version = await store.get_with_version(task.task_id)
         return now is not None and now.status == task.status and await store.delete_if(task.task_id, version)
     finally:
-        await release_task_run(store, task.task_id)
+        for task_id in held:
+            await release_task_run(store, task_id)
 
 
 async def delete_source_repeats(store: TaskStore, tasks: Iterable[Task]) -> set[str]:
