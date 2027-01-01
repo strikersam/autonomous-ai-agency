@@ -39,7 +39,8 @@ _FOR_SALE = re.compile(r"\b(buy|own|purchase) this domain\b|\bdomain( name)?\b[^
 _SITE_NAME = re.compile(r"<meta\b[^<>]{0,300}\bog:site_name\b[^<>]{0,300}>", re.IGNORECASE)
 _TITLES = re.compile(r"<(?:title|h1|h2)\b[^<>]{0,300}>([^<]{1,300})", re.IGNORECASE)
 _INLINE = re.compile(r"</?(?:span|strong|b|em|i|a|br|img)\b[^<>]{0,300}>", re.IGNORECASE)
-_NO_SITE = re.compile(r"\b(?:(?:coming|launching) soon|under construction|registered (?:at|with|by)|"
+_NO_SITE = re.compile(r"\b(?:(?:coming|launching) soon|under construction|maintenance|domain name|loading|"
+                      r"registered (?:at|with|by)|"
                       r"welcome to|not (?:be )?found|40[34]|"
                       r"index of|default page)\b")
 
@@ -178,10 +179,11 @@ def _plain(text: str) -> str:
 def _says_more(title: str, host: str) -> bool:
     """Whether a title is more than the address: another word, or the name as its owner writes it
     ("CrewAI" on crew.ai, "Character.AI" on character.ai)."""
-    title = title.strip().removeprefix("www.")
+    title = re.sub(r"^(?:https?://)?(?:www\.)?", "", title.strip(), flags=re.IGNORECASE).rstrip("/")
     if _plain(title) != _plain(host):
         return not _NO_SITE.search(title.casefold())
-    return "." not in title or title.rpartition(".")[2].strip() != host.rpartition(".")[2]
+    # An empty page may write its address in capitals, so only a known name ending may differ in case.
+    return "." not in title or (title.endswith((".AI", ".IO")) and title != title.upper())
 
 
 def _titled(page: str, host: str) -> bool:
