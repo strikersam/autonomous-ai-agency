@@ -360,7 +360,11 @@ class SeoFixRequest(BaseModel):
         default_factory=list,
         description="Restrict to these check codes; empty = all auto-fixable checks"
     )
-    default_lang: str = Field(default="en", description="lang attribute used when adding one")
+    default_lang: str = Field(
+        default="",
+        description="Language of the page text (e.g. 'it'), added where the lang attribute is "
+                    "missing; empty = report those pages without changing them"
+    )
     site_name: str = Field(default="", description="Site name used in generated llms.txt / OG tags")
 
 

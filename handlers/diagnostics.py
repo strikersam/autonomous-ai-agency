@@ -15,6 +15,7 @@ Authenticated endpoints (require API key or admin session):
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 import subprocess  # nosec B404 -- admin-controlled svc mgmt
@@ -352,16 +353,15 @@ def _fix_restart_ollama() -> dict[str, Any]:
         return {"action": "restart_ollama", "success": False, "error": str(exc)}
 
 
-def _fix_clear_cooldowns() -> dict[str, Any]:
+async def _fix_clear_cooldowns() -> dict[str, Any]:
     """Clear provider cooldowns to allow retry."""
     try:
         from packages.ai.router import clear_cooldowns
-        asyncio.run(clear_cooldowns())
+        await clear_cooldowns()
         return {"action": "clear_cooldowns", "success": True}
-    except AttributeError as exc:
-        return {"action": "clear_cooldowns", "success": False, "error": f"clear_cooldowns not available: {exc}"}
-    except Exception as exc:
-        return {"action": "clear_cooldowns", "success": False, "error": str(exc)}
+    except Exception:
+        log.exception("Clearing provider cooldowns failed")
+        return {"action": "clear_cooldowns", "success": False, "error": "could not clear provider cooldowns"}
 
 
 def _fix_restart_background() -> dict[str, Any]:
@@ -450,12 +450,13 @@ async def run_deep_diagnostics() -> dict[str, Any]:
     }
 
 
-def run_fix(fix_name: str) -> dict[str, Any]:
+async def run_fix(fix_name: str) -> dict[str, Any]:
     """Attempt a named one-click fix."""
     fix_fn = AVAILABLE_FIXES.get(fix_name)
     if fix_fn is None:
         return {"error": f"Unknown fix '{fix_name}'. Available: {sorted(AVAILABLE_FIXES.keys())}"}
-    return fix_fn()
+    result = fix_fn()
+    return await result if inspect.isawaitable(result) else result
 
 
 def list_available_fixes() -> list[dict[str, Any]]:
