@@ -63,12 +63,12 @@ the last few hours: another session may still be on it.
 |---|---|---|---|
 | P1 | #2373 🔒 tasks run in a separate worker | Passed its check at `8cfaec36`. **Owner approved the merge.** | Conflicts with master: `backend/server.py`, `HomePanels.jsx`, both changelogs (keep both sides). Run the frontend tests and build, new verdict, merge. Changes nothing until R1 |
 | P2 | #2382 🔒 tasks from the "New task" form can open a PR | PASS+NOTES in its text, but no valid verdict on GitHub | Merge master, verdict, ask the owner. Then retry the board task "Credential rotation runbook": it should end with a PR |
-| P3 | #2381 🔒 clean-up of repeated tasks (draft) | **FAIL** at `5b755a46` | See below. Must be live before R1 |
+| P3 | #2381 🔒 clean-up of repeated tasks (draft) | **FAIL** at `5b755a46`; a newer commit `a3a5fb8c` came after that check | Read that commit, compare with the finding below, new verdict. Must be live before R1 |
 | P4 | #2368 🔒 Doctor "clear cooldowns" works | PASS+NOTES at `0ce0c33f` | Merge master, new verdict, ask the owner |
 | P5 | #2379 🔒 SEO fixer no longer damages pages | Checked at `92a1b3c`, no valid verdict on GitHub | Merge master, new verdict, ask the owner |
 | P6 | #2378 proof numbers | Text only | Update branch, check the numbers, verdict |
 
-**P3, what the check found.** Two clean-ups running at once can delete every copy of a task. The
+**P3, what the check of `5b755a46` found.** Two clean-ups running at once can delete every copy of a task. The
 `source_id` rule keeps the oldest copy and the title rule keeps the newest, so each clean-up can delete
 the copy the other one kept. Master has the same fault.
 Fix: take the run claim on **both** copies, always in order of task id, read both again, then delete.
