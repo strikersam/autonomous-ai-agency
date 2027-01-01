@@ -2199,6 +2199,27 @@ _INTEGRATIONS: tuple[ControlSpec, ...] = (
         requires=("TELEGRAM_BOT_TOKEN",),
     ),
     _toggle(
+        "AUDIT_PAYMENTS_ENABLED",
+        "Website audit payments (test mode)",
+        "integrations",
+        "false",
+        "Take new orders and payments under Company, Paid audits. Test mode only: "
+        "PayPal's sandbox or a simulated payment, never real money. Turning it off "
+        "keeps finished reports and lets audits that are already paid finish.",
+        live=True,
+    ),
+    _number(
+        "AUDIT_PRICE_EUR",
+        "Website audit price (EUR)",
+        "integrations",
+        "199",
+        "Price of one website audit in the test checkout (Company, Paid audits). "
+        "Existing orders keep the price they were opened with.",
+        live=True,
+        minimum=1,
+        maximum=10_000,
+    ),
+    _toggle(
         "TELEGRAM_POLLER_DISABLED",
         "Disable Telegram polling",
         "integrations",

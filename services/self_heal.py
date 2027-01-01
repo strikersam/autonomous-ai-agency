@@ -166,7 +166,8 @@ async def _heal_task_duplicates() -> dict[str, int]:
     1. BACKFILL: for tasks with source=="ceo_direct" and empty source_id, parse
        the issue number from the title (regex: ``^(issue|quick-note) #(\\d+):``)
        and set source_id = issue_source_id(repo, number).
-    2. DEDUP: by source_id only — keep in_progress > done > oldest-created.
+    2. DEDUP: by source_id only — keep in_progress > done > open > failed or declined,
+       then the oldest.
        Never delete in_progress tasks.
 
     Title-based dedup was deliberately removed (commit 312e9ba) — do NOT
@@ -177,7 +178,6 @@ async def _heal_task_duplicates() -> dict[str, int]:
     all_tasks = await store.list_all(limit=10_000)
 
     backfilled = 0
-    deleted = 0
 
     # Pass 1: Backfill source_id on legacy ceo_direct tasks
     import re
@@ -201,31 +201,14 @@ async def _heal_task_duplicates() -> dict[str, int]:
                 except Exception:
                     pass
 
-    # Pass 2: Dedup by source_id (keep in_progress > done > oldest-created)
+    # Pass 2: Dedup by source_id (see tasks/startup_dedupe.py)
     if backfilled > 0:
         # Re-read after backfill
         all_tasks = await store.list_all(limit=10_000)
 
-    seen: dict[str, str] = {}  # source_id -> task_id to keep
-    for t in sorted(all_tasks, key=lambda x: (
-        0 if x.status.value == "in_progress" else 1 if x.status.value == "done" else 2,
-        x.created_at if isinstance(x.created_at, (int, float)) else 0,
-    )):
-        if t.status.value == "in_progress":
-            # Never delete in_progress tasks — always keep them
-            if t.source_id:
-                seen[t.source_id] = t.task_id
-            continue
+    from tasks.startup_dedupe import delete_source_repeats
 
-        sid = t.source_id or ""
-        if not sid:
-            continue  # No source_id — can't dedup, leave it
-
-        if sid in seen:
-            await store.delete(t.task_id)
-            deleted += 1
-        else:
-            seen[sid] = t.task_id
+    deleted = len(await delete_source_repeats(store, all_tasks))
 
     if deleted > 0 or backfilled > 0:
         log.info("self_heal: backfilled %d source_ids, deleted %d duplicate tasks (of %d total)",

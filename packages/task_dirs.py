@@ -72,8 +72,8 @@ class TaskDir(tempfile.TemporaryDirectory):
     *prefix* must start with one of ``workspace_baseline.TASK_DIRS``.
     """
 
-    def __init__(self, prefix: str) -> None:
-        super().__init__(prefix=prefix)
+    def __init__(self, prefix: str, *, ignore_cleanup_errors: bool = False) -> None:
+        super().__init__(prefix=prefix, ignore_cleanup_errors=ignore_cleanup_errors)
         claim(self.name)
         self._release = weakref.finalize(self, release, self.name)
 
