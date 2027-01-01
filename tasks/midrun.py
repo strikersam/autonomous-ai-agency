@@ -8,6 +8,7 @@ when it ends. Until then ``rerun_requested`` tells the board that an agent is st
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from tasks.models import Task, TaskStatus
@@ -25,11 +26,21 @@ def arm_run(task: Task) -> None:
     task.pending_agent_run = True
 
 
-async def save_start(store: Any, task: Task) -> None:
-    """A run's first save: keep comments added since it read the task. It is the run they ask for."""
+async def save_start(store: Any, task: Task, must_ask: Callable[[Task], bool] | None = None) -> None:
+    """A run's first save: keep comments added since it read the task. It is the run they ask for.
+
+    The approval gate came before them. When they make the task one that *must_ask* first, they are
+    stored for one more run, which passes the gate, and this run does not see them.
+    """
+    before = task.comments
     if (stored := await _stored(store, task)) is not None:
         _add_comments(task, stored)
+    held = must_ask is not None and len(task.comments) > len(before) and must_ask(task)
+    if held:
+        task.rerun_requested = task.pending_agent_run = True
     await store.update(task)
+    if held:
+        task.comments = before
 
 
 async def save_running(store: Any, task: Task) -> None:
@@ -54,10 +65,10 @@ async def clear_dead(store: Any, active: set[str]) -> None:
         if not task.rerun_requested or task.task_id in active or await store._run_lease_live(task.task_id):
             continue
         # Read again: the run may have ended, and saved the task, since it was listed.
-        current = await store.get(task.task_id)
+        current, version = await store.get_with_version(task.task_id)
         if current is not None and current.rerun_requested:
             current.rerun_requested = False
-            await store.update(current)
+            await store.update_if(current, version)  # refused when saved meanwhile: the next pass looks again
 
 
 async def _stored(store: Any, task: Task) -> Task | None:

@@ -167,19 +167,21 @@ describe('tasks in line for an agent are not shown as running', () => {
     expect(within(lane('Waiting')).getByText('Task parked')).toBeTruthy();
   });
 
-  test('the task details and the chart on Home say it too', async () => {
+  test('the task details say it too', async () => {
     api.getTask.mockResolvedValueOnce({ data: { task: reworked } });
     render(<TaskDetailPanel taskId="reworked" onClose={() => {}} />);
     expect(await screen.findByText('waiting for an agent')).toBeTruthy();
-    cleanup();
+  });
+
+  test.each([['with', 29, 29, 3], ['without', undefined, 1, 31]])('the chart on Home says it %s the total from the server', async (_, queued, waiting, active) => {
     serve([reworked, running], closed, { counts: { in_progress: 32 } });
     const real = api.API.get.getMockImplementation();
     api.API.get.mockImplementation((url) => real(url).then((r) => (
-      url === '/api/tasks/counts' ? { data: { ...r.data, queued: 29 } } : r)));
+      url === '/api/tasks/counts' ? { data: { ...r.data, queued } } : r)));
     render(<DashboardScreen />);
-    const row = (await screen.findByText(/Waiting for an agent/)).parentElement;
-    expect(row.textContent).toContain('29');
-    expect(screen.getByText(/^Running/).parentElement.textContent).toContain('3');
+    const count = (label) => Number(screen.getByText(label).parentElement.textContent.match(/\d+/)[0]);
+    await waitFor(() => expect(count(/Waiting for an agent/)).toBe(waiting));
+    expect(count(/^Running/)).toBe(active);
   });
 
   test('a filter keeps them apart too', async () => {

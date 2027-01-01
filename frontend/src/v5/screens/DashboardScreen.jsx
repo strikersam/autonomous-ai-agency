@@ -561,7 +561,9 @@ function DashboardScreen({ onNavigate } = {}) {
         const b = buckets[status] || buckets.todo;
         b.value += Math.max(0, (Number(n) || 0) - (gatedBy[status] || 0));
       });
-      buckets.queued.value = Math.min(Number(data.taskCounts.queued) || 0, buckets.in_progress.value);
+      // A backend without `queued`: count the loaded ones, as the board does.
+      const queued = data.taskCounts.queued ?? boardTasks.filter(waitsForAgent).length;
+      buckets.queued.value = Math.min(Number(queued) || 0, buckets.in_progress.value);
       buckets.in_progress.value -= buckets.queued.value;
     } else {
       boardTasks.forEach((t) => {

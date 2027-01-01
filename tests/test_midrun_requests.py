@@ -8,8 +8,8 @@ import pytest
 from fastapi import BackgroundTasks
 
 from agents.store import AgentDefinition
-from tasks import api
-from tasks.models import CommentAddRequest, TaskStatus
+from tasks import api, midrun
+from tasks.models import CommentAddRequest, TaskComment, TaskStatus
 from tasks.service import TaskWorkflowService
 from tasks.store import TaskStore
 from tests._runs_task_fixtures import (
@@ -182,6 +182,78 @@ async def test_a_comment_while_the_run_starts_reaches_the_agent(tmp_path, monkey
         saved = await web.get(task.task_id)
         assert seen == [True] and "Use the blue logo" in [c.body for c in saved.comments]
         assert not saved.pending_agent_run  # that run already answered it
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("picks_an_agent", [True, False])
+async def test_spending_asked_for_while_the_run_starts_waits_for_a_person(tmp_path, monkeypatch, picks_an_agent):
+    async with sqlite_pair(tmp_path) as (worker, web):
+        task = await queued_task(worker)
+        seen: list[bool] = []
+
+        async def work(spec):
+            seen.append("Purchase" in str(vars(spec)))
+            return ok_result(task.task_id)
+
+        runner = coordinator(worker, FakeRuntime(work))
+        resolve = runner._resolve_agent
+        agents = [AgentDefinition(owner_id="o@x.com", name="Dev")] if picks_an_agent else []
+        monkeypatch.setattr(runner.workflow, "_select_agent", AsyncMock(side_effect=lambda _: next(iter(agents), None)))
+
+        async def resolve_slowly(*args, **kwargs):
+            await _call(web, api.add_comment, task.task_id,
+                        CommentAddRequest(body="Purchase a subscription for $100"),
+                        SimpleNamespace(), BackgroundTasks(), USER)
+            return await resolve(*args, **kwargs)
+
+        monkeypatch.setattr(runner, "_resolve_agent", resolve_slowly)
+        await runner.execute(task.task_id)
+        saved = await web.get(task.task_id)
+        assert seen == [False]
+        assert [c.body for c in saved.comments].count("Purchase a subscription for $100") == 1
+        assert saved.pending_agent_run and not saved.rerun_requested  # asked for again, through the gate
+
+        monkeypatch.setattr(runner, "_resolve_agent", resolve)
+        await runner.execute(task.task_id)
+        parked = await web.get(task.task_id)
+        assert seen == [False] and parked.requires_approval and not parked.execution_approved
+
+
+@pytest.mark.anyio
+async def test_a_comment_while_a_run_is_put_off_is_kept(tmp_path, monkeypatch):
+    async with sqlite_pair(tmp_path) as (worker, web):
+        task = await queued_task(worker)
+
+        async def no_brain():
+            await _follow_up(web, task.task_id)
+            return False
+
+        runner = coordinator(worker, FakeRuntime(None))
+        monkeypatch.setattr("tasks.service._brain_is_configured", no_brain)
+        await runner.execute(task.task_id)
+        saved = await web.get(task.task_id)
+        assert saved.pending_agent_run and "Use the blue logo" in [c.body for c in saved.comments]
+
+
+@pytest.mark.anyio
+async def test_clearing_a_dead_request_keeps_a_comment_stored_meanwhile(monkeypatch):
+    store = TaskStore(db=None)
+    task = await queued_task(store)
+    task.rerun_requested = True
+    await store.update(task)
+    for name in ("get", "get_with_version"):
+        read = getattr(store, name)
+
+        async def read_then_comment(task_id, *args, _read=read, **kwargs):
+            found = await _read(task_id, *args, **kwargs)
+            other = await TaskStore.get(store, task_id)
+            other.comments.append(TaskComment(author="o@x.com", body="meanwhile"))
+            await store.update(other)
+            return found
+
+        monkeypatch.setattr(store, name, read_then_comment)
+    await midrun.clear_dead(store, set())
+    assert "meanwhile" in [c.body for c in (await TaskStore.get(store, task.task_id)).comments]
 
 
 @pytest.mark.anyio

@@ -809,6 +809,13 @@ def _approved_automatically(task: Task) -> bool:
     return False
 
 
+def _must_ask(task: Task) -> bool:
+    """True when the pre-execution gate would hold *task* until it is approved."""
+    approved = task.execution_approved and not (_approved_automatically(task) and only_a_person_may_approve(task))
+    return not approved and (task.requires_approval or _is_hard_limit(task)
+                             or (_gate_outward_facing_enabled() and _is_outward_facing(task)))
+
+
 async def _brain_is_configured() -> bool:
     """Best-effort, fail-open check that *some* usable LLM brain is configured.
 
@@ -1105,7 +1112,7 @@ class TaskExecutionCoordinator:
                     "Task %s deferred — no LLM brain configured (attempt %d/%d)",
                     task.task_id, defer_events + 1, _BRAIN_DEFER_LIMIT,
                 )
-            await self.store.update(task)
+            await midrun.save_start(self.store, task)
             self._active_task_ids.discard(task_id)
             await self._release_task(task_id)
             return task
@@ -1135,7 +1142,7 @@ class TaskExecutionCoordinator:
                     "model": task.model_preference or (agent.model if agent else None),
                 },
             )
-            await midrun.save_start(self.store, task)
+            await midrun.save_start(self.store, task, _must_ask)
             await _runs.mark(binding, RunState.RUNNING)
 
             may_ship = await _owner_may_ship_code(task.owner_id)
@@ -1627,7 +1634,7 @@ class TaskExecutionCoordinator:
                     "runtime_id": auto_assigned.runtime_id,
                 },
             )
-            await midrun.save_start(self.store, task)
+            await midrun.save_start(self.store, task, _must_ask)
             auto_assigned.record_use()
             await self.agent_store.update(auto_assigned)
             return auto_assigned
