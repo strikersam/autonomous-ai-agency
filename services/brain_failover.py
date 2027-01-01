@@ -1699,10 +1699,13 @@ def brain_availability_summary() -> dict[str, Any]:
         }
 
     blocked: list[dict[str, str]] = []
+    main: dict[str, Any] | None = None  # the model the operator chose, when one is set
     for p in providers:
         total += 1
         is_off = p.id in off
         refusal = _policy_refusal(p)
+        if main is None and getattr(p, "preferred", False):
+            main = {"id": p.id, "ok": refusal is None and not is_off and p.is_healthy}
         if refusal is not None:
             # The privacy mode refuses every call to this provider before it is
             # sent, so counting it as usable told the doctor, the CEO and the
@@ -1740,6 +1743,7 @@ def brain_availability_summary() -> dict[str, Any]:
         "disabled": disabled,
         "cooling": cooling,
         "blocked": blocked,
+        "main": main,
         "privacy_mode": _privacy_mode_name(),
         "state_durable": durable,
     }
