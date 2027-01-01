@@ -726,7 +726,7 @@ async def test_switching_off_asks_a_person_once_about_what_was_already_parked(st
     await parked(task_id=task_id)
     saved = await store.get(task_id)
     assert parked.asked == [task_id] and not saved.execution_approved
-    assert "human approval" in saved.review_reason
+    assert "without your OK" in saved.review_reason
 
 
 @pytest.mark.parametrize("triage,every,killed,passes", [

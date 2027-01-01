@@ -17,7 +17,7 @@ from runtimes.base import TaskResult
 from runtimes.routing import RoutingDecision
 from tasks.approval_notice import notify_if_held
 from tasks.models import Task, TaskStatus
-from tasks.service import TaskExecutionCoordinator
+from tasks.service import TaskExecutionCoordinator, why_a_person_is_asked
 from tasks.store import TaskStore
 from telegram_service import NotificationDispatcher
 
@@ -141,7 +141,7 @@ async def test_the_request_before_a_run_leaves_and_is_accepted(monkeypatch, fiel
     [message] = sent
     text = message["text"]
     assert _telegram_error(text) is None, text
-    assert "Awaiting human approval" in text and "Tap" in text
+    assert why_a_person_is_asked(task)[2:-1] in text.replace("\\", "") and "Tap" in text
     assert (f"(https://demo.example.com/v5/work?task={task.task_id})" in text) is bool(url)
     assert len(text.replace("\\", "")) < 4096
 
