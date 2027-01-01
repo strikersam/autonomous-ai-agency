@@ -209,6 +209,66 @@ async def test_a_merge_that_lands_before_the_rolled_back_build_looks_is_deployed
     assert world.fired == [NEWER]
 
 
+OLDEST = "9" * 40
+
+
+async def test_a_build_that_crashed_at_start_stays_away_after_a_rollback_further_back(world):
+    deploy = QuietDeploy()
+    await deploy.check()
+    world.master = NEW
+    await _rounds(world, deploy, 1)
+    assert world.fired == [NEW]
+    world.fired.clear()
+    world.live = OLDEST  # NEW never made its first check
+    await _rounds(world, QuietDeploy(), 5)
+    await _rounds(world, QuietDeploy(), 5)
+    assert world.fired == []
+    world.master = NEWER
+    await _rounds(world, QuietDeploy(), 2)
+    assert world.fired == [NEWER]
+
+
+async def test_a_rollback_made_while_the_switch_was_off_stays(world):
+    await QuietDeploy().check()
+    on, world.switch = world.switch, {}
+    await QuietDeploy().check()
+    world.live, world.master, world.switch = NEW, NEWER, on  # the host deployed NEWER, and it was rolled back
+    await _rounds(world, QuietDeploy(), 5)
+    assert world.fired == []
+
+
+@pytest.mark.parametrize("rolled_back", [False, True])
+async def test_off_and_on_again_keeps_what_this_build_knows(world, rolled_back):
+    if rolled_back:
+        world.live = world.master = NEW
+        await QuietDeploy().check()
+        world.live = OLD
+    deploy = QuietDeploy()
+    await deploy.check()
+    on, world.switch = world.switch, {}
+    await deploy.check()
+    assert not world.saved
+    world.switch = on
+    await deploy.check()
+    world.master, world.running = NEWER, {"t1"}
+    await deploy.check()
+    world.running = set()
+    await _rounds(world, QuietDeploy(), 2)  # a restart while the merge waits
+    assert world.fired == [NEWER]
+
+
+async def test_the_repeat_also_takes_over_a_merge_that_waits_after_a_rollback(world):
+    world.live = world.master = NEW
+    await QuietDeploy().check()
+    world.live = OLD
+    deploy = QuietDeploy()
+    await deploy.check()
+    assert not deploy.follows_master
+    world.master, world.running = NEWER, {"t1"}
+    await deploy.check()
+    assert deploy.follows_master
+
+
 async def test_a_build_that_died_while_asking_asks_again_but_not_for_ever(world, caplog):
     await QuietDeploy().check()
     world.master, world.dies_at_hook = NEW, True
@@ -225,7 +285,7 @@ async def test_a_build_that_died_while_asking_asks_again_but_not_for_ever(world,
             await QuietDeploy().check()
     world.dies_at_hook = False
     await _rounds(world, QuietDeploy(), 5)
-    assert world.fired == [] and "did not stay" in caplog.text
+    assert world.fired == [] and "ended this app" in caplog.text
 
 
 @pytest.mark.parametrize("answer", [200, 403])
@@ -296,6 +356,29 @@ async def test_switched_off_while_a_merge_waits_the_repeat_takes_over(world, mon
     with pytest.raises(KeyboardInterrupt):
         await deploy_catchup.deploy_catchup_loop()
     assert world.fired == [NEW]
+
+
+@pytest.mark.parametrize("disk_full", [False, True])
+async def test_while_switched_off_the_loop_clears_the_note_and_still_repeats(world, monkeypatch, disk_full):
+    monkeypatch.setattr(deploy_catchup, "deployed_commit", lambda: world.live)
+    monkeypatch.setattr(deploy_catchup.control_overrides, "read_overrides", world.read_overrides)
+    monkeypatch.setenv("DEPLOY_WAIT_FOR_TASKS", "false")
+    monkeypatch.setattr(deploy_catchup, "_call_hook", _accept(world))
+    world.switch, world.saved, world.disk_full = {}, {"live": NEWER}, disk_full
+    rounds = 0
+
+    async def sleep(_seconds: float) -> None:
+        nonlocal rounds
+        rounds, world.now = rounds + 1, world.now + 120
+        if rounds == 2:
+            world.master = NEW
+        if rounds == 20:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(deploy_catchup.asyncio, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        await deploy_catchup.deploy_catchup_loop()
+    assert world.fired == [NEW] and bool(world.saved) is disk_full
 
 
 def _accept(world: _World):

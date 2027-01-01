@@ -40,12 +40,13 @@ class QuietDeploy:
         self._waiting_since: float | None = None
         self._asked_at: float | None = None
         self._requests = 0
+        self._forgotten = False  # the note was cleared because the switch is off
         self._tries_before = 0  # requests an earlier run of this build made for ``_target``
 
     @property
     def follows_master(self) -> bool:
         """True when this build was current, or is waiting to be replaced by a merge."""
-        return self._started and not self._skip
+        return self._started and (not self._skip or self._waiting_since is not None)
 
     async def check(self) -> bool:
         """One round. True when the host accepted a deploy request in it."""
@@ -57,7 +58,9 @@ class QuietDeploy:
             return False  # a hold that is not renewed ends by itself
         if not switch:
             self._stop_waiting()
+            await self._forget()
             return False
+        await self._remember(live)
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
             master = await _master_commit(client)
             if not master:
@@ -68,6 +71,23 @@ class QuietDeploy:
                 return False
             return await self._ask(client, hook, live, master)
 
+    async def _forget(self) -> None:
+        """While the switch is off others deploy, so the note would mislead a later build."""
+        if self._forgotten:
+            return
+        try:
+            if await _load():
+                await _save()
+            self._forgotten = True
+        except Exception as exc:  # noqa: BLE001 - the repeat of dropped deploys must still run
+            log.warning("Quiet deploy: the old note could not be cleared (%s); trying again later", type(exc).__name__)
+
+    async def _remember(self, live: str) -> None:
+        """Switched on again: write down what this build already found out."""
+        if self._forgotten and self._started:
+            await _save(live=live, **({"asked": self._skip, "accepted": True} if self._skip else {}))
+        self._forgotten = False
+
     async def _begin(self, live: str, master: str) -> None:
         """Find out whether this build follows master or was put here by a rollback."""
         note = await _load()
@@ -75,12 +95,16 @@ class QuietDeploy:
         if master.startswith(live):
             await _save(live=live)
         elif before == live and asked:  # the build that asked is back
-            if note.get("accepted") or int(note.get("tries") or 0) >= MAX_REQUESTS:
+            if note.get("accepted"):
                 self._leave(asked, "it was deployed before and did not stay")
+            elif int(note.get("tries") or 0) >= MAX_REQUESTS:
+                self._leave(asked, "asking for it ended this app each time")
             elif asked == master:
                 self._target, self._tries_before = master, int(note.get("tries") or 0)
-        elif asked:  # the result of that request; master moved on during the build
+        elif asked.startswith(live):  # the result of that request; master moved on during the build
             await _save(live=live)
+        elif asked:  # a rollback to an older build: the one asked for never made its first check
+            self._leave(asked, "this build was started after it")
         elif before != live:  # not put here by this module: a rollback, or the first start
             self._leave(before or master, "this build was started after it")
         self._started = True

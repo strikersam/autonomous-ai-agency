@@ -146,6 +146,7 @@ async def deploy_catchup_loop() -> None:
                     catchup.take_over()  # so a merge that waits is not lost when this is switched off
             else:
                 deploy_hold.release()  # switched off while a merge was waiting
+                await quiet.check()  # clears its note; reads the saved switch itself
                 await catchup.check()
         except Exception as exc:  # noqa: BLE001 - the loop must outlive its errors
             # The type only: a message could quote the hook's address.

@@ -79,6 +79,8 @@ deploys** is left, which skips merges after a rollback or a restart.
 - A task that runs longer than `DEPLOY_MAX_WAIT_MINUTES` (60) is cut off all the same and goes on later.
 - After a rollback in the console, the commit that was rolled back is not deployed again. The next merge is.
 - **Run** and **Retry** answer as usual while a deploy waits; the task stays in the queue until the new version is up.
+- A version that crashes before its first check (about two minutes) and was not asked for by name, such as one started
+  with **Deploy latest**, can be deployed once more after a rollback. Roll back again and it stays away.
 - Only task runs are waited for. A review, a CEO cycle or a chat answer in progress is cut off as before.
 - Saving a variable or restarting in the console, and a crash, do not wait either.
 - `GET /api/health` says `deploys_when_quiet`, so the GitHub check waits up to 75 minutes and never asks itself.
