@@ -138,6 +138,7 @@ export default function PaidAuditsScreen({ onOpenSettings }) {
       return true;
     } catch (e) {
       setError(errorText(e, 'That did not work. Try again.'));
+      await load(); // a refusal can mean that the payment switch or the order changed
       return false;
     } finally {
       setBusy(false);
@@ -165,7 +166,7 @@ export default function PaidAuditsScreen({ onOpenSettings }) {
           ) : (
             <div style={{ border: LINE, borderRadius: 14, padding: '14px 16px', display: 'grid', gap: 10 }}>
               <p style={{ margin: 0, fontSize: 14 }}>
-                Payments are off, so no new orders are taken. Turn on “Website audit payments” in Platform controls.
+                Payments are off, so no new orders are taken. To take them, search for “audit payments” in Platform controls and turn it on.
               </p>
               <div><Button primary onClick={onOpenSettings}>Open Platform controls</Button></div>
             </div>

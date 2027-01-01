@@ -186,8 +186,7 @@ no public checkout. Orders and reports are stored (`services/audit_orders.py`).
 
 - `GET  /api/audit-orders` — whether payments are on (`AUDIT_PAYMENTS_ENABLED`), price, whether the PayPal sandbox is connected, newest 50 orders
 - `POST /api/audit-orders` — open an order: `business_name`, `country`, `website_url`, optional `repo_url`
-  (409 while payments are off; the same for `/pay`)
-  (public GitHub repository; makes the audit read the source code too)
+  (public GitHub repository; makes the audit read the source code too). 409 while payments are off; the same for `/pay`
 - `POST /api/audit-orders/{order_id}/pay` — confirm the payment with PayPal and start the audit; safe to repeat
 - `POST /api/audit-orders/{order_id}/rerun` — run a paid audit that did not finish again, without a new payment
 - `GET  /api/audit-orders/{order_id}/report` — the delivered PDF

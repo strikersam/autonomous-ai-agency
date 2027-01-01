@@ -80,3 +80,14 @@ test('with payments off it offers the switch and the finished reports, nothing t
   expect(screen.getByRole('button', { name: 'Download report' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Simulate payment|Order audit/ })).toBeNull();
 });
+
+test('a payment refused because payments were switched off removes the payment buttons', async () => {
+  api.getAuditCheckout.mockResolvedValueOnce(shop([order()]))
+    .mockResolvedValue(shop([order()], { payments_enabled: false }));
+  api.payAuditOrder.mockRejectedValue({ response: { data: { detail: 'Payments are turned off.' } } });
+  render(<PaidAuditsScreen />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Simulate payment' }));
+  expect(await screen.findByText(/Payments are off/)).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Payments are turned off.');
+  expect(screen.queryByRole('button', { name: /Simulate payment|Order audit/ })).toBeNull();
+});

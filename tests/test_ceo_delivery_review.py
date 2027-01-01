@@ -1,6 +1,7 @@
 """The CEO reviews delivery itself (agent/ceo_supervision.py)."""
 from __future__ import annotations
 
+import asyncio
 import time
 from unittest.mock import AsyncMock, patch
 
@@ -15,6 +16,13 @@ from tasks.models import Task, TaskComment, TaskStatus
 from tasks.store import TaskStore
 
 NOW = time.time()
+
+
+@pytest.fixture(autouse=True)
+def _nothing_ordered(monkeypatch):
+    monkeypatch.setattr(cs, "_ordered_at", {}, raising=False)
+
+
 HOUR = 3600.0
 CUT = "Independent verification failed. Fix these, then it will be checked again:\n- the diff is truncated, not provable"
 
@@ -57,6 +65,12 @@ def test_a_cause_counts_once_per_task_and_a_persons_words_do_not_count():
     tasks = [_task(notes=[CUT] * 5), _task(notes=[CUT]), _task(notes=[CUT], author="me@example.com")]
     [(cause, count, examples)] = cs.review(tasks, now=NOW).causes
     assert cause.name == "evidence is cut off" and count == 2 and len(examples) == 2
+
+
+@pytest.mark.parametrize("author", ["agent_4a11b2c3d4e5", "specialist:4a11b2c3", "my-builder"])
+def test_notes_of_an_agent_that_signs_with_its_bare_id_count(author):
+    found = cs.review([_task(notes=[CUT], author=author, agent_id=author)], now=NOW)
+    assert [count for _, count, _ in found.causes] == [1]
 
 
 def test_old_notes_do_not_count():
@@ -191,6 +205,27 @@ def test_quoted_notes_are_short_and_carry_no_secret():
     tasks = [_task(notes=[f"{cs._REJECTED}\n- the output is truncated {secret} {'x' * 900}"]) for _ in range(3)]
     text = cs.repair_directive(cs.review(tasks, now=NOW), tasks, _make, now=NOW).instruction
     assert secret not in text and "x" * 201 not in text
+
+
+async def test_two_overlapping_cycles_order_one_repair(monkeypatch):
+    store = TaskStore()
+    for _ in range(3):
+        await store.create(_task(notes=[CUT]))
+    monkeypatch.setattr("tasks.store._global_store", store)
+    monkeypatch.setenv("SELF_BOOTSTRAP_ENABLED", "false")
+    agency, both_read, waiting = Agency(), asyncio.Event(), []
+
+    async def assess(_state):
+        waiting.append(1)
+        if len(waiting) == 2:
+            both_read.set()
+        await both_read.wait()  # each has read the board before either one orders
+        return "", []
+
+    with patch("agent.agency._fetch_github_quick_notes", new_callable=AsyncMock, return_value=[]), \
+         patch.object(agency, "_dispatch_directive") as dispatch, patch.object(agency, "_ceo_assess_llm", assess):
+        await asyncio.gather(agency.run_cycle(), agency.run_cycle())
+    assert dispatch.call_count == 1
 
 
 async def _cycle(monkeypatch, tasks, earlier=()):
