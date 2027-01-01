@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -31,6 +32,9 @@ _REPAIR_PAUSE_S = 3 * _DAY
 _MIN_TASKS = 3  # that one cause has to stop before a repair is ordered
 _LOOPS_AFTER = 6  # failed attempts in the window
 _SCAN, _MAX_PAGES = 1000, 10
+_JUST_ORDERED_S = 3600.0
+_ordered_at: dict[str, float] = {}  # by title, in this process
+_order_lock = threading.Lock()
 _TITLE = "Repair the pipeline: "
 _CLOSED = {"done", "wont_do"}
 _REJECTED = "Independent verification failed."
@@ -116,10 +120,10 @@ def _is_repair(task: Any) -> bool:
 
 def _failures(task: Any, since: float) -> list[str]:
     """What the notes of failed attempts since *since* say. A person's comment is not one."""
-    from tasks.verification import is_human_actor
+    from tasks.service import by_a_person
 
     return [_GOAL.sub("", c.body) for c in task.comments or []
-            if not is_human_actor(c.author) and _seconds(c.created_at) >= since
+            if not by_a_person(c.author, task) and _seconds(c.created_at) >= since
             and (c.body.startswith(_REJECTED) or _REFUSED.search(c.body) or _FAILED_STEPS.search(c.body))]
 
 
@@ -219,6 +223,19 @@ def repair_directive(found: Review, tasks: list[Any], make: Callable[..., Any], 
             return make(role=AgentRole.DEV, title=title, priority=2,
                         instruction=_instruction(cause, count, examples))
     return None
+
+
+def claim_repair(title: str) -> bool:
+    """Whether the repair *title* may be handed out now: not when another cycle did it in the last hour.
+
+    Cycles can overlap, and a repair is on the board only some time after it was handed out.
+    """
+    now = time.monotonic()
+    with _order_lock:
+        if now - _ordered_at.get(title, -_JUST_ORDERED_S) < _JUST_ORDERED_S:
+            return False
+        _ordered_at[title] = now
+    return True
 
 
 async def _board() -> list[Any]:

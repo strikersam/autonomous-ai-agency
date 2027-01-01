@@ -55,11 +55,11 @@ def _passed_verdict(comments: list[dict[str, Any]], owner: str, head: str) -> st
 def _wanted_again(task: Task, merged_at: float) -> bool:
     """Whether a person did something with *task*, or it failed a check, after the merge."""
     from tasks.store import _ts_to_float
-    from tasks.verification import is_human_actor
+    from tasks.service import by_a_person
 
-    return (any((is_human_actor(c.author) or c.body.startswith("Independent verification failed"))
+    return (any((by_a_person(c.author, task) or c.body.startswith("Independent verification failed"))
                 and _ts_to_float(c.created_at) > merged_at for c in task.comments)
-            or any(is_human_actor(e.actor) and _ts_to_float(e.timestamp) > merged_at for e in task.execution_log))
+            or any(by_a_person(e.actor, task) and _ts_to_float(e.timestamp) > merged_at for e in task.execution_log))
 
 
 def _finish(workflow: Any, task: Task, url: str, verdict: str, head: str) -> None:
@@ -115,6 +115,7 @@ async def _settle(gh: Any, store: Any, workflow: Any, task_id: str, known: set[i
 
 async def _save_done(gh: Any, store: Any, workflow: Any, task_id: str, known: set[int], pr: dict[str, Any],
                      verdict: str) -> bool:
+    from tasks.approval_notice import awaits_execution_approval
     from tasks.pr_cleanup import _opened_by
     from tasks.store import _ts_to_float
 
@@ -123,6 +124,8 @@ async def _save_done(gh: Any, store: Any, workflow: Any, task_id: str, known: se
         return False
     if task.status is TaskStatus.IN_PROGRESS and (not task.pending_agent_run or task.rerun_requested):
         return False  # its run ended or broke off without saving; the reconciler decides
+    if awaits_execution_approval(task):
+        return False  # parked for a person meanwhile
     if _opened_by(task, gh.repo).keys() - known:
         return False  # a run that ended meanwhile reported another pull request: look at that one too
     url = f"https://github.com/{gh.repo}/pull/{pr['number']}"
