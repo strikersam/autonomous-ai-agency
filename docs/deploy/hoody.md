@@ -153,7 +153,12 @@ GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/hoody/worker.yml build
 
 If MongoDB Atlas limits the addresses that may connect, add this server's outgoing address there.
 
-Then set `RUN_BACKGROUND_IN_WEB=false` on Altare, wait until it is back, and start the worker:
+Pick a moment when no schedule is due: a job whose time passes before the worker runs is skipped, not
+caught up. Run a missed one by hand.
+
+Then set `RUN_BACKGROUND_IN_WEB=false` on Altare. A value saved in Settings → Platform controls wins over
+the variable, so change or reset it there too. Wait until Altare's log says `background services
+skipped`, then start the worker:
 
 ```bash
 deploy/hoody/update-worker.sh                # starts the worker
@@ -172,10 +177,13 @@ systemctl stop agency-worker-update.service            # an update that is still
 docker compose -f deploy/hoody/worker.yml stop         # waits up to 25 minutes for running tasks
 ```
 
+Check Platform controls here as well: with a saved `false`, nothing would run the tasks.
+
 Where the provider answers SSH outside the server (no `sshd` in `ss -ltnp`), the worker cannot reach
 its own server, so the `hoody` sandbox times out after 20 seconds and the next provider takes over.
-Keep another provider's key in `worker.env`: with only `hoody`, tasks would wait
-(`TASKS_ONLY_IN_SANDBOX`, on by default).
+Keep another provider's key in `worker.env` and that provider in `SANDBOX_PROVIDER` (`auto`, or a list
+such as `daytona,freestyle`, which also saves the 20 seconds). With `SANDBOX_PROVIDER=hoody` the other
+key is ignored and tasks would wait (`TASKS_ONLY_IN_SANDBOX`, on by default).
 
 After a change in `worker.env`, restart it with
 `GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/hoody/worker.yml up -d --force-recreate`; the timer only reacts to commits.
