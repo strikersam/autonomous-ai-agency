@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -164,6 +165,11 @@ async def test_a_running_task_and_one_that_waits_for_approval_are_left_alone():
 async def test_a_running_task_with_another_run_asked_for_is_left_alone():
     task = await _settle(status=TaskStatus.IN_PROGRESS, pending=True, rerun_requested=True)
     assert task.status is TaskStatus.IN_PROGRESS and task.pending_agent_run
+
+
+async def test_a_task_whose_run_is_just_starting_is_left_alone(monkeypatch):
+    monkeypatch.setattr(TaskStore, "_run_lease_live", AsyncMock(return_value=True))
+    assert (await _settle()).status is TaskStatus.TODO
 
 
 async def test_the_upkeep_pass_runs_it_with_no_pull_request_open(monkeypatch):
