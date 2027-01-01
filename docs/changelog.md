@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+- **A blocked or login page no longer counts as a source** (2027-01-01). `fetch_url.meaningful()` checked
+  only the text length, so a reader error page ("Warning: Target URL returned error 403"), a login wall or a
+  bot check with enough text passed as article content. The quick-note planner and the agents' web reach
+  both accepted it. A reader error line at the top of the text, or a block, login or bot-check phrase on a short page, now fails the check,
+  so the next way of reading runs. If none works, the fetch fails and the quick-note needs-source path runs.
+  A long article that mentions these words still passes. Files: `.github/scripts/fetch_url.py`,
+  `agent/web_reach.py`, `tests/test_fetch_url.py`, `tests/test_web_reach.py`.
 - **The clean-up of repeated tasks is safe next to a separate worker** (2027-01-01). It read a list and then deleted
   from it, so a task that another process had just started could go, as could an open task whose better copy
   had been declined meanwhile. Two clean-ups at once could even delete every copy. It now holds the run claims of both copies, reads both copies again, and deletes only the
