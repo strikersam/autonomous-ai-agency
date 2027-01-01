@@ -137,3 +137,32 @@ docker image prune -f
 
 Previews of changed pages are not served from this box; UI evidence falls back to no
 screenshot.
+
+## Only the task worker (the dashboard stays on Altare)
+
+Altare replaces the backend with every merge. With the worker here, tasks go on meanwhile. Both use
+the same MongoDB Atlas database; nothing is opened to the internet on this server.
+
+```bash
+git clone https://github.com/strikersam/autonomous-ai-agency.git /opt/agency/app
+cd /opt/agency/app
+cp deploy/hoody/worker.env.example deploy/hoody/worker.env && chmod 600 deploy/hoody/worker.env
+nano deploy/hoody/worker.env                 # the same values as on Altare
+deploy/hoody/update-worker.sh                # builds the image and starts the worker
+cp deploy/hoody/agency-worker-update.* /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now agency-worker-update.timer
+```
+
+If MongoDB Atlas limits the addresses that may connect, add this server's outgoing address there.
+
+Then, and only once `docker logs agency-worker` shows "worker is running", set
+`RUN_BACKGROUND_IN_WEB=false` on Altare. Until then both take tasks; the run lease in the database
+keeps a task from running twice.
+
+After a change in `worker.env`, restart it with
+`GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/hoody/worker.yml up -d --force-recreate`; the timer only reacts to commits.
+
+Every five minutes the timer looks for a new commit on `master`. The old worker finishes its tasks
+(20 minutes at most), then the new one starts. `systemctl stop agency-worker-update.timer` pauses the
+updates. The worker holds the same secrets as the backend, and the sandbox key in them opens this
+server as root: keep `worker.env` readable by root only.

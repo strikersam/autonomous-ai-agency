@@ -152,6 +152,9 @@ def test_tick_requeue_caps_at_one_and_preserves_retry_count(client, monkeypatch)
     """The per-minute tick must requeue at most ONE blocked task, keep its
     auto_retry_count (the old reset-to-zero defeated the dispatcher\'s retry
     cap), and never touch tasks that already burned through their retries."""
+    from services.process_role import leave_work_to_worker
+
+    leave_work_to_worker(False)  # the client's app start left the tick to a worker
     import tasks.store as task_store_mod
 
     fresh = [
