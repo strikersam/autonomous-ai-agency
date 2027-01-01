@@ -1,7 +1,7 @@
 # Graph Report - ceo-delivery  (2027-01-01)
 
 ## Corpus Check
-- 1453 files · ~1,635,555 words
+- 1453 files · ~1,635,561 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 135 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `10dbb75f`
+- Built from commit: `7521743a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1335,16 +1335,16 @@
 10. `RunRecord` - 74 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Company onboarding (`/api/company/{company_id}/onboarding/*`, `backend/company_api.py`)` --references--> `get_company_access()`  [INFERRED]
-  docs/api-surfaces.md → backend/company_api.py
-- `What already exists (don't rebuild)` --references--> `generate_onboarding_questions()`  [INFERRED]
-  docs/architecture/tailored-onboarding-and-roles.md → backend/company_api.py
-- `1. Task model extensions (`tasks/models.py`)` --references--> `TaskStatus`  [INFERRED]
-  docs/context/agile-ui.md → tasks/models.py
-- `2.1 Architecture in one picture` --references--> `TaskExecutionCoordinator`  [INFERRED]
-  docs/plans/2026-11-14-enterprise-reliability-durable-execution-plan.md → tasks/service.py
-- `Connectors (`/api/connectors/*`, `backend/connectors_api.py`, admin-only)` --references--> `unsafe_target_reason()`  [INFERRED]
-  docs/api-surfaces.md → agent/web_reach.py
+- `Phase 2 — Review-comment resolution (Codex / CodeRabbit)` --references--> `GitHubClient`  [INFERRED]
+  docs/architecture/autonomous-sdlc-loop.md → packages/bounty/github_client.py
+- `Transport notes` --references--> `RenderMCPClient`  [INFERRED]
+  docs/render-mcp.md → packages/integrations/render_mcp.py
+- `Scope: what was checked` --references--> `MCPClient`  [INFERRED]
+  docs/research/mcp-secret-audit-2026-12.md → agent/mcp_client.py
+- `Detect & respect each repo's delivery policy` --references--> `DeliveryPolicy`  [INFERRED]
+  docs/architecture/autonomous-sdlc-loop.md → models/company_graph.py
+- `Phase 3 — Quality gate + policy-conformant landing` --references--> `DeliveryPolicy`  [INFERRED]
+  docs/architecture/autonomous-sdlc-loop.md → models/company_graph.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -6064,17 +6064,17 @@ Nodes (4): provider, default, description, required
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `probe_catalogues.py` to `seo_api.py`, `_env_int`, `Active Task Tracker`, `portfolio_intelligence.py`, `company_api.py`, `KnowledgeScreen.jsx`, `NotificationDispatcher`, `MCPClient`, `AgentRunner`, `ProviderRouter`, `get_webhook_info`, `telegram_bot.py`, `get_task_store`, `cost_tracker.py`, `ai/router.py`, `verification.py`?**
-  _High betweenness centrality (0.023) - this node is a cross-community bridge._
+- **Why does `VoiceCommandInterface` connect `VoiceCommandInterface` to `proxy.py`, `backend/server.py`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `CompanyGraphStore` be split into smaller, more focused modules?**
   _Cohesion score 0.03211216644052465 - nodes in this community are weakly interconnected._
 - **Why does `AgentRunner` connect `AgentRunner` to `FreeBuffAgent`, `typing`, `AgentSessionStore`, `backend/server.py`, `TaskSpec`, `enforcement.py`, `proxy.py`, `WorkspaceTools`, `MCPUnavailableError`, `agent/__init__.py`, `LocalWorkspace`, `run_code`, `._changed_content`, `Agency Core — Progress & Resume Log`, `Intent: agent pull requests that are right before a human sees them`, `failover_client.py`, `CEODispatcher`, `Agent Governance Guide`, `TokenBudget`, `pr_gate.py`, `skill_registry.py`, `._chat_text`, `AgentJobRequest`, `1. Capability-by-capability`, `empirical_verify.py`, `Competitor Analysis — Autonomous AI Agency`, `GitHubTools`, `write_gate.py`, `internal_agent.py`, `Any`, `.__init__`, `_resolve_brain_provider`, `Evidence-driven verification`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `ceo_dispatcher.py`, `ContextPruner`, `Universality: case-coverage matrix`, `race`, `ContextManager`, `.delegate`, `ReactScratchpad`, `RepoConnection`, `workflow_orchestrator.py`, `ContextPruner`, `openai_finish_reason`, `changelog_pair.py`?**
-  _High betweenness centrality (0.018) - this node is a cross-community bridge._
+  _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.007954714732608371 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `KnowledgeScreen.jsx` to `probe_catalogues.py`, `api.js`, `Glyph`, `SkillsScreen.jsx`?**
-  _High betweenness centrality (0.013) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `probe_catalogues.py` to `seo_api.py`, `_env_int`, `Active Task Tracker`, `portfolio_intelligence.py`, `company_api.py`, `KnowledgeScreen.jsx`, `NotificationDispatcher`, `MCPClient`, `AgentRunner`, `ProviderRouter`, `get_webhook_info`, `telegram_bot.py`, `get_task_store`, `cost_tracker.py`, `ai/router.py`, `verification.py`?**
+  _High betweenness centrality (0.014) - this node is a cross-community bridge._
 - **Should `Task` be split into smaller, more focused modules?**
   _Cohesion score 0.01842090661931976 - nodes in this community are weakly interconnected._

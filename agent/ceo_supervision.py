@@ -65,7 +65,8 @@ _BROKE = (r"(?:failed|fails|errored|refused|blocked|unavailable|timed out|(?:is|
 CAUSES = (
     _cause("evidence is cut off",
            rf"\b{_SHOWN}\b{_GAP}\b(?:is|was|are|were|got|been|ends?) (?:\w+ )?(?:{_CUT}|mid-(?:sentence|line|word))\b"
-           rf"|\b{_CUT} (?:evidence|diff|excerpt|snippet)\b", "agent/judge_brief.py, tasks/independent_verifier.py"),
+           rf"|\b{_CUT} (?:evidence|diff|excerpt|snippet)\b|\b(?:evidence|diff) truncated\b",
+           "agent/judge_brief.py, tasks/independent_verifier.py"),
     _cause("GitHub refuses requests", rf"\bgithub\b{_GAP}(?:\brate.?limit\w* (?:exceeded|reached|hit)|\b(?:403|429)\b)"
            rf"|(?:\brate.?limited\b|\b(?:403|429)\b){_GAP}\bgithub\b", "agent/github_tools.py, tasks/issue_units.py"),
     _cause("web research fails", rf"\b(?:web_search|web search|fetch_url)\b{_GAP}\b(?:{_BROKE}|no results)\b",
@@ -148,7 +149,7 @@ def review(tasks: list[Any], *, now: float | None = None) -> Review:
             finished.append(_seconds(task.completed_at) or _seconds(task.updated_at))
         elif status == "failed" and now - _seconds(task.updated_at) < _DAY:
             out.failed_day += 1
-        if status in ("todo", "in_progress") and task.pending_agent_run:
+        if status in ("todo", "in_progress") and task.pending_agent_run and not task.rerun_requested:
             out.queued += 1
             out.oldest_wait_h = max(out.oldest_wait_h, (now - _seconds(task.created_at)) / 3600)
         if notes := _failures(task, now - _WINDOW_S):

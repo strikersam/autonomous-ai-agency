@@ -41,6 +41,13 @@ def test_it_counts_what_was_delivered_and_what_waits():
     assert round(found.oldest_wait_h) == 30 and not found.stalled
 
 
+def test_a_running_task_with_another_run_asked_for_does_not_wait():
+    running = Task(owner_id="system", title="T", status="in_progress", pending_agent_run=True, rerun_requested=True,
+                   created_at=NOW - 3600)
+    found = cs.review([running], now=NOW)
+    assert found.queued == 0 and not found.stalled
+
+
 def test_waiting_work_without_a_finished_task_for_a_day_is_stalled():
     assert "STALLED" in " ".join(cs.facts(cs.review([_done(30), _task()], now=NOW)))
     assert not cs.review([_done(30)], now=NOW).stalled
@@ -81,7 +88,7 @@ def test_a_change_that_the_pull_request_checks_refuse_counts():
     ("No report file exists at docs/audit.md", "the report was never written"),
     *((line, "evidence is cut off") for line in (
         "The evidence for agent/loop.py is truncated", "The diff of docs/audit.md was cut off after 200 lines",
-        "The file shown to me is truncated", "the change is cut off mid-line", "The evidence ends mid-sentence",
+        "The file shown to me is truncated", "the change is cut off mid-line", "The evidence ends mid-sentence", "diff truncated (50 chars total)",
         "The provided report text is truncated", "the diff is truncated, not provable")),
     *((line, "web research fails") for line in (
         "fetch_url https://example.com returned 403", "fetch_url on https://news.ycombinator.com failed",

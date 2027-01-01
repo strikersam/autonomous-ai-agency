@@ -98,7 +98,7 @@ async def _settle(gh: Any, store: Any, workflow: Any, task_id: str, pr: dict[str
     task, version = await store.get_with_version(task_id)
     if task is None or task.status not in _OPEN or _wanted_again(task, _ts_to_float(pr["merged_at"])):
         return False
-    if task.status is TaskStatus.IN_PROGRESS and not task.pending_agent_run:
+    if task.status is TaskStatus.IN_PROGRESS and (not task.pending_agent_run or task.rerun_requested):
         return False  # an agent works on it at this moment
     url = f"https://github.com/{gh.repo}/pull/{pr['number']}"
     _finish(workflow, task, url, verdict, pr["head"]["sha"])

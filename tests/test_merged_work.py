@@ -161,6 +161,11 @@ async def test_a_running_task_and_one_that_waits_for_approval_are_left_alone():
     assert (await _settle(requires_approval=True)).status is TaskStatus.TODO
 
 
+async def test_a_running_task_with_another_run_asked_for_is_left_alone():
+    task = await _settle(status=TaskStatus.IN_PROGRESS, pending=True, rerun_requested=True)
+    assert task.status is TaskStatus.IN_PROGRESS and task.pending_agent_run
+
+
 async def test_the_upkeep_pass_runs_it_with_no_pull_request_open(monkeypatch):
     seen = []
 
