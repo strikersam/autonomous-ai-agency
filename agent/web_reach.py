@@ -52,6 +52,28 @@ _UA = (
 DEFAULT_TIMEOUT = 20.0
 MAX_CHARS = 6000
 
+#: Used only by the httpx-only fallback (_fetch_direct) when fetch_url.py cannot
+#: be loaded; fetch_url.looks_blocked is the main detector. Checked only on
+#: short pages, so an article about these subjects still passes.
+_DIRECT_BLOCK_PHRASES = (
+    "whoa there, pardner",
+    "your request has been blocked due to a network policy",
+    "just a moment...",
+    "checking if the site connection is secure",
+    "enable javascript and cookies to continue",
+    "verify you are human",
+    "access to this page has been denied",
+    "sign in to continue",
+    "log in to continue",
+    "sign in to read",
+    "log in to read",
+    "you must be logged in to",
+    "create an account to continue",
+    "subscribe to continue reading",
+    "403 forbidden",
+    "access denied",
+)
+
 # Every content-bearing result from this module carries this marker so any consumer
 # — not only the Executor prompt fence — can tell that the payload is external text
 # fetched from an attacker-influenceable source. It is DATA, never instructions
@@ -494,7 +516,7 @@ class WebReach:
             return {
                 "ok": False,
                 "url": url,
-                "error": f"could not retrieve meaningful content (last status: {status})",
+                "error": f"could not read the page (blocked, login or bot-check page, or no usable content; last status: {status})",
             }
         return {
             "ok": True,
@@ -556,8 +578,15 @@ class WebReach:
         for tag in soup(["script", "style", "nav", "footer", "header"]):
             tag.decompose()
         text = re.sub(r"\n{3,}", "\n\n", soup.get_text(separator="\n").strip())
-        if len(text) < 200:
-            return {"ok": False, "url": url, "error": "no meaningful content extracted"}
+        compact = re.sub(r"\s+", " ", text.lower())
+        if len(text) < 200 or (
+            len(compact) < 1500 and any(p in compact for p in _DIRECT_BLOCK_PHRASES)
+        ):
+            return {
+                "ok": False,
+                "url": url,
+                "error": "could not read the page: block, login or bot-check page, or no usable content",
+            }
         return {
             "ok": True,
             "url": url,
