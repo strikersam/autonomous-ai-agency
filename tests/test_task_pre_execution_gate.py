@@ -250,3 +250,41 @@ async def test_a_purchase_runs_only_once_per_approval(store, workflow, how, titl
         await store.update(task)
         await _coordinator(store, rm).execute(task.task_id)
         assert rm.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_a_report_about_paying_does_not_make_a_repair_a_purchase(store, workflow):
+    from tasks.models import TaskComment
+
+    rm = _RecordingRuntimeManager()
+    task = await store.create(Task(owner_id="o@x.com", title="Fix the cart total", agent_id="a", requires_approval=True))
+    workflow.approve_execution(task, actor="boss@x.com")
+    await store.update(task)
+    await _coordinator(store, rm).execute(task.task_id)
+    task = await store.get(task.task_id)
+    task.comments.append(TaskComment(author="agent:a", body="Customers can pay with PayPal again."))
+    workflow.retry(task, actor="system:dispatcher")
+    await store.update(task)
+    await _coordinator(store, rm).execute(task.task_id)
+    assert rm.calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("started, runs", [(False, 2), (True, 1)])
+async def test_a_purchase_that_reached_no_runtime_needs_no_second_approval(store, workflow, started, runs):
+    from runtimes.base import RuntimeUnavailableError
+
+    class _Down(_RecordingRuntimeManager):
+        async def execute(self, spec):
+            self.calls += 1
+            spec.started = started
+            assert spec.run_once  # and no second runtime may take over
+            raise RuntimeUnavailableError("*", "none is up")
+
+    rm = _Down()
+    task = await store.create(Task(owner_id="o@x.com", title="Buy a domain", agent_id="a", requires_approval=True))
+    workflow.approve_execution(task, actor="boss@x.com")
+    await store.update(task)
+    for _ in range(2):
+        await _coordinator(store, rm).execute(task.task_id)
+    assert rm.calls == runs

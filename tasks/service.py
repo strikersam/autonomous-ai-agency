@@ -794,17 +794,27 @@ def _mentions_spending(text: str) -> bool:
     return found
 
 
+_NOT_STARTED = "runtime_not_started"  # log entry: no runtime was given the task in this run
+
+
 def _may_have_spent(task: Task) -> bool:
     """True when a task that may spend money has run since it was last approved.
 
     Rework, the automatic retries and a restart all start another run, which could pay a second time.
+    Only the order counts: a report that says "customers can pay" does not make a repair a purchase.
     """
     for entry in reversed(task.execution_log):
         if entry.event_type == "approval_decision" and (entry.metadata or {}).get("gate") == "pre_execution":
             return False
         if entry.event_type == "execution_context":
-            return _is_spending(task)
-    return False
+            break
+        if entry.event_type == _NOT_STARTED:
+            return False
+    else:
+        return False
+    said = [c.body for c in discussion(task) if is_human_actor(c.author)]
+    return _has_tag(task, _SPEND_TAGS) or _mentions_spending(
+        "\n".join(filter(None, (task.title, task.description, task.prompt, *said))))
 
 
 def _is_hard_limit(task: Task) -> bool:
@@ -1146,6 +1156,7 @@ class TaskExecutionCoordinator:
             return task
 
         binding = await _runs.bind(self.store, task)
+        spec: TaskSpec | None = None
         try:
             agent = await self._resolve_agent(task)
 
@@ -1176,6 +1187,7 @@ class TaskExecutionCoordinator:
             may_ship = await _owner_may_ship_code(task.owner_id)
             company_repo = await _company_ship_context(task, self._company_graph_store) if may_ship else None
             spec = self._build_spec(task, agent, may_ship=may_ship, limit_s=limit_s, company_repo=company_repo)
+            spec.run_once = _is_spending(task)
             # Per-agent memory (services/agent_memory): the agent's index notes and
             # the notes relevant to this task ride along with the instruction.
             memory_key = await resolve_memory_key(agent.agent_id if agent else None, task_owner=task.owner_id,
@@ -1350,6 +1362,9 @@ class TaskExecutionCoordinator:
                 except Exception:
                     pass
         finally:
+            if spec is not None and spec.started is False:
+                task.add_log("No runtime was given the task", event_type=_NOT_STARTED, actor="system:dispatcher",
+                             task_status=task.status)
             if await self._reopened_meanwhile(binding, task):
                 saved = False
                 await _runs.mark(binding, RunState.CANCELLED, "closed and reopened while it was running")

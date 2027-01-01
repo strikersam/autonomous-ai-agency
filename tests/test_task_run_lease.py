@@ -124,6 +124,9 @@ def test_autonomy_tick_skips_a_task_the_dispatcher_holds(monkeypatch):
         async def list_blocked(self, limit=10):
             return []
 
+        async def get(self, task_id):
+            return task
+
         async def update(self, t):
             raise AssertionError("the tick must not touch a task it did not claim")
 
@@ -140,7 +143,7 @@ def test_autonomy_tick_skips_a_task_the_dispatcher_holds(monkeypatch):
     body = client.get("/api/autonomy/tick", headers={"x-cron-secret": "dummy-cron-secret"}).json()
     assert body["dispatch"].get("task_id") == task.task_id, body
     assert body["dispatch"]["task_id"] == task.task_id
-    assert body["dispatch"]["skipped"] == "task already running elsewhere"
+    assert body["dispatch"]["skipped"].startswith("task already running elsewhere")
     assert body["dispatch"]["ran"] is False
 
 

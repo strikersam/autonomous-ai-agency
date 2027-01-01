@@ -81,6 +81,9 @@ def test_anonymous_autonomy_tick_redacts_task_identity(monkeypatch):
         async def list_blocked(self, limit=10):
             return []
 
+        async def get(self, task_id):
+            return task
+
     async def held(store, task_id):
         return False
 

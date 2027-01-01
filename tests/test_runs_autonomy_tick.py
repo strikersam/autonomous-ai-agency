@@ -6,7 +6,8 @@ from starlette.requests import Request
 
 from packages.runs import task_binding
 from packages.runs.models import RunState
-from tests._runs_task_fixtures import queued_task, reset_process_state, sqlite_pair
+from tasks.models import Task
+from tests._runs_task_fixtures import FakeRuntime, ok_result, queued_task, reset_process_state, sqlite_pair
 
 _SECRET = "dummy-cron-secret"
 
@@ -25,10 +26,11 @@ def _request() -> Request:
                     "headers": [(b"x-cron-secret", _SECRET.encode())], "query_string": b""})
 
 
-def _patch_adapter(monkeypatch, execute) -> None:
-    from runtimes.adapters import internal_agent
-
-    monkeypatch.setattr(internal_agent.InternalAgentAdapter, "execute", execute)
+def _patch_runtime(monkeypatch, body) -> FakeRuntime:
+    runtime = FakeRuntime(body)
+    monkeypatch.setattr("tasks.service.get_runtime_manager", lambda: runtime)
+    monkeypatch.setattr("tasks.heartbeat._current", None)
+    return runtime
 
 
 @pytest.mark.anyio
@@ -38,12 +40,12 @@ async def test_the_tick_records_a_run_and_releases_its_lease(tmp_path, monkeypat
 
     seen = {}
 
-    async def execute(self, spec):
+    async def execute(spec):
         seen["binding"] = task_binding.current_run.get()
         return TaskResult(runtime_id="internal", task_id=spec.task_id, success=False,
-                          output="nope"), None
+                          output="nope"), ok_result(spec.task_id)[1]
 
-    _patch_adapter(monkeypatch, execute)
+    _patch_runtime(monkeypatch, execute)
     async with sqlite_pair(tmp_path) as (web, other):
         task = await queued_task(web)
         monkeypatch.setattr("tasks.store.get_task_store", lambda: web)
@@ -66,16 +68,65 @@ async def test_a_tick_that_lost_its_lease_drops_its_result(tmp_path, monkeypatch
     import backend.server as server
     from runtimes.base import TaskResult
 
-    async def execute(self, spec):
+    async def execute(spec):
         binding = task_binding.current_run.get()
         binding.heartbeat.lost.set()  # a newer holder took the lease meanwhile
         return TaskResult(runtime_id="internal", task_id=spec.task_id, success=False,
-                          output="late"), None
+                          output="late"), ok_result(spec.task_id)[1]
 
-    _patch_adapter(monkeypatch, execute)
+    _patch_runtime(monkeypatch, execute)
     async with sqlite_pair(tmp_path) as (web, other):
         task = await queued_task(web)
         monkeypatch.setattr("tasks.store.get_task_store", lambda: web)
         await server.autonomy_tick(_request())
         stored = await other.get(task.task_id)
         assert getattr(stored.status, "value", stored.status) == "in_progress"  # not overwritten
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("heartbeat", ["tick", "status"])
+async def test_a_heartbeat_does_not_run_a_purchase_nobody_approved(tmp_path, monkeypatch, heartbeat):
+    import backend.server as server
+
+    async def no_company(*_a, **_k):
+        raise RuntimeError("no agency in this test")
+
+    runtime = _patch_runtime(monkeypatch, None)
+    monkeypatch.setattr("agent.agency.Agency.run_cycle", no_company)
+    monkeypatch.setattr("agent.agency.Agency.start", lambda self: None)
+    async with sqlite_pair(tmp_path) as (web, _):
+        bought = await web.create(Task(owner_id="o@x.com", title="Buy a domain", pending_agent_run=True))
+        monkeypatch.setattr("tasks.store.get_task_store", lambda: web)
+        if heartbeat == "tick":
+            dispatch = (await server.autonomy_tick(_request()))["dispatch"]
+        else:
+            await server._autonomy_bg_cycle()
+            dispatch = server._autonomy_dispatch_cache
+        stored = await web.get(bought.task_id)
+    assert runtime.calls == 0 and dispatch["skipped"] == "waits for approval"
+    assert stored.requires_approval and not stored.pending_agent_run
+
+
+@pytest.mark.anyio
+async def test_a_long_run_goes_on_after_the_answer_and_no_second_one_starts(tmp_path, monkeypatch):
+    import asyncio
+
+    from tasks import heartbeat
+
+    go_on = asyncio.Event()
+
+    async def execute(spec):
+        await go_on.wait()
+        return ok_result(spec.task_id)
+
+    runtime = _patch_runtime(monkeypatch, execute)
+    async with sqlite_pair(tmp_path) as (web, _):
+        await queued_task(web)
+        await queued_task(web, "Another bugfix")
+        args = {"workspace_root": ".", "wait_s": 1.0, "intake_timeout_s": 1}
+        first = await heartbeat.run_next_task(web, **args)
+        second = await heartbeat.run_next_task(web, **args)
+        assert first["result_status"] == "running" and "still running" in second["skipped"]
+        go_on.set()
+        ended = await heartbeat._current
+    assert runtime.calls == 1 and ended.result == "done"
