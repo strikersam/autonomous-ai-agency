@@ -172,12 +172,23 @@ def may_reassign(task: Task) -> bool:
         for entry in task.execution_log)
 
 
+def runs(task: Task) -> bool:
+    """An agent works on it now. The opposite of ``waitsForAgent`` on the board: in_progress is also
+    the status of work in line for an agent or parked at its approval gate."""
+    if task.status is not TaskStatus.IN_PROGRESS:
+        return False
+    gated = task.requires_approval and not task.execution_approved
+    return task.rerun_requested or not (task.pending_agent_run or gated)
+
+
 def standup(sprint: AgileSprint, unfinished: list[Task], now: datetime | None = None) -> list[str]:
     """The Scrum Master's note on the running sprint: what is done and what is stuck."""
     now = now or datetime.now(timezone.utc)
-    running = sum(t.status is TaskStatus.IN_PROGRESS for t in unfinished)
+    running = sum(runs(t) for t in unfinished)
+    waiting = sum(t.status is TaskStatus.IN_PROGRESS for t in unfinished) - running
     done = sprint.story_count - len(unfinished)
-    lines = [f"{done} of {sprint.story_count} tasks finished or closed, {running} running"]
+    lines = [f"{done} of {sprint.story_count} tasks finished or closed, {running} running"
+             + (f", {waiting} waiting" if waiting else "")]
     stuck = [t for t in unfinished if t.status in _STUCK]
     late = [t for t in unfinished if t not in stuck and now.timestamp() - _seconds(t.updated_at) > _STALE_S]
     lines += [f"Stuck: {t.title[:120]}" for t in stuck[:5]]

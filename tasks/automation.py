@@ -84,7 +84,8 @@ class TaskAutomationService:
         task = Task(
             owner_id=self.owner_id,
             title=job.name,
-            description=f"Scheduled job fired from cron `{job.cron}`.",
+            description=("One-time job." if "run-once" in job_tags
+                         else f"Scheduled job fired from cron `{job.cron}`."),
             prompt=job.instruction,
             agent_id=getattr(job, "agent_id", None),
             runtime_id=getattr(job, "runtime_id", None),

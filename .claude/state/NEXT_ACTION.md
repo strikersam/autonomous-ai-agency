@@ -1,6 +1,9 @@
 # NEXT_ACTION — updated 2027-01-01 (branch `claude/vibrant-gauss-4jvz7f`)
 
 **What was done (no PR yet):** the SEO fixer reads tags with `services/seo_tags.py` instead of `<tag[^>]*>`, never guesses a language, leaves bound and templated attributes alone, and gives a neutral header list when several hosts are configured. Tests: `tests/test_seo_fixer.py`. Known limits (a fix is missed, nothing breaks): everything after `<!-->`, or after a self-closed `<title/>` or `<iframe/>`, is skipped.
+# NEXT_ACTION — updated 2026-12-31 (branch `master-lfzqan`, no PR yet)
+
+**On the branch:** every completed model call is stored (`packages/ai/usage_ledger.py`) and feeds the token and cost figures on Home, Logs, Providers and Runs; Wrangler pinned to 4.177.0 so `/` serves the indexable landing page; C-Suite answers no longer echo the last ask and say when web research was empty. Known limits: calls made before this ships are not backfilled; the failover path still does not charge the per-agent daily budget (`record_agent_spend`), because that would change when agents get blocked. **Next:** operator decides on a PR, then on selling a fixed-price SEO/AI-visibility audit (no payment integration exists yet). After the deploy, check that `/` no longer carries `noindex`.
 
 # NEXT_ACTION — updated 2026-12-27 (triage routine, branch `claude/nice-brahmagupta-53e9ex`)
 

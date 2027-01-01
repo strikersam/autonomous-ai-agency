@@ -24,6 +24,9 @@ Keep the platform and every onboarded website healthy, improving, and current:
 4. **Apply trends contextually** — score each trend against **each company's detected
    stack** (not just the platform) and act on the relevant ones.
 
+5. **Supervise delivery**: you, not a person, watch whether work reaches Done, and have the
+   cause repaired when it does not (charter §9).
+
 ## Hard constraints
 
 - **Free brain only.** Resolve providers free-first (NVIDIA NIM → Groq/Cerebras/

@@ -49,10 +49,9 @@ from tasks.independent_verifier import full_autonomy
 from tasks.models import Task, TaskComment, TaskStatus, discussion
 from tasks.service import (
     TaskExecutionCoordinator, TaskWorkflowService, _is_hard_limit, _is_outward_facing, _is_spending,
-    only_a_person_may_approve, reviewer_decides,
+    by_a_person, only_a_person_may_approve, reviewer_decides,
 )
 from tasks.store import TaskStore, get_task_store
-from tasks.verification import is_human_actor
 
 log = logging.getLogger("qwen-proxy")
 
@@ -64,7 +63,6 @@ HELD = "review_autopilot_held"
 APPROVED_TO_BUILD = "The evaluation is approved. Build it now"  # tasks/portfolio_intake.py waits for it
 # Tasks the agency made up itself. Not "ceo_direct": those come from GitHub issues, which people write.
 _AGENCY_SOURCES = frozenset({"portfolio", "trend", "automated_scan"})
-_AGENT_ID = re.compile(r"specialist:[0-9a-f]+|agent_[0-9a-f]+")  # as agents sign their comments
 UNANSWERED = "review_autopilot_unanswered"
 _MAX_UNANSWERED = 3
 _PLAN_CHECKS_PER_PASS = 20
@@ -139,16 +137,24 @@ def _logged(task: Task, event_type: str) -> bool:
     return any(e.event_type == event_type for e in task.execution_log)
 
 
+def _a_retry(entry: Any) -> bool:
+    return entry.event_type == "runtime_retry_reset" or (
+        entry.event_type == "status_changed" and " for retry by " in entry.message)
+
+
 def _own_idea(task: Task) -> bool:
-    """An idea the agency had itself and no person added, commented on or acted on."""
+    """An idea the agency had itself and no person added, commented on or acted on.
+
+    Pressing Retry is no interest in the idea itself: "Retry all failed" does it to every task.
+    """
     tags = task.tags or []
     by_ceo = task.source == "scheduler" and LLM_DIRECTIVE_TAG in tags
     if (task.source not in _AGENCY_SOURCES and not by_ceo) or "manual" in tags:
         return False
     if task.source == "portfolio" and "research" not in tags:
         return False  # from a bug issue, the roadmap or the sprint: somebody asked for it
-    who = {*(c.author for c in task.comments), *(e.actor for e in task.execution_log)} - {task.agent_id}
-    return not any(is_human_actor(w) and not _AGENT_ID.fullmatch(w) for w in who)
+    who = {*(c.author for c in task.comments), *(e.actor for e in task.execution_log if not _a_retry(e))}
+    return not any(by_a_person(w, task) for w in who)
 
 
 def _times(task: Task, event_type: str) -> int:
@@ -161,11 +167,14 @@ def _times(task: Task, event_type: str) -> int:
     return n
 
 
+_CRON_NOTE = re.compile(r"Scheduled job fired from cron `[^`]*`\.\s*")  # of older tasks; most ran once
+
+
 def _brief(task: Task) -> str:
     return "\n".join([
         f"Title: {task.title}",
         f"Type: {task.task_type or 'task'}  Priority: {getattr(task.priority, 'value', task.priority)}",
-        f"Description:\n{(task.description or '')[:3000]}",
+        f"Description:\n{_CRON_NOTE.sub('', task.description or '')[:3000]}",
         f"Instructions:\n{(task.prompt or '')[:3000]}",
         *(f"Comment by {c.author}:\n{c.body[:1500]}" for c in discussion(task)[-3:]),
     ])

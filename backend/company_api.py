@@ -678,6 +678,9 @@ async def delete_company_endpoint(
             detail="Failed to delete company",
         )
     
+    from services import market_watch
+
+    await market_watch.forget(company.id)
     log.info(f"Deleted company {company_id} and all associated data")
 
 # =============================================================================
