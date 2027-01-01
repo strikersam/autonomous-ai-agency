@@ -27,7 +27,7 @@
 
 # NEXT_ACTION — updated 2027-01-01 (branch `claude/vibrant-gauss-4jvz7f`)
 
-**What was done (PR #2379):** the SEO fixer reads tags with `services/seo_tags.py` instead of `<tag[^>]*>`, never guesses a language, leaves bound and templated attributes alone, and gives a neutral header list when several hosts are configured. Tests: `tests/test_seo_fixer.py`. Known limits (a fix is missed, nothing breaks): everything after a self-closed `<title/>` or `<iframe/>` is skipped, and so is a tag whose end is unclear (a template expression with markup and the same quotes as the attribute around it).
+**What was done (PR #2379):** the SEO fixer reads tags with `services/seo_tags.py` instead of `<tag[^>]*>`, never guesses a language, leaves bound and templated attributes alone, and gives a neutral header list when several hosts are configured. Tests: `tests/test_seo_fixer.py`. Known limits. Text that is not a live tag can still be changed: tags inside a Jinja `{# #}` comment, `src="//..."` and `href="//..."` in scripts, comments and templated attributes (the older rewrite to `https://`), and the malformed template cases listed in PR #2379. A fix is missed: everything after a self-closed `<title/>`, `<iframe/>` or `<style/>` (also in an `<svg>`) is skipped, and so is a tag whose end is unclear (a template expression with markup and the same quotes as the attribute around it).
 
 ## Open items found 2026-12-27 (by the independent verifier, not fixed)
 
