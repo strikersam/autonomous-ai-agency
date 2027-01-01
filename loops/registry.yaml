@@ -656,6 +656,20 @@ loops:
     gate: none
     purpose: Cluster recent agent session traces for recurring friction (no LLM call) and register clusters as improvement issues; SESSION_RETRO_ENABLED=false turns it off.
 
+  - id: failed-task-retry
+    name: Retry Failed Tasks
+    summary: "Tries a failed task again, up to five times with growing waits."
+    pattern: self-heal
+    level: L3
+    trigger: daemon
+    cadence: about every 5 min, from the task dispatcher's reconciler
+    runs_per_day: 288
+    cost: low
+    source: tasks/failed_retry.py
+    self_heal: true
+    gate: human
+    purpose: Queue failed tasks again after 2 and 10 min, then 1, 2 and 4 h, up to TASK_AUTO_RETRY_MAX; what a person failed or only a person may approve is left alone.
+
   - id: agent-built-proof-refresh
     name: Refresh Agent-Built Proof
     summary: "Updates the public count of work the agents have merged."

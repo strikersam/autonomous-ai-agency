@@ -3,6 +3,7 @@ import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import { useSafeData } from '../hooks/useSafeData';
 import * as api from '../../api';
+import { agencyReviews } from '../taskPages';
 
 // agents.jsx — Agent Roster V5.0
 
@@ -390,6 +391,10 @@ function RunTaskModal({ agent, onClose, onViewInTasks }) {
       }
       if (WAITING_FOR_YOU[st] || (st === 'wont_do')) {
         setStatus('waiting');
+        if (agencyReviews(snap)) {
+          setResult('The agent has finished. The result is being checked automatically; you have nothing to do.');
+          return;
+        }
         setResult([WAITING_FOR_YOU[st] || 'The task was declined.', snap?.review_reason || snap?.blocked_reason]
           .filter(Boolean).join(' '));
         return;

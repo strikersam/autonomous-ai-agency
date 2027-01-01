@@ -162,6 +162,45 @@ async def ensure_dependencies(session: Any) -> str | None:
     return note or None
 
 
+# A test runner where a command starts, so "cat pytest.ini" or "pip install pytest" installs nothing.
+_RUNS_TESTS = re.compile(
+    r"""(?:^|[;&|(`\n]|-l?c\s+['"])\s*(?:\w+=\S*\s+)*(?:timeout\s+\S+\s+)?(?:(?:poetry|uv|pipenv)\s+run\s+)?"""
+    r"""(?:(?:\S*/)?python[\d.]*(?:\s+-[a-zA-Z]+)*\s+-m\s+)?(?:make\s+test|(?:\S*/)?(?:pytest|py\.test|unittest|tox))\b(?!\.\w)""")
+
+_QUOTED = re.compile(r"""(-\w*c\s+)?('[^']*'|"[^"]*")""")
+
+
+def _without_quoted_text(cmd: str) -> str:
+    """*cmd* without text that is only printed or passed on. What bash -c or "$(...)" runs stays."""
+    def keep(found: re.Match[str]) -> str:
+        quoted = found.group(2)
+        runs = found.group(1) or (quoted[0] == '"' and ("$(" in quoted or "`" in quoted))
+        return found.group(0) if runs else "''"
+    return _QUOTED.sub(keep, cmd)
+
+
+async def _ensure_pytest(session: Any) -> None:
+    await _sh(session, "python3 -m pytest --version >/dev/null 2>&1 || python3 -m pip install -q pytest", 180)
+
+
+async def prepare_test_command(session: Any, cmd: str) -> None:
+    """Install what the project needs before the agent's own first test command in a sandbox.
+
+    Only the check after a change installed anything, so a task like "verify that all tests
+    pass" found no pytest and no project package and could never succeed (2026-12-31).
+    """
+    if not is_sandbox(session) or not _RUNS_TESTS.search(_without_quoted_text(cmd)) or not install_deps_enabled():
+        return
+    if getattr(session, "_test_tools_ready", False):
+        return
+    session._test_tools_ready = True  # once per sandbox, also when it fails: the agent sees the error
+    await ensure_dependencies(session)
+    try:
+        await _ensure_pytest(session)
+    except Exception as exc:  # noqa: BLE001 - the command itself then says what is missing
+        log.info("empirical verify: could not install pytest in the sandbox: %s", exc)
+
+
 # Everything changed since the sandbox was seeded, including commits made
 # inside the sandbox and new files the agent created. The base is the commit
 # recorded at seed time; never the root commit, which on a shallow clone is an
@@ -227,7 +266,7 @@ async def verify_in_sandbox(session: Any, py_files: list[str]) -> CheckOutcome:
     note = await ensure_dependencies(session)
     if note:
         result.notes.append(note)
-    await _sh(session, "python3 -m pytest --version >/dev/null 2>&1 || python3 -m pip install -q pytest", 180)
+    await _ensure_pytest(session)
     joined = " ".join(shlex.quote(t) for t in targets)
     cmd = f"TESTING=true python3 -m pytest -x -q {joined}"
     began = time.time()
