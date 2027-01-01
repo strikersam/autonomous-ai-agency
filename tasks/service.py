@@ -792,7 +792,8 @@ _CHANGED = re.compile(
     re.IGNORECASE)
 _STARTS = re.compile(
     r"\b(?:re-?)?(?:runs?|ran|running|execut(?:es?|ed|ing)|calls?|calling|starts?|started|starting|"
-    r"launch(?:es|ed|ing)?|us(?:es?|ed|ing)|invok(?:es?|ed|ing)|trigger(?:s|ed|ing)?|try|tried|kick(?:s|ed|ing)?|schedul(?:es?|ed|ing)|"
+    r"launch(?:es|ed|ing)?|us(?:es?|ed|ing)|"
+    r"invok(?:es?|ed|ing)|trigger(?:s|ed|ing)?|try|tried|kick(?:s|ed|ing)?|schedul(?:es?|ed|ing)|"
     r"python3?|node|bash|sh)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n")
 
