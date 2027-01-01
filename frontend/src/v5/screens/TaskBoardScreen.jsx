@@ -3,7 +3,7 @@ import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import * as api from '../../api';
 import { useSafeData } from '../hooks/useSafeData';
-import { BOARD_PAGES, listState, tasksFrom, waitsForAgent } from '../taskPages';
+import { BOARD_PAGES, agencyReviews, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import TaskDetailPanel from './TaskDetailPanel';
 
 // taskboard.jsx — Task / Job Lifecycle Board
@@ -12,7 +12,7 @@ const LIFECYCLE_STAGES = [
   { id: 'todo',                 label: 'To Do',              color: 'var(--text-muted)', desc: 'Not started' },
   { id: 'queued',              label: 'Waiting',            color: 'var(--text-muted)', desc: 'In line for an agent' },
   { id: 'in_progress',         label: 'Running',            color: 'var(--accent)', desc: 'Agent executing' },
-  { id: 'in_review',           label: 'Review',             color: 'var(--warning)', desc: 'Needs approval' },
+  { id: 'in_review',           label: 'Review',             color: 'var(--warning)', desc: 'Finished, being checked' },
   { id: 'blocked',             label: 'Blocked',            color: 'var(--warning)', desc: 'Waiting on input' },
   { id: 'needs_clarification', label: 'Needs Clarification', color: 'var(--violet)', desc: 'Awaiting context' },
   { id: 'done',                label: 'Done',               color: 'var(--success)', desc: 'Completed' },
@@ -233,7 +233,10 @@ function TaskCard({ task, stageColor, onApprove, onRetry, onCardClick }) {
         <span style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color: 'var(--text-muted)', flexShrink: 0, whiteSpace: 'nowrap' }}>{relTime(task.updated_at)}</span>
       </div>
 
-      {task.status === 'in_review' && (
+      {agencyReviews(task) && (
+        <div style={{ marginTop: 10, fontSize: 13, color: 'var(--text-muted)' }}>Being checked automatically. You have nothing to do.</div>
+      )}
+      {task.status === 'in_review' && !agencyReviews(task) && (
         <button onClick={e => { e.stopPropagation(); onApprove(task.task_id); }} style={{
           marginTop: 10, width: '100%', padding: '7px', borderRadius: 8,
           background: 'color-mix(in oklab, var(--success) 12%, transparent)', border: '1px solid color-mix(in oklab, var(--success) 28%, transparent)',

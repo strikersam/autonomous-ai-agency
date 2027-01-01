@@ -251,6 +251,23 @@ async def create_task(body: TaskCreateRequest, request: Request, user: Any = Dep
     return {"task": task.as_dict()}
 
 
+_ALL_IN_REVIEW = 10_000
+
+
+def _reviewer(task: Task) -> dict[str, str]:
+    """Who decides about finished work: ``review_by`` is "agency" when nobody has to approve it."""
+    if task.status is not TaskStatus.IN_REVIEW:
+        return {}
+    from tasks.review_autopilot import agency_reviews
+
+    return {"review_by": "agency" if agency_reviews(task) else "person"}
+
+
+def _listed(task: Task) -> dict[str, Any]:
+    """A task for a list: without its log, which can be megabytes."""
+    return {**{k: v for k, v in task.as_dict().items() if k != "execution_log"}, **_reviewer(task)}
+
+
 @task_router.get("/")
 async def list_tasks(
     request: Request,
@@ -308,10 +325,20 @@ async def list_tasks(
     # that projection is what fixed the ~27s load / timeout. The comprehension
     # below is a cheap belt-and-suspenders drop in case a cached Task predates
     # the projection. Full log is available on GET /{task_id}.
-    return {"tasks": [
-        {k: v for k, v in task.as_dict().items() if k != "execution_log"}
-        for task in tasks
-    ]}
+    return {"tasks": [_listed(task) for task in tasks]}
+
+
+async def _count_agency_reviews(store: TaskStore, owner_id: str | None) -> int:
+    from tasks.review_autopilot import agency_reviews
+
+    wanted: dict[str, Any] = {"status": TaskStatus.IN_REVIEW, "limit": _ALL_IN_REVIEW, "include_log": False}
+    tasks = await (store.list_all(**wanted) if owner_id is None else store.list_for_user(owner_id, **wanted))
+    count = 0
+    for n, task in enumerate(tasks):
+        count += agency_reviews(task)
+        if n % 20 == 19:
+            await asyncio.sleep(0)  # let other requests through
+    return count
 
 
 @task_router.get("/counts")
@@ -322,7 +349,8 @@ async def task_counts(request: Request, user: Any = Depends(_current_user)) -> d
     they are not capped at the page size. ``awaiting_approval`` counts, per
     status, the tasks at the pre-execution gate (uncapped, unlike
     ``/awaiting-approval``), so views can move them out of their status.
-    ``queued`` is how many of the ``in_progress`` tasks still wait for an agent.
+    ``queued`` is how many of the ``in_progress`` tasks still wait for an agent,
+    ``agency_reviews`` how many ``in_review`` ones the agency decides about itself.
     """
     is_admin = _is_admin(user)
     owner_id = _user_id(user)
@@ -339,7 +367,8 @@ async def task_counts(request: Request, user: Any = Depends(_current_user)) -> d
         gated = await store.count_awaiting_approval(None if is_admin else owner_id)
         waiting = await store.count_queued(None if is_admin else owner_id)
         queued = max(0, waiting - gated.get(TaskStatus.IN_PROGRESS.value, 0))
-        body = {"counts": counts, "awaiting_approval": gated, "queued": queued}
+        body = {"counts": counts, "awaiting_approval": gated, "queued": queued,
+                "agency_reviews": await _count_agency_reviews(store, None if is_admin else owner_id)}
         _COUNTS_CACHE[cache_key] = {"body": body, "ts": time.monotonic()}
         _evict_stale(_COUNTS_CACHE, _COUNTS_CACHE_TTL)
         return body
@@ -353,10 +382,7 @@ async def tasks_due_soon(request: Request, within_hours: int = 24, user: Any = D
         tasks = [task for task in tasks if task.owner_id == uid]
     # Exclude execution_log from list view — it can be 10k+ entries per task
     # (7 MB+ response, 27s load time). Full log is available on GET /{task_id}.
-    return {"tasks": [
-        {k: v for k, v in task.as_dict().items() if k != "execution_log"}
-        for task in tasks
-    ]}
+    return {"tasks": [_listed(task) for task in tasks]}
 
 
 @task_router.get("/awaiting-approval")
@@ -371,16 +397,13 @@ async def tasks_awaiting_approval(request: Request, user: Any = Depends(_current
     if not _is_admin(user):
         uid = _user_id(user)
         tasks = [task for task in tasks if task.owner_id == uid]
-    return {"tasks": [
-        {k: v for k, v in task.as_dict().items() if k != "execution_log"}
-        for task in tasks
-    ]}
+    return {"tasks": [_listed(task) for task in tasks]}
 
 
 @task_router.get("/{task_id}")
 async def get_task(task_id: str, request: Request, user: Any = Depends(_current_user)) -> dict[str, Any]:
     task, _, _ = await _load_task(request, task_id, user)
-    return {"task": task.as_dict()}
+    return {"task": {**task.as_dict(), **_reviewer(task)}}
 
 
 @task_router.patch("/{task_id}")

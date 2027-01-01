@@ -2,7 +2,7 @@
 import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import { useSafeData } from '../hooks/useSafeData';
-import { NEWEST_TASKS, OPEN_PAGES, listState, tasksFrom, waitsForAgent } from '../taskPages';
+import { NEWEST_TASKS, OPEN_PAGES, agencyReviews, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Sparkline, Donut, BarChart } from '../components/Charts';
 import { Icon } from '../AppShell';
@@ -597,18 +597,18 @@ function DashboardScreen({ onNavigate } = {}) {
   const needsYou = React.useMemo(() => [
     ...gatedTasks.map(t => ({ id: t.task_id || t.id, title: t.title, status: 'awaiting_approval' })),
     ...boardTasks
-      .filter(t => NEEDS_HUMAN.has(t.status))
+      .filter(t => NEEDS_HUMAN.has(t.status) && !agencyReviews(t))
       .map(t => ({ id: t.task_id || t.id, title: t.title, status: t.status })),
   ], [gatedTasks, boardTasks]);
 
   const lists = listState(states, ['tasks', 'gated', ...Object.keys(OPEN_PAGES)]);
   // The lists are capped; the totals per status are not.
   const waitingTotal = React.useMemo(() => {
-    const { counts, awaiting_approval: gatedBy } = data.taskCounts || {};
+    const { counts, awaiting_approval: gatedBy, agency_reviews: automatic } = data.taskCounts || {};
     const total = ['in_review', 'needs_clarification', 'blocked'].reduce((n, s) => n + (Number(counts?.[s]) || 0), 0)
-      + Object.values(gatedBy || {}).reduce((n, v) => n + (Number(v) || 0), 0);
+      + Object.values(gatedBy || {}).reduce((n, v) => n + (Number(v) || 0), 0) - (automatic ?? boardTasks.filter(agencyReviews).length);
     return Math.max(total, needsYou.length);
-  }, [data.taskCounts, needsYou]);
+  }, [data.taskCounts, needsYou, boardTasks]);
   const more = waitingTotal - Math.min(needsYou.length, NEEDS_SHOWN);
 
   const [detailsOpen, setDetailsOpen] = React.useState(() => {

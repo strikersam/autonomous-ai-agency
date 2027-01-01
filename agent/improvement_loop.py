@@ -44,6 +44,10 @@ _SCAN_EXCLUDED_DIRS = ("tests", ".venv", "venv", "site-packages", "node_modules"
 _GREP_LINE = re.compile(r"(.+?):(\d+):(.*)")  # a folder name may hold a colon
 _MARKER_ID = "td_"    # start of the ids this scan gives to markers
 _UNTESTED_ID = "mt_"  # and to modules without a test
+# Reports made from the server's own log: the titles agent/log_monitor.py and
+# agent/operational_incidents.py give them. A person's report has its own words.
+_LOG_REPORT = re.compile(r"Backend (?:WARNING|ERROR|CRITICAL): |Recurring operational failure \(")
+_LOG_REPORT_HOURS = 48
 _CRITICAL_CRON = "* * * * *"    # fires within 60 s — for test failures
 _LOW_CRON = "0 9 * * *"         # daily at 9 am — for low-priority issues
 
@@ -193,6 +197,7 @@ class ImprovementLoop:
         self._interval = scan_interval_hours * 3600
         self._state = self._load_state()
         self._lock = threading.Lock()
+        self._seen: dict[str, str] = {}  # issue id → when its failure was last logged; see note_seen()
         # The server loop the durable copy is written through (None outside the server).
         self._main_loop = improvement_state_durable.current_loop()
         self._hydrated = False
@@ -226,6 +231,20 @@ class ImprovementLoop:
 
     def set_on_task(self, callback: Callable[..., Any] | None) -> None:
         self._on_task = callback
+
+    def note_seen(self, issue_id: str) -> None:
+        """A logged failure occurred again. Called while logging, so it takes no lock and does no I/O."""
+        self._seen[issue_id] = _now()
+
+    def _store_seen(self) -> None:
+        """Keep the times from :meth:`note_seen` with the listed problems, so they survive a restart."""
+        seen, self._seen = self._seen, {}
+        with self._lock:
+            again = [i for i in self._state.active_issues if i.get("issue_id") in seen]
+            for issue in again:
+                issue["last_seen_at"] = seen[issue["issue_id"]]
+            if again:
+                self._save_state()
 
     def register_external_issue(self, issue: DetectedIssue) -> bool:
         """Register + schedule a fix for an issue detected outside the scan cycle.
@@ -293,7 +312,13 @@ class ImprovementLoop:
                 self._scan_cycle()
             except Exception as exc:
                 log.error("ImprovementLoop scan error: %s", exc)
-            time.sleep(self._interval)
+            # A restart forgets the times of logged failures, so they are stored more often than a scan runs.
+            for _ in range(max(1, self._interval // 3600)):
+                time.sleep(min(3600, self._interval))
+                try:
+                    self._store_seen()
+                except Exception as exc:
+                    log.error("ImprovementLoop: could not store when failures were seen: %s", exc)
 
     def _wait(self, seconds: float) -> bool:
         """Sleep up to *seconds* in short steps; False once the loop was stopped."""
@@ -456,17 +481,21 @@ class ImprovementLoop:
         return []
 
     def _retire_solved_findings(self) -> None:
-        """Resolve known markers and missing tests that a scan would not report now.
+        """Resolve known markers, missing tests and logged errors that nothing would report now.
 
         The CEO reads the active list every cycle, so a finding that is never
         retired keeps producing new tasks about code that needs none.
         """
         tested = self._tested_modules()
+        self._store_seen()
         for issue in self.get_status()["active_issues"]:
             try:
                 # The id says who filed it: a person's report may carry any title.
                 source, path = str(issue.get("issue_id", ""))[:3], issue.get("file_path")
                 if not path:
+                    if source in ("he_", "ops") and issue["issue_id"] not in self._seen and self._error_lapsed(issue):
+                        self.mark_resolved(issue["issue_id"])
+                        self._close_heal(str(issue.get("title")))
                     continue
                 if source == _MARKER_ID:
                     stands = self._marker_stands(path, issue.get("line_number"))
@@ -478,6 +507,34 @@ class ImprovementLoop:
                     self.mark_resolved(issue["issue_id"])
             except Exception as exc:  # one odd record must not stop the scan
                 log.warning("ImprovementLoop: could not recheck a finding: %s", exc)
+
+    @staticmethod
+    def _error_lapsed(issue: dict) -> bool:
+        """Whether a logged error stayed away for ``_LOG_REPORT_HOURS``; it is reported again if it returns.
+
+        No scan can recheck a log line, so an error fixed on 2026-12-26 was still listed on
+        2026-12-31 and the CEO had written some 30 tasks about it.
+        """
+        title = str(issue.get("title") or "")
+        if not _LOG_REPORT.match(title):
+            return False
+        from agent.self_healing import get_self_healing_agent
+
+        healer = get_self_healing_agent()
+        # Operational failures never reach the healer; agent/log_monitor.py reports them to note_seen().
+        seen = max(str(issue.get("detected_at") or ""), str(issue.get("last_seen_at") or ""),
+                   healer.last_seen(title) if healer else "")
+        oldest = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - _LOG_REPORT_HOURS * 3600))
+        return bool(seen) and seen < oldest
+
+    @staticmethod
+    def _close_heal(title: str) -> None:
+        """An open heal would swallow the error when it returns, so it ends with the entry."""
+        from agent.self_healing import get_self_healing_agent
+
+        healer = get_self_healing_agent()
+        if healer:
+            healer.close_quiet(title)
 
     def _tested_modules(self) -> set[str]:
         return {f.stem.replace("test_", "") for f in (self._repo_root / "tests").glob("test_*.py")}
