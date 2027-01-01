@@ -777,7 +777,8 @@ _CUSTOMERS_BUY = re.compile(
     r"(?:(?:who|that) )?(?:(?:now|again|also|still) )?"
     r"(?:can|could|may|might|cannot|can't|(?:are|were|(?:will|would) be) able to) (?:(?:now|again|also|still|once) )?$",
     re.IGNORECASE)
-_FOR_US = re.compile(r"\b(?:for us|we need|our behalf|(?:the|our) agency(?! (?:web)?(?:page|site|app|dashboard)\b))\b", re.IGNORECASE)
+_FOR_US = re.compile(
+    r"\b(?:for us|we need|our behalf|(?:the|our) agency(?! (?:web)?(?:page|site|app|dashboard)\b))\b", re.IGNORECASE)
 _ITS_OBJECT = re.compile(r"\w+ (?:(?:to|for|with) )?(?:the|a|an|our) ", re.IGNORECASE)  # "subscribe to the [paid plan]"
 # Whole sentences that can mean nothing else: what a page shows, and a tool that was turned down.
 _HARMLESS = re.compile(
@@ -786,11 +787,12 @@ _HARMLESS = re.compile(
     r"(?:only )?(?:needs|requires|works with) (?:the|a|its)) paid (?:plan|version|tier|account)s?[\W_]*", re.IGNORECASE)
 _FILE_NAME = re.compile(r"\b[\w/-]{1,200}\.(?:py|jsx?|tsx?|md|html|css|json|ya?ml)\b")
 _CHANGED = re.compile(
-    r"\b(?:changed?|updated?|fixed|edited|added|created|renamed|removed|deleted|moved|modified|refactored|tested|read|see)\b",
+    r"\b(?:changed?|updated?|fixed|edited|added|created|renamed|removed|deleted|"
+    r"moved|modified|refactored|tested|read|see)\b",
     re.IGNORECASE)
 _STARTS = re.compile(
-    r"\b(?:re-?)?(?:runs?|ran|running|execut(?:es?|ed|ing)|calls?|calling|starts?|started|starting|launch(?:es|ed|ing)?|"
-    r"us(?:es?|ed|ing)|invok(?:es?|ed|ing)|trigger(?:s|ed|ing)?|try|tried|kick(?:s|ed|ing)?|schedul(?:es?|ed|ing)|"
+    r"\b(?:re-?)?(?:runs?|ran|running|execut(?:es?|ed|ing)|calls?|calling|starts?|started|starting|"
+    r"launch(?:es|ed|ing)?|us(?:es?|ed|ing)|invok(?:es?|ed|ing)|trigger(?:s|ed|ing)?|try|tried|kick(?:s|ed|ing)?|schedul(?:es?|ed|ing)|"
     r"python3?|node|bash|sh)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n")
 
