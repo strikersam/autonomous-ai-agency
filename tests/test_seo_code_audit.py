@@ -64,6 +64,7 @@ async def test_correct_or_unshipped_code_is_not_reported(tmp_path):
         "src/t.twig": "<img src='{{ product.url }}' {{ attributes }}>\n<img title='a > b' alt='x' src='y'>",
         "src/comp.jsx": "<Img src={a} />\n<A target=\"_blank\" href={b}>x</A>",
         "src/str.js": "const a = '<img>';\nconst b = `x <a target=\"_blank\" href='y'>`;",
+        "src/Card.svelte": "<img {src} {alt}>\n<a target=\"_blank\" {href} {rel}>x</a>",
         "src/str.ts": "const a: string = `<img src='x'>`;",
         "tests/page.html": "<html><body><img src='x'></body></html>", "node_modules/x/a.html": "<img src='x'>",
         "package.json": '{"dependencies": {"next": "15"}}',

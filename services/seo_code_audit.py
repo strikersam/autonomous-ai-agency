@@ -14,7 +14,6 @@ import logging
 import os
 import re
 import sys
-import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -23,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from models.seo_audit import SeoAuditReport
 from packages.config.storefront_settings import git_network_env
+from packages.task_dirs import TaskDir
 from services.seo_checks import list_checks
 from services.seo_fixer import _SKIP_DIRS
 
@@ -159,7 +159,7 @@ async def audit_repository(repo_url: str, live: SeoAuditReport) -> CodeAudit:
     """Clone, read and delete the repository behind *live*; raises :class:`CodeAuditError`."""
     repo = parse_repo(repo_url)
     await _require_small_public(repo)
-    with tempfile.TemporaryDirectory(prefix="code-audit-", ignore_cleanup_errors=True) as tmp:
+    with TaskDir("llm-task-code-audit-") as tmp:
         dest = Path(tmp) / "repo"
         await _clone(repo, dest)
         return await _read(dest, repo, live)
@@ -226,8 +226,8 @@ def _attr(tag: str, name: str) -> str | None:
 
 
 def _adds_unseen(tag: str) -> bool:
-    """A spread or template expression may add attributes that the source does not show."""
-    return bool(re.search(r"\s\{[{%.]", re.sub(r"\"[^\"]*\"|'[^']*'", "", tag)))
+    """A spread, shorthand (``{alt}``) or template expression may add attributes that the source does not show."""
+    return bool(re.search(r"\s\{(?:[{%.]|\w+\})", re.sub(r"\"[^\"]*\"|'[^']*'", "", tag)))
 
 
 def _not_markup(text: str, at: int) -> bool:
