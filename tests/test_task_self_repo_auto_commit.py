@@ -68,8 +68,8 @@ def _board_form_types() -> list[str]:
 
 @pytest.mark.parametrize("task_type", [*_board_form_types(), "repository_change"])
 def test_a_task_a_person_creates_can_open_a_pull_request(coordinator, task_type):
-    """Production 2027-01-01: the form's default type, "task", could not. The agent made the right
-    edit three times, each was thrown away with its copy of the code, and the task ended as Failed."""
+    """Production 2027-01-01: the form's default type, "task", could not. The agent's right edit
+    was thrown away with its copy of the code, and the task ended as Failed."""
     task = Task(owner_id="system", title="Fix the runbook", task_type=task_type)
     repo_patch, token_patch = _mock_gh()
     with repo_patch, token_patch:
