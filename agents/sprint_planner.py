@@ -63,6 +63,7 @@ async def tick(store: TaskStore) -> None:
 async def run_cycle(store: TaskStore, *, now: datetime | None = None) -> None:
     """One cycle; see the module description. The lock is free while the model is asked."""
     from agents.agile_api import _get_mgr
+    from tasks.independent_verifier import full_autonomy
 
     now, mgr = now or datetime.now(timezone.utc), _get_mgr()
     company = await sprint_team.own_company()
@@ -72,12 +73,12 @@ async def run_cycle(store: TaskStore, *, now: datetime | None = None) -> None:
         return
     queued, specialists = await _queue(store, mgr, carried, company)
     async with sprint_store.lock:
-        if not await sprint_store.refresh(mgr):
+        if not full_autonomy() or not await sprint_store.refresh(mgr):
             return
         active = mgr.active_sprints()
         own = next((s for s in active if s.automatic), None)
-        if own is None and active:
-            return  # a person started one meanwhile
+        if own is None and (active or _new_sprint(now).sprint_id in mgr._sprints):
+            return  # a person started one, or closed today's, meanwhile
         sprint = own or _new_sprint(now)
         await _fill(store, mgr, sprint, [*carried, *queued], specialists)
         if own is None and sprint.story_count:
@@ -239,14 +240,14 @@ async def _queue(store: TaskStore, mgr: AgileManager, carried: list[Task], compa
 
 async def _fill(store: TaskStore, mgr: AgileManager, sprint: AgileSprint, tasks: list[Task],
                 specialists: dict[str, str], *, used: int = 0) -> None:
-    """Add *tasks* in this order while they fit; the first one of an empty sprint always fits."""
-    room = _capacity(mgr) - used
+    """Add *tasks* in this order while they fit. With nothing else open, the first one always fits."""
+    room, alone = _capacity(mgr) - used, not used
     for task in tasks:
         if room <= 0:
             break
-        fits = _points(task) <= room or not sprint.story_count
-        if fits and await _assign(store, task, sprint, specialists.get(task.task_id)):
-            room -= _points(task)
+        if (alone or _points(task) <= room) and await _assign(
+                store, task, sprint, specialists.get(task.task_id)):
+            room, alone = room - _points(task), False
 
 
 async def _assign(store: TaskStore, seen: Task, sprint: AgileSprint, specialist: str | None = None) -> bool:

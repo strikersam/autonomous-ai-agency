@@ -269,6 +269,37 @@ async def test_a_task_larger_than_the_capacity_is_planned_alone(world):
     assert [s.story_id for s in world.mgr.active_sprints()[0].stories] == [big.task_id]
 
 
+async def test_a_large_task_joins_a_finished_sprint_instead_of_asking_the_model_forever(world):
+    world.company = SimpleNamespace(id="c1", priorities=["Grow"])
+    small = await _add(world, "Small")
+    await _run(world)
+    await _finish(world, small)
+    big = await _add(world, "Rewrite everything", story_points=100)
+    for days in (1, 1.1, 1.2):
+        await _run(world, days=days)
+    assert world.mgr.active_sprints()[0].get_story(big.task_id) and len(world.asked) == 2
+
+
+@pytest.mark.parametrize("meanwhile", ["closed", "switched off"])
+async def test_what_a_person_does_while_the_model_thinks_stands(world, monkeypatch, meanwhile):
+    world.company = SimpleNamespace(id="c1", priorities=["Grow"])
+
+    async def ask(*_args):
+        if meanwhile == "closed":
+            sprint = sprint_planner._new_sprint(NOW)
+            sprint.start()
+            sprint.complete()
+            world.mgr._sprints[sprint.sprint_id] = sprint
+        else:
+            world.autonomy = False
+        return "[]"
+
+    monkeypatch.setattr(sprint_team, "_ask", ask)
+    task = await _add(world, "Tidy module")
+    await _run(world)
+    assert not world.mgr.active_sprints() and (await world.store.get(task.task_id)).sprint_id is None
+
+
 async def test_left_over_work_keeps_to_the_capacity_in_later_cycles(world):
     for n in range(10):
         await _add(world, f"Tidy module {n}")
