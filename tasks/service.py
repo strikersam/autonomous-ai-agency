@@ -777,7 +777,7 @@ _CUSTOMERS_BUY = re.compile(
     r"(?:(?:who|that) )?(?:(?:now|again|also|still) )?"
     r"(?:can|could|may|might|cannot|can't|(?:are|were|(?:will|would) be) able to) (?:(?:now|again|also|still|once) )?$",
     re.IGNORECASE)
-_FOR_US = re.compile(r"\b(?:for us|we need|our behalf)\b", re.IGNORECASE)
+_FOR_US = re.compile(r"\b(?:for us|we need|our behalf|(?:the|our) agency)\b", re.IGNORECASE)
 _ITS_OBJECT = re.compile(r"\w+ (?:(?:to|for|with) )?(?:the|a|an|our) ", re.IGNORECASE)  # "subscribe to the [paid plan]"
 # Whole sentences that can mean nothing else: what a page shows, and a tool that was turned down.
 _HARMLESS = re.compile(
@@ -785,19 +785,27 @@ _HARMLESS = re.compile(
     r"(?:shows|displays|lists) (?:the|a|our)|not useful[*_]*: [*_]*(?:it|this|the tool|the service) "
     r"(?:only )?(?:needs|requires|works with) (?:the|a|its)) paid (?:plan|version|tier|account)s?[\W_]*", re.IGNORECASE)
 _FILE_NAME = re.compile(r"\b[\w/-]{1,200}\.(?:py|jsx?|tsx?|md|html|css|json|ya?ml)\b")
-_STARTS = re.compile(r"\b(?:run|execute|call|start|launch|use|python3?|node|bash|sh)\W{1,3}$", re.IGNORECASE)
+_ONLY_CHANGED = re.compile(
+    r"\b(?:changed|updated|fixed|edited|added|created|renamed|read|in|see)\W{1,3}$", re.IGNORECASE)
+_STARTS = re.compile(
+    r"\b(?:re-?run|run|execute|call|start|launch|use|invoke|trigger|try|python3?|node|bash|sh)\b", re.IGNORECASE)
+_DECODE_SPEED = re.compile(r"\bbuy(?:s|ing)? (?:decode|decoding) speed(?=[,.;:]|$)", re.IGNORECASE)  # a figure of speech
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n")
 
 
-def _without_file_names(text: str) -> str:
-    """A file called paid_plan.py is no purchase, but running one that buys something may be."""
+def _without_file_names(sentence: str) -> str:
+    """A sentence that only says a file was changed is no purchase; running add-credits.py may be one."""
+    if _STARTS.search(sentence):
+        return sentence
+
     def name(found: re.Match[str]) -> str:
-        started = _STARTS.search(text[max(0, found.start() - 20):found.start()])
-        return found.group() if started or text[found.end():found.end() + 2] == " -" else "file"
-    return _FILE_NAME.sub(name, text)
+        changed = _ONLY_CHANGED.search(sentence[max(0, found.start() - 20):found.start()])
+        return "file" if changed and sentence[found.end():found.end() + 2] != " -" else found.group()
+    return _FILE_NAME.sub(name, sentence)
 
 
 def _sentence_proposes(sentence: str) -> bool:
+    sentence = _DECODE_SPEED.sub("decode faster", _without_file_names(sentence))
     if _HARMLESS.fullmatch(sentence[:300]) and len(sentence) <= 300:
         return False
     found = _SPEND_RE.search(sentence)
@@ -817,7 +825,6 @@ def _sentence_proposes(sentence: str) -> bool:
 
 def _proposes(text: str) -> bool:
     """Whether an agent's report may propose to spend money. In doubt it does: then a person is asked."""
-    text = _without_file_names(text)
     return bool(_SPEND_RE.search(text)) and any(_sentence_proposes(part) for part in _SENTENCE.split(text))
 
 
@@ -849,6 +856,15 @@ def _is_spending(task: Task) -> bool:
     if _ask("mentions", "\n".join(str(t) for t in own if t), _SPEND_RE.search):
         return True
     return any(_ask("proposes", str(c.body or ""), _proposes) for c in comments if not by_a_person(c.author, task))
+
+
+def why_a_person_is_asked(task: Task) -> str:
+    """The reason shown on a task that waits for approval, in plain words."""
+    if _is_spending(task):
+        return "⏸ This may spend money, so you decide whether it starts."
+    if _is_hard_limit(task) or _is_outward_facing(task):
+        return "⏸ This is too risky to start without your OK."
+    return "⏸ This task is set to ask you before it starts."
 
 
 def _told_to_the_runtime(task: Task) -> str:
@@ -1149,7 +1165,7 @@ class TaskExecutionCoordinator:
             task.pending_agent_run = False
             by_reviewer = reviewer_decides(task)
             task.review_reason = ("⏸ The reviewer decides about this in a few minutes." if by_reviewer
-                                  else "⏸ Awaiting human approval before execution (requires_approval).")
+                                  else why_a_person_is_asked(task))
             task.add_log(
                 "Execution gated — the reviewer decides before the agent runs." if by_reviewer
                 else "Execution gated — awaiting human approval before the agent runs.",

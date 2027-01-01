@@ -7,7 +7,7 @@ import time
 import pytest
 
 from tasks.models import Task, TaskComment
-from tasks.service import _is_spending, by_a_person
+from tasks.service import _is_spending, by_a_person, why_a_person_is_asked
 
 AGENT = "agent_4a117aa435edac28"
 
@@ -27,6 +27,9 @@ def _task(author: str, body: str, **kw) -> Task:
     "- Tested that the page shows the paid plan.",
     "NOT USEFUL: the tool only works with its paid plan.",
     "All 12 tests passed.",
+    "That work already fused a draft model into a target to buy decode speed, and GGUFlash is an engine.",
+    "Changed `scripts/add-credits.py` and its test.",
+    "Fixed the typo in tools/subscribe.js.",
 ])
 @pytest.mark.parametrize("author", [AGENT, "specialist:6a3cea31d007e7483713fe6a", "agent:dev", "dev", "verifier"])
 def test_a_report_about_the_product_is_no_purchase(author, body):
@@ -87,6 +90,15 @@ def test_a_report_about_the_product_is_no_purchase(author, body):
     "NOT USEFUL: the free version is too small so get the paid plan.",
     "NOT USEFUL: only the paid plan works, take the paid plan.",
     "Run `python scripts/add-credits.py --amount 200`.",
+    "Run the script scripts/add-credits.py now.",
+    "Invoke tools/subscribe.js",
+    "Next: scripts/add-credits.py",
+    "Changed the config, now trigger the job in scripts/add-credits.py.",
+    "Updated scripts/add-credits.py and execute it.",
+    "To buy decode speed, buy two more credits.",
+    "Buy decode speed credits for $20.",
+    "Customers can buy a seat from the agency if the agency buys a plan.",
+    "Customers can pay, and the agency tops up.",
     "Call tools/subscribe.js to get the plan.",
     "For more visitors now buy ads.",
     "Our clients can buy the licence for us.",
@@ -123,3 +135,10 @@ def test_a_long_report_takes_no_time(start, repeat, end):
     began = time.perf_counter()
     _is_spending(_task(AGENT, body))
     assert time.perf_counter() - began < 2
+
+
+@pytest.mark.parametrize("tags,reason", [(["spend"], "may spend money"), (["risk:secrets"], "too risky to start"),
+                                         ([], "set to ask you")])
+def test_the_reason_for_asking_is_in_plain_words(tags, reason):
+    text = why_a_person_is_asked(_task("dev", "All 12 tests passed.", tags=tags))
+    assert reason in text and "requires_approval" not in text
