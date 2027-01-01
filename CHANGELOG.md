@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **The agency's own repair orders can be carried out** (2027-01-01). Five orders to repair how the agency finishes work had no result: some told agents to start in files that they may not change, and some chased failures from before a fix went live. Where agents may not change the code, the order now asks for a diagnosis without file changes, and the daily digest names it when it is finished. A repair is ordered only when the running version has failed that way too, and the defect has to be reproduced first. Copies of these orders that the CEO model writes itself are dropped while the review handles that cause. Files: `agent/ceo_supervision.py`, `agent/agency.py`, `agent/pr_gate.py`, `tests/test_ceo_delivery_review.py`.
+- **Agents can read a GitHub issue** (2027-01-01). `github_get_issue` was offered to agents but not connected. Three tools that were offered without working are no longer offered: commenting on an issue, closing one and merging a pull request. Files: `agent/loop.py`, `agent/github_tools.py`, `agent/prompts.py`, `tests/test_github_tool_dispatch.py`, `tests/test_code_mode_connectors.py`.
 - **The quick-note planner reads more of a long page and says how much it read** (2027-01-01). `fetch_url.py`
   cut the page at 6,000 characters and wrote no coverage, so the planner saw only the start of a long page
   and could claim that nothing was missing. The limit is now 24,000 characters (`MAX_SOURCE_CHARS`). The fetch

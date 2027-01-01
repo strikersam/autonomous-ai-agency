@@ -272,7 +272,7 @@ Work counts when it is Done, not when it was started.
 | Duty | What the CEO does | Where |
 |------|-------------------|-------|
 | **Watch the flow** | Every cycle: how much was finished in 24 h and 7 days, what waits and for how long, whether delivery stalled | `agent/ceo_supervision.py::review` |
-| **Repair causes, not symptoms** | When one known cause stopped at least three tasks in 48 h, order **one** repair of the pipeline. No second one while it is open or within three days | `repair_directive` |
+| **Repair causes, not symptoms** | When one known cause stopped at least three tasks in 48 h, order **one** repair of the pipeline. No second one while it is open or within three days, and none until the running version failed that way too. Where agents may not change the code, it orders a diagnosis, which a person or a coding session acts on | `repair_directive` |
 | **Break up what keeps failing** | A task that failed six times in 48 h is named to the CEO, who orders one smaller directive for the piece that fails (advice to the model; the retry limit itself is in `tasks/store.py`, the waits and rules in `tasks/failed_retry.py`) | CEO prompt in `agent/agency.py` |
 | **Finish what was merged** | A task whose own verified pull request was merged is Done and does not run again | `tasks/merged_work.py` |
 | **Nothing new while stalled** | When work waits and nothing was finished in 24 h, only directives that get waiting work finished (advice to the model) | CEO prompt in `agent/agency.py` |

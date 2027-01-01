@@ -126,6 +126,11 @@ def deploy_files(paths: list[str]) -> list[str]:
     return [p for p in paths if _matches(_norm(p), _PROTECTED_ANYWHERE)]
 
 
+def is_protected_path(path: str) -> bool:
+    """Whether the gate refuses an agent's pull request in the agency's own repository that changes *path*."""
+    return _matches(_norm(path), PROTECTED_PATHS)
+
+
 def _is_test(path: str) -> bool:
     name = Path(path).name
     return name.startswith("test_") or "/tests/" in f"/{path}"

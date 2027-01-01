@@ -42,6 +42,8 @@ import re
 
 import httpx
 
+from agent.ceo_supervision import claim_repair, restates_repair, supervise
+
 log = logging.getLogger("qwen-proxy")
 
 # Cache the last GitHub API response for diagnostics
@@ -378,10 +380,9 @@ class Agency:
         from agent import ceo_playbook
         state_context["learning"] = await ceo_playbook.learning_context()
         # Standing duty: is work reaching Done, and what stops it (charter §9)?
-        from agent.ceo_supervision import claim_repair, supervise
-        state_context["delivery"], supervision_directives = await supervise(self._make_directive)
+        state_context["delivery"], supervision_directives, handled = await supervise(self._make_directive)
         # Owner-requested work is never suppressed by what the CEO has learned.
-        from tasks.directive_dedupe import repeats_llm_directive
+        from tasks.directive_dedupe import LLM_DIRECTIVE_TAG, repeats_llm_directive
         from tasks.issue_units import names_listed_issue
         actionable = self._last_quick_notes.get("actionable", [])
         owner_requested = {d.directive_id for d in qn_directives}
@@ -413,7 +414,10 @@ class Agency:
             )
             # A repair is checked against the board instead: an old one stays "running" here.
             repeated = directive.title in recent_titles and directive not in supervision_directives
-            if (repeated or repeats_llm_directive(directive, deduped)
+            # The model is told not to order the repairs of charter §9 itself, and does it anyway.
+            if LLM_DIRECTIVE_TAG in (directive.tags or []) and restates_repair(directive.title, handled):
+                log.info("Agency: skipping '%s' — the delivery review orders this repair itself", directive.title)
+            elif (repeated or repeats_llm_directive(directive, deduped)
                     or names_listed_issue(directive, actionable)):
                 log.debug(
                     "Agency: skipping duplicate directive '%s' (already pending/running)",
