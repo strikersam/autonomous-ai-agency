@@ -69,10 +69,12 @@ jobs:
             # An error page or half an answer counts as no answer.
             LIVE_SHA=$(printf '%s' "$BODY" | jq -r '.commit // empty' 2>/dev/null) || LIVE_SHA=""
             # The backend deploys itself once its tasks are done (DEPLOY_WAIT_FOR_TASKS). Asking
-            # from here would cut them off, so only wait, longer than its own limit of an hour.
-            if [ "$(printf '%s' "$BODY" | jq -r '.deploys_when_quiet // empty' 2>/dev/null)" = true ]; then
-              MAX_ATTEMPTS=150
-              ASKED=1
+            # from here would cut them off, so wait while it says so, up to 75 minutes. Each such
+            # answer leaves 20 more minutes, so a new build that never starts is still reported.
+            QUIET=$(printf '%s' "$BODY" | jq -r '.deploys_when_quiet // empty' 2>/dev/null) || QUIET=""
+            if [ "$QUIET" = true ]; then
+              MAX_ATTEMPTS=$((ATTEMPT + 40))
+              if [ "$MAX_ATTEMPTS" -gt 150 ]; then MAX_ATTEMPTS=150; fi
             fi
             if [ -z "$LIVE_SHA" ]; then
               echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — the backend did not answer with its commit"
@@ -82,7 +84,7 @@ jobs:
             else
               echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — live commit is ${LIVE_SHA:0:7}, still the old build"
               # Only an old commit seen serving proves a dropped deploy; no answer does not.
-              if [ "$ATTEMPT" -ge "$REDEPLOY_AT" ] && [ -z "$ASKED" ]; then
+              if [ "$ATTEMPT" -ge "$REDEPLOY_AT" ] && [ -z "$ASKED" ] && [ "$QUIET" != true ]; then
                 ASKED=1
                 if [ -n "$DEPLOY_HOOK" ]; then
                   CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST "$DEPLOY_HOOK" || true)

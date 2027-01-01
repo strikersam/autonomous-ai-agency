@@ -26,7 +26,8 @@ class _World:
         self.live, self.master, self.hook_answer = OLD, OLD, 200
         self.now, self.fired = 1000.0, []
         self.switch: dict[str, str] | None = {"DEPLOY_WAIT_FOR_TASKS": "true"}
-        self.saved: dict[str, str] = {}
+        self.saved: dict = {}
+        self.disk_full, self.dies_at_hook = False, False
         self.running: set[str] = set()
 
     async def read_overrides(self) -> dict[str, str]:
@@ -34,17 +35,21 @@ class _World:
             raise ConnectionError("storage is down")
         return self.switch
 
-    async def load(self) -> dict[str, str]:
+    async def load(self) -> dict:
         return dict(self.saved)
 
-    async def save(self, live: str, asked: str) -> None:
-        self.saved = {"live": live, "asked": asked}
+    async def save(self, **note) -> None:
+        if self.disk_full:
+            raise OSError("quota exceeded")
+        self.saved = note
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.github.com":
             return httpx.Response(200, text=self.master) if self.master else httpx.Response(500)
         assert (request.method, str(request.url)) == ("POST", HOOK)
         assert self.saved["asked"] == self.master  # the next build must be able to know
+        if self.dies_at_hook:
+            raise KeyboardInterrupt
         self.fired.append(self.master)
         return httpx.Response(self.hook_answer)
 
@@ -183,6 +188,123 @@ async def test_a_rollback_stays_until_the_next_merge(world, settled):
     assert world.fired == [NEW, NEWER]
 
 
+async def test_a_merge_after_a_rollback_survives_a_restart(world):
+    world.live = world.master = NEW
+    await QuietDeploy().check()
+    world.live = OLD  # rolled back
+    back = QuietDeploy()
+    await back.check()
+    world.master, world.running = NEWER, {"t1"}
+    await _rounds(world, back, 3)
+    world.running = set()
+    await _rounds(world, QuietDeploy(), 2)  # the app restarted while the merge was waiting
+    assert world.fired == [NEWER]
+
+
+async def test_a_merge_that_lands_before_the_rolled_back_build_looks_is_deployed(world):
+    world.live = world.master = NEW
+    await QuietDeploy().check()
+    world.live, world.master = OLD, NEWER
+    await _rounds(world, QuietDeploy(), 2)
+    assert world.fired == [NEWER]
+
+
+async def test_a_build_that_died_while_asking_asks_again_but_not_for_ever(world, caplog):
+    await QuietDeploy().check()
+    world.master, world.dies_at_hook = NEW, True
+    with pytest.raises(KeyboardInterrupt):
+        await QuietDeploy().check()
+    world.dies_at_hook = False
+    await _rounds(world, QuietDeploy(), 2)
+    assert world.fired == [NEW]
+    world.fired.clear()
+    world.saved = {"live": OLD}
+    world.dies_at_hook = True
+    for _ in range(MAX_REQUESTS):
+        with pytest.raises(KeyboardInterrupt):
+            await QuietDeploy().check()
+    world.dies_at_hook = False
+    await _rounds(world, QuietDeploy(), 5)
+    assert world.fired == [] and "did not stay" in caplog.text
+
+
+@pytest.mark.parametrize("answer", [200, 403])
+async def test_a_store_that_cannot_be_written_does_not_keep_the_tasks_waiting(world, answer, caplog):
+    deploy = QuietDeploy()
+    await deploy.check()
+    world.master, world.disk_full, world.hook_answer = NEW, True, answer
+    await _rounds(world, deploy, 30)
+    assert world.fired == []  # the next build could not know about the request
+    assert not deploy_hold.active() and "gave up" in caplog.text
+
+
+async def test_each_merge_gets_its_own_requests(world):
+    deploy = QuietDeploy()
+    await deploy.check()
+    world.master, world.hook_answer = NEW, 403
+    await _rounds(world, deploy, MAX_REQUESTS - 1)
+    world.master = NEWER
+    await _rounds(world, deploy, 10)
+    assert world.fired.count(NEWER) == MAX_REQUESTS
+
+
+async def test_a_short_storage_error_neither_frees_the_tasks_nor_restarts_the_wait(world):
+    deploy = QuietDeploy()
+    await deploy.check()
+    world.master, world.running = NEW, {"t1"}
+    await _rounds(world, deploy, 50)
+    switch, world.switch = world.switch, None
+    await _rounds(world, deploy, 1)
+    assert deploy_hold.active()
+    world.switch = switch
+    await _rounds(world, deploy, 11)
+    assert world.fired == [NEW]
+
+
+async def test_after_a_long_outage_the_tasks_started_meanwhile_get_their_time(world):
+    deploy = QuietDeploy()
+    await deploy.check()
+    world.master, world.running = NEW, {"t1"}
+    await deploy.check()
+    world.master = ""
+    await _rounds(world, deploy, 90)
+    world.master, world.running = NEW, {"t2"}
+    await _rounds(world, deploy, 30)
+    assert world.fired == []
+
+
+async def test_switched_off_while_a_merge_waits_the_repeat_takes_over(world, monkeypatch):
+    monkeypatch.setattr(deploy_catchup, "deployed_commit", lambda: world.live)
+    monkeypatch.setattr(deploy_catchup.control_overrides, "read_overrides", world.read_overrides)
+    monkeypatch.setenv("DEPLOY_WAIT_FOR_TASKS", "true")
+    monkeypatch.setattr(deploy_catchup, "_call_hook", _accept(world))
+    world.running = {"t1"}
+    rounds = 0
+
+    async def sleep(_seconds: float) -> None:
+        nonlocal rounds
+        rounds, world.now = rounds + 1, world.now + 120
+        if rounds == 2:
+            world.master = NEW
+        if rounds == 4:
+            world.switch = {}
+            monkeypatch.setenv("DEPLOY_WAIT_FOR_TASKS", "false")
+        if rounds == 20:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(deploy_catchup.asyncio, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        await deploy_catchup.deploy_catchup_loop()
+    assert world.fired == [NEW]
+
+
+def _accept(world: _World):
+    async def call(*_args) -> bool:
+        world.fired.append(world.master)
+        return True
+    return call
+
+
 async def test_a_hold_ends_by_itself_when_the_check_stops(world):
     deploy = QuietDeploy()
     await deploy.check()
@@ -234,9 +356,9 @@ async def test_the_note_for_the_next_build_survives_in_the_settings_store(tmp_pa
     store = SQLiteStore(str(tmp_path / "s.db"))
     monkeypatch.setattr(db, "get_store", lambda: store)
     assert await quiet_deploy._load() == {}
-    await quiet_deploy._save(OLD, NEW)
-    await quiet_deploy._save(OLD, NEWER)
-    assert await quiet_deploy._load() == {"live": OLD, "asked": NEWER}
+    await quiet_deploy._save(live=OLD, asked=NEW, tries=1)
+    await quiet_deploy._save(live=NEW)
+    assert await quiet_deploy._load() == {"live": NEW}  # the whole note is replaced
 
 
 @pytest.mark.parametrize("on", [True, False])

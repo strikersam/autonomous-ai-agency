@@ -71,11 +71,14 @@ Merges that arrive meanwhile go out together. New tasks stay in the queue until 
 3. Altare console → the app → Deployments → Settings: set **When you push** to **Do nothing**.
    Until then Altare still deploys each push at once.
 
-To go back, do step 3 first (**Deploy automatically**), then turn the switch off. With "Do nothing" in
-Altare and the switch off, a merge waits for **Repeat dropped deploys**, about ten minutes.
+A merge that is already waiting to go live when you turn the switch on is not deployed; use
+**Deploy latest** or wait for the next merge. To go back, do step 3 first (**Deploy automatically**),
+then turn the switch off. With "Do nothing" in Altare and the switch off, only **Repeat dropped
+deploys** is left, which skips merges after a rollback or a restart.
 
 - A task that runs longer than `DEPLOY_MAX_WAIT_MINUTES` (60) is cut off all the same and goes on later.
 - After a rollback in the console, the commit that was rolled back is not deployed again. The next merge is.
+- **Run** and **Retry** answer as usual while a deploy waits; the task stays in the queue until the new version is up.
 - Only task runs are waited for. A review, a CEO cycle or a chat answer in progress is cut off as before.
 - Saving a variable or restarting in the console, and a crash, do not wait either.
 - `GET /api/health` says `deploys_when_quiet`, so the GitHub check waits up to 75 minutes and never asks itself.

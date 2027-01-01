@@ -61,6 +61,10 @@ class DeployCatchup:
                       "host's console (Deploy latest)", master[:7], MAX_REQUESTS)
         return self._accepted
 
+    def take_over(self) -> None:
+        """This build followed master until now (``services/quiet_deploy.py``)."""
+        self._was_current = True
+
     def _is_due(self, live: str, master: str) -> bool:
         """True when ``master`` arrived while this build ran and is overdue."""
         if master.startswith(live):
@@ -108,8 +112,9 @@ async def _master_commit(client: httpx.AsyncClient) -> str:
     return sha
 
 
-async def _call_hook(client: httpx.AsyncClient, hook: str, short: str, why: str = "was not deployed") -> bool:
+async def _call_hook(client: httpx.AsyncClient, hook: str, short: str, *, first: bool = False) -> bool:
     """Ask for a deploy. Logs the outcome, never the address."""
+    why = "is ready to go live" if first else "was not deployed"
     try:
         answer = await client.post(hook)
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
@@ -117,7 +122,7 @@ async def _call_hook(client: httpx.AsyncClient, hook: str, short: str, why: str 
                     short, why, type(exc).__name__)
         return False
     if answer.is_success:
-        log.warning("Deploy catch-up: %s %s; asked the host again", short, why)
+        log.warning("Deploy catch-up: %s %s; asked the host%s", short, why, "" if first else " again")
         return True
     log.warning("Deploy catch-up: %s %s; the host refused the request (HTTP %s)",
                 short, why, answer.status_code)
@@ -137,6 +142,8 @@ async def deploy_catchup_loop() -> None:
         try:
             if deploy_settings.waits_for_tasks():
                 await quiet.check()
+                if quiet.follows_master:
+                    catchup.take_over()  # so a merge that waits is not lost when this is switched off
             else:
                 deploy_hold.release()  # switched off while a merge was waiting
                 await catchup.check()
