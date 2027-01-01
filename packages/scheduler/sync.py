@@ -24,20 +24,20 @@ class ScheduleSync:
 
     def __init__(self, scheduler: AgentScheduler) -> None:
         self._scheduler = scheduler
-        self._stored: set[str] = set()  # seen in the store before, so a missing row was deleted
 
     async def once(self) -> None:
         """Take over what changed in the store since the last call."""
         scheduler = self._scheduler
         if scheduler._store is None:
             return
+        await scheduler.save_unsaved()
         before, unsaved = set(scheduler._jobs), set(scheduler._unsaved)
         rows = await _store_call(getattr(scheduler._store, "read_all", scheduler._store.load_all))
         if rows is None:
             return  # the database cannot be reached; that deletes nothing
         unsaved |= scheduler._unsaved
         docs = {str(d["job_id"]): d for d in rows if d.get("job_id")}
-        for job_id in self._stored - set(docs):
+        for job_id in before - set(docs) - unsaved:  # deleted by the other process
             scheduler._deregister_and_forget(job_id)
         for job_id, doc in docs.items():
             if job_id in unsaved:
@@ -46,7 +46,6 @@ class ScheduleSync:
                 self._take_over(job_id, doc)
             elif job_id not in before | scheduler._deleted and not _finished(doc):
                 scheduler.adopt(doc)
-        self._stored = set(docs)
 
     def _take_over(self, job_id: str, doc: dict[str, Any]) -> None:
         scheduler = self._scheduler

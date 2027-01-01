@@ -13,7 +13,7 @@
   schedules follow in both directions within 15 seconds; alerts still become fix tasks; and the Doctor shows
   "Task worker" with a failure once it is silent for 3 minutes. A stopping worker starts no new task and first
   finishes the running ones (`WORKER_FINISH_MINUTES`); a failed scheduled run no longer undoes a pause or a
-  delete made elsewhere. New server files run only the worker on Hoody and
+  delete made elsewhere, and a schedule that could not be stored is stored later. New server files run only the worker on Hoody and
   update it by themselves. Nothing changes while `RUN_BACKGROUND_IN_WEB` stays `true`. Files:
   `services/process_role.py`, `services/web_companion.py`, `services/worker_duties.py`,
   `services/worker_status.py`, `packages/scheduler/sync.py`, `packages/scheduler/scheduler.py`,

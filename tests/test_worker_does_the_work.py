@@ -215,6 +215,32 @@ async def test_deleting_every_schedule_reaches_the_worker(pair, purge):
 
 
 @pytest.mark.anyio
+async def test_a_schedule_deleted_right_after_the_start_is_dropped(pair):
+    _, web, worker = pair
+    job = web.create(name="daily", cron="0 9 * * *", instruction="x")
+    await _settle()
+    await worker.hydrate()
+    web.delete(job.job_id)
+    await _settle()
+    await ScheduleSync(worker).once()
+    assert worker.list() == []
+
+
+@pytest.mark.anyio
+async def test_a_schedule_that_could_not_be_stored_is_stored_later(pair):
+    rows, web, _ = pair
+    stored, rows.upsert = rows.upsert, lambda doc: False
+    job = web.create(name="daily", cron="0 9 * * *", instruction="x")
+    await _settle()
+    sync = ScheduleSync(web)
+    await sync.once()
+    assert web.list() == [job]
+    rows.upsert = stored
+    await sync.once()
+    assert job.job_id in rows.rows and web.list() == [job] and not web._unsaved
+
+
+@pytest.mark.anyio
 async def test_a_failed_run_undoes_no_pause_and_no_delete(pair):
     rows, web, worker = pair
     _, (paused, deleted) = await _in_both(pair, 2)
@@ -297,6 +323,52 @@ def test_a_schedule_store_tells_empty_from_unreachable(monkeypatch):
     store._mode = "memory"  # the first connection failed: try it again
     assert store.read_all() is None and len(tries) == 2
     assert schedule_store._backend() == "mongo"
+    store.upsert({"job_id": "made-offline"})
+    assert [r["job_id"] for r in store.load_all()] == ["made-offline"]  # as before
+
+
+class _Collection:
+    """What ScheduleStore uses of a MongoDB collection."""
+
+    def __init__(self, *docs):
+        self.docs, self.refuse = {d["job_id"]: d for d in docs}, False
+
+    def find(self, *_):
+        return list(self.docs.values())
+
+    def replace_one(self, key, doc, upsert):
+        if self.refuse:
+            raise OSError("unreachable")
+        self.docs[key["job_id"]] = doc
+
+
+@pytest.mark.anyio
+async def test_schedules_made_during_an_outage_are_stored_once(monkeypatch):
+    monkeypatch.setenv("STORAGE_BACKEND", "mongo")
+    database = _Collection({"job_id": "old", "name": "daily", "cron": "0 9 * * *", "enabled": False})
+    monkeypatch.setattr(ScheduleStore, "_init_mongo", lambda self, **_: None)
+    store = ScheduleStore()
+    scheduler = AgentScheduler(persistence=store)
+    sync = ScheduleSync(scheduler)
+    try:
+        scheduler.create(name="daily", cron="0 9 * * *", instruction="x")
+        new = scheduler.create(name="new", cron="0 9 * * *", instruction="x")
+        await _settle()
+        await sync.once()
+        assert len(scheduler.list()) == 2  # still unreachable: nothing forgotten
+
+        def _back(self, **_):
+            self._mode, self._collection = "mongo", database
+
+        monkeypatch.setattr(ScheduleStore, "_init_mongo", _back)
+        database.refuse = True
+        await sync.once()
+        database.refuse = False
+        await sync.once()
+        assert set(database.docs) == {"old", new.job_id}
+        assert {(j.name, j.enabled) for j in scheduler.list()} == {("daily", False), ("new", True)}
+    finally:
+        scheduler.shutdown()
 
 
 @pytest.mark.anyio

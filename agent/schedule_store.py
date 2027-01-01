@@ -71,17 +71,20 @@ class ScheduleStore:
     survive the next restart, which is no worse than the pre-fix behaviour).
     """
 
+    # How to reach MongoDB; None when it is not the backend.
+    _connect_to: dict[str, Any] | None = None
+
     def __init__(self, *, mongo_url: str | None = None, db_name: str | None = None) -> None:
         self._mem: dict[str, dict[str, Any]] = {}
         self._mode = "memory"
         self._lock = threading.Lock()
-        self._connect_to = {"mongo_url": mongo_url, "db_name": db_name}
         backend = _backend()
 
         if backend == "sqlite":
             self._init_sqlite()
         else:
-            self._init_mongo(mongo_url=mongo_url, db_name=db_name)
+            self._connect_to = {"mongo_url": mongo_url, "db_name": db_name}
+            self._init_mongo(**self._connect_to)
 
     # ── Mongo backend ─────────────────────────────────────────────────────
 
@@ -154,12 +157,15 @@ class ScheduleStore:
 
     def load_all(self) -> list[dict[str, Any]]:
         """Return all persisted schedule docs (for boot rehydration); none when unreachable."""
-        return self.read_all() or []
+        return self._read() or []
 
     def read_all(self) -> list[dict[str, Any]] | None:
         """Like :meth:`load_all`, but None when the database could not be read."""
-        if self._mode == "memory" and _backend() != "sqlite" and not self._reconnect():
+        if self._mode == "memory" and self._connect_to is not None and not self._reconnect():
             return None
+        return self._read()
+
+    def _read(self) -> list[dict[str, Any]] | None:
         if self._mode == "mongo":
             try:
                 return list(self._collection.find({}, {"_id": 0}))
@@ -179,28 +185,36 @@ class ScheduleStore:
         return list(self._mem.values())
 
     def _reconnect(self) -> bool:
-        """MongoDB was unreachable at startup: try again, and store what was made meanwhile."""
-        self._init_mongo(**self._connect_to)
-        if self._mode != "mongo":
+        """MongoDB was unreachable at startup: try again, and store what was made meanwhile.
+
+        A schedule whose name is stored already is dropped: after an outage the agency makes
+        its own schedules anew, and the stored one may be paused.
+        """
+        self._init_mongo(**(self._connect_to or {}))
+        stored = self._read() if self._mode == "mongo" else None
+        if stored is not None:
+            names = {doc.get("name") for doc in stored}
+            for job_id, doc in list(self._mem.items()):
+                if doc.get("name") in names or self.upsert(doc):
+                    del self._mem[job_id]
+        if stored is None or self._mem:
+            self._mode = "memory"  # the next read tries again
             return False
-        for doc in list(self._mem.values()):
-            self.upsert(doc)
-        self._mem.clear()
         return True
 
-    def upsert(self, doc: dict[str, Any]) -> None:
-        """Persist (insert or update) a single schedule by job_id."""
+    def upsert(self, doc: dict[str, Any]) -> bool:
+        """Persist (insert or update) a single schedule by job_id. False when that failed."""
         job_id = doc.get("job_id")
         if not job_id:
-            return
+            return True
         clean = {k: v for k, v in doc.items() if k != "_id"}
         if self._mode == "mongo":
             try:
                 self._collection.replace_one({"job_id": job_id}, clean, upsert=True)
-                return
+                return True
             except Exception as exc:
                 log.warning("ScheduleStore.upsert(%s) failed: %s", job_id, exc)
-                return
+                return False
         if self._mode == "sqlite":
             try:
                 with self._lock:
@@ -209,11 +223,12 @@ class ScheduleStore:
                         (job_id, json.dumps(clean, default=_json_default), time.time()),
                     )
                     self._sqlite.commit()
-                return
+                return True
             except Exception as exc:
                 log.warning("ScheduleStore.upsert(%s) sqlite failed: %s", job_id, exc)
-                return
+                return False
         self._mem[job_id] = clean
+        return True
 
     def record_run(self, job_id: str, last_run: str | None, run_count: int, fail_count: int) -> None:
         """Update when and how often a stored schedule ran and failed, and nothing else of it."""

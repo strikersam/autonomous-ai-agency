@@ -182,7 +182,7 @@ class AgentScheduler:
         # Deleted here, perhaps not yet in the store (packages/scheduler/sync.py must not
         # bring such a job back: a one-time job would fire twice).
         self._deleted: set[str] = set()
-        # Edited here and not yet stored: what sync.py reads meanwhile is older.
+        # Made or edited here and not yet stored: what sync.py reads meanwhile is older.
         self._unsaved: set[str] = set()
         # False in a web process whose schedules the worker fires.
         self.fires_on_cron = True
@@ -258,14 +258,7 @@ class AgentScheduler:
         )
         self._jobs[job_id] = job
         self._register_aps(job)
-        if self._running_loop() is not None:
-            asyncio.create_task(self._persist(job))
-        elif self._store is not None:
-            # No event loop (sync caller, test fixture) — persist synchronously.
-            try:
-                self._store.upsert(job.as_dict())
-            except Exception:
-                pass
+        self._save(job)
         log.info("Scheduled job created: id=%s name=%r cron=%r", job_id, name, cron)
         return job
 
@@ -325,14 +318,7 @@ class AgentScheduler:
         if not job:
             raise KeyError(f"Job {job_id!r} not found")
         job.name = name
-        if self._running_loop() is not None:
-            self._unsaved.add(job_id)
-            asyncio.create_task(self._persist(job))
-        elif self._store is not None:
-            try:
-                self._store.upsert(job.as_dict())
-            except Exception:
-                pass
+        self._save(job)
         log.info("Job %s renamed to %r", job_id, name)
         return job
 
@@ -342,15 +328,7 @@ class AgentScheduler:
         if not job:
             raise KeyError(f"Job {job_id!r} not found")
         job.enabled = enabled
-        if self._running_loop() is not None:
-            self._unsaved.add(job_id)
-            asyncio.create_task(self._persist(job))
-        elif self._store is not None:
-            # No event loop — persist synchronously.
-            try:
-                self._store.upsert(job.as_dict())
-            except Exception:
-                pass
+        self._save(job)
         if self._aps:
             try:
                 if enabled:
@@ -543,6 +521,34 @@ class AgentScheduler:
         finally:
             self._removing.discard(job_id)
 
+    def _save(self, job: ScheduledJob) -> None:
+        """Store a new or edited job: on the running loop, else at once."""
+        self._unsaved.add(job.job_id)
+        if self._running_loop() is not None:
+            asyncio.create_task(self._persist(job))
+        elif self._store is not None:
+            doc = job.as_dict()
+            try:
+                self._saved(job, doc, self._store.upsert(doc))
+            except Exception as exc:  # noqa: BLE001 - save_unsaved() tries again
+                log.warning("Scheduler persist failed for %s: %s", job.job_id, exc)
+
+    def _saved(self, job: ScheduledJob, doc: dict[str, Any], stored: Any) -> None:
+        """*doc* was written, unless *stored* is False or the job was edited meanwhile."""
+        if stored is not False and (job.name, job.enabled) == (doc["name"], doc["enabled"]):
+            self._unsaved.discard(job.job_id)
+
+    async def save_unsaved(self) -> None:
+        """Try again to store the jobs whose last write failed."""
+        for job_id in list(self._unsaved):
+            job = self._jobs.get(job_id)
+            if job is None:
+                self._unsaved.discard(job_id)
+            else:
+                await self._persist(job)
+                if job_id in self._unsaved:
+                    return  # the database is probably down; each try may wait for its timeout
+
     async def _persist(self, job: ScheduledJob) -> None:
         """#505: Persist a job to durable storage."""
         await self._ensure_store()
@@ -550,12 +556,11 @@ class AgentScheduler:
             return
         if job.job_id in self._removing or job.job_id not in self._jobs:
             return  # being deleted, or already gone: an upsert would resurrect its row
+        doc = job.as_dict()
         try:
-            await _store_call(self._store.upsert, job.as_dict())
+            self._saved(job, doc, await _store_call(self._store.upsert, doc))
         except Exception as exc:
             log.warning("Scheduler persist failed for %s: %s", job.job_id, exc)
-        finally:
-            self._unsaved.discard(job.job_id)
 
     async def _create_again_if_done(self, job_id: str, asked: dict[str, Any]) -> None:
         """The worker may have run and deleted the one-time job whose name *asked* repeats."""
