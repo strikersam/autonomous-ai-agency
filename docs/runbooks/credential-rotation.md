@@ -8,14 +8,16 @@ history and must be rotated**.
 
 ## What to rotate (owner action, ~10 minutes)
 
-1. **Admin password** — set a new `ADMIN_PASSWORD` in the Render dashboard
-   (single source of truth; nothing else hardcodes it — verified by repo scan).
+1. **Admin password** — set a new `ADMIN_PASSWORD` in the Altare console
+   (server → Environment) (single source of truth; nothing else hardcodes it
+   — verified by repo scan).
    Active JWT sessions expire naturally (24h access / 7d refresh).
 2. **Proxy admin secret** — regenerate and update the env var; update any
    Telegram/remote-admin clients using it.
 3. **GitHub PAT** — revoke the exposed token at github.com/settings/tokens
    and mint a fine-grained replacement (repo scope only). Update
-   `GH_TOKEN`/`GITHUB_TOKEN` in Render + GitHub Actions secrets.
+   `GH_TOKEN`/`GITHUB_TOKEN` in the Altare console (server → Environment) and
+   in GitHub Actions secrets.
 4. **History purge (optional but recommended)** — `git filter-repo
    --path memory/test_credentials.md --invert-paths` + force-push, or use
    GitHub Support to invalidate cached views.
