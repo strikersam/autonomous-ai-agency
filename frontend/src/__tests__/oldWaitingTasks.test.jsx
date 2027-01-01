@@ -60,6 +60,18 @@ test('the board shows an old task in review and approves it', async () => {
   await waitFor(() => expect(api.updateTask).toHaveBeenCalledWith('old', { status: 'done' }));
 });
 
+test('work the agency checks itself asks nothing of a person', async () => {
+  serve([task('mine', 'in_review', 2, { review_by: 'person' }), task('auto', 'in_review', 1, { review_by: 'agency' })], closed);
+  render(<TaskBoardScreen />);
+  expect(await screen.findByText(/Being checked automatically/)).toBeTruthy();
+  expect(screen.getAllByText(/Approve & release/)).toHaveLength(1);
+  cleanup();
+  render(<DashboardScreen />);
+  expect(await screen.findByText('Task mine')).toBeTruthy();
+  expect(screen.queryByText('Task auto')).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent(/1 thing|One thing/);
+});
+
 test.each(['needs_clarification', 'blocked', 'todo', 'in_progress', 'done', 'failed'])('the board shows an old %s task', async (status) => {
   serve([...closed, task('old', status, 1)], closed);
   render(<TaskBoardScreen />);

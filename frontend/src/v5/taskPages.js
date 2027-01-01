@@ -39,6 +39,9 @@ export const BOARD_PAGES = {
 export const waitsForAgent = (task) => task.status === 'in_progress' && !task.rerun_requested
   && Boolean(task.pending_agent_run || (task.requires_approval && !task.execution_approved));
 
+/** Finished work that the agency checks and closes itself; nobody has to approve it. */
+export const agencyReviews = (task) => task.status === 'in_review' && task.review_by === 'agency';
+
 const idOf = (t) => t.task_id || t.id;
 
 /** One list from several responses: each task once, in its latest version, newest first. */
