@@ -226,3 +226,20 @@ async def test_retry_failed_flags_truncation_at_the_batch_limit(task_store, monk
 
     second = _client("user", "o@x.com").post("/api/tasks/retry-failed").json()
     assert second == {"retried": 1, "scanned": 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("title,on,killed,who", [
+    ("Rotate the API keys", "true", False, "agency"), ("Rotate the API keys", "false", False, "person"),
+    ("Buy more credits", "true", False, "person"), ("Rotate the API keys", "true", True, "person")])
+async def test_says_who_decides_about_a_parked_task(task_store, monkeypatch, title, on, killed, who):
+    from packages.config import autonomy_limits, settings
+
+    monkeypatch.setattr(settings, "agency_full_autonomy_raw", on)
+    monkeypatch.setattr(autonomy_limits, "kill_switch_engaged", lambda: killed)
+    parked = await task_store.create(Task(owner_id="o@x.com", title=title, requires_approval=True))
+    done = await task_store.create(Task(owner_id="o@x.com", title="routine"))
+    client = _client("admin", "admin@example.com")
+    assert [t["approval_by"] for t in client.get("/api/tasks/awaiting-approval").json()["tasks"]] == [who]
+    assert client.get(f"/api/tasks/{parked.task_id}").json()["task"]["approval_by"] == who
+    assert "approval_by" not in client.get(f"/api/tasks/{done.task_id}").json()["task"]

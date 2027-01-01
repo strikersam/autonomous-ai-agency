@@ -2,7 +2,7 @@
 import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import { useSafeData } from '../hooks/useSafeData';
-import { NEWEST_TASKS, OPEN_PAGES, agencyReviews, listState, tasksFrom, waitsForAgent } from '../taskPages';
+import { NEWEST_TASKS, OPEN_PAGES, agencyDecides, agencyReviews, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Sparkline, Donut, BarChart } from '../components/Charts';
 import { Icon } from '../AppShell';
@@ -595,7 +595,7 @@ function DashboardScreen({ onNavigate } = {}) {
 
   // Tasks waiting on a person come first: they are the reason to open Home.
   const needsYou = React.useMemo(() => [
-    ...gatedTasks.map(t => ({ id: t.task_id || t.id, title: t.title, status: 'awaiting_approval' })),
+    ...gatedTasks.filter(t => !agencyDecides(t)).map(t => ({ id: t.task_id || t.id, title: t.title, status: 'awaiting_approval' })),
     ...boardTasks
       .filter(t => NEEDS_HUMAN.has(t.status) && !agencyReviews(t))
       .map(t => ({ id: t.task_id || t.id, title: t.title, status: t.status })),
@@ -606,9 +606,10 @@ function DashboardScreen({ onNavigate } = {}) {
   const waitingTotal = React.useMemo(() => {
     const { counts, awaiting_approval: gatedBy, agency_reviews: automatic } = data.taskCounts || {};
     const total = ['in_review', 'needs_clarification', 'blocked'].reduce((n, s) => n + (Number(counts?.[s]) || 0), 0)
-      + Object.values(gatedBy || {}).reduce((n, v) => n + (Number(v) || 0), 0) - (automatic ?? boardTasks.filter(agencyReviews).length);
+      + Object.values(gatedBy || {}).reduce((n, v) => n + (Number(v) || 0), 0) - (automatic ?? boardTasks.filter(agencyReviews).length)
+      - gatedTasks.filter(agencyDecides).length;
     return Math.max(total, needsYou.length);
-  }, [data.taskCounts, needsYou, boardTasks]);
+  }, [data.taskCounts, needsYou, boardTasks, gatedTasks]);
   const more = waitingTotal - Math.min(needsYou.length, NEEDS_SHOWN);
 
   const [detailsOpen, setDetailsOpen] = React.useState(() => {
