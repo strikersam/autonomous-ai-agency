@@ -8,6 +8,7 @@ import os
 import sys
 import time
 
+from tasks import deploy_hold
 from tasks.midrun import clear_dead
 from tasks.models import Task, TaskStatus
 from tasks.service import TaskExecutionCoordinator
@@ -332,6 +333,8 @@ class TaskDispatcher:
 
     def _free_slots(self, slots_per_provider: int) -> int:
         """Slots open now: the configured ceiling, lowered to provider capacity."""
+        if deploy_hold.active():
+            return 0
         limit = self.max_concurrency
         capacity = provider_capacity(slots_per_provider)
         if capacity is not None and capacity < limit:

@@ -17,6 +17,7 @@ import time
 import httpx
 
 from packages.config import control_overrides, deploy_settings, settings
+from tasks import deploy_hold
 from version import deployed_commit
 
 log = logging.getLogger("qwen-proxy")
@@ -27,6 +28,7 @@ for _name in ("httpx", "httpcore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
 
 CHECK_SECONDS = 120
+WAIT_SECONDS = 60  # while new tasks are held back, every minute counts
 # A normal deploy is live in 1 to 3 minutes. The GitHub check asks after 6 to 7, so this
 # leaves a deploy it started the time to replace this process.
 GRACE_SECONDS = 600
@@ -58,6 +60,10 @@ class DeployCatchup:
             log.error("Deploy catch-up: gave up on %s after %d requests; start it in the "
                       "host's console (Deploy latest)", master[:7], MAX_REQUESTS)
         return self._accepted
+
+    def take_over(self) -> None:
+        """This build followed master until now (``services/quiet_deploy.py``)."""
+        self._was_current = True
 
     def _is_due(self, live: str, master: str) -> bool:
         """True when ``master`` arrived while this build ran and is overdue."""
@@ -106,29 +112,43 @@ async def _master_commit(client: httpx.AsyncClient) -> str:
     return sha
 
 
-async def _call_hook(client: httpx.AsyncClient, hook: str, short: str) -> bool:
+async def _call_hook(client: httpx.AsyncClient, hook: str, short: str, *, first: bool = False) -> bool:
     """Ask for a deploy. Logs the outcome, never the address."""
+    why = "is ready to go live" if first else "was not deployed"
     try:
         answer = await client.post(hook)
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
-        log.warning("Deploy catch-up: %s was not deployed; the hook did not answer (%s)",
-                    short, type(exc).__name__)
+        log.warning("Deploy catch-up: %s %s; the hook did not answer (%s)",
+                    short, why, type(exc).__name__)
         return False
     if answer.is_success:
-        log.warning("Deploy catch-up: %s was not deployed; asked the host again", short)
+        log.warning("Deploy catch-up: %s %s; asked the host%s", short, why, "" if first else " again")
         return True
-    log.warning("Deploy catch-up: %s was not deployed; the host refused the request (HTTP %s)",
-                short, answer.status_code)
+    log.warning("Deploy catch-up: %s %s; the host refused the request (HTTP %s)",
+                short, why, answer.status_code)
     return False
 
 
 async def deploy_catchup_loop() -> None:
-    """Check forever. Switch and hook are read every round, so both are live."""
-    catchup = DeployCatchup()
+    """Check forever. Switches and hook are read every round, so all are live.
+
+    With ``DEPLOY_WAIT_FOR_TASKS`` on, ``services/quiet_deploy.py`` asks for every merge
+    itself, once no task runs; repeating it after ten minutes would cut those tasks off.
+    """
+    from services.quiet_deploy import QuietDeploy
+
+    catchup, quiet = DeployCatchup(), QuietDeploy()
     while True:
         try:
-            await catchup.check()
+            if deploy_settings.waits_for_tasks():
+                await quiet.check()
+                if quiet.follows_master:
+                    catchup.take_over()  # so a merge that waits is not lost when this is switched off
+            else:
+                deploy_hold.release()  # switched off while a merge was waiting
+                await quiet.check()  # clears its note; reads the saved switch itself
+                await catchup.check()
         except Exception as exc:  # noqa: BLE001 - the loop must outlive its errors
             # The type only: a message could quote the hook's address.
             log.warning("Deploy catch-up failed (%s); it runs again later", type(exc).__name__)
-        await asyncio.sleep(CHECK_SECONDS)
+        await asyncio.sleep(WAIT_SECONDS if deploy_hold.active() else CHECK_SECONDS)
