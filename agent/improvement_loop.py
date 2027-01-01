@@ -312,7 +312,10 @@ class ImprovementLoop:
                 self._scan_cycle()
             except Exception as exc:
                 log.error("ImprovementLoop scan error: %s", exc)
-            time.sleep(self._interval)
+            # A restart forgets the times of logged failures, so they are stored more often than a scan runs.
+            for _ in range(max(1, self._interval // 3600)):
+                time.sleep(min(3600, self._interval))
+                self._store_seen()
 
     def _wait(self, seconds: float) -> bool:
         """Sleep up to *seconds* in short steps; False once the loop was stopped."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -776,7 +777,34 @@ def _has_tag(task: Task, tags: frozenset[str]) -> bool:
 
 def _is_spending(task: Task) -> bool:
     """True when a task may spend the operator's money."""
-    return _has_tag(task, _SPEND_TAGS) or bool(_SPEND_RE.search(_told_to_the_runtime(task)))
+    return _has_tag(task, _SPEND_TAGS) or _mentions_spending(_told_to_the_runtime(task))
+
+
+_spending_texts: dict[bytes, bool] = {}  # digest of a text → whether _SPEND_RE finds something in it
+
+
+def _mentions_spending(text: str) -> bool:
+    """Remembered, because lists ask for every task again and a long text takes some milliseconds."""
+    key = hashlib.sha256(text.encode("utf-8", "replace")).digest()
+    found = _spending_texts.get(key)
+    if found is None:
+        if len(_spending_texts) >= 20_000:
+            _spending_texts.clear()
+        found = _spending_texts[key] = bool(_SPEND_RE.search(text))
+    return found
+
+
+def _may_have_spent(task: Task) -> bool:
+    """True when a task that may spend money has run since it was last approved.
+
+    Rework, the automatic retries and a restart all start another run, which could pay a second time.
+    """
+    for entry in reversed(task.execution_log):
+        if entry.event_type == "approval_decision" and (entry.metadata or {}).get("gate") == "pre_execution":
+            return False
+        if entry.event_type == "execution_context":
+            return _is_spending(task)
+    return False
 
 
 def _is_hard_limit(task: Task) -> bool:
@@ -1001,7 +1029,7 @@ class TaskExecutionCoordinator:
         # parks at the gate and sends the Telegram Approve/Reject prompt. A task a
         # human already approved (execution_approved) is left alone.
         hard_limit = _is_hard_limit(task)
-        if _approved_automatically(task) and only_a_person_may_approve(task):
+        if (_approved_automatically(task) and only_a_person_may_approve(task)) or _may_have_spent(task):
             task.execution_approved = False
         if (
             not task.requires_approval

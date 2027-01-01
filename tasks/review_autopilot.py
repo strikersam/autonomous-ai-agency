@@ -127,10 +127,11 @@ def agency_reviews(task: Task) -> bool:
 def _unproven_spending(task: Task) -> bool:
     """Work that may spend money and was not verified: another run could pay twice, so a person decides.
 
-    Not an evaluated idea: that run bought nothing, and building it goes back to the approval gate.
+    Not an evaluated idea: that run bought nothing. Not work with a pull request, which the verifier
+    can check. Another run of either passes the approval gate, which asks again.
     """
-    return (_is_spending(task) and not (task.verification is not None and task.verification.passed)
-            and not _evaluation(task))
+    return (not (task.verification is not None and task.verification.passed) and _is_spending(task)
+            and not _evaluation(task) and not _pull_request_linked(task))
 
 
 def _logged(task: Task, event_type: str) -> bool:

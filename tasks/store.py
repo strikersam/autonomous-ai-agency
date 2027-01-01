@@ -554,19 +554,19 @@ class TaskStore:
             docs = docs[:limit]
         return await _validate_tasks(docs)
 
-    async def list_failed(self, *, below_retries: int, limit: int = 200) -> list[Task]:
+    async def list_failed(self, *, below_retries: int, limit: int = 200, offset: int = 0) -> list[Task]:
         """FAILED tasks with fewer than *below_retries* automatic retries, the longest waiting first."""
         if self._mode == "mongo":
             cursor = self._collection.find(
                 {"status": TaskStatus.FAILED.value,
                  "$or": [{"auto_retry_count": {"$lt": below_retries}}, {"auto_retry_count": {"$exists": False}}]},
                 {"_id": 0},
-            ).sort("updated_at", 1).limit(limit)
+            ).sort("updated_at", 1).skip(offset).limit(limit)
             docs = await cursor.to_list(length=limit)
         else:
             docs = [d for d in self._mem.values() if d.get("status") == TaskStatus.FAILED.value
                     and int(d.get("auto_retry_count") or 0) < below_retries]
-            docs = sorted(docs, key=lambda d: _ts_to_float(d.get("updated_at", 0)))[:limit]
+            docs = sorted(docs, key=lambda d: _ts_to_float(d.get("updated_at", 0)))[offset: offset + limit]
         return await _validate_tasks(docs)
 
     async def has_newer_copy(self, task: Task) -> bool:

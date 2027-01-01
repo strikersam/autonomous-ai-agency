@@ -108,3 +108,15 @@ async def test_the_database_finds_the_same_tasks(tmp_path):
         assert not await store.has_newer_copy(mine)
         await store.create(Task(owner_id="o", title="a"))
         assert await store.has_newer_copy(mine)
+
+
+@pytest.mark.parametrize("database", [False, True])
+async def test_tasks_that_are_never_due_do_not_hide_the_others(store, tmp_path, database):
+    async with sqlite_pair(tmp_path) as (db, _):
+        store = db if database else store
+        for i in range(205):
+            await store.create(Task(owner_id="o", title=f"Buy domain {i}", agent_id="a", status=TaskStatus.FAILED,
+                                    tags=["risk:spend"]))
+        wanted = await store.create(Task(owner_id="o", title="Fix the cart total", agent_id="a", status=TaskStatus.FAILED))
+        found = await failed_retry._find_due(store, 5, set(), time.time() + 100 * HOUR)
+        assert [t.task_id for t in found] == [wanted.task_id]

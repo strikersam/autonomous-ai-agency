@@ -72,6 +72,8 @@ async def test_an_unproven_purchase_waits_for_a_person(store, autonomy):
     await ra.run_review_autopilot(store)
     assert (await store.get(task.task_id)).status is TaskStatus.IN_REVIEW
     assert not ra.agency_reviews(task)
+    with_pr = _in_review(description="Customers can pay again", result="Opened https://github.com/o/r/pull/7")
+    assert ra.agency_reviews(with_pr)
 
 
 async def test_the_kill_switch_leaves_finished_work_to_a_person(monkeypatch):

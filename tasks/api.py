@@ -333,7 +333,12 @@ async def _count_agency_reviews(store: TaskStore, owner_id: str | None) -> int:
 
     wanted: dict[str, Any] = {"status": TaskStatus.IN_REVIEW, "limit": _ALL_IN_REVIEW, "include_log": False}
     tasks = await (store.list_all(**wanted) if owner_id is None else store.list_for_user(owner_id, **wanted))
-    return sum(agency_reviews(task) for task in tasks)
+    count = 0
+    for n, task in enumerate(tasks):
+        count += agency_reviews(task)
+        if n % 20 == 19:
+            await asyncio.sleep(0)  # let other requests through
+    return count
 
 
 @task_router.get("/counts")

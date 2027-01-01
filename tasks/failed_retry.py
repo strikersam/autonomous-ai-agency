@@ -26,6 +26,8 @@ RETRIED = "failed_task_retried"
 ACTOR = "system:reconciler"
 WAITS_S = (120.0, 600.0, 3600.0, 7200.0, 14400.0)
 _PER_PASS = 3
+_PAGE = 200
+_MAX_PAGES = 25
 
 
 def _failed_by_a_person(task: Task) -> bool:
@@ -45,6 +47,21 @@ def due(task: Task, now: float) -> bool:
             and not _failed_by_a_person(task) and not only_a_person_may_approve(task))
 
 
+async def _find_due(store: TaskStore, cap: int, active: set[str], now: float) -> list[Task]:
+    """The tasks to queue in this pass. Reads on page by page: many failed tasks are never due."""
+    found: list[Task] = []
+    for page in range(_MAX_PAGES):
+        tasks = await store.list_failed(below_retries=cap, limit=_PAGE, offset=page * _PAGE)
+        for task in tasks:
+            if task.task_id not in active and due(task, now) and not await store.has_newer_copy(task):
+                found.append(task)
+                if len(found) == _PER_PASS:
+                    return found
+        if not tasks:
+            break
+    return found
+
+
 async def retry_failed_tasks(store: TaskStore, *, cap: int, active: set[str] | None = None) -> int:
     """Queue up to three failed tasks that are due, the ones that waited longest first. Returns how many."""
     from tasks.review_autopilot import _save_if_unchanged
@@ -59,12 +76,9 @@ async def retry_failed_tasks(store: TaskStore, *, cap: int, active: set[str] | N
         task.add_log(f"Tried again automatically ({task.auto_retry_count} of {cap}). It had failed: {why}",
                      event_type=RETRIED, actor=ACTOR, task_status=task.status)
 
-    for task in await store.list_failed(below_retries=cap):
-        if retried >= _PER_PASS:
-            break
+    for task in await _find_due(store, cap, active or set(), now):
         try:
-            if task.task_id not in (active or ()) and due(task, now) and not await store.has_newer_copy(task):
-                retried += await _save_if_unchanged(store, task, again)
+            retried += await _save_if_unchanged(store, task, again)
         except Exception:
             log.exception("Failed-task retry: could not queue %s", task.task_id)
     return retried
