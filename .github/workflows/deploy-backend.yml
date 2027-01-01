@@ -68,6 +68,12 @@ jobs:
             BODY=$(curl -sf --max-time 15 "$HEALTH_URL" || true)
             # An error page or half an answer counts as no answer.
             LIVE_SHA=$(printf '%s' "$BODY" | jq -r '.commit // empty' 2>/dev/null) || LIVE_SHA=""
+            # The backend deploys itself once its tasks are done (DEPLOY_WAIT_FOR_TASKS). Asking
+            # from here would cut them off, so only wait, longer than its own limit of an hour.
+            if [ "$(printf '%s' "$BODY" | jq -r '.deploys_when_quiet // empty' 2>/dev/null)" = true ]; then
+              MAX_ATTEMPTS=150
+              ASKED=1
+            fi
             if [ -z "$LIVE_SHA" ]; then
               echo "Attempt $ATTEMPT/$MAX_ATTEMPTS — the backend did not answer with its commit"
             elif [ "$LIVE_SHA" = "$EXPECTED_SHA" ]; then

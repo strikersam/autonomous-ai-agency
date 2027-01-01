@@ -59,6 +59,27 @@ its hook call, when it gets through, deploys master. So a merge dropped while an
 was still building, or just before the backend restarted, is not asked for from here: use
 **Deploy latest** in the console. Nothing is asked for while the saved switch cannot be read.
 
+## Deploys that wait for running tasks
+
+A deploy replaces the app and cuts off the tasks running in it. They go on afterwards from
+their last finished step, but that costs time and attempts. `services/quiet_deploy.py` avoids it:
+after a merge no new task starts, the running ones finish, and only then is the deploy hook called.
+Merges that arrive meanwhile go out together. New tasks stay in the queue until the new version is up.
+
+1. Set `AGENCY_DEPLOY_HOOK_SECRET_URL` (see above).
+2. Settings → Platform controls: turn on **Deploy only when no task is running**.
+3. Altare console → the app → Deployments → Settings: set **When you push** to **Do nothing**.
+   Until then Altare still deploys each push at once.
+
+To go back, do step 3 first (**Deploy automatically**), then turn the switch off. With "Do nothing" in
+Altare and the switch off, a merge waits for **Repeat dropped deploys**, about ten minutes.
+
+- A task that runs longer than `DEPLOY_MAX_WAIT_MINUTES` (60) is cut off all the same and goes on later.
+- After a rollback in the console, the commit that was rolled back is not deployed again. The next merge is.
+- Only task runs are waited for. A review, a CEO cycle or a chat answer in progress is cut off as before.
+- Saving a variable or restarting in the console, and a crash, do not wait either.
+- `GET /api/health` says `deploys_when_quiet`, so the GitHub check waits up to 75 minutes and never asks itself.
+
 ## Security
 
 - `READ_TOOLS` in `packages/integrations/altare_mcp.py` is an allow-list. Do not replace

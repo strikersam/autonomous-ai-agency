@@ -372,6 +372,8 @@ The same view for Altare, which hosts the backend since 2026-12. Guide:
 | `ALTARE_OPS_INTERVAL_SECONDS` | `600` | Poll interval, floored at 60s. Live Platform control. |
 | `AGENCY_DEPLOY_HOOK_SECRET_URL` | (empty) | **Secret, env-only.** Altare deploy hook (Deployments → Deploy hooks), https only. The running build calls it when a merge is not live after ten minutes. |
 | `DEPLOY_CATCHUP_ENABLED` | `true` | Repeat dropped deploys on/off. Live Platform control. Dormant without `AGENCY_DEPLOY_HOOK_SECRET_URL`. |
+| `DEPLOY_WAIT_FOR_TASKS` | `false` | Deploy a merge only when no task is running. Live Platform control. Needs `AGENCY_DEPLOY_HOOK_SECRET_URL` and "When you push: Do nothing" in Altare ([setup](altare-mcp.md#deploys-that-wait-for-running-tasks)). |
+| `DEPLOY_MAX_WAIT_MINUTES` | `60` | Deploy after this long even if a task still runs (1 to 720). Live Platform control. |
 
 ## Browser automation for agents
 

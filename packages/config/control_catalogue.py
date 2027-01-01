@@ -2032,6 +2032,28 @@ _PLATFORM_OPS: tuple[ControlSpec, ...] = (
         requires=("AGENCY_DEPLOY_HOOK_SECRET_URL",),
     ),
     _toggle(
+        "DEPLOY_WAIT_FOR_TASKS",
+        "Deploy only when no task is running",
+        "platform_ops",
+        "false",
+        "A merge waits until the running tasks are done; new tasks stay in the queue until the "
+        "new version is up. First set 'When you push' to 'Do nothing' in Altare, or Altare "
+        "deploys at once anyway. Dormant without AGENCY_DEPLOY_HOOK_SECRET_URL.",
+        live=True,
+        requires=("AGENCY_DEPLOY_HOOK_SECRET_URL",),
+    ),
+    _number(
+        "DEPLOY_MAX_WAIT_MINUTES",
+        "Longest wait for running tasks (minutes)",
+        "platform_ops",
+        "60",
+        "With 'Deploy only when no task is running' on, a merge is deployed after this time even "
+        "if a task still runs. That task then goes on from its last finished step.",
+        live=True,
+        minimum=1,
+        maximum=720,
+    ),
+    _toggle(
         "WATCHDOG_ENABLED",
         "Uptime watchdog",
         "platform_ops",

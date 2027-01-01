@@ -322,7 +322,7 @@ loops:
     source: services/deploy_catchup.py
     self_heal: true
     gate: none
-    purpose: Compare the running commit with master and call the deploy hook (AGENCY_DEPLOY_HOOK_SECRET_URL) for a merge the host dropped.
+    purpose: Compare the running commit with master and call the deploy hook (AGENCY_DEPLOY_HOOK_SECRET_URL) for a merge the host dropped. With DEPLOY_WAIT_FOR_TASKS on, services/quiet_deploy.py asks for every merge instead, once no task runs.
 
   - id: ephemeral-company-reaper
     name: Ephemeral Company Reaper
