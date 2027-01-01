@@ -482,8 +482,8 @@ class TaskStore:
     async def list_pending(self, *, limit: int = 50) -> list[Task]:
         """Return tasks queued for agent execution, highest-priority first.
 
-        Ordered by priority (urgent > high > medium > low), then oldest-updated
-        within a priority. The dispatcher pulls the front of this list (often
+        Ordered by priority (urgent > high > medium > low), then half-done work, then
+        tasks of a sprint, then oldest-updated. The dispatcher pulls the front of this list (often
         ``limit=1``), so ordering *is* the scheduling policy: with a pure
         ``updated_at`` sort, a freshly materialized HIGH-priority portfolio
         initiative queued behind the entire older backlog and was picked up last.
@@ -524,6 +524,7 @@ class TaskStore:
             -_priority_rank(d.get("priority")),
             # Finish what is half done first: behind a long queue its saved steps go stale.
             not is_continuation(d),
+            not d.get("sprint_id"),  # planned work before the rest (agents/sprint_planner.py)
             _ts_to_float(d.get("updated_at", d.get("created_at", 0))),
         ))
         # Fill up past unreadable records, or a few of them at the front would hold every slot.

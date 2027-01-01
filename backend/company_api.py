@@ -1010,6 +1010,9 @@ async def list_specialists(
         offset=offset
     )
     
+    from services.specialist_activity import with_activity
+
+    specialists = await with_activity(specialists)
     # Get total count — use the already-fetched list length
     total = len(specialists)
 

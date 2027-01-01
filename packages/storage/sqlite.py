@@ -100,6 +100,7 @@ _COLLECTIONS = [
     # State mirrors: new names, so they safely take this store's (id, data) schema.
     "user_token_usage", "governance_grants", "tool_output_offload",
     "market_watch",  # services/market_watch.py
+    "agile_sprints",  # agents/sprint_store.py
     "improvement_loop_state",  # agent/improvement_state_durable.py
     # Per-agent memory (services/agent_memory).
     "agent_memory_notes", "agent_memory_episodes",
@@ -284,6 +285,10 @@ def _match(doc: dict, query: dict) -> bool:
                 elif op == "$regex":
                     if not _re.search(operand, str(doc_val or ""), _re.IGNORECASE):
                         return False
+        elif isinstance(doc_val, list) and not isinstance(val, list):
+            # As in MongoDB, a plain value matches a list that contains it.
+            if str(val) not in map(str, doc_val):
+                return False
         else:
             # Exact match — handle ObjectId-like string comparison
             str_val = str(val) if val is not None else None

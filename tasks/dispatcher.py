@@ -280,6 +280,8 @@ class TaskDispatcher:
         maybe_spawn_dream_cycle()
         from services import market_watch
         self._spawn_side_job("market", market_watch.tick)
+        from agents import sprint_planner
+        self._spawn_side_job("sprints", lambda: sprint_planner.tick(self.store))
 
         free = self._free_slots(settings.task_slots_per_provider)
         if free <= 0:

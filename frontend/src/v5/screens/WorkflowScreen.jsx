@@ -203,9 +203,9 @@ export default function WorkflowScreen() {
         <button onClick={load} disabled={loading} style={btn('var(--accent)', loading)}>{loading ? '…' : '↻ Refresh'}</button>
       </div>
       <p style={{ fontSize:14, color: 'var(--text-tertiary)', marginBottom: 16, maxWidth: 760 }}>
-        The CRISPY plan→execute→verify workflow engine. Every run pauses at a hard
-        <code> awaiting_approval</code> gate before any code is written — you approve or reject
-        the plan here. Admin-only. Source: <code>workflow/</code>, API <code>/api/workflow</code>.
+        Start a job here when you want to approve the plan yourself: the agents research and
+        plan it, then wait for your yes before they write any code. The agency&apos;s own work does
+        not appear here; see Happening now and Runs.
       </p>
 
       <div style={{ marginBottom: 16 }}>
@@ -221,7 +221,7 @@ export default function WorkflowScreen() {
       )}
 
       {!loading && !error && runs.length === 0 && (
-        <div style={{ fontSize:14, color: 'var(--text-muted)' }}>No workflow runs yet. Start one above.</div>
+        <div style={{ fontSize:14, color: 'var(--text-muted)' }}>Nobody has started a job here yet.</div>
       )}
 
       {!loading && runs.length > 0 && (
