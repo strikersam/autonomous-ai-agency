@@ -25,6 +25,9 @@ export const OPEN_PAGES = {
   inProgress: page('in_progress'),
 };
 
+/** Home: what waits for a person and what is being worked on. */
+export const HOME_PAGES = { ...WAITING_PAGES, inProgress: OPEN_PAGES.inProgress };
+
 export const BOARD_PAGES = {
   ...OPEN_PAGES,
   done: page('done', 50),

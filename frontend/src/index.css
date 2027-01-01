@@ -1199,6 +1199,53 @@ textarea:focus-visible { outline: none; }
 .dash-row-meta { font-size: 14px; color: var(--text-tertiary); white-space: nowrap; }
 @media (max-width: 520px) { .dash-row-meta { display: none; } }
 
+.dash-tiles { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
+@media (min-width: 900px) { .dash-tiles { grid-template-columns: repeat(4, 1fr); gap: 16px; } }
+.dash-tile {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 16px 18px; text-align: left;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
+.dash-tile:hover { border-color: var(--border-strong); }
+.dash-tile-label { font-size: 14px; color: var(--text-secondary); }
+.dash-tile-value { font-size: 30px; font-weight: 650; letter-spacing: -0.025em; line-height: 1.15; color: var(--text-primary); }
+.dash-tile-note { font-size: 13px; color: var(--text-muted); }
+.dash-tile.is-warn .dash-tile-note::before, .dash-tile.is-bad .dash-tile-note::before {
+  content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--warning);
+}
+.dash-tile.is-bad .dash-tile-note::before { background: var(--danger); }
+.dash-need { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 16px; }
+.dash-need-main { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dash-need-title { text-align: left; font-size: 15px; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.dash-need-title:hover, .dash-open:hover { text-decoration: underline; }
+.dash-need-actions { display: flex; gap: 8px; align-items: center; }
+.dash-btn { min-height: 38px; padding: 8px 14px; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--text-secondary); border: 1px solid var(--border-strong); }
+.dash-btn.is-main { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.dash-btn:disabled { opacity: 0.5; }
+.dash-bad { font-size: 13px; color: var(--danger); }
+.dash-open { text-align: left; }
+.dash-quiet { font-size: 14px; color: var(--text-muted); line-height: 1.5; padding: 6px 0; }
+.dash-fine { display: flex; gap: 8px; font-size: 14px; color: var(--text-secondary); line-height: 1.5; padding: 8px 0; }
+.dash-h4 { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--border-soft); font-size: 14px; font-weight: 600; color: var(--text-secondary); }
+.dash-mini a { color: var(--accent); }
+.dash-mini .dash-tag { align-self: center; }
+.dash-details > .dash-summary-sub { padding: 14px 2px; }
+.dash-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--warning); }
+.dash-dot.is-bad { background: var(--danger); }
+.dash-tag { align-self: flex-start; font-size: 13px; font-weight: 600; white-space: nowrap; padding: 2px 9px; border-radius: 999px; color: var(--warning); background: color-mix(in oklab, var(--warning) 12%, transparent); }
+.dash-tag.is-good { color: var(--success); background: color-mix(in oklab, var(--success) 12%, transparent); }
+.dash-tag.is-bad { color: var(--danger); background: color-mix(in oklab, var(--danger) 12%, transparent); }
+.dash-sprint { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; }
+.dash-sprint-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 14px; color: var(--text-secondary); }
+.dash-meter { height: 6px; border-radius: 999px; background: color-mix(in oklab, var(--accent) 16%, transparent); overflow: hidden; }
+.dash-meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.dash-days { margin: 0 0 8px; }
+.dash-days figcaption { font-size: 13px; color: var(--text-secondary); margin-bottom: 6px; }
+.dash-days-plot { display: flex; height: 64px; border-bottom: 1px solid var(--border); }
+.dash-day { flex: 1; display: flex; align-items: flex-end; justify-content: center; height: 100%; padding: 0 1px; }
+.dash-day > span { width: 100%; max-width: 20px; border-radius: 4px 4px 0 0; background: var(--border); }
+.dash-day > span.is-on { background: var(--accent); }
+.dash-day:hover > span.is-on, .dash-day:focus-visible > span.is-on { background: color-mix(in oklab, var(--accent) 75%, var(--ink)); }
+.dash-days-axis { display: flex; justify-content: space-between; margin-top: 4px; font-size: 13px; color: var(--text-muted); }
 .dash-pair { display: grid; gap: 16px; grid-template-columns: 1fr; }
 @media (min-width: 900px) { .dash-pair { grid-template-columns: 1fr 1fr; } }
 

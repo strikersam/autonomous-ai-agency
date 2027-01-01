@@ -24,6 +24,9 @@ import { DoctorScreen } from '../v5/screens/DoctorScreen';
 
 const idle = { loading: false, error: null };
 
+// The technical cards load only once "System details" is open.
+beforeEach(() => localStorage.setItem('home_details_open', '1'));
+
 describe('DashboardScreen open tasks', () => {
   test('excludes every terminal status, including wont_do', () => {
     const tasks = [
@@ -216,11 +219,11 @@ describe('DashboardScreen brain outage', () => {
     });
     expect(screen.getByRole('status')).toHaveTextContent(/Your team cannot work/);
     expect(screen.getByRole('status')).toHaveTextContent(/Inference privacy mode/);
-    expect(screen.queryByText(/Everything is running/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Your team is working/)).not.toBeInTheDocument();
   });
 
-  test('keeps "Everything is running" while providers can serve', () => {
+  test('says the team is working while providers can serve', () => {
     render_({ status: 'pass', detail: '12/12 brain providers usable' });
-    expect(screen.getByRole('status')).toHaveTextContent(/Everything is running/);
+    expect(screen.getByRole('status')).toHaveTextContent(/Your team is working/);
   });
 });
