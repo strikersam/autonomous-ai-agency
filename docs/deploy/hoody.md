@@ -157,18 +157,25 @@ Then set `RUN_BACKGROUND_IN_WEB=false` on Altare, wait until it is back, and sta
 
 ```bash
 deploy/hoody/update-worker.sh                # starts the worker
-docker logs agency-worker 2>&1 | grep "worker is running"
+docker logs agency-worker 2>&1 | grep "worker is running"   # after half a minute; if missing, read the whole log
 cp deploy/hoody/agency-worker-update.* /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now agency-worker-update.timer
 ```
 
 Keep this order. While both run, the lease in the database keeps one task from running twice, but
-schedules and one-time jobs fire in both. To go back, stop the timer and the worker first, then set
-the variable to `true`.
+schedules and one-time jobs fire in both. To go back, stop the worker for good, then set the variable
+to `true`:
+
+```bash
+systemctl disable --now agency-worker-update.timer     # only stopping it would start the worker again after a reboot
+systemctl stop agency-worker-update.service            # an update that is still running
+docker compose -f deploy/hoody/worker.yml stop         # waits up to 25 minutes for running tasks
+```
 
 Where the provider answers SSH outside the server (no `sshd` in `ss -ltnp`), the worker cannot reach
 its own server, so the `hoody` sandbox times out after 20 seconds and the next provider takes over.
-Keep another provider's key in `worker.env`: with only `hoody`, tasks would wait.
+Keep another provider's key in `worker.env`: with only `hoody`, tasks would wait
+(`TASKS_ONLY_IN_SANDBOX`, on by default).
 
 After a change in `worker.env`, restart it with
 `GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/hoody/worker.yml up -d --force-recreate`; the timer only reacts to commits.
