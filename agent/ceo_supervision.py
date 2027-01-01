@@ -31,6 +31,8 @@ _REPAIR_PAUSE_S = 3 * _DAY
 _MIN_TASKS = 3  # that one cause has to stop before a repair is ordered
 _LOOPS_AFTER = 6  # failed attempts in the window
 _SCAN, _MAX_PAGES = 1000, 10
+_JUST_ORDERED_S = 3600.0
+_ordered_at: dict[str, float] = {}  # by title, in this process
 _TITLE = "Repair the pipeline: "
 _CLOSED = {"done", "wont_do"}
 _REJECTED = "Independent verification failed."
@@ -219,6 +221,18 @@ def repair_directive(found: Review, tasks: list[Any], make: Callable[..., Any], 
             return make(role=AgentRole.DEV, title=title, priority=2,
                         instruction=_instruction(cause, count, examples))
     return None
+
+
+def claim_repair(title: str) -> bool:
+    """Whether the repair *title* may be handed out now: not when another cycle did it in the last hour.
+
+    Cycles can overlap, and a repair is on the board only some time after it was handed out.
+    """
+    now = time.monotonic()
+    if now - _ordered_at.get(title, -_JUST_ORDERED_S) < _JUST_ORDERED_S:
+        return False
+    _ordered_at[title] = now
+    return True
 
 
 async def _board() -> list[Any]:

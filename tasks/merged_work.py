@@ -115,6 +115,7 @@ async def _settle(gh: Any, store: Any, workflow: Any, task_id: str, known: set[i
 
 async def _save_done(gh: Any, store: Any, workflow: Any, task_id: str, known: set[int], pr: dict[str, Any],
                      verdict: str) -> bool:
+    from tasks.approval_notice import awaits_execution_approval
     from tasks.pr_cleanup import _opened_by
     from tasks.store import _ts_to_float
 
@@ -123,6 +124,8 @@ async def _save_done(gh: Any, store: Any, workflow: Any, task_id: str, known: se
         return False
     if task.status is TaskStatus.IN_PROGRESS and (not task.pending_agent_run or task.rerun_requested):
         return False  # its run ended or broke off without saving; the reconciler decides
+    if awaits_execution_approval(task):
+        return False  # parked for a person meanwhile
     if _opened_by(task, gh.repo).keys() - known:
         return False  # a run that ended meanwhile reported another pull request: look at that one too
     url = f"https://github.com/{gh.repo}/pull/{pr['number']}"

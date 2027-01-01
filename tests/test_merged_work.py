@@ -175,6 +175,19 @@ async def test_a_pull_request_reported_while_github_answers_keeps_the_task_open(
     assert (await _settle(RunEndsMeanwhile(), store=store)).status is TaskStatus.TODO
 
 
+async def test_a_task_parked_for_approval_while_github_answers_stays_parked():
+    store = TaskStore()
+
+    class ParkedMeanwhile(FakeGitHub):
+        async def pages(self, path, **params):
+            [task] = await store.list_all()
+            task.requires_approval, task.pending_agent_run = True, False
+            await store.update(task)
+            return self.comments
+
+    assert (await _settle(ParkedMeanwhile(), store=store)).status is TaskStatus.TODO
+
+
 async def test_finished_tasks_do_not_hide_an_older_open_one(monkeypatch):
     monkeypatch.setattr("tasks.pr_cleanup._SCAN", 3)
     store = TaskStore()
