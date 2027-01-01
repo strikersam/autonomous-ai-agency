@@ -124,13 +124,17 @@ async def _main() -> None:
     from packages.ai.model_retirement import auto_heal_loop, env_probes_async
     heal_task = asyncio.create_task(auto_heal_loop(env_probes_async))
     heal_task.add_done_callback(lambda t: t.cancelled() or t.exception())
+    from packages.config.deploy_settings import worker_finish_minutes
+    from services import worker_duties
+
+    duties = worker_duties.start(scheduler)
     log.info("All background services started — worker is running")
 
     # Block forever, respond to SIGTERM / SIGINT with graceful shutdown.
     stop_event = asyncio.Event()
 
     def _handle_signal() -> None:
-        log.info("Shutdown signal received — stopping background services …")
+        log.info("Shutdown signal received — finishing running tasks, then stopping …")
         stop_event.set()
 
     loop = asyncio.get_running_loop()
@@ -139,6 +143,9 @@ async def _main() -> None:
 
     await stop_event.wait()
 
+    await worker_duties.finish_running_tasks(worker_finish_minutes() * 60)
+    for duty in duties:
+        duty.cancel()
     await bg.stop()
     log.info("Worker shut down cleanly")
 

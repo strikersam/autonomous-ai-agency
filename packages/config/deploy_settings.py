@@ -7,6 +7,8 @@
 * ``DEPLOY_WAIT_FOR_TASKS`` (off): this build asks for every merge itself, once no task runs.
   Needs the hook, and the host set not to deploy pushes by itself.
 * ``DEPLOY_MAX_WAIT_MINUTES`` (60): deploy after this long even if tasks still run.
+* ``WORKER_FINISH_MINUTES`` (0): how long a stopping worker waits for its running tasks. The
+  host must allow at least as long before it kills the process (``stop_grace_period``).
 """
 from __future__ import annotations
 
@@ -37,6 +39,11 @@ def waits_for_tasks(saved: str | None = None) -> bool:
 def deploy_max_wait_minutes() -> int:
     """``DEPLOY_MAX_WAIT_MINUTES``: 1 to 720."""
     return _int_between("DEPLOY_MAX_WAIT_MINUTES", 60, 1, 720)
+
+
+def worker_finish_minutes() -> int:
+    """``WORKER_FINISH_MINUTES``: 0 (stop at once) to 720."""
+    return _int_between("WORKER_FINISH_MINUTES", 0, 0, 720)
 
 
 def deploys_when_quiet() -> bool:

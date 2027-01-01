@@ -374,6 +374,8 @@ The same view for Altare, which hosts the backend since 2026-12. Guide:
 | `DEPLOY_CATCHUP_ENABLED` | `true` | Repeat dropped deploys on/off. Live Platform control. Dormant without `AGENCY_DEPLOY_HOOK_SECRET_URL`. |
 | `DEPLOY_WAIT_FOR_TASKS` | `false` | Deploy a merge only when no task is running. Live Platform control. Needs `AGENCY_DEPLOY_HOOK_SECRET_URL` and "When you push: Do nothing" in Altare ([setup](altare-mcp.md#deploys-that-wait-for-running-tasks)). |
 | `DEPLOY_MAX_WAIT_MINUTES` | `60` | Deploy after this long even if a task still runs (1 to 720). Live Platform control. |
+| `WORKER_FINISH_MINUTES` | `0` | Worker only, environment only: how long a stopping `worker_main.py` waits for its running tasks (0 to 720). Docker's `stop_grace_period` must be longer. |
+| `RUN_BACKGROUND_IN_WEB` | `true` | `false` on the web service when a separate worker runs the tasks; the web process then starts no task, CEO cycle or schedule itself. Deploy wiring, environment only. |
 
 ## Browser automation for agents
 

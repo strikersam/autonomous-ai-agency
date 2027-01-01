@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+- **Tasks can run in a worker of their own, untouched by a deploy** (2027-01-01). Altare replaces the whole
+  backend with every merge and cut off the tasks running in it. `RUN_BACKGROUND_IN_WEB=false` already moved
+  the task queue to `worker_main.py`, but the public heartbeats, the board's buttons and the web process's
+  own scheduler still started work in the web process, schedules made in the dashboard were stored where the
+  worker does not look, and nothing showed that a worker had stopped. Now the web process only queues work;
+  schedules follow in both directions within 15 seconds; alerts still become fix tasks; and the Doctor shows
+  "Task worker" with a failure once it is silent for 3 minutes. A stopping worker starts no new task and first
+  finishes the running ones (`WORKER_FINISH_MINUTES`). New server files run only the worker on Hoody and
+  update it by themselves. Nothing changes while `RUN_BACKGROUND_IN_WEB` stays `true`. Files:
+  `services/process_role.py`, `services/web_companion.py`, `services/worker_duties.py`,
+  `services/worker_status.py`, `packages/scheduler/sync.py`, `packages/scheduler/scheduler.py`,
+  `agent/schedule_store.py`, `backend/server.py`, `tasks/api.py`, `tasks/heartbeat.py`, `worker_main.py`,
+  `deploy/hoody/`, `tests/test_worker_does_the_work.py`.
 - **A merge no longer has to interrupt running tasks** (2027-01-01). Each deploy replaced the app and cut off the tasks running in it. With the new switch "Deploy only when no task is running" (`DEPLOY_WAIT_FOR_TASKS`, off by default), the app holds new tasks after a merge, lets the running ones finish, for `DEPLOY_MAX_WAIT_MINUTES` (60) at most, and then asks Altare for the deploy. Merges that arrive meanwhile go out together, and a rollback stays in place until the next merge. A rollback made while the switch was off stays too, and the merge after it is deployed. A waiting merge survives a restart of the app, and a check that stops working never holds tasks back for good. It needs the deploy hook and "When you push: Do nothing" in Altare. Files: `services/quiet_deploy.py`, `tasks/deploy_hold.py`, `docs/altare-mcp.md`.
 - **Two CEO reviews at the same time order one repair** (2027-01-01). Two overlapping cycles could both find that a cause had no repair yet and order it twice. And a task that was parked for approval while the agency looked up its merged pull request keeps waiting for that approval. Comments of agents that sign with their bare id no longer count as yours in either place. Files: `agent/ceo_supervision.py`, `agent/agency.py`, `tasks/merged_work.py`.
 - **Home shows what the agency did and what needs you** (2027-01-01). The self-healing numbers were counted in memory and back at 0 after every restart, "System health" knew two systems, and texts such as "Queue 0" were fixed. Home now shows finished work per day with its results and pull requests, this week's sprint, market news, all Doctor checks in plain words, and the problems the agency found and fixed itself. These come from stored tasks through the new `GET /api/home/summary`. Approvals and stuck tasks can be settled on the page; the technical cards are below and load when opened. Filtering tasks by tag now also works with the built-in SQLite database, and the bars of "Calls by task type" are visible. Files: `services/home_summary.py`, `backend/home_api.py`, `packages/storage/sqlite.py`, `frontend/src/v5/screens/DashboardScreen.jsx`.

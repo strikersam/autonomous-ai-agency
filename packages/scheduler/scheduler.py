@@ -179,6 +179,11 @@ class AgentScheduler:
         # job is still in ``_jobs``, so a rename()/toggle() could queue an upsert that
         # the single store worker runs after the remove and writes the row back.
         self._removing: set[str] = set()
+        # Deleted here, perhaps not yet in the store (packages/scheduler/sync.py must not
+        # bring such a job back: a one-time job would fire twice).
+        self._deleted: set[str] = set()
+        # False in a web process whose schedules the worker fires.
+        self.fires_on_cron = True
         self._on_fire = on_fire
         self._aps: Any = None
         # Durable store (ScheduleStore-like: load_all/upsert/remove). Optional —
@@ -272,6 +277,7 @@ class AgentScheduler:
         if job_id not in self._jobs:
             return False
         del self._jobs[job_id]
+        self._deleted.add(job_id)
         running = self._running_loop()
         if running is not None:
             asyncio.create_task(self._remove_persisted(job_id))
@@ -539,6 +545,20 @@ class AgentScheduler:
         try:
             await _store_call(self._store.upsert, job.as_dict())
         except Exception as exc:
+            log.warning("Scheduler persist failed for %s: %s", job.job_id, exc)
+
+    async def _persist_run(self, job: ScheduledJob) -> None:
+        """Store only that the job ran: another process may just have paused or edited it."""
+        await self._ensure_store()
+        record = getattr(self._store, "record_run", None)
+        if not inspect.isroutine(record):
+            await self._persist(job)
+            return
+        if job.job_id in self._removing or job.job_id not in self._jobs:
+            return
+        try:
+            await _store_call(record, job.job_id, job.last_run, job.run_count)
+        except Exception as exc:  # noqa: BLE001
             log.warning("Scheduler persist failed for %s: %s", job.job_id, exc)
 
     def _deregister_and_forget(self, job_id: str) -> None:
@@ -872,6 +892,26 @@ class AgentScheduler:
     # Internal
     # ------------------------------------------------------------------
 
+    def adopt(self, doc: dict[str, Any]) -> None:
+        """Take over a stored schedule that another process made."""
+        job = ScheduledJob.from_dict(doc)
+        self._jobs[job.job_id] = job
+        self._register_aps(job)
+
+    def reregister(self, job: ScheduledJob) -> None:
+        """Use the job's new cron time."""
+        if self._aps:
+            try:
+                self._aps.remove_job(job.job_id)
+            except Exception:  # noqa: BLE001 - it was never registered
+                log.debug("Job %s was not registered", job.job_id)
+        self._register_aps(job)
+
+    def _fire_on_cron(self, job_id: str) -> None:
+        """Called at the scheduled time; the worker's scheduler does it when there is one."""
+        if self.fires_on_cron:
+            self._fire(job_id)
+
     def _register_aps(self, job: ScheduledJob) -> None:
         if not self._aps:
             return
@@ -888,7 +928,7 @@ class AgentScheduler:
                 day_of_week=parts[4],
             )
             self._aps.add_job(
-                self._fire,
+                self._fire_on_cron,
                 trigger=trigger,
                 args=[job.job_id],
                 id=job.job_id,
@@ -918,10 +958,10 @@ class AgentScheduler:
         # those clients and crashes with "Future attached to a different loop".
         running = self._running_loop()
         if running is not None:
-            asyncio.create_task(self._persist(job))
+            asyncio.create_task(self._persist_run(job))
         elif self._main_loop is not None:
             try:
-                asyncio.run_coroutine_threadsafe(self._persist(job), self._main_loop)
+                asyncio.run_coroutine_threadsafe(self._persist_run(job), self._main_loop)
             except Exception as exc:  # pragma: no cover - defensive
                 log.debug("Scheduler persist thread-safe dispatch failed: %s", exc)
         # else: no loop at all — skip async persist (same as before)

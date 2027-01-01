@@ -198,6 +198,26 @@ class ScheduleStore:
                 return
         self._mem[job_id] = clean
 
+    def record_run(self, job_id: str, last_run: str | None, run_count: int) -> None:
+        """Update when and how often a stored schedule ran, and nothing else of it."""
+        ran = {"last_run": last_run, "run_count": run_count}
+        try:
+            if self._mode == "mongo":
+                self._collection.update_one({"job_id": job_id}, {"$set": ran})
+            elif self._mode == "sqlite":
+                with self._lock:
+                    row = self._sqlite.execute(
+                        f"SELECT doc FROM {_TBL} WHERE job_id = ?", (job_id,)).fetchone()  # nosec B608 — _TBL is a constant
+                    if row:
+                        self._sqlite.execute(
+                            f"UPDATE {_TBL} SET doc = ?, updated_at = ? WHERE job_id = ?",  # nosec B608 — _TBL is a constant
+                            (json.dumps({**json.loads(row[0]), **ran}, default=_json_default), time.time(), job_id))
+                        self._sqlite.commit()
+            elif job_id in self._mem:
+                self._mem[job_id].update(ran)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("ScheduleStore.record_run(%s) failed: %s", job_id, exc)
+
     def remove(self, job_id: str) -> bool:
         """Delete a persisted schedule.
 
