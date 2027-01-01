@@ -34,6 +34,7 @@ from tasks.store import TaskStore, _ts_to_float, get_task_store
 from agent.workflow import WorkflowEngine, WorkflowPhase, classify_domain
 from packages.lifecycle.catalogue import TASK_LIFECYCLE
 
+from packages.ai import usage_ledger
 from packages.runs import task_binding as _runs
 from packages.runs.models import RunState
 from tasks.company_repo import company_id_of, company_ship_context
@@ -1297,17 +1298,24 @@ class TaskExecutionCoordinator:
             _bypass_token = _wo._BYPASS.set(True)
             handed_over = True
             try:
-                result, decision = await asyncio.wait_for(
-                    _runs.guard(binding, self.runtime_manager.execute(spec)),
-                    timeout=limit_s,
-                )
+                with usage_ledger.tally() as spent:
+                    try:
+                        result, decision = await asyncio.wait_for(
+                            _runs.guard(binding, self.runtime_manager.execute(spec)),
+                            timeout=limit_s,
+                        )
+                        if not spent.calls:  # a runtime with its own model reports its own usage
+                            spent.tokens = int(result.tokens_used or 0)
+                            spent.cost_usd = float(result.cost_usd or 0.0)
+                    finally:  # a failed or timed out attempt spent tokens too
+                        await _runs.add_usage(binding, spent.tokens, spent.cost_usd)
             finally:
                 _wo._BYPASS.reset(_bypass_token)
 
             task.last_runtime_id = decision.selected_runtime_id
             task.last_model_used = result.model_used or decision.model_used
-            task.tokens_used = result.tokens_used
-            task.cost_usd = result.cost_usd
+            task.tokens_used = spent.tokens or result.tokens_used
+            task.cost_usd = spent.cost_usd if spent.calls else result.cost_usd
             task.result = result.output
             task.error_message = None
             task.add_log(

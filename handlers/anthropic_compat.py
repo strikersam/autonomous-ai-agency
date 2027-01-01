@@ -48,6 +48,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from handlers.anthropic_stream import AnthropicStreamTranslator
 from langfuse_obs import emit_chat_observation
+from packages.ai import usage_ledger
 from packages.gateway import token_quota as _gw_quota
 from packages.gateway.context import begin_call, finish_current, record_if_abandoned
 from router import get_router, RoutingDecision
@@ -478,6 +479,7 @@ async def _emit_safely(
             session_id=session_id,
             prompt_id=prompt_id,
         )
+        usage_ledger.schedule_flush()
     except Exception as exc:
         log.warning("Anthropic compat Langfuse emit error: %s", exc)
 

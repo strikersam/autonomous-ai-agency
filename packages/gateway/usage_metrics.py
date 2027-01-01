@@ -91,6 +91,7 @@ def record_call(
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             tag="gateway",
+            persist=False,  # langfuse_obs.emit_chat_observation stores this call's row
         )
     except Exception as exc:  # metrics must never fail a request
         log.warning("Gateway usage metrics error: %s", exc)

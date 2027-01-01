@@ -39,6 +39,7 @@ from pathlib import Path
 
 
 from langfuse_obs import emit_chat_observation
+from packages.ai import usage_ledger
 
 
 
@@ -3361,6 +3362,7 @@ async def proxy_request(request: Request, target_path: str, auth: AuthContext | 
                         prompt_id=_proxy_prompt_id,
 
                     )
+                    usage_ledger.schedule_flush()
 
             except Exception as exc:
 

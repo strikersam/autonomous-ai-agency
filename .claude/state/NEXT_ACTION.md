@@ -1,3 +1,7 @@
+# NEXT_ACTION — updated 2026-12-31 (branch `master-lfzqan`, no PR yet)
+
+**On the branch:** every completed model call is stored (`packages/ai/usage_ledger.py`) and feeds the token and cost figures on Home, Logs, Providers and Runs; Wrangler pinned to 4.177.0 so `/` serves the indexable landing page; C-Suite answers no longer echo the last ask and say when web research was empty. Known limits: calls made before this ships are not backfilled; the failover path still does not charge the per-agent daily budget (`record_agent_spend`), because that would change when agents get blocked. **Next:** operator decides on a PR, then on selling a fixed-price SEO/AI-visibility audit (no payment integration exists yet). After the deploy, check that `/` no longer carries `noindex`.
+
 # NEXT_ACTION — updated 2026-12-27 (triage routine, branch `claude/nice-brahmagupta-53e9ex`)
 
 **What shipped (PR open):** the Redis address is masked in the shared-state startup log, and `redact_connection_url` / `redact_secrets` cover database passwords holding `/` or `@`. Tests: `tests/test_company_graph_store_credential_redaction.py`. Known limit: `http(s)` addresses keep the narrower rule.
