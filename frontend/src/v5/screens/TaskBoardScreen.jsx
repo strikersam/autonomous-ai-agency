@@ -3,13 +3,14 @@ import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import * as api from '../../api';
 import { useSafeData } from '../hooks/useSafeData';
-import { BOARD_PAGES, listState, tasksFrom } from '../taskPages';
+import { BOARD_PAGES, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import TaskDetailPanel from './TaskDetailPanel';
 
 // taskboard.jsx — Task / Job Lifecycle Board
 
 const LIFECYCLE_STAGES = [
   { id: 'todo',                 label: 'To Do',              color: 'var(--text-muted)', desc: 'Not started' },
+  { id: 'queued',              label: 'Waiting',            color: 'var(--text-muted)', desc: 'In line for an agent' },
   { id: 'in_progress',         label: 'Running',            color: 'var(--accent)', desc: 'Agent executing' },
   { id: 'in_review',           label: 'Review',             color: 'var(--warning)', desc: 'Needs approval' },
   { id: 'blocked',             label: 'Blocked',            color: 'var(--warning)', desc: 'Waiting on input' },
@@ -18,6 +19,8 @@ const LIFECYCLE_STAGES = [
   { id: 'failed',              label: 'Failed',             color: 'var(--danger)', desc: 'Error / retry' },
   { id: 'wont_do',             label: "Won't Do",           color: 'var(--text-muted)', desc: 'Human declined' },
 ];
+
+const stageOf = (task) => (waitsForAgent(task) ? 'queued' : task.status);
 
 const CLOSED = ['done', 'failed', 'wont_do'];
 
@@ -265,12 +268,17 @@ function SprintSection({ sprint, tasks, onCardClick, onApprove, onRetry }) {
   const healthColor = HEALTH_COLORS[health] || 'var(--text-muted)';
   const pct = sprint?.metrics?.completion_percentage ?? 0;
   const daysLeft = sprint?.metrics?.days_remaining ?? 0;
+  const review = sprint?.review || {};
+  const notes = [...(sprint?.standup || []), ...(review.went_well || []), ...(review.went_poorly || []), ...(review.action_items || [])];
 
   return (
     <div style={{ marginBottom: 24 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
         <span style={{ fontSize: 14, fontWeight: 700, color:'var(--text-primary)' }}>{sprint?.name || 'No Sprint'}</span>
-        {sprint && (
+        {sprint?.status === 'completed' && (
+          <span style={{ fontSize:13, color: 'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>Closed · {Math.round(pct)}% finished</span>
+        )}
+        {sprint && sprint.status !== 'completed' && (
           <>
             <span style={{ fontSize:13, color: healthColor, fontVariantNumeric:'tabular-nums' }}>
               {HEALTH_DOTS[health]} {health.replace(/_/g, ' ')}
@@ -282,6 +290,12 @@ function SprintSection({ sprint, tasks, onCardClick, onApprove, onRetry }) {
         )}
         <span style={{ fontSize:13, color: 'var(--text-muted)', fontVariantNumeric:'tabular-nums', background: 'color-mix(in oklab, var(--ink) 5%, transparent)', padding: '1px 7px', borderRadius: 999 }}>{tasks.length}</span>
       </div>
+      {sprint?.goal && <div style={{ fontSize:13, color:'var(--text-secondary)', marginBottom: 6 }}>{sprint.goal}</div>}
+      {notes.length > 0 && (
+        <ul style={{ margin: '0 0 10px', paddingLeft: 18, fontSize:13, color:'var(--text-muted)' }}>
+          {notes.map(note => <li key={note}>{note}</li>)}
+        </ul>
+      )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
         {tasks.map(task => (
           <div key={task.task_id} style={{ width: 240 }}>
@@ -504,6 +518,10 @@ function TaskBoardScreen() {
   const filtered = filter === 'all' ? rawTasks
     : rawTasks.filter(t => t.priority === filter || t.task_type === filter);
 
+  // A backend without `queued` in /counts: count the loaded ones.
+  const queuedCount = data.counts?.queued
+    ?? rawTasks.filter(t => stageOf(t) === 'queued' && !gatedIds.has(t.task_id)).length;
+
   // A list that failed must say so: its tasks would otherwise just be missing.
   const { loading, error } = listState(states, ['gated', ...Object.keys(BOARD_PAGES)]);
 
@@ -522,7 +540,7 @@ function TaskBoardScreen() {
   const sprintById = Object.fromEntries(sprints.map(s => [s.sprint_id, s]));
   // Ordered: known sprints first, then "No Sprint"
   const sprintGroups = [
-    ...sprints.filter(s => sprintMap[s.sprint_id]?.length > 0).map(s => ({ sprint: s, tasks: sprintMap[s.sprint_id] || [] })),
+    ...sprints.filter(s => s.status === 'active' || sprintMap[s.sprint_id]?.length > 0).map(s => ({ sprint: s, tasks: sprintMap[s.sprint_id] || [] })),
     ...(sprintMap['__none__']?.length > 0 ? [{ sprint: null, tasks: sprintMap['__none__'] }] : []),
   ];
 
@@ -685,7 +703,7 @@ function TaskBoardScreen() {
           <div style={{ background:'color-mix(in oklab, var(--bg-surface) 98%, transparent)', border:'1px solid color-mix(in oklab, var(--ink) 12%, transparent)', borderRadius:14, padding:'28px 24px', width:'100%', maxWidth:440 }}>
             <div style={{ fontSize:15, fontWeight:700, color:'var(--text-primary)', marginBottom:16 }}>New Sprint</div>
             <div style={{ padding:'8px 12px', borderRadius:8, background:'color-mix(in oklab, var(--violet) 6%, transparent)', border:'1px solid color-mix(in oklab, var(--violet) 15%, transparent)', fontSize:13, color:'var(--violet)', marginBottom:14 }}>
-              Sprint planning is in-memory — restarts reset sprint data.
+              While your sprint runs, the agency does not start one of its own.
             </div>
             <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
               <input value={newSprintName} onChange={e => setNewSprintName(e.target.value)} placeholder="Sprint name (e.g. Sprint 12)" autoFocus
@@ -727,15 +745,17 @@ function TaskBoardScreen() {
           ) : (
             LIFECYCLE_STAGES.map(stage => {
               const stageTasks = filtered.filter(
-                t => t.status === stage.id && !gatedIds.has(t.task_id),
+                t => stageOf(t) === stage.id && !gatedIds.has(t.task_id),
               );
               // Counts are unfiltered, so they only apply to the "all" view.
               // awaiting_approval is uncapped; the gated list stops at 50.
               const gatedInStage = data.counts?.awaiting_approval
                 ? (data.counts.awaiting_approval[stage.id] || 0)
                 : gatedTasks.filter(t => t.status === stage.id).length;
+              const queuedInStage = stage.id === 'in_progress' ? queuedCount : 0;
+              const stageCount = stage.id === 'queued' ? queuedCount : data.counts?.counts?.[stage.id] || 0;
               const stageTotal = filter === 'all' && data.counts?.counts
-                ? Math.max(0, (data.counts.counts[stage.id] || 0) - gatedInStage)
+                ? Math.max(0, stageCount - gatedInStage - queuedInStage)
                 : undefined;
               return (
                 <StageColumn

@@ -75,8 +75,8 @@ function CompanyHeader({ data, isPreview }) {
                 // report 'available' when idle, 'busy' when working) and any
                 // used in the last 24 hours. Idle is ready, not active.
                 if (['active', 'running', 'available', 'busy'].includes(s.status)) return true;
-                const last = s.last_used_at || s.lastRun;
-                if (last && last !== '—') {
+                const last = s.last_activity || s.lastRun;
+                if (last) {
                   const ms = new Date(last).getTime();
                   if (ms > 0 && (Date.now() - ms) < 24 * 3600 * 1000) return true;
                 }
@@ -599,7 +599,8 @@ function CompanyScreen() {
       id: s.id || s.specialist_id || s.name || s.role,
       name: s.name || s.role || 'Specialist',
       status: s.status || 'idle',
-      lastRun: s.last_used_at || s.lastRun || '—',
+      lastRun: s.last_activity || null,
+      done: s.success_count || 0,
       icon: s.icon || '🤖',
     })),
     priorities: company.goals || company.priorities || [],
@@ -771,10 +772,8 @@ function CompanyScreen() {
               <div key={sp.id} style={{
                 borderRadius: 16, border: `1px solid ${sp.status !== 'idle' ? `color-mix(in oklab, ${statusColor} 15%, transparent)` : 'color-mix(in oklab, var(--ink) 9%, transparent)'}`,
                 background: sp.status !== 'idle' ? `color-mix(in oklab, ${statusColor} 2%, transparent)` : 'color-mix(in oklab, var(--ink) 3%, transparent)',
-                padding: '16px', cursor: 'pointer', transition: 'all 0.2s ease',
-              }}
-              onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; }}
-              onMouseLeave={e => { e.currentTarget.style.transform = 'none'; }}>
+                padding: '16px',
+              }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
                   <div style={{
                     width: 38, height: 38, borderRadius: 12, flexShrink: 0,
@@ -789,17 +788,12 @@ function CompanyScreen() {
                     </div>
                   </div>
                 </div>
-                <div style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color: 'var(--text-muted)' }}>Last active: {sp.lastRun || '1m ago'}</div>
-                <button style={{
-                  marginTop: 10, width: '100%', padding: '7px', borderRadius: 9,
-                  background: 'color-mix(in oklab, var(--ink) 4%, transparent)', border: '1px solid color-mix(in oklab, var(--ink) 9%, transparent)',
-                  color: 'var(--text-tertiary)', fontSize:13, fontWeight: 600, cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-                onMouseEnter={e => { e.currentTarget.style.background = 'color-mix(in oklab, var(--accent) 10%, transparent)'; e.currentTarget.style.color = 'var(--accent)'; }}
-                onMouseLeave={e => { e.currentTarget.style.background = 'color-mix(in oklab, var(--ink) 4%, transparent)'; e.currentTarget.style.color = 'var(--text-tertiary)'; }}>
-                  → Chat with agent
-                </button>
+                <div style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color: 'var(--text-muted)' }}>
+                  {sp.lastRun ? `Last worked ${new Date(sp.lastRun).toLocaleString()}` : 'Has not worked yet'}
+                </div>
+                <div style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color: 'var(--text-tertiary)', marginTop: 4 }}>
+                  {sp.done === 1 ? '1 task finished' : `${sp.done} tasks finished`}
+                </div>
               </div>
             );
           })}

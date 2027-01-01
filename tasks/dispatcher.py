@@ -8,6 +8,7 @@ import os
 import sys
 import time
 
+from tasks.midrun import clear_dead
 from tasks.models import Task, TaskStatus
 from tasks.service import TaskExecutionCoordinator
 from tasks.store import TaskStore, get_task_store
@@ -173,6 +174,7 @@ class TaskDispatcher:
                 log.info(
                     "TaskDispatcher reconciler: recovered %d stranded task(s)", recovered
                 )
+            await clear_dead(self.store, active)
         except Exception as exc:  # pragma: no cover
             log.error("TaskDispatcher reconciler error: %s", exc, exc_info=True)
 
@@ -278,6 +280,8 @@ class TaskDispatcher:
         # own interval (AGENT_DREAM_INTERVAL_MINUTES), never blocks the poll.
         from services.agent_memory import maybe_spawn_dream_cycle
         maybe_spawn_dream_cycle()
+        from agents import sprint_planner
+        self._spawn_side_job("sprints", lambda: sprint_planner.tick(self.store))
 
         free = self._free_slots(settings.task_slots_per_provider)
         if free <= 0:

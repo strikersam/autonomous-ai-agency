@@ -482,8 +482,8 @@ class TaskStore:
     async def list_pending(self, *, limit: int = 50) -> list[Task]:
         """Return tasks queued for agent execution, highest-priority first.
 
-        Ordered by priority (urgent > high > medium > low), then oldest-updated
-        within a priority. The dispatcher pulls the front of this list (often
+        Ordered by priority (urgent > high > medium > low), then half-done work, then
+        tasks of a sprint, then oldest-updated. The dispatcher pulls the front of this list (often
         ``limit=1``), so ordering *is* the scheduling policy: with a pure
         ``updated_at`` sort, a freshly materialized HIGH-priority portfolio
         initiative queued behind the entire older backlog and was picked up last.
@@ -524,6 +524,7 @@ class TaskStore:
             -_priority_rank(d.get("priority")),
             # Finish what is half done first: behind a long queue its saved steps go stale.
             not is_continuation(d),
+            not d.get("sprint_id"),  # planned work before the rest (agents/sprint_planner.py)
             _ts_to_float(d.get("updated_at", d.get("created_at", 0))),
         ))
         # Fill up past unreadable records, or a few of them at the front would hold every slot.
@@ -635,6 +636,34 @@ class TaskStore:
             s = v.get("status", "todo")
             counts[s] = counts.get(s, 0) + 1
         return counts
+
+    async def count_queued(self, owner_id: str | None = None) -> int:
+        """In progress tasks that wait for an agent (sent back for rework, approved, reopened).
+
+        They keep the status ``in_progress`` until an agent takes them. Tasks at the approval
+        gate wait too. Same owners as :meth:`count_for_user` (``None`` = every owner).
+        """
+        query: dict[str, Any] = {
+            "status": TaskStatus.IN_PROGRESS.value,
+            "rerun_requested": {"$ne": True},
+            "$or": [
+                {"pending_agent_run": True},
+                {"requires_approval": True, "execution_approved": {"$ne": True}},
+            ],
+        }
+        owners = None if owner_id is None else [owner_id, _AGENCY_OWNER_ID]
+        if owners is not None:
+            query["owner_id"] = {"$in": owners}
+        if self._mode == "mongo":
+            return await self._collection.count_documents(query)
+        return sum(
+            1 for v in self._mem.values()
+            if v.get("status") == TaskStatus.IN_PROGRESS.value
+            and not v.get("rerun_requested")
+            and (v.get("pending_agent_run") is True
+                 or (v.get("requires_approval") and not v.get("execution_approved")))
+            and (owners is None or v.get("owner_id") in owners)
+        )
 
     async def get_due_soon(self, within_hours: int = 24) -> list[Task]:
         """Return tasks due within the next N hours (any user)."""
