@@ -126,3 +126,16 @@ async def test_a_problem_already_on_the_list_is_not_listed_twice(tmp_path, monke
     for _ in range(3):
         await SelfHealingAgent().on_manual_report("Backend ERROR: llm-wiki", "same line", signature="s")
     assert len(loop.get_status()["active_issues"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_error_that_returns_after_it_was_retired_is_listed_again(tmp_path, monkeypatch):
+    from agent import improvement_loop
+
+    loop = improvement_loop.ImprovementLoop(repo_root=tmp_path, scan_interval_hours=24)
+    monkeypatch.setattr(improvement_loop, "get_improvement_loop", lambda: loop)
+    healer = SelfHealingAgent()
+    await healer.on_manual_report("Backend ERROR: llm-wiki", "same line", signature="s")
+    loop.mark_resolved(loop.get_status()["active_issues"][0]["issue_id"])
+    assert healer.note_recurrence("s") and healer.note_recurrence("s")
+    assert len(loop.get_status()["active_issues"]) == 1

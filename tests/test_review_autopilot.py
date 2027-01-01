@@ -841,3 +841,29 @@ async def test_who_decides_about_finished_work(autonomy):
     assert ra.agency_reviews(_in_review()) and not ra.agency_reviews(risky)
     control_overrides.apply_overrides({"AGENCY_REVIEW_AUTOPILOT": "false"})
     assert not ra.agency_reviews(_in_review())
+
+
+async def test_an_unproven_purchase_waits_for_a_person(store, autonomy):
+    """Another run could pay a second time."""
+    autonomy(True)
+    task = _in_review(tags=["risk:spend"])
+    await store.create(task)
+    await ra.run_review_autopilot(store)
+    assert (await store.get(task.task_id)).status is TaskStatus.IN_REVIEW
+    assert not ra.agency_reviews(task)
+
+
+async def test_the_kill_switch_leaves_finished_work_to_a_person(monkeypatch):
+    monkeypatch.setenv("AGENCY_KILL_SWITCH", "true")
+    assert not ra.agency_reviews(_in_review())
+
+
+async def test_a_slow_reviewer_reaches_every_idea(store, monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(ra, "_asked_at", {})
+    _judge(monkeypatch, None, calls)
+    ideas = {(await store.create(_parked(title=f"Idea {i}"))).task_id for i in range(4)}
+    monkeypatch.setattr(ra, "_PLAN_CHECKS_PER_PASS", 2)
+    await ra.run_review_autopilot(store)
+    await ra.run_review_autopilot(store)
+    assert len(calls) == 4 and set(calls) == ideas

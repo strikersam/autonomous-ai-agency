@@ -164,7 +164,8 @@ async def ensure_dependencies(session: Any) -> str | None:
 
 # A test runner where a command starts, so "cat pytest.ini" or "pip install pytest" installs nothing.
 _RUNS_TESTS = re.compile(
-    r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:timeout\s+\S+\s+)?(?:python[\d.]*\s+-m\s+)?(?:pytest|py\.test|unittest|tox)\b")
+    r"""(?:^|[;&|(\n]|-l?c\s+['"])\s*(?:\w+=\S*\s+)*(?:timeout\s+\S+\s+)?(?:(?:poetry|uv|pipenv)\s+run\s+)?"""
+    r"""(?:(?:\S*/)?python[\d.]*(?:\s+-[a-zA-Z]+)*\s+-m\s+)?(?:make\s+test|(?:\S*/)?(?:pytest|py\.test|unittest|tox))\b(?!\.\w)""")
 
 
 async def _ensure_pytest(session: Any) -> None:

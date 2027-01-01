@@ -500,6 +500,8 @@ def test_a_gap_in_the_sandbox_is_still_not_the_agents_mistake(tmp_path, monkeypa
 @pytest.mark.parametrize("cmd, installs", [
     ("pytest -x", True), ("python3 -m pytest tests/ -q", True), ("cd app && TESTING=true python -m pytest", True),
     ("timeout 600 pytest -x", True), ("python -m unittest", True),
+    ("poetry run pytest -q", True), ("bash -c 'pytest -q'", True), ("python3 -u -m pytest", True),
+    ("./venv/bin/pytest tests", True), ("make test", True), ("make testdata", False),
     ("cat pytest.ini", False), ("pip install pytest", False), ("ls tests", False), ("python3 -m pip list", False),
 ])
 def test_the_agents_own_test_command_finds_the_project_packages(tmp_path, monkeypatch, cmd, installs):

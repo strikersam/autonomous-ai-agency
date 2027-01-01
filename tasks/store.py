@@ -554,6 +554,35 @@ class TaskStore:
             docs = docs[:limit]
         return await _validate_tasks(docs)
 
+    async def list_failed(self, *, below_retries: int, limit: int = 200) -> list[Task]:
+        """FAILED tasks with fewer than *below_retries* automatic retries, the longest waiting first."""
+        if self._mode == "mongo":
+            cursor = self._collection.find(
+                {"status": TaskStatus.FAILED.value,
+                 "$or": [{"auto_retry_count": {"$lt": below_retries}}, {"auto_retry_count": {"$exists": False}}]},
+                {"_id": 0},
+            ).sort("updated_at", 1).limit(limit)
+            docs = await cursor.to_list(length=limit)
+        else:
+            docs = [d for d in self._mem.values() if d.get("status") == TaskStatus.FAILED.value
+                    and int(d.get("auto_retry_count") or 0) < below_retries]
+            docs = sorted(docs, key=lambda d: _ts_to_float(d.get("updated_at", 0)))[:limit]
+        return await _validate_tasks(docs)
+
+    async def has_newer_copy(self, task: Task) -> bool:
+        """Whether the same owner has a newer task with the same title for the same company."""
+        if self._mode == "mongo":
+            cursor = self._collection.find(
+                {"title": task.title, "owner_id": task.owner_id},
+                {"_id": 0, "task_id": 1, "company_id": 1, "created_at": 1},
+            )
+            docs = await cursor.to_list(length=1000)
+        else:
+            docs = [d for d in self._mem.values()
+                    if d.get("title") == task.title and d.get("owner_id") == task.owner_id]
+        return any(d.get("company_id") == task.company_id and d.get("task_id") != task.task_id
+                   and _ts_to_float(d.get("created_at", 0)) > _ts_to_float(task.created_at) for d in docs)
+
     async def count_by_agent(
         self,
         *,
@@ -892,76 +921,10 @@ class TaskStore:
             reconciled += 1
             log.info("Reconciler: re-queued unqueued TODO task %s", task_id)
 
-        # Third pass (PR #923): FAILED tasks that haven't exceeded the auto-retry
-        # cap. Previously, once a task hit FAILED status it was permanently stuck
-        # (pending_agent_run=False, never picked up by the dispatcher). This meant
-        # every transient failure (LLM timeout, NVIDIA 410, brain connection error
-        # that slipped through) permanently killed the task. Now we re-queue FAILED
-        # tasks that are under the retry cap so they get another chance after the
-        # backend recovers. Tasks that have hit the cap stay FAILED (operator must
-        # manually re-queue or delete them).
-        #
-        # PR #936: MIN_RETRY_AGE_S gate — don't re-queue a FAILED task until it
-        # has been FAILED for at least 120s. Without this gate, the reconciler
-        # re-queues failed tasks instantly, the dispatcher picks them up, they
-        # fail again (e.g. brain is down), and the cycle repeats every few
-        # seconds — saturating the CPU and making login time out. The 120s
-        # cooldown gives the brain/provider time to recover between retries.
-        import time as _retry_time
-        MIN_RETRY_AGE_S = 120
-        now_s = _retry_time.time()
+        # Third pass: FAILED tasks get another chance, with growing waits and up to the cap.
+        from tasks.failed_retry import retry_failed_tasks
 
-        if self._mode == "mongo":
-            cursor = self._collection.find(
-                {"status": TaskStatus.FAILED.value},
-                {"_id": 0},
-            )
-            failed_docs = await cursor.to_list(length=500)
-        else:
-            failed_docs = [
-                v for v in self._mem.values()
-                if v.get("status") == TaskStatus.FAILED.value
-            ]
-
-        for doc in failed_docs:
-            task_id = doc.get("task_id") or doc.get("_id")
-            if not task_id or task_id in active:
-                continue
-            retry_count = int(doc.get("auto_retry_count") or 0)
-            if retry_count >= auto_retry_cap:
-                continue  # at cap — leave FAILED, operator must intervene
-
-            # Age gate: don't re-queue a FAILED task until it has cooled down.
-            # This breaks the fail → re-queue → fail → re-queue hot loop that
-            # saturates the CPU when the brain is down.
-            updated_at = doc.get("updated_at")
-            if updated_at is not None:
-                # Normalise: updated_at may be a float timestamp OR an ISO 8601
-                # datetime string (depending on which code path wrote it). The
-                # raw doc comes from Mongo/sqlite before the Task model's
-                # _coerce_ts validator runs, so we must handle both here.
-                age_s = now_s - _ts_to_float(updated_at)
-                # Back off with each retry (2 min, 4, 8, … capped at 4 h).
-                if age_s < min(MIN_RETRY_AGE_S * 2 ** retry_count, 4 * 3600):
-                    continue  # too soon — let the brain recover first
-
-            task = _readable(doc)
-            if task is None:
-                continue
-            task.status = TaskStatus.TODO
-            task.pending_agent_run = True
-            # Count the retry, or the cap above never trips: production re-ran
-            # the same two FAILED tasks every ~10 min at "retry 0/5" (2026-10-04).
-            task.auto_retry_count = retry_count + 1
-            task.add_log(
-                f"Task re-queued by reconciler (was FAILED, auto_retry_count={retry_count} < cap={auto_retry_cap})",
-                event_type="reconciled",
-                actor="system:reconciler",
-                task_status=TaskStatus.TODO,
-            )
-            await self.update(task)
-            reconciled += 1
-            log.info("Reconciler: re-queued FAILED task %s (retry %d/%d)", task_id, retry_count, auto_retry_cap)
+        reconciled += await retry_failed_tasks(self, cap=auto_retry_cap, active=active)
 
         if reconciled:
             log.info("Reconciler: reset %d stranded task(s) to TODO/pending", reconciled)

@@ -22,7 +22,6 @@ by the live ``AGENCY_REVIEW_AUTOPILOT`` control (default on):
 
    An idea from outside whose approved report ends in "NOT USEFUL: <why>" is
    closed as Won't Do with that reason; it is never marked done.
-3. **After a failure.** ``tasks/failed_retry.py`` queues a failed task again, up to three times.
 
 With ``AGENCY_FULL_AUTONOMY`` on (operator, 2026-12-26) nothing here waits for a person:
 an idea judged USEFUL is sent back to be built, a pull request the verifier fails goes back
@@ -49,8 +48,8 @@ from tasks.directive_dedupe import LLM_DIRECTIVE_TAG
 from tasks.independent_verifier import full_autonomy
 from tasks.models import Task, TaskComment, TaskStatus, discussion
 from tasks.service import (
-    TaskExecutionCoordinator, TaskWorkflowService, _is_hard_limit, _is_outward_facing, only_a_person_may_approve,
-    reviewer_decides,
+    TaskExecutionCoordinator, TaskWorkflowService, _is_hard_limit, _is_outward_facing, _is_spending,
+    only_a_person_may_approve, reviewer_decides,
 )
 from tasks.store import TaskStore, get_task_store
 from tasks.verification import is_human_actor
@@ -103,7 +102,6 @@ class AutopilotResult:
     wont_do: int = 0
     waiting: int = 0
     not_useful: int = 0
-    retried: int = 0
     notes: list[str] = field(default_factory=list)
 
 
@@ -118,9 +116,21 @@ def enabled() -> bool:
 def agency_reviews(task: Task) -> bool:
     """Whether this autopilot decides about finished work in review, so nobody has to approve it.
 
-    The same rules as ``_review_pass`` and ``_review_one``.
+    The same rules as ``_review_pass`` and ``_review_one``; the kill switch stops both.
     """
-    return enabled() and (full_autonomy() or not (_is_outward_facing(task) or _proposal(task)))
+    from packages.config.autonomy_limits import kill_switch_engaged
+
+    return (enabled() and not kill_switch_engaged() and not _unproven_spending(task)
+            and (full_autonomy() or not (_is_outward_facing(task) or _proposal(task))))
+
+
+def _unproven_spending(task: Task) -> bool:
+    """Work that may spend money and was not verified: another run could pay twice, so a person decides.
+
+    Not an evaluated idea: that run bought nothing, and building it goes back to the approval gate.
+    """
+    return (_is_spending(task) and not (task.verification is not None and task.verification.passed)
+            and not _evaluation(task))
 
 
 def _logged(task: Task, event_type: str) -> bool:
@@ -233,14 +243,22 @@ async def _decide_gated(task: Task, workflow: TaskWorkflowService) -> tuple[str,
     return "approved", approve
 
 
+_asked_at: dict[str, float] = {}  # when this process last asked the reviewer about a parked task
+
+
 async def _gate_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
     parked = await store.list_awaiting_approval(limit=_SCAN)
     todo = [t for t in parked if not only_a_person_may_approve(t)
             and not _logged(t, DECLINED) and not _logged(t, HELD)]
+    # Those not asked about for longest first: with a slow reviewer every pass asked about the same two.
+    todo.sort(key=lambda t: _asked_at.get(t.task_id, 0.0))
+    for gone in _asked_at.keys() - {t.task_id for t in todo}:
+        del _asked_at[gone]
     started = time.monotonic()
     for task in todo[:_PLAN_CHECKS_PER_PASS]:
         if time.monotonic() - started > _GATE_SECONDS:
             break
+        _asked_at[task.task_id] = time.monotonic()
         try:
             decision = await _decide_gated(task, workflow)
             if decision and await _save_if_unchanged(store, task, decision[1]):
@@ -478,7 +496,7 @@ async def _review_pass(store: TaskStore, workflow: TaskWorkflowService, result: 
     in_review = await store.list_all(status=TaskStatus.IN_REVIEW, limit=_SCAN)
     budget = {"runs": _RUN_CHECKS_PER_PASS, "requeues": _REQUEUES_PER_PASS}
     for task in in_review:
-        if _is_outward_facing(task) and not full_autonomy():
+        if _unproven_spending(task) or (_is_outward_facing(task) and not full_autonomy()):
             continue
         try:
             decision = await _review_one(task, workflow, budget)
@@ -487,12 +505,6 @@ async def _review_pass(store: TaskStore, workflow: TaskWorkflowService, result: 
                 log.info("Review autopilot: %s %s", decision[0], task.task_id)
         except Exception:
             log.exception("Review autopilot: review decision failed for %s", task.task_id)
-
-
-async def _retry_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
-    from tasks.failed_retry import retry_failed_tasks
-
-    result.retried += await retry_failed_tasks(store, workflow)
 
 
 async def _upkeep_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
@@ -507,7 +519,7 @@ async def run_review_autopilot(store: TaskStore | None = None) -> AutopilotResul
     store = store or get_task_store()
     workflow = TaskWorkflowService(store=store)
     # Finished work first: it used to wait until every new idea had been judged.
-    for step in (_review_pass, _retry_pass, _gate_pass, _tell_pass, _upkeep_pass) if enabled() else (_tell_pass,):
+    for step in (_review_pass, _gate_pass, _tell_pass, _upkeep_pass) if enabled() else (_tell_pass,):
         try:
             await step(store, workflow, result)
         except Exception:
