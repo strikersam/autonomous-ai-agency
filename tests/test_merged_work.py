@@ -132,6 +132,24 @@ async def test_one_that_cannot_be_read_does_not_stop_the_others():
     assert await _board(ManyPullRequests(unreadable=(9,)), [7], [9]) == [TaskStatus.DONE, TaskStatus.TODO]
 
 
+async def test_what_cannot_be_read_or_is_open_is_looked_at_again_soon():
+    await _board(ManyPullRequests(unreadable=(9,), opened=(10,)), [8], [9], [10])
+    waits = sorted(round((at - time.time()) / 60) for at in merged_work._next_look.values())
+    assert waits == [10, 10, 360]
+
+
+async def test_two_tasks_that_name_the_same_pull_request_do_not_block_each_other(monkeypatch):
+    settled = []
+
+    async def settle(gh, store, workflow, task_id, pr, verdict):
+        settled.append(task_id)
+        return False
+
+    monkeypatch.setattr(merged_work, "_settle", settle)
+    await _board(FakeGitHub(), [7], [7])
+    assert len(set(settled)) == 2
+
+
 async def test_a_newer_open_pull_request_keeps_the_task_open():
     assert await _board(ManyPullRequests(opened=(9,)), [7, 9]) == [TaskStatus.TODO]
     merged_work._next_look.clear()

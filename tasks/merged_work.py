@@ -31,8 +31,12 @@ _FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1", re.MULTILINE | re.DOTAL
 _HEAD = re.compile(r"^Verified-head: ([0-9a-f]{40})[ \t]*$", re.MULTILINE)
 _SHA = re.compile(r"\b[0-9a-f]{40}\b")
 _MAX_LOOKUPS = 20  # pull requests per pass
-_AGAIN_OPEN_S, _AGAIN_S = 600.0, 6 * 3600.0
-_next_look: dict[int, float] = {}  # so that the same ones do not use up every pass
+_AGAIN_SOON_S, _AGAIN_S = 600.0, 6 * 3600.0
+_next_look: dict[str, float] = {}  # by task  # so that the same ones do not use up every pass
+
+
+class _LookSoon(ValueError):
+    """A pull request that may be merged any minute."""
 
 
 def _passed_verdict(comments: list[dict[str, Any]], owner: str, head: str) -> str | None:
@@ -72,7 +76,7 @@ def _finish(workflow: Any, task: Task, url: str, verdict: str, head: str) -> Non
 
 
 async def _merged(gh: Any, named: dict[int, set[str]]) -> tuple[dict[str, Any], str] | None:
-    """The newest merged pull request of a task, with its verdict; None while a newer one is open."""
+    """The newest merged pull request of a task, with its verdict; raises while a newer one is open."""
     from tasks.pr_cleanup import _is_its_own
 
     for number in sorted(named, reverse=True):
@@ -80,8 +84,7 @@ async def _merged(gh: Any, named: dict[int, set[str]]) -> tuple[dict[str, Any], 
         if not _is_its_own(pr, named[number]):
             continue
         if pr["state"] == "open":
-            _next_look[max(named)] = time.time() + _AGAIN_OPEN_S
-            return None
+            raise _LookSoon
         if pr.get("merged_at"):
             comments = await gh.pages(f"/issues/{number}/comments")
             verdict = _passed_verdict(comments, gh.repo.split("/")[0], pr["head"]["sha"])
@@ -109,19 +112,21 @@ async def settle_one(gh: Any, store: Any, workflow: Any) -> str | None:
 
     lookups = 0
     for task, named in await _reported(store, gh.repo):
-        if task.status not in _OPEN or awaits_execution_approval(task) or _next_look.get(max(named), 0) > time.time():
+        if task.status not in _OPEN or awaits_execution_approval(task) or _next_look.get(task.task_id, 0) > time.time():
             continue
         if lookups >= _MAX_LOOKUPS:
             break
         lookups += len(named)
-        _next_look[max(named)] = time.time() + _AGAIN_S
+        _next_look[task.task_id] = time.time() + _AGAIN_S
         try:
             found = await _merged(gh, named)
         except (httpx.HTTPError, ValueError, KeyError) as exc:
-            log.warning("Merged work: #%s could not be read: %s", max(named), type(exc).__name__)
+            _next_look[task.task_id] = time.time() + _AGAIN_SOON_S
+            if not isinstance(exc, _LookSoon):
+                log.warning("Merged work: #%s could not be read: %s", max(named), type(exc).__name__)
             continue
         if found and await _settle(gh, store, workflow, task.task_id, *found):
             return f"#{found[0]['number']} was merged: task {task.task_id} is done"
         if found:  # a run is going on, or somebody saved the task meanwhile
-            _next_look[max(named)] = time.time() + _AGAIN_OPEN_S
+            _next_look[task.task_id] = time.time() + _AGAIN_SOON_S
     return None

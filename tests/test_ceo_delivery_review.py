@@ -79,6 +79,25 @@ def test_a_change_that_the_pull_request_checks_refuse_counts():
     ("The report was never written", "the report was never written"),
     ("The agent did not write the requested report", "the report was never written"),
     ("No report file exists at docs/audit.md", "the report was never written"),
+    *((line, "evidence is cut off") for line in (
+        "The evidence for agent/loop.py is truncated", "The diff of docs/audit.md was cut off after 200 lines",
+        "The file shown to me is truncated", "the change is cut off mid-line", "The evidence ends mid-sentence",
+        "The provided report text is truncated", "the diff is truncated, not provable")),
+    *((line, "web research fails") for line in (
+        "fetch_url https://example.com returned 403", "fetch_url on https://news.ycombinator.com failed",
+        "fetch_url returned an error", "web_search errored")),
+    *((line, "run_code fails") for line in (
+        "[run_code is not available for this step", "run_code returned an error: ImportError",
+        "run_code error: ImportError", "run_code raised NameError")),
+    *((line, "the report was never written") for line in (
+        "The report file was not created", "The report docs/audit.md was not created", "The report does not exist",
+        "The report was not found in the repository", "report missing")),
+    ("The output is incomplete: two of five endpoints are missing", None),
+    ("The results section is incomplete", None),
+    ("The listing is incomplete, it omits tasks/store.py", None),
+    ("Output truncated at 100 chars loses the id (bug in clip())", None),
+    ("web_search results contradict the claim, which cannot be confirmed", None),
+    ("the GitHub rate limit test is missing", None),
     # Remarks on the work itself say nothing about the agency's tools.
     ("The diagnosis in the report names the wrong file", None),
     ("I know the report is wrong: figures are invented", None),

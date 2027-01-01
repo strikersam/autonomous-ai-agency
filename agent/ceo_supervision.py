@@ -54,23 +54,27 @@ def _cause(name: str, pattern: str, start: str) -> Cause:
     return Cause(name, re.compile(pattern, re.IGNORECASE), start)
 
 
-_SHOWN = r"(?:evidence|diff|output|excerpt|results?|logs?|contents?|snippets?|listing)"
-_CUT = r"(?:truncated|clipped|cut off|cut short|incomplete)"
-_BROKE = r"\b(?:failed|fails|refused|rejected|blocked|unavailable|timed out|could not|cannot|not allowed|40[13]|429)\b"
+_GAP = r"(?:[^\n.]|\.(?=\S)){0,80}"  # within one sentence; the dot in a file name or address is no end
+_SHOWN = r"(?:evidence|diff|excerpt|snippet|(?:file|change|text|output|listing|log|content)s?)"
+_CUT = r"(?:truncated|clipped|cut off|cut short)"
+_BROKE = (r"(?:failed|fails|errored|refused|blocked|unavailable|timed out|(?:is|was) not (?:available|allowed)"
+          r"|(?:returned|raised|gave|error:|answered)[^\n]{0,20}(?:error|40[13]|429|5\d\d))")
 
 # The first match counts, so the specific ones come first. They describe the agency's own tools;
-# a word alone ("truncate", "report") also occurs in the work that is being checked.
+# a word alone ("truncate", "incomplete", "report") also occurs in the work that is being checked.
 CAUSES = (
-    _cause("evidence is cut off", rf"\b{_SHOWN}\b[^\n.]{{0,60}}\b{_CUT}\b|\b{_CUT} {_SHOWN}\b",
-           "agent/judge_brief.py, tasks/independent_verifier.py"),
-    _cause("GitHub refuses requests", r"\bgithub\b[^\n]{0,80}\b(?:rate.?limit\w*|403|429)\b"
-           r"|\b(?:rate.?limit\w*|403|429)\b[^\n]{0,80}\bgithub\b", "agent/github_tools.py, tasks/issue_units.py"),
-    _cause("web research fails", rf"\b(?:web_search|web search|fetch_url)\b[^\n.]{{0,80}}(?:{_BROKE}|\bno results\b)",
+    _cause("evidence is cut off",
+           rf"\b{_SHOWN}\b{_GAP}\b(?:is|was|are|were|got|been|ends?) (?:\w+ )?(?:{_CUT}|mid-(?:sentence|line|word))\b"
+           rf"|\b{_CUT} (?:evidence|diff|excerpt|snippet)\b", "agent/judge_brief.py, tasks/independent_verifier.py"),
+    _cause("GitHub refuses requests", rf"\bgithub\b{_GAP}(?:\brate.?limit\w* (?:exceeded|reached|hit)|\b(?:403|429)\b)"
+           rf"|(?:\brate.?limited\b|\b(?:403|429)\b){_GAP}\bgithub\b", "agent/github_tools.py, tasks/issue_units.py"),
+    _cause("web research fails", rf"\b(?:web_search|web search|fetch_url)\b{_GAP}\b(?:{_BROKE}|no results)\b",
            "agent/web_reach.py, agent/tools.py"),
-    _cause("run_code fails", rf"\brun_code\b[^\n.]{{0,80}}{_BROKE}", "agent/tools.py, agent/prompts.py"),
+    _cause("run_code fails", rf"\brun_code\b{_GAP}\b{_BROKE}", "agent/tools.py, agent/prompts.py"),
     _cause("the report was never written",
-           r"\breport (?:(?:file )?(?:is|was) (?:missing|absent)|(?:was|were|is) (?:never|not) (?:written|produced|created|delivered))\b"
-           r"|\b(?:never|did not|didn't) (?:write|wrote|produced?|delivere?d?|created?) (?:\w+ ){0,3}report\b"
+           rf"\breport\b{_GAP}\b(?:(?:is|was|were) (?:missing|absent|(?:never|not) (?:written|produced|created|delivered|found))"
+           r"|(?:does|did) not exist)\b|\breport missing\b"
+           r"|\b(?:never|did not|didn't) (?:write|wrote|produced?|deliver(?:ed)?|created?) (?:\w+ ){0,3}report\b"
            r"|\bno (?:\w+ )?report (?:was|is|exists|file|has been)\b", "agent/loop.py, agent/prompts.py"),
     _cause("the pull request checks refuse the change", r"failed the pre-PR checks", "agent/pr_gate.py, agent/loop.py"),
 )
