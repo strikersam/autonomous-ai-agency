@@ -6,6 +6,15 @@
 
 - **The agency's own repair orders can be carried out** (2027-01-01). Five orders to repair how the agency finishes work had no result: some told agents to start in files that they may not change, and some chased failures from before a fix went live. Where agents may not change the code, the order now asks for a diagnosis without file changes, and the daily digest names it when it is finished. A repair is ordered only when the running version has failed that way too, and the defect has to be reproduced first. Copies of these orders that the CEO model writes itself are dropped. Files: `agent/ceo_supervision.py`, `agent/agency.py`, `agent/pr_gate.py`, `tests/test_ceo_delivery_review.py`.
 - **Agents can read a GitHub issue** (2027-01-01). `github_get_issue` was offered to agents but not connected. Three tools that were offered without working are no longer offered: commenting on an issue, closing one and merging a pull request. Files: `agent/loop.py`, `agent/github_tools.py`, `agent/prompts.py`, `tests/test_github_tool_dispatch.py`, `tests/test_code_mode_connectors.py`.
+- **The quick-note planner reads more of a long page and says how much it read** (2027-01-01). `fetch_url.py`
+  cut the page at 6,000 characters and wrote no coverage, so the planner saw only the start of a long page
+  and could claim that nothing was missing. The limit is now 24,000 characters (`MAX_SOURCE_CHARS`). The fetch
+  output records the whole page length and how many characters were read (full or partial); `generate_context.py`
+  shows that count in the Source Grounding table and tells the model the coverage. On a partial read, a claim
+  that nothing is missing, or that the source contains nothing else, fails the new quality-gate rule R15
+  (`docs/QUICK_NOTE_CONTEXT_RULEBOOK.md`). Files: `.github/scripts/fetch_url.py`,
+  `.github/scripts/generate_context.py`, `.github/scripts/context_rules.py`,
+  `docs/QUICK_NOTE_CONTEXT_RULEBOOK.md`, `tests/test_source_coverage.py`.
 - **A blocked or login page no longer counts as a source** (2027-01-01). `fetch_url.meaningful()` checked
   only the text length, so a reader error page ("Warning: Target URL returned error 403"), a login wall or a
   bot check with enough text passed as article content. The quick-note planner and the agents' web reach
