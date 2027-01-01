@@ -3,7 +3,7 @@ import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import * as api from '../../api';
 import { useSafeData } from '../hooks/useSafeData';
-import { BOARD_PAGES, agencyReviews, listState, tasksFrom, waitsForAgent } from '../taskPages';
+import { BOARD_PAGES, agencyDecides, agencyReviews, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import TaskDetailPanel from './TaskDetailPanel';
 
 // taskboard.jsx — Task / Job Lifecycle Board
@@ -90,6 +90,8 @@ function StageColumn({ stage, tasks, total, onApprove, onRetry, onCardClick }) {
 function GateCard({ task, busy, onApprove, onReject, onComment, onCardClick }) {
   const [note, setNote] = React.useState('');
   const [sending, setSending] = React.useState(false);
+  const [deciding, setDeciding] = React.useState(!agencyDecides(task));
+  React.useEffect(() => { if (!agencyDecides(task)) setDeciding(true); }, [task]);
   const send = async () => {
     const body = note.trim();
     if (!body || sending) return;
@@ -111,6 +113,15 @@ function GateCard({ task, busy, onApprove, onReject, onComment, onCardClick }) {
       <div style={{ fontSize:13, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginBottom: 10, wordBreak: 'break-all' }}>
         {task.task_id} · {task.owner_id}
       </div>
+      {!deciding && (
+        <div style={{ fontSize:13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+          Your team’s reviewer decides about this. You don’t have to do anything.{' '}
+          <button type="button" onClick={() => setDeciding(true)} style={{ padding: 0, border: 'none', background: 'none', color: 'var(--accent)', fontSize:13, cursor: 'pointer', textDecoration: 'underline' }}>
+            Decide yourself
+          </button>
+        </div>
+      )}
+      {deciding && <>
       <textarea
         value={note}
         onChange={e => setNote(e.target.value)}
@@ -139,12 +150,15 @@ function GateCard({ task, busy, onApprove, onReject, onComment, onCardClick }) {
           background: 'color-mix(in oklab, var(--danger) 8%, transparent)', border: '1px solid color-mix(in oklab, var(--danger) 22%, transparent)', color: 'var(--danger)',
         }}>✕</button>
       </div>
+      </>}
     </div>
   );
 }
 
 function GateColumn({ tasks, pendingGate, onApprove, onReject, onComment, onCardClick }) {
   const GATE = 'var(--warning)';
+  const shown = [...tasks.filter(t => !agencyDecides(t)), ...tasks.filter(agencyDecides)];
+  const yours = tasks.some(t => !agencyDecides(t));
   return (
     <div style={{
       minWidth: 'clamp(180px, 82vw, 240px)', maxWidth: 280, flexShrink: 0,
@@ -158,9 +172,9 @@ function GateColumn({ tasks, pendingGate, onApprove, onReject, onComment, onCard
           </div>
           <span style={{ fontSize:13, fontVariantNumeric:'tabular-nums', color: 'var(--text-muted)', background: 'color-mix(in oklab, var(--ink) 6%, transparent)', padding: '1px 6px', borderRadius: 999 }}>{tasks.length}</span>
         </div>
-        <div style={{ fontSize:13, color: 'var(--text-muted)', marginTop: 3, fontVariantNumeric:'tabular-nums' }}>Approve to run; your note goes with it</div>
+        <div style={{ fontSize:13, color: 'var(--text-muted)', marginTop: 3, fontVariantNumeric:'tabular-nums' }}>{yours ? 'Approve to run; your note goes with it' : 'Your team decides about these'}</div>
       </div>
-      {tasks.map(task => (
+      {shown.map(task => (
         <GateCard key={task.task_id} task={task} busy={pendingGate === task.task_id}
           onApprove={onApprove} onReject={onReject} onComment={onComment} onCardClick={onCardClick}/>
       ))}

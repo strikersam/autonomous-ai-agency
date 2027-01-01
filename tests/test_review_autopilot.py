@@ -502,12 +502,28 @@ async def test_only_the_agencys_own_ideas_are_closed(store, autonomy, monkeypatc
     assert (saved.status is TaskStatus.WONT_DO) is closed
 
 
-async def test_an_idea_a_person_retried_is_not_closed(store, autonomy, monkeypatch):
+@pytest.mark.parametrize("touch,closed", [("retry", True), ("approve", False)])
+async def test_a_retry_shows_no_interest_in_an_idea_but_an_approval_does(store, autonomy, monkeypatch, touch, closed):
+    """2027-01-01: the reviewer turned down a release task of the CEO, and a Retry sent that decision to a person."""
     autonomy(True)
     _judge(monkeypatch, "REJECTED")
-    task = _parked(source="portfolio", tags=["portfolio", "research"])
-    task.add_log("Retry", event_type="retry", actor="priya@x.com", task_status=task.status)
-    assert (await _after_pass(store, task)).status is not TaskStatus.WONT_DO
+    task = _parked(source="scheduler", tags=["agency", "ceo-directive"])
+    workflow = ra.TaskWorkflowService(store=store)
+    if touch == "retry":
+        task.status = TaskStatus.FAILED
+        workflow.retry(task, actor="priya@x.com")
+        workflow.retry(task, actor="priya@x.com")  # already queued: another log entry
+    else:
+        workflow.approve_execution(task, actor="priya@x.com")
+        task.execution_approved = False
+    saved = await _after_pass(store, task)
+    assert (saved.status is TaskStatus.WONT_DO) is closed
+
+
+async def test_the_reviewer_does_not_read_a_schedule_that_ran_once():
+    task = _parked()
+    task.description = "Scheduled job fired from cron `* * * * *`."
+    assert "cron" not in ra._brief(task)
 
 
 async def test_approval_to_evaluate_is_not_approval_to_build(store, autonomy, monkeypatch):
