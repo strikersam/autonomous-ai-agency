@@ -777,7 +777,7 @@ _CUSTOMERS_BUY = re.compile(
     r"(?:(?:who|that) )?(?:(?:now|again|also|still) )?"
     r"(?:can|could|may|might|cannot|can't|(?:are|were|(?:will|would) be) able to) (?:(?:now|again|also|still|once) )?$",
     re.IGNORECASE)
-_FOR_US = re.compile(r"\b(?:for us|we need|our behalf|(?:the|our) agency)\b", re.IGNORECASE)
+_FOR_US = re.compile(r"\b(?:for us|we need|our behalf|(?:the|our) agency(?! (?:web)?(?:page|site|app|dashboard)\b))\b", re.IGNORECASE)
 _ITS_OBJECT = re.compile(r"\w+ (?:(?:to|for|with) )?(?:the|a|an|our) ", re.IGNORECASE)  # "subscribe to the [paid plan]"
 # Whole sentences that can mean nothing else: what a page shows, and a tool that was turned down.
 _HARMLESS = re.compile(
@@ -785,27 +785,17 @@ _HARMLESS = re.compile(
     r"(?:shows|displays|lists) (?:the|a|our)|not useful[*_]*: [*_]*(?:it|this|the tool|the service) "
     r"(?:only )?(?:needs|requires|works with) (?:the|a|its)) paid (?:plan|version|tier|account)s?[\W_]*", re.IGNORECASE)
 _FILE_NAME = re.compile(r"\b[\w/-]{1,200}\.(?:py|jsx?|tsx?|md|html|css|json|ya?ml)\b")
-_ONLY_CHANGED = re.compile(
-    r"\b(?:changed|updated|fixed|edited|added|created|renamed|read|in|see)\W{1,3}$", re.IGNORECASE)
+_CHANGED = re.compile(
+    r"\b(?:changed?|updated?|fixed|edited|added|created|renamed|removed|deleted|moved|modified|refactored|tested|read|see)\b",
+    re.IGNORECASE)
 _STARTS = re.compile(
-    r"\b(?:re-?run|run|execute|call|start|launch|use|invoke|trigger|try|python3?|node|bash|sh)\b", re.IGNORECASE)
-_DECODE_SPEED = re.compile(r"\bbuy(?:s|ing)? (?:decode|decoding) speed(?=[,.;:]|$)", re.IGNORECASE)  # a figure of speech
+    r"\b(?:re-?)?(?:runs?|ran|running|execut(?:es?|ed|ing)|calls?|calling|starts?|started|starting|launch(?:es|ed|ing)?|"
+    r"us(?:es?|ed|ing)|invok(?:es?|ed|ing)|trigger(?:s|ed|ing)?|try|tried|kick(?:s|ed|ing)?|schedul(?:es?|ed|ing)|"
+    r"python3?|node|bash|sh)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n")
 
 
-def _without_file_names(sentence: str) -> str:
-    """A sentence that only says a file was changed is no purchase; running add-credits.py may be one."""
-    if _STARTS.search(sentence):
-        return sentence
-
-    def name(found: re.Match[str]) -> str:
-        changed = _ONLY_CHANGED.search(sentence[max(0, found.start() - 20):found.start()])
-        return "file" if changed and sentence[found.end():found.end() + 2] != " -" else found.group()
-    return _FILE_NAME.sub(name, sentence)
-
-
 def _sentence_proposes(sentence: str) -> bool:
-    sentence = _DECODE_SPEED.sub("decode faster", _without_file_names(sentence))
     if _HARMLESS.fullmatch(sentence[:300]) and len(sentence) <= 300:
         return False
     found = _SPEND_RE.search(sentence)
@@ -823,9 +813,25 @@ def _sentence_proposes(sentence: str) -> bool:
     return False
 
 
+def _names_a_purchase(text: str) -> bool:
+    """A sentence that only says that buy.js was changed is no purchase; running or just naming it may be."""
+    before = ""
+    for sentence in _SENTENCE.split(text):
+        if _FILE_NAME.search(sentence) and _sentence_proposes(sentence):
+            told_to_run = _STARTS.search(f"{before[-20:]} {sentence}")  # "Run\nscripts/add-credits.py"
+            if told_to_run or not _CHANGED.search(sentence):
+                return True
+        before = sentence or before
+    return False
+
+
 def _proposes(text: str) -> bool:
     """Whether an agent's report may propose to spend money. In doubt it does: then a person is asked."""
-    return bool(_SPEND_RE.search(text)) and any(_sentence_proposes(part) for part in _SENTENCE.split(text))
+    # Without the names first: the dot in "order the hosting from hosting.md for $50" hides the amount.
+    plain = _FILE_NAME.sub("file", text)
+    if _SPEND_RE.search(plain) and any(_sentence_proposes(part) for part in _SENTENCE.split(plain)):
+        return True
+    return plain != text and bool(_SPEND_RE.search(text)) and _names_a_purchase(text)
 
 
 _remembered: dict[bytes, bool] = {}  # digest of a question and a text → the answer
@@ -847,21 +853,30 @@ def by_a_person(author: str | None, task: Task) -> bool:
     return is_human_actor(author) and author != task.agent_id and not _AGENT_ID.fullmatch(author or "")
 
 
+def _asked_to_spend(task: Task) -> bool:
+    """Whether the task itself, or a person's comment on it, mentions spending."""
+    own = [task.title, task.description, task.prompt,
+           *(c.body for c in discussion(task) if by_a_person(c.author, task))]
+    return _has_tag(task, _SPEND_TAGS) or _ask("mentions", "\n".join(str(t) for t in own if t), _SPEND_RE.search)
+
+
 def _is_spending(task: Task) -> bool:
     """True when a task may spend the operator's money."""
-    if _has_tag(task, _SPEND_TAGS):
-        return True
-    comments = discussion(task)
-    own = [task.title, task.description, task.prompt, *(c.body for c in comments if by_a_person(c.author, task))]
-    if _ask("mentions", "\n".join(str(t) for t in own if t), _SPEND_RE.search):
-        return True
-    return any(_ask("proposes", str(c.body or ""), _proposes) for c in comments if not by_a_person(c.author, task))
+    return _asked_to_spend(task) or any(
+        _ask("proposes", str(c.body or ""), _proposes)
+        for c in discussion(task) if not by_a_person(c.author, task))
 
 
 def why_a_person_is_asked(task: Task) -> str:
     """The reason shown on a task that waits for approval, in plain words."""
-    if _is_spending(task):
+    from tasks.review_autopilot import DECLINED
+
+    if _asked_to_spend(task):
         return "⏸ This may spend money, so you decide whether it starts."
+    if any(e.event_type == DECLINED for e in task.execution_log):  # its note may mention money
+        return "⏸ The reviewer did not approve this, so you decide whether it starts."
+    if _is_spending(task):
+        return "⏸ An agent's report mentions spending, so you decide whether it starts."
     if _is_hard_limit(task) or _is_outward_facing(task):
         return "⏸ This is too risky to start without your OK."
     return "⏸ This task is set to ask you before it starts."

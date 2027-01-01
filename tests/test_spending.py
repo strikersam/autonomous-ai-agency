@@ -7,6 +7,7 @@ import time
 import pytest
 
 from tasks.models import Task, TaskComment
+from tasks.review_autopilot import DECLINED
 from tasks.service import _is_spending, by_a_person, why_a_person_is_asked
 
 AGENT = "agent_4a117aa435edac28"
@@ -27,9 +28,12 @@ def _task(author: str, body: str, **kw) -> Task:
     "- Tested that the page shows the paid plan.",
     "NOT USEFUL: the tool only works with its paid plan.",
     "All 12 tests passed.",
-    "That work already fused a draft model into a target to buy decode speed, and GGUFlash is an engine.",
     "Changed `scripts/add-credits.py` and its test.",
     "Fixed the typo in tools/subscribe.js.",
+    "Modified `scripts/add-credits.py`.",
+    "Files changed: scripts/add-credits.py, docs/buy.md",
+    "Updated src/buy.js and src/pay.js.",
+    "Customers can buy a plan on the agency page.",
 ])
 @pytest.mark.parametrize("author", [AGENT, "specialist:6a3cea31d007e7483713fe6a", "agent:dev", "dev", "verifier"])
 def test_a_report_about_the_product_is_no_purchase(author, body):
@@ -95,8 +99,17 @@ def test_a_report_about_the_product_is_no_purchase(author, body):
     "Next: scripts/add-credits.py",
     "Changed the config, now trigger the job in scripts/add-credits.py.",
     "Updated scripts/add-credits.py and execute it.",
-    "To buy decode speed, buy two more credits.",
-    "Buy decode speed credits for $20.",
+    "Updated scripts/add-credits.py and ran it.",
+    "I ran the job in scripts/add-credits.py.",
+    "Now run\nscripts/add-credits.py, see the docs",
+    "Kick off the job in scripts/add-credits.py.",
+    "We should buy decode speed, it costs 20 a month.",
+    "Order the hosting from docs/hosting.md for $50.",
+    "Spend the budget in docs/ads.md: $200 on Google Ads.",
+    "Send the vendor in docs/vendors.md $300.",
+    "Updated docs/ads.md, now transfer the amount in docs/invoice.md, $120, today.",
+    "Sign up via docs/vendors/stripe/readme.md for the pro plan.",
+    "Increase docs/finance/2027/ads.md budget.",
     "Customers can buy a seat from the agency if the agency buys a plan.",
     "Customers can pay, and the agency tops up.",
     "Call tools/subscribe.js to get the plan.",
@@ -137,8 +150,17 @@ def test_a_long_report_takes_no_time(start, repeat, end):
     assert time.perf_counter() - began < 2
 
 
-@pytest.mark.parametrize("tags,reason", [(["spend"], "may spend money"), (["risk:secrets"], "too risky to start"),
-                                         ([], "set to ask you")])
-def test_the_reason_for_asking_is_in_plain_words(tags, reason):
-    text = why_a_person_is_asked(_task("dev", "All 12 tests passed.", tags=tags))
+@pytest.mark.parametrize("author,body,fields,declined,reason", [
+    ("dev", "Done.", {"tags": ["spend"]}, True, "may spend money"),
+    ("o@x.com", "Buy the pro plan.", {}, False, "may spend money"),
+    (AGENT, "Next: buy the pro plan.", {}, False, "report mentions spending"),
+    ("verifier", "Nothing to buy here, but the goal is unclear.", {}, True, "reviewer did not approve"),
+    ("dev", "Done.", {"tags": ["risk:secrets"]}, False, "too risky to start"),
+    ("dev", "Done.", {}, False, "set to ask you"),
+])
+def test_the_reason_for_asking_is_true_and_in_plain_words(author, body, fields, declined, reason):
+    task = _task(author, body, **fields)
+    if declined:
+        task.add_log("left for a person", event_type=DECLINED)
+    text = why_a_person_is_asked(task)
     assert reason in text and "requires_approval" not in text
