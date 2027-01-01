@@ -27,7 +27,7 @@ from tasks.verification import (
     verification_required,
 )
 from services.sandbox_loss import may_run_tasks
-from tasks import outage
+from tasks import midrun, outage
 from tasks.models import Task, TaskComment, TaskStatus, discussion, goal_ancestry_block
 from tasks.store import TaskStore, get_task_store
 from agent.workflow import WorkflowEngine, WorkflowPhase, classify_domain
@@ -290,7 +290,7 @@ class TaskWorkflowService:
         previous = task.agent_id
         task.agent_id = agent_id
         if agent_id and self.should_queue_for_execution(task.status):
-            task.pending_agent_run = True
+            midrun.arm_run(task)
         task.add_log(
             f"Agent assignment updated by {actor}",
             event_type="agent_assigned",
@@ -443,7 +443,7 @@ class TaskWorkflowService:
         """
         if task.status in {TaskStatus.TODO, TaskStatus.IN_PROGRESS}:
             # Already runnable — re-arm the agent run without an illegal self-transition.
-            task.pending_agent_run = True
+            midrun.arm_run(task)
             task.add_log(
                 f"Task re-armed for retry by {actor}",
                 event_type="status_changed",
@@ -503,7 +503,7 @@ class TaskWorkflowService:
         # other states, re-open and queue explicitly.
         if not task.pending_agent_run:
             if task.status is TaskStatus.IN_PROGRESS:
-                task.pending_agent_run = True
+                midrun.arm_run(task)
             else:
                 self.transition(
                     task,
@@ -809,6 +809,13 @@ def _approved_automatically(task: Task) -> bool:
     return False
 
 
+def _must_ask(task: Task) -> bool:
+    """True when the pre-execution gate would hold *task* until it is approved."""
+    approved = task.execution_approved and not (_approved_automatically(task) and only_a_person_may_approve(task))
+    return not approved and (task.requires_approval or _is_hard_limit(task)
+                             or (_gate_outward_facing_enabled() and _is_outward_facing(task)))
+
+
 async def _brain_is_configured() -> bool:
     """Best-effort, fail-open check that *some* usable LLM brain is configured.
 
@@ -984,6 +991,7 @@ class TaskExecutionCoordinator:
         if not task.pending_agent_run:
             await self._release_task(task_id)
             return task
+        task.rerun_requested = False  # this is that run
 
         # ── Outward-facing auto-gate ──
         # An autonomous CEO task never sets requires_approval, so the human-facing
@@ -1104,7 +1112,7 @@ class TaskExecutionCoordinator:
                     "Task %s deferred — no LLM brain configured (attempt %d/%d)",
                     task.task_id, defer_events + 1, _BRAIN_DEFER_LIMIT,
                 )
-            await self.store.update(task)
+            await midrun.save_start(self.store, task)
             self._active_task_ids.discard(task_id)
             await self._release_task(task_id)
             return task
@@ -1134,7 +1142,7 @@ class TaskExecutionCoordinator:
                     "model": task.model_preference or (agent.model if agent else None),
                 },
             )
-            await self.store.update(task)
+            await midrun.save_start(self.store, task, _must_ask)
             await _runs.mark(binding, RunState.RUNNING)
 
             may_ship = await _owner_may_ship_code(task.owner_id)
@@ -1163,14 +1171,14 @@ class TaskExecutionCoordinator:
                 actor="system:workflow",
                 metadata={"domain": domain},
             )
-            await self.store.update(task)
+            await midrun.save_running(self.store, task)
             task.workflow_phase = WorkflowPhase.EXECUTE.value
             task.add_log(
                 "Workflow: executing",
                 event_type="workflow_execute",
                 actor="system:workflow",
             )
-            await self.store.update(task)
+            await midrun.save_running(self.store, task)
             # Sanctioned autonomous execution path: the TaskExecutionCoordinator is
             # driven by the background TaskDispatcher and (via the scheduler) by the
             # CEO Agency. Tasks have their own approval workflow (requires_approval →
@@ -1318,6 +1326,7 @@ class TaskExecutionCoordinator:
                 saved = False
                 await _runs.mark(binding, RunState.CANCELLED, "closed and reopened while it was running")
             else:
+                await midrun.finish(self.store, self.workflow, task)
                 # Fenced: a worker whose lease was taken over drops its result here.
                 saved = await _runs.settle(self.store, binding, task)
             await _runs.unbind(binding, task)
@@ -1625,7 +1634,7 @@ class TaskExecutionCoordinator:
                     "runtime_id": auto_assigned.runtime_id,
                 },
             )
-            await self.store.update(task)
+            await midrun.save_start(self.store, task, _must_ask)
             auto_assigned.record_use()
             await self.agent_store.update(auto_assigned)
             return auto_assigned

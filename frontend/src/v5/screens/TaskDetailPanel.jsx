@@ -3,6 +3,7 @@ import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import VerificationReport from '../components/VerificationReport';
 import * as api from '../../api';
+import { waitsForAgent } from '../taskPages';
 import { ExecutionTimeline } from '../components/Charts';
 
 const FIBONACCI = [1, 2, 3, 5, 8, 13];
@@ -232,7 +233,8 @@ function TaskDetailPanel({ taskId, onClose, onTaskUpdated }) {
     </PanelShell>
   );
 
-  const statusColor = statusColors[task.status] || 'var(--text-muted)';
+  const waiting = waitsForAgent(task);
+  const statusColor = (!waiting && statusColors[task.status]) || 'var(--text-muted)';
   const pendingCheckpoints = (task.approval_checkpoints || []).filter(c => c.approved === null || c.approved === undefined);
 
   // Build threaded comments: top-level first, then replies indented
@@ -278,7 +280,7 @@ function TaskDetailPanel({ taskId, onClose, onTaskUpdated }) {
               fontVariantNumeric:'tabular-nums',
               background: `color-mix(in oklab, ${statusColor} 9%, transparent)`, border: `1px solid color-mix(in oklab, ${statusColor} 25%, transparent)`, color: statusColor,
               flexShrink: 0,
-            }}>{task.status.replace(/_/g, ' ')}</span>
+            }}>{waiting ? 'waiting for an agent' : task.status.replace(/_/g, ' ')}</span>
             <button type="button" onClick={onClose} aria-label="Close task" style={{
               background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer',
               fontSize: 18, lineHeight: 1, flexShrink: 0,

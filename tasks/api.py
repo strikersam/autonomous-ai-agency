@@ -29,6 +29,7 @@ from tasks.models import (
     VerificationRequest,
     inherit_goal,
 )
+from tasks.midrun import arm_run
 from tasks.service import TaskRuleError, TaskWorkflowService
 from tasks.service import TaskExecutionCoordinator
 from tasks.store import TaskStore, get_task_store
@@ -321,6 +322,7 @@ async def task_counts(request: Request, user: Any = Depends(_current_user)) -> d
     they are not capped at the page size. ``awaiting_approval`` counts, per
     status, the tasks at the pre-execution gate (uncapped, unlike
     ``/awaiting-approval``), so views can move them out of their status.
+    ``queued`` is how many of the ``in_progress`` tasks still wait for an agent.
     """
     is_admin = _is_admin(user)
     owner_id = _user_id(user)
@@ -335,7 +337,9 @@ async def task_counts(request: Request, user: Any = Depends(_current_user)) -> d
         store = _get_store(request)
         counts = await (store.count_all() if is_admin else store.count_for_user(owner_id))
         gated = await store.count_awaiting_approval(None if is_admin else owner_id)
-        body = {"counts": counts, "awaiting_approval": gated}
+        waiting = await store.count_queued(None if is_admin else owner_id)
+        queued = max(0, waiting - gated.get(TaskStatus.IN_PROGRESS.value, 0))
+        body = {"counts": counts, "awaiting_approval": gated, "queued": queued}
         _COUNTS_CACHE[cache_key] = {"body": body, "ts": time.monotonic()}
         _evict_stale(_COUNTS_CACHE, _COUNTS_CACHE_TTL)
         return body
@@ -818,7 +822,7 @@ async def run_task(
             detail=f"Task in status '{task.status.value}' cannot be run directly. Move it back to todo/in_progress or use retry.",
         )
 
-    task.pending_agent_run = True
+    arm_run(task)
     if task.status is TaskStatus.TODO:
         task.add_log(
             "Task queued for immediate execution",

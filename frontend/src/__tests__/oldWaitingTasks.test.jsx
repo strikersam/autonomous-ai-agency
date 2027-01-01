@@ -6,7 +6,7 @@
  * said nothing needed the operator.
  */
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('../api', () => ({
   __esModule: true,
@@ -25,6 +25,7 @@ import * as api from '../api';
 import { clearSafeDataCache } from '../v5/hooks/useSafeData';
 import { DashboardScreen } from '../v5/screens/DashboardScreen';
 import TaskBoardScreen from '../v5/screens/TaskBoardScreen';
+import TaskDetailPanel from '../v5/screens/TaskDetailPanel';
 import { mergeTaskPages } from '../v5/taskPages';
 
 const task = (id, status, created_at, more = {}) => (
@@ -136,6 +137,61 @@ test('an approval the server refuses as unknown is not silent', async () => {
   render(<TaskBoardScreen />);
   fireEvent.click(await screen.findByText(/Approve & release/));
   expect(await screen.findByText(/Not approved/)).toBeTruthy();
+});
+
+describe('tasks in line for an agent are not shown as running', () => {
+  const lane = (label) => screen.getByText(label, { selector: 'span' }).closest('div[style*="min-width"]');
+  const reworked = task('reworked', 'in_progress', 2, { pending_agent_run: true });
+  const running = task('running', 'in_progress', 1, { pending_agent_run: false });
+
+  test.each([['with', 29, '29', '3'], ['without', undefined, '1', '31']])('%s the total from the server', async (_, queued, waiting, active) => {
+    serve([reworked, running], closed, { counts: { in_progress: 32 } });
+    const real = api.API.get.getMockImplementation();
+    api.API.get.mockImplementation((url) => real(url).then((r) => (
+      url === '/api/tasks/counts' ? { data: { ...r.data, queued } } : r)));
+    render(<TaskBoardScreen />);
+    await screen.findByText('Task reworked');
+    await waitFor(() => expect(within(lane('Waiting')).getByText(waiting)).toBeTruthy());
+    expect(within(lane('Waiting')).getByText('Task reworked')).toBeTruthy();
+    expect(within(lane('Waiting')).queryByText('Task running')).toBeNull();
+    expect(within(lane('Running')).getByText('Task running')).toBeTruthy();
+    expect(within(lane('Running')).getByText(active)).toBeTruthy();
+  });
+
+  test('a running task that runs again after stays under Running; a gated one waits', async () => {
+    serve([{ ...running, pending_agent_run: true, rerun_requested: true },
+      task('parked', 'in_progress', 3, { requires_approval: true })], closed);
+    render(<TaskBoardScreen />);
+    await screen.findByText('Task running');
+    expect(within(lane('Running')).getByText('Task running')).toBeTruthy();
+    expect(within(lane('Waiting')).getByText('Task parked')).toBeTruthy();
+  });
+
+  test('the task details say it too', async () => {
+    api.getTask.mockResolvedValueOnce({ data: { task: reworked } });
+    render(<TaskDetailPanel taskId="reworked" onClose={() => {}} />);
+    expect(await screen.findByText('waiting for an agent')).toBeTruthy();
+  });
+
+  test.each([['with', 29, 29, 3], ['without', undefined, 1, 31]])('the chart on Home says it %s the total from the server', async (_, queued, waiting, active) => {
+    serve([reworked, running], closed, { counts: { in_progress: 32 } });
+    const real = api.API.get.getMockImplementation();
+    api.API.get.mockImplementation((url) => real(url).then((r) => (
+      url === '/api/tasks/counts' ? { data: { ...r.data, queued } } : r)));
+    render(<DashboardScreen />);
+    const count = (label) => Number(screen.getByText(label).parentElement.textContent.match(/\d+/)[0]);
+    await waitFor(() => expect(count(/Waiting for an agent/)).toBe(waiting));
+    expect(count(/^Running/)).toBe(active);
+  });
+
+  test('a filter keeps them apart too', async () => {
+    serve([{ ...reworked, priority: 'urgent' }, running], closed);
+    render(<TaskBoardScreen />);
+    await screen.findByText('Task reworked');
+    fireEvent.click(screen.getByText('urgent', { selector: 'button' }));
+    expect(within(lane('Waiting')).getByText('Task reworked')).toBeTruthy();
+    expect(within(lane('Running')).getByText('Empty')).toBeTruthy();
+  });
 });
 
 test('the board never asks for the big page of mixed tasks', async () => {
