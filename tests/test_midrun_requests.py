@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import BackgroundTasks
 
+from agents.store import AgentDefinition
 from tasks import api
 from tasks.models import CommentAddRequest, TaskStatus
 from tasks.service import TaskWorkflowService
@@ -155,11 +157,15 @@ async def test_closing_after_a_request_still_lets_a_later_comment_reopen_the_tas
 
 
 @pytest.mark.anyio
-async def test_a_comment_while_the_run_starts_reaches_the_agent(tmp_path, monkeypatch):
+@pytest.mark.parametrize("picks_an_agent", [True, False])
+async def test_a_comment_while_the_run_starts_reaches_the_agent(tmp_path, monkeypatch, picks_an_agent):
     async with sqlite_pair(tmp_path) as (worker, web):
         task = await queued_task(worker)
         runner = coordinator(worker, runtime := FakeRuntime(None))
         resolve = runner._resolve_agent
+        # Choosing an agent saves the task; whether one exists depends on what ran before.
+        agents = [AgentDefinition(owner_id="o@x.com", name="Dev")] if picks_an_agent else []
+        monkeypatch.setattr(runner.workflow, "_select_agent", AsyncMock(side_effect=lambda _: next(iter(agents), None)))
 
         async def resolve_slowly(*args, **kwargs):
             await _follow_up(web, task.task_id)

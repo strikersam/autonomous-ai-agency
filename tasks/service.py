@@ -1627,7 +1627,7 @@ class TaskExecutionCoordinator:
                     "runtime_id": auto_assigned.runtime_id,
                 },
             )
-            await self.store.update(task)
+            await midrun.save_start(self.store, task)
             auto_assigned.record_use()
             await self.agent_store.update(auto_assigned)
             return auto_assigned
