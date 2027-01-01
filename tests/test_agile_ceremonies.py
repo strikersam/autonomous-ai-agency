@@ -1,39 +1,14 @@
-"""Tests for agents/agile_ceremonies.py — autonomous agile ceremonies.
-
-Loads modules with a stubbed ``agents`` package so the heavy ``agents/__init__``
-chain is bypassed, matching tests/test_portfolio_intelligence.py.
-"""
+"""Tests for agents/agile_ceremonies.py — autonomous agile ceremonies."""
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-import types
+import importlib
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).parent.parent
-
-
-def _load(name: str, rel: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-if "agents" not in sys.modules or not hasattr(sys.modules.get("agents"), "__path__"):
-    pkg = types.ModuleType("agents")
-    pkg.__path__ = [str(ROOT / "agents")]
-    sys.modules["agents"] = pkg
-
-agile_sprints = _load("agents.agile_sprints", "agents/agile_sprints.py")
-_load("agents.portfolio", "agents/portfolio.py")
-_load("agents.portfolio_intelligence", "agents/portfolio_intelligence.py")
-ac = _load("agents.agile_ceremonies", "agents/agile_ceremonies.py")
+agile_sprints = importlib.import_module("agents.agile_sprints")
+ac = importlib.import_module("agents.agile_ceremonies")
 
 AgileManager = agile_sprints.AgileManager
 AgileSprint = agile_sprints.AgileSprint
@@ -42,7 +17,7 @@ StoryStatus = agile_sprints.StoryStatus
 UserStory = agile_sprints.UserStory
 Retrospective = agile_sprints.Retrospective
 
-PortfolioManager = sys.modules["agents.portfolio"].PortfolioManager
+PortfolioManager = importlib.import_module("agents.portfolio").PortfolioManager
 
 
 SAMPLE_TASKS = """# Active Task Tracker
