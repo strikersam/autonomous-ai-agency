@@ -777,7 +777,9 @@ _CUSTOMERS_BUY = re.compile(
     r"(?:(?:who|that) )?(?:(?:now|again|also|still) )?"
     r"(?:can|could|may|might|cannot|can't|(?:are|were|(?:will|would) be) able to) (?:(?:now|again|also|still|once) )?$",
     re.IGNORECASE)
-_FOR_US = re.compile(r"\b(?:for us|we need|our behalf)\b", re.IGNORECASE)
+_FOR_US = re.compile(
+    r"\b(?:for us|we need|our behalf|(?<!\bpay )(?:the|our) agency(?! (?:web)?(?:page|site|app|dashboard)\b))\b",
+    re.IGNORECASE)  # customers who "pay the agency" spend their own money
 _ITS_OBJECT = re.compile(r"\w+ (?:(?:to|for|with) )?(?:the|a|an|our) ", re.IGNORECASE)  # "subscribe to the [paid plan]"
 # Whole sentences that can mean nothing else: what a page shows, and a tool that was turned down.
 _HARMLESS = re.compile(
@@ -785,16 +787,21 @@ _HARMLESS = re.compile(
     r"(?:shows|displays|lists) (?:the|a|our)|not useful[*_]*: [*_]*(?:it|this|the tool|the service) "
     r"(?:only )?(?:needs|requires|works with) (?:the|a|its)) paid (?:plan|version|tier|account)s?[\W_]*", re.IGNORECASE)
 _FILE_NAME = re.compile(r"\b[\w/-]{1,200}\.(?:py|jsx?|tsx?|md|html|css|json|ya?ml)\b")
-_STARTS = re.compile(r"\b(?:run|execute|call|start|launch|use|python3?|node|bash|sh)\W{1,3}$", re.IGNORECASE)
+_CHANGED = re.compile(
+    r"\b(?:changed?|updated?|fixed|edited|added|created|renamed|removed|deleted|"
+    r"moved|modified|refactored|tested|reviewed|wrote|read|see)\b",
+    re.IGNORECASE)
+_STARTS = re.compile(
+    r"\b(?:re-?)?(?:runs?|ran|running|execut(?:es?|ed|ing)|calls?|calling|starts?|started|starting|"
+    r"launch(?:es|ed|ing)?|us(?:es?|ed|ing)|"
+    r"invok(?:es?|ed|ing)|trigger(?:s|ed|ing)?|try|tried|kick(?:s|ed|ing)?|schedul(?:es?|ed|ing)|"
+    r"python3?|node|bash|sh)\b", re.IGNORECASE)
+_WITH_ARGUMENTS = re.compile(_FILE_NAME.pattern + r"[`'\"]{0,2}\s{1,3}-")  # "add-credits.py --amount 200"
+_EDITED_TO_USE = re.compile(  # "Changed add-credits.py to use the new API": nothing is run
+    r"\b(?:changed|updated|edited|modified|refactored|fixed) [`'\"]?"
+    + _FILE_NAME.pattern + r"[`'\"]? to use (?=(?:the|an?) )",
+    re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n")
-
-
-def _without_file_names(text: str) -> str:
-    """A file called paid_plan.py is no purchase, but running one that buys something may be."""
-    def name(found: re.Match[str]) -> str:
-        started = _STARTS.search(text[max(0, found.start() - 20):found.start()])
-        return found.group() if started or text[found.end():found.end() + 2] == " -" else "file"
-    return _FILE_NAME.sub(name, text)
 
 
 def _sentence_proposes(sentence: str) -> bool:
@@ -815,10 +822,28 @@ def _sentence_proposes(sentence: str) -> bool:
     return False
 
 
+def _names_a_purchase(text: str) -> bool:
+    """A sentence that only says that buy.js was changed is no purchase; running or just naming it may be."""
+    before = ""
+    for sentence in _SENTENCE.split(text):
+        if _FILE_NAME.search(sentence) and _sentence_proposes(sentence):
+            one_file = len(_FILE_NAME.findall(sentence)) == 1  # not "changed a.md to use the script buy.py"
+            said = _EDITED_TO_USE.sub("changed file ", sentence) if one_file else sentence
+            told_to_run = (_STARTS.search(f"{before[-20:]} {said}")  # "Run\nscripts/add-credits.py"
+                           or _WITH_ARGUMENTS.search(sentence))
+            if told_to_run or not _CHANGED.search(sentence):
+                return True
+        before = sentence or before
+    return False
+
+
 def _proposes(text: str) -> bool:
     """Whether an agent's report may propose to spend money. In doubt it does: then a person is asked."""
-    text = _without_file_names(text)
-    return bool(_SPEND_RE.search(text)) and any(_sentence_proposes(part) for part in _SENTENCE.split(text))
+    # Without the names first: the dot in "order the hosting from hosting.md for $50" hides the amount.
+    plain = _FILE_NAME.sub("file", text)
+    if _SPEND_RE.search(plain) and any(_sentence_proposes(part) for part in _SENTENCE.split(plain)):
+        return True
+    return plain != text and bool(_SPEND_RE.search(text)) and _names_a_purchase(text)
 
 
 _remembered: dict[bytes, bool] = {}  # digest of a question and a text → the answer
@@ -840,15 +865,41 @@ def by_a_person(author: str | None, task: Task) -> bool:
     return is_human_actor(author) and author != task.agent_id and not _AGENT_ID.fullmatch(author or "")
 
 
+def _asked_to_spend(task: Task) -> bool:
+    """Whether the task itself, or a person's comment on it, mentions spending."""
+    own = [task.title, task.description, task.prompt,
+           *(c.body for c in discussion(task) if by_a_person(c.author, task))]
+    return _has_tag(task, _SPEND_TAGS) or _ask("mentions", "\n".join(str(t) for t in own if t), _SPEND_RE.search)
+
+
 def _is_spending(task: Task) -> bool:
     """True when a task may spend the operator's money."""
-    if _has_tag(task, _SPEND_TAGS):
-        return True
-    comments = discussion(task)
-    own = [task.title, task.description, task.prompt, *(c.body for c in comments if by_a_person(c.author, task))]
-    if _ask("mentions", "\n".join(str(t) for t in own if t), _SPEND_RE.search):
-        return True
-    return any(_ask("proposes", str(c.body or ""), _proposes) for c in comments if not by_a_person(c.author, task))
+    return _asked_to_spend(task) or any(
+        _ask("proposes", str(c.body or ""), _proposes)
+        for c in discussion(task) if not by_a_person(c.author, task))
+
+
+def _declined_since_approval(task: Task) -> bool:
+    """Whether the reviewer declined to approve *task* and no approval decision came after that."""
+    from tasks.review_autopilot import DECLINED
+
+    last = next((e.event_type for e in reversed(task.execution_log)
+                 if e.event_type in (DECLINED, "approval_decision")), None)
+    return last == DECLINED
+
+
+def why_a_person_is_asked(task: Task) -> str:
+    """The reason shown on a task that waits for approval, in plain words."""
+    if _asked_to_spend(task):
+        return "⏸ This may spend money, so you decide whether it starts."
+    if _declined_since_approval(task):
+        also = " and a comment mentions spending" if _is_spending(task) else ""
+        return f"⏸ The reviewer did not approve this{also}, so you decide whether it starts."
+    if _is_spending(task):
+        return "⏸ An agent's report mentions spending, so you decide whether it starts."
+    if _is_hard_limit(task) or _is_outward_facing(task):
+        return "⏸ This is too risky to start without your OK."
+    return "⏸ This task is set to ask you before it starts."
 
 
 def _told_to_the_runtime(task: Task) -> str:
@@ -1149,7 +1200,7 @@ class TaskExecutionCoordinator:
             task.pending_agent_run = False
             by_reviewer = reviewer_decides(task)
             task.review_reason = ("⏸ The reviewer decides about this in a few minutes." if by_reviewer
-                                  else "⏸ Awaiting human approval before execution (requires_approval).")
+                                  else why_a_person_is_asked(task))
             task.add_log(
                 "Execution gated — the reviewer decides before the agent runs." if by_reviewer
                 else "Execution gated — awaiting human approval before the agent runs.",
