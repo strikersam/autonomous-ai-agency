@@ -411,7 +411,9 @@ class Agency:
                 None if directive.directive_id in owner_requested
                 else ceo_playbook.should_suppress(directive.title)
             )
-            if (directive.title in recent_titles or repeats_llm_directive(directive, deduped)
+            # A repair is checked against the board instead: an old one stays "running" here.
+            repeated = directive.title in recent_titles and directive not in supervision_directives
+            if (repeated or repeats_llm_directive(directive, deduped)
                     or names_listed_issue(directive, actionable)):
                 log.debug(
                     "Agency: skipping duplicate directive '%s' (already pending/running)",

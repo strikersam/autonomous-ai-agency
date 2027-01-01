@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 
+import httpx
 import pytest
 
 from agent.loop import AgentRunner
@@ -15,6 +16,11 @@ from tasks.store import TaskStore
 HEAD, OTHER = "a" * 40, "b" * 40
 GOAL = "Write the backlog schema"
 MERGED = "2026-12-31T00:02:15Z"
+
+
+@pytest.fixture(autouse=True)
+def _nothing_looked_at(monkeypatch):
+    monkeypatch.setattr(merged_work, "_next_look", {})
 
 
 def _said(body: str, login: str = "acme") -> dict:
@@ -71,6 +77,8 @@ async def test_every_form_the_merge_gate_accepts_counts(comments):
     FakeGitHub(_said("Merged by hand")),
     FakeGitHub(_said(f"Verdict: PASS {OTHER}")),
     FakeGitHub(_said(f"Verdict: PASS {HEAD}"), _said(f"Verdict: FAIL {HEAD}")),
+    FakeGitHub(_said(f"Verdict: PASS {HEAD}"), _said(f"Verdict - FAIL {HEAD}")),
+    FakeGitHub(_said(f"Verdict: FAIL {HEAD}"), _said(f"Write it like this:\n```\nVerdict: PASS {HEAD}\n```")),
     FakeGitHub(_said(f"Verdict: PASS {HEAD}", login="stranger"))])
 async def test_without_proof_the_task_stays_open(gh):
     assert (await _settle(gh)).status is TaskStatus.TODO
@@ -79,6 +87,55 @@ async def test_without_proof_the_task_stays_open(gh):
 async def test_a_person_who_asks_for_more_after_the_merge_gets_it():
     later = TaskComment(author="me@example.com", body="Also add a field", created_at=time.time() + 9e8)
     assert (await _settle(extra=[later])).status is TaskStatus.TODO
+
+
+async def test_a_check_that_failed_after_the_merge_keeps_it_open():
+    later = TaskComment(author="system:verifier", body="Independent verification failed. Only half of it is there",
+                        created_at=time.time() + 9e8)
+    assert (await _settle(extra=[later])).status is TaskStatus.TODO
+
+
+class ManyPullRequests(FakeGitHub):
+    """Number 7 was merged; those in *unreadable* answer 404, those in *opened* are open, others were closed."""
+
+    def __init__(self, *, unreadable=(), opened=()) -> None:
+        super().__init__()
+        self.unreadable, self.opened = unreadable, opened
+
+    async def call(self, method, path, **kwargs):
+        number = int(path.rsplit("/", 1)[1])
+        if number in self.unreadable:
+            raise httpx.HTTPStatusError("404", request=httpx.Request("GET", "https://x"), response=httpx.Response(404))
+        return self.pr if number == 7 else {
+            **self.pr, "number": number, "merged_at": None, "state": "open" if number in self.opened else "closed"}
+
+
+async def _board(gh, *reports: list[int], passes: int = 1) -> list[TaskStatus]:
+    """One task for each list of pull request numbers, oldest first."""
+    store = TaskStore()
+    for at, numbers in enumerate(reports):
+        text = [AgentRunner.__new__(AgentRunner)._build_report(GOAL, [], ["c"], f"https://github.com/acme/shop/pull/{n}")
+                for n in numbers]
+        await store.create(Task(owner_id="system", title=f"T{at}", created_at=1000.0 + at, pending_agent_run=True,
+                                comments=[TaskComment(author="agent:dev", body=t, created_at=1.0) for t in text]))
+    for _ in range(passes):
+        await merged_work.settle_one(gh, store, TaskWorkflowService(store=store))
+    return [t.status for t in sorted(await store.list_all(limit=100), key=lambda t: t.created_at)]
+
+
+async def test_many_unmerged_ones_do_not_hide_an_older_merged_one():
+    statuses = await _board(ManyPullRequests(), [7], *([n] for n in range(10, 35)), passes=2)
+    assert statuses[0] is TaskStatus.DONE and set(statuses[1:]) == {TaskStatus.TODO}
+
+
+async def test_one_that_cannot_be_read_does_not_stop_the_others():
+    assert await _board(ManyPullRequests(unreadable=(9,)), [7], [9]) == [TaskStatus.DONE, TaskStatus.TODO]
+
+
+async def test_a_newer_open_pull_request_keeps_the_task_open():
+    assert await _board(ManyPullRequests(opened=(9,)), [7, 9]) == [TaskStatus.TODO]
+    merged_work._next_look.clear()
+    assert await _board(ManyPullRequests(), [7, 9]) == [TaskStatus.DONE]  # closed: the merged one counts
 
 
 async def test_a_running_task_and_one_that_waits_for_approval_are_left_alone():

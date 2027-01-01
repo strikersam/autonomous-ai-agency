@@ -14,6 +14,7 @@ The daily Telegram digest carries the same facts, so the operator need not ask f
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -34,6 +35,9 @@ _TITLE = "Repair the pipeline: "
 _CLOSED = {"done", "wont_do"}
 _REJECTED = "Independent verification failed."
 _REFUSED = "Not delivered: "  # runtimes/adapters/delivery.py
+# agent/loop.py::_build_report opens with the goal, which can have many lines.
+_GOAL = re.compile(r"\A## Goal:.*?(?=^\*\*Applied steps:\*\*)", re.DOTALL | re.MULTILINE)
+_MAX_NOTES, _MAX_NOTE_CHARS = 10, 4000  # per task; the latest notes, and the start of each
 _FAILED_STEPS = re.compile(r"^\*\*Failed steps:\*\* [1-9]", re.MULTILINE)
 
 
@@ -50,18 +54,24 @@ def _cause(name: str, pattern: str, start: str) -> Cause:
     return Cause(name, re.compile(pattern, re.IGNORECASE), start)
 
 
-# The first match counts, so the specific ones come first.
+_SHOWN = r"(?:evidence|diff|output|excerpt|results?|logs?|contents?|snippets?|listing)"
+_CUT = r"(?:truncated|clipped|cut off|cut short|incomplete)"
+_BROKE = r"\b(?:failed|fails|refused|rejected|blocked|unavailable|timed out|could not|cannot|not allowed|40[13]|429)\b"
+
+# The first match counts, so the specific ones come first. They describe the agency's own tools;
+# a word alone ("truncate", "report") also occurs in the work that is being checked.
 CAUSES = (
-    _cause("evidence is cut off", r"truncat|clipped|cut off|cut short|incomplete excerpt",
+    _cause("evidence is cut off", rf"\b{_SHOWN}\b[^\n.]{{0,60}}\b{_CUT}\b|\b{_CUT} {_SHOWN}\b",
            "agent/judge_brief.py, tasks/independent_verifier.py"),
-    _cause("GitHub refuses requests", r"rate limit|github[^\n]{0,80}\b(?:403|429)\b|\b(?:403|429)\b[^\n]{0,80}github",
-           "agent/github_tools.py, tasks/issue_units.py"),
-    _cause("web research fails", r"(?:web_search|web search|fetch_url|search tool)[^\n]{0,160}"
-           r"(?:fail|error|403|blocked|no results|unavailable)", "agent/web_reach.py, agent/tools.py"),
-    _cause("run_code fails", r"run_code[^\n]{0,160}(?:fail|error|not allowed|import|unavailable)",
-           "agent/tools.py, agent/prompts.py"),
-    _cause("the report was never written", r"(?:no|missing|without an?|never wr\w+|did not (?:write|produce))"
-           r"[^\n]{0,40}\breport\b", "agent/loop.py, agent/prompts.py"),
+    _cause("GitHub refuses requests", r"\bgithub\b[^\n]{0,80}\b(?:rate.?limit\w*|403|429)\b"
+           r"|\b(?:rate.?limit\w*|403|429)\b[^\n]{0,80}\bgithub\b", "agent/github_tools.py, tasks/issue_units.py"),
+    _cause("web research fails", rf"\b(?:web_search|web search|fetch_url)\b[^\n.]{{0,80}}(?:{_BROKE}|\bno results\b)",
+           "agent/web_reach.py, agent/tools.py"),
+    _cause("run_code fails", rf"\brun_code\b[^\n.]{{0,80}}{_BROKE}", "agent/tools.py, agent/prompts.py"),
+    _cause("the report was never written",
+           r"\breport (?:(?:file )?(?:is|was) (?:missing|absent)|(?:was|were|is) (?:never|not) (?:written|produced|created|delivered))\b"
+           r"|\b(?:never|did not|didn't) (?:write|wrote|produced?|delivere?d?|created?) (?:\w+ ){0,3}report\b"
+           r"|\bno (?:\w+ )?report (?:was|is|exists|file|has been)\b", "agent/loop.py, agent/prompts.py"),
     _cause("the pull request checks refuse the change", r"failed the pre-PR checks", "agent/pr_gate.py, agent/loop.py"),
 )
 
@@ -94,11 +104,15 @@ def _seconds(value: Any) -> float:
         return 0.0
 
 
+def _is_repair(task: Any) -> bool:
+    return _TITLE.strip().lower() in task.title.lower()
+
+
 def _failures(task: Any, since: float) -> list[str]:
     """What the notes of failed attempts since *since* say. A person's comment is not one."""
     from tasks.verification import is_human_actor
 
-    return [c.body for c in task.comments or []
+    return [_GOAL.sub("", c.body) for c in task.comments or []
             if not is_human_actor(c.author) and _seconds(c.created_at) >= since
             and (c.body.startswith((_REJECTED, _REFUSED)) or _FAILED_STEPS.search(c.body))]
 
@@ -107,8 +121,9 @@ def _count_causes(failures: dict[str, list[str]]) -> list[tuple[Cause, int, list
     stopped: Counter[str] = Counter()
     examples: dict[str, list[str]] = {}
     for notes in failures.values():
+        notes = notes[-_MAX_NOTES:]
         seen: dict[str, str] = {}
-        for line in (line for note in notes for line in note.splitlines() if not line.startswith("## Goal:")):
+        for line in (line for note in notes for line in note[:_MAX_NOTE_CHARS].splitlines()):
             cause = next((c for c in CAUSES if c.pattern.search(line)), None)
             if cause is not None:
                 seen.setdefault(cause.name, line.strip())
@@ -133,7 +148,8 @@ def review(tasks: list[Any], *, now: float | None = None) -> Review:
             out.queued += 1
             out.oldest_wait_h = max(out.oldest_wait_h, (now - _seconds(task.created_at)) / 3600)
         if notes := _failures(task, now - _WINDOW_S):
-            failures[task.task_id] = notes
+            if not _is_repair(task):  # its notes talk about the cause that it repairs
+                failures[task.task_id] = notes
             if len(notes) >= _LOOPS_AFTER and status not in _CLOSED:
                 out.looping.append((task.task_id, task.title[:80], len(notes)))
     out.done_day = sum(now - at < _DAY for at in finished)
@@ -159,7 +175,7 @@ def facts(found: Review) -> list[str]:
 def render(found: Review) -> str:
     """The CEO prompt section."""
     return ("## Delivery (your supervision duty)\n" + "\n".join(f"  - {line}" for line in facts(found))
-            + "\nThe repair of the most frequent cause is ordered automatically: never write a directive for it.")
+            + "\nRepairs of these causes are ordered by rule: never write a directive for one.")
 
 
 def _repair_ordered(tasks: list[Any], title: str, now: float) -> bool:
@@ -188,11 +204,12 @@ def _instruction(cause: Cause, count: int, examples: list[str]) -> str:
 def repair_directive(found: Review, tasks: list[Any], make: Callable[..., Any], *, now: float | None = None) -> Any | None:
     """The order to repair the most frequent cause that has no repair yet; None when there is none."""
     from agent.agency import AgentRole
+    from agent.ceo_playbook import should_suppress
 
     now = time.time() if now is None else now
     for cause, count, examples in found.causes:
         title = _TITLE + cause.name
-        if count >= _MIN_TASKS and not _repair_ordered(tasks, title, now):
+        if count >= _MIN_TASKS and not _repair_ordered(tasks, title, now) and not should_suppress(title):
             return make(role=AgentRole.DEV, title=title, priority=2,
                         instruction=_instruction(cause, count, examples))
     return None
@@ -212,7 +229,7 @@ async def supervise(make: Callable[..., Any]) -> tuple[str, list[Any]]:
         return "", []
     try:
         tasks = await _board()
-        found = review(tasks)
+        found = await asyncio.to_thread(review, tasks)  # seconds on a full board
         directive = repair_directive(found, tasks, make)
         return render(found), [directive] if directive else []
     except Exception as exc:  # noqa: BLE001 - supervision must never stop a CEO cycle
@@ -227,7 +244,7 @@ async def digest_lines() -> list[str]:
     if not settings.is_agency_delivery_review_enabled:
         return []
     try:
-        return facts(review(await _board()))
+        return facts(await asyncio.to_thread(review, await _board()))
     except Exception as exc:  # noqa: BLE001 - the digest goes out without them
         log.warning("Delivery facts unavailable for the digest: %s", exc)
         return []
