@@ -308,6 +308,36 @@ class TestQuoteAwareTags:
     def test_unclear_or_plain_text_is_left_alone(self, tmp_path: Path, body: str):
         assert f"<body>{body}</body>" in _fix_page(tmp_path, body, ALT, NOOPENER)
 
+    SCRIPT = """<script>const o={a:{}};const t="<a target=_blank href=x><img src=team-photo.jpg>";</script>"""
+
+    @pytest.mark.parametrize("before", [
+        "<p>Use {{ to open an expression.</p>", "<p>Use {% here</p><!-- %} -->", "<p title={{>x</p>", "<p title={{>}}",
+        """<p title="{{">x</p>""", """<p title="a"b">x</p>""", "<p onclick={() => 1}>x</p>",
+    ])
+    def test_script_after_stray_template_text_is_left_alone(self, tmp_path: Path, before: str):
+        body = before + self.SCRIPT
+        assert f"<body>{body}</body>" in _fix_page(tmp_path, body, ALT, NOOPENER)
+
+    @pytest.mark.parametrize("attrs", [
+        "{% if a<b %}defer{% endif %}", '{% if a<b and c>d %}defer{% endif %}', 'data-a="1""',
+        """data-t="{{ f("<b>") }}" """, "onload={() => go()}",
+    ])
+    def test_body_of_an_unclear_script_tag_is_left_alone(self, tmp_path: Path, attrs: str):
+        body = self.SCRIPT.replace("<script>", f"<script {attrs}>")
+        content = _fix_page(tmp_path, body + '<img src="team-photo.jpg">', ALT, NOOPENER)
+        assert f'<body>{body}<img src="team-photo.jpg" alt="Team photo"></body>' in content
+
+    def test_long_template_string_is_left_alone(self, tmp_path: Path):
+        text = "x" * 2000
+        body = (f"""{{% set h = "{text}<img src='team-photo.jpg'>" %}}"""
+                f"""<div title="{{{{ "{text}<a target=_blank href=x>" }}}}">x</div>""")
+        assert f"<body>{body}</body>" in _fix_page(tmp_path, body, ALT, NOOPENER)
+
+    def test_comparison_in_a_template_does_not_hide_the_tag(self, tmp_path: Path):
+        tag = '<a {% if a<b %}class="x"{% endif %} title="{{ f("a<b") }}" href="x">t</a>'
+        content = _fix_page(tmp_path, tag + '<a target="_blank" title="{{ f("a<b") }}">t</a>', NOOPENER)
+        assert tag + '<a target="_blank" title="{{ f("a<b") }}" rel="noopener">t</a>' in content
+
     @pytest.mark.parametrize("before", [
         "<!-->", "<!--->", """<div title="{{ "<b>" }}">x</div>""", '<p title="a"b">x</p>',
         "<button onclick={() => go()}>x</button>", "{{ a < b }}",

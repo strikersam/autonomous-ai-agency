@@ -16,10 +16,14 @@ from typing import Iterator, Optional, Tuple
 
 _RAW_TEXT_TAGS = {"script", "style", "textarea", "title", "xmp", "iframe", "noembed",
                   "noframes", "plaintext"}
+_RAW_TEXT_RE = re.compile(rf"<({'|'.join(sorted(_RAW_TEXT_TAGS))})(?=[\s/>])", re.IGNORECASE)
+_TEMPLATE_CLOSERS = {"{{": "}}", "{%": "%}", "<%": "%>", "<?": "?>"}
 # Bounded, so that a stray "{{" neither swallows the page nor costs quadratic time.
-_TEMPLATE_SPAN = (r"\{\{.{0,500}?\}\}|\{%.{0,500}?%\}|<%.{0,500}?%>|<\?.{0,500}?\?>")
-_TEMPLATE_SPAN_RE = re.compile(_TEMPLATE_SPAN, re.DOTALL)
-_MARKUP_RE = re.compile(rf"<!--|{_TEMPLATE_SPAN}|<([a-z][^\s/>]*)", re.DOTALL | re.IGNORECASE)
+_MAX_TEMPLATE_LENGTH = 5000
+_TEMPLATE_OPENER_RE = re.compile(r"\{\{|\{%|<%|<\?")
+_TEMPLATE_IN_NAME_RE = re.compile(
+    r"\{\{.{0,500}?\}\}|\{%.{0,500}?%\}|<%.{0,500}?%>|<\?.{0,500}?\?>", re.DOTALL)
+_MARKUP_RE = re.compile(r"<!--|\{\{|\{%|<%|<\?|<([a-z][^\s/>]*)", re.IGNORECASE)
 _TAG_LIKE_RE = re.compile(r"<[a-z/!]", re.IGNORECASE)
 _TEMPLATE_VALUE_RE = re.compile(r"[{}]|<%|<\?|\$[a-z_]|^\s*(?:\[|@(?!/)|__\w+__\s*$)", re.IGNORECASE)
 # Attributes that can set any other attribute, so a missing one may not be missing.
@@ -87,24 +91,30 @@ class StartTag:
                    if include_data or not a.name.startswith("data-"))
 
 
-def _template_end(text: str, pos: int, quote: str = "") -> int:
-    """End of the template expression at *pos*, or *pos* when there is none.
+def _template_end(text: str, pos: int) -> int:
+    """End of the template expression at *pos*, or *pos* when there is none."""
+    closer = _TEMPLATE_CLOSERS.get(text[pos:pos + 2])
+    found = text.find(closer, pos + 2, pos + _MAX_TEMPLATE_LENGTH) if closer else -1
+    return found + 2 if found >= 0 else pos
 
-    An expression with markup in it is unclear when it also holds *quote*, the
-    one around the value: ``"{{ "<a>" }}"`` reads like ``"{{"`` and later tags.
+
+def _step_over_template(text: str, pos: int, quote: str = "") -> int:
+    """Like _template_end, for an expression inside a tag.
+
+    It is unclear when it holds markup after *quote*, the one around the value:
+    ``"{{ "<a>" }}"`` reads like ``"{{"``, the end of the tag and later tags.
     """
-    span = _TEMPLATE_SPAN_RE.match(text, pos) if text[pos] in "{<" else None
-    if not span:
-        return pos
-    if quote in span[0] and _TAG_LIKE_RE.search(span[0], 2):
-        raise _UnclearTag(span.end())
-    return span.end()
+    end = _template_end(text, pos)
+    inner = text[pos + 2:end - 2]
+    if quote in inner and ">" in inner and _TAG_LIKE_RE.search(inner):
+        raise _UnclearTag(end)
+    return end
 
 
 def _scan_until(text: str, pos: int, stops: str, quote: str = "") -> int:
     """First index from *pos* holding one of *stops*, stepping over template expressions."""
     while pos < len(text) and text[pos] not in stops:
-        pos = max(pos + 1, _template_end(text, pos, quote))
+        pos = max(pos + 1, _step_over_template(text, pos, quote))
     return pos
 
 
@@ -146,12 +156,12 @@ def _parse_start_tag(text: str, start: int, name: str) -> StartTag:
         if text[pos].isspace() or text[pos] == "/":
             pos += 1
             continue
-        template_end = _template_end(text, pos)
+        template_end = _step_over_template(text, pos)
         if template_end > pos:
             opaque, pos = True, template_end
             continue
         attr = _parse_attribute(text, pos)
-        if re.search("[<\"']", _TEMPLATE_SPAN_RE.sub("", attr.name)):
+        if re.search("[<\"']", _TEMPLATE_IN_NAME_RE.sub("", attr.name)):
             raise _UnclearTag(attr.end)  # a quote or the tag is not closed where it should be
         attrs.append(attr)
         opaque = opaque or "{" in attr.name or attr.name.split(".")[0] in _SPREAD_NAMES
@@ -167,22 +177,44 @@ def iter_start_tags(text: str, name: str) -> Iterator[StartTag]:
             pos = _after(text, "-->", m.start() + 2)  # "<!-->" is a complete comment
             continue
         if not m[1]:
-            pos = m.end()
+            end = _template_end(text, m.start())
+            pos = _past_raw_text(text, m.start(), end) if end > m.start() else m.end()
             continue
         # Every tag is parsed, so that markup inside an attribute is not taken for a tag.
         try:
             tag = _parse_start_tag(text, m.start(), m[1])
+            if (_TEMPLATE_OPENER_RE.search(text, tag.start, tag.end)
+                    and _RAW_TEXT_RE.search(text, tag.start + 1, tag.end)):
+                raise _UnclearTag(tag.end - 1)  # a stray "{{" may have run into a script
         except _UnclearTag as unclear:
-            pos = _after(text, ">", unclear.resume)
+            pos = _past_raw_text(text, m.start(), _after(text, ">", unclear.resume))
             continue
         pos = tag.end
         if tag.name == name:
             yield tag
         if tag.name in _RAW_TEXT_TAGS:
-            closing = re.compile(rf"</{tag.name}(?=[\s/>])", re.IGNORECASE).search(text, pos)
-            if not closing or tag.name == "plaintext":
-                return
-            pos = closing.end()
+            pos = _raw_text_end(text, tag.name, pos)
+
+
+def _raw_text_end(text: str, name: str, pos: int) -> int:
+    """Index at the end tag of the raw text element open at *pos*, or -1 when it stays open."""
+    if name == "plaintext":
+        return -1
+    closing = re.compile(rf"</{name}(?=[\s/>])", re.IGNORECASE).search(text, pos)
+    return closing.end() if closing else -1
+
+
+def _past_raw_text(text: str, start: int, end: int) -> int:
+    """Where to go on after skipping *start* to *end*: never inside a script opened there.
+
+    The skipped part may be a stray ``{{`` in prose and the ``}}`` of a later script.
+    """
+    if end < 0:
+        return -1
+    pos = start
+    while 0 <= pos < end and (raw := _RAW_TEXT_RE.search(text, pos, end)):
+        pos = _raw_text_end(text, raw[1].lower(), raw.end())
+    return -1 if pos < 0 else max(pos, end)
 
 
 def _after(text: str, what: str, pos: int) -> int:
