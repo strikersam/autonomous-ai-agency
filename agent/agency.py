@@ -377,6 +377,9 @@ class Agency:
         # Self-learning: outcomes of past directives, standing beliefs, lessons.
         from agent import ceo_playbook
         state_context["learning"] = await ceo_playbook.learning_context()
+        # Standing duty: is work reaching Done, and what stops it (charter §9)?
+        from agent.ceo_supervision import supervise
+        state_context["delivery"], supervision_directives = await supervise(self._make_directive)
         # Owner-requested work is never suppressed by what the CEO has learned.
         from tasks.directive_dedupe import repeats_llm_directive
         from tasks.issue_units import names_listed_issue
@@ -390,6 +393,7 @@ class Agency:
         # own specialists via company:{id} tags.
         company_directives = await self._company_directives(state_context)
         qn_directives.extend(company_directives)
+        qn_directives.extend(supervision_directives)
 
         # CEO assessment — try LLM first, fall back to rule-based
         assessment, ceo_directives = await self._ceo_assess_llm(state_context)
@@ -1003,6 +1007,12 @@ You manage a self-hosted AI platform (local-llm-server) that must continuously i
 You do NOT just react to problems — you proactively drive product quality, security,
 and value delivery. You reason about WHAT to fix, WHY it matters now, and HOW to prioritize.
 
+## Supervision duty
+You supervise delivery yourself; no person watches the board for you (charter §9).
+- Read the "Delivery" section first. Work counts only when it is Done, not when it was started
+- A task that failed many times is not retried as it is: issue one smaller directive for the piece that fails, with exact files
+- When delivery is STALLED, issue nothing new except what gets waiting work finished
+
 ## Output format
 Respond ONLY with a valid JSON array. Each directive:
 {
@@ -1171,6 +1181,9 @@ def _build_ceo_prompt(state: dict[str, Any], cycle: int) -> str:
             if verdict:
                 line += f" — {verdict[:100]}"
             lines.append(line)
+
+    if delivery := state.get("delivery"):
+        lines.append("\n" + delivery)
 
     learning = state.get("learning") or ""
     if learning:

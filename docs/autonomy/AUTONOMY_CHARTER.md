@@ -261,3 +261,24 @@ The platform is fully autonomous when **all** hold:
 5. The repo's delivery policy is authoritative; unknown/unreadable ⇒ safest path
    (open PR, no auto-merge) + operator confirmation.
 6. `allow_paid=false` is the durable default; budget overruns pause, never silently spend.
+
+---
+
+## 9. The CEO's supervision duties
+
+The CEO supervises delivery. No person has to watch the board, count failures or chase a task.
+Work counts when it is Done, not when it was started.
+
+| Duty | What the CEO does | Where |
+|------|-------------------|-------|
+| **Watch the flow** | Every cycle: how much was finished in 24 h and 7 days, what waits and for how long, whether delivery stalled | `agent/ceo_supervision.py::review` |
+| **Repair causes, not symptoms** | When one known cause stopped at least three tasks in 48 h, order **one** repair of the pipeline. No second one while it is open or within three days | `repair_directive` |
+| **Break up what keeps failing** | A task that failed six times in 48 h is not repeated as it is: one smaller directive for the piece that fails | CEO prompt in `agent/agency.py` |
+| **Finish what was merged** | A task whose own verified pull request was merged is Done and does not run again | `tasks/merged_work.py` |
+| **Nothing new while stalled** | When work waits and nothing was finished in 24 h, only directives that get waiting work finished | CEO prompt in `agent/agency.py` |
+| **Report once a day** | The daily Telegram digest carries these facts | `services/daily_digest.py` |
+
+Limits: a repair never loosens a check, a spending limit or a security rule, and goes through the
+same verification and merge gate as any other change. Closing a person's task, spending, and
+everything marked 🔴 in §3 stay with the gate. `AGENCY_DELIVERY_REVIEW` (Settings → Platform
+controls) switches the review, the repairs and the digest section off.

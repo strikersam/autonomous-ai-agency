@@ -1,0 +1,107 @@
+"""tasks/merged_work.py — a task whose own pull request was merged is finished, not run again.
+
+A pull request can pass its checks and be merged after its task went back into the queue: a check
+failed first, somebody fixed the pull request, and master has the change. Nothing told the task, so
+agents did the same work again (2026-12-31: a task ran twice more in the hours after its merge).
+
+``tasks/pr_upkeep.py`` calls :func:`settle_one` on every pass. The proof is the one the merge gate
+accepts: the owner's latest verdict on the pull request is a pass and names the commit that was
+merged. A task that a person commented on or retried after the merge is left alone, because they
+want more than what was merged.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+from tasks.models import Task, TaskStatus
+
+log = logging.getLogger("qwen-proxy")
+
+ACTOR = "system:merged-work"
+_OPEN = (TaskStatus.TODO, TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW, TaskStatus.BLOCKED, TaskStatus.FAILED)
+_VERDICT = re.compile(r"^[ \t*_\-]*verdict[ \t*_]*:[ \t*_]*(?P<word>PASS\+NOTES|PASS|FAIL)\b(?P<rest>[^\n]*)",
+                      re.IGNORECASE | re.MULTILINE)
+_HEAD = re.compile(r"^Verified-head: ([0-9a-f]{40})[ \t]*$", re.MULTILINE)
+_SHA = re.compile(r"\b[0-9a-f]{40}\b")
+_MAX_LOOKUPS = 20  # GitHub requests per pass
+
+
+def _passed_verdict(comments: list[dict[str, Any]], owner: str, head: str) -> str | None:
+    """The owner's latest verdict when it is a pass for commit *head*; None otherwise."""
+    latest: tuple[str, str | None] | None = None
+    for comment in comments:
+        if str((comment.get("user") or {}).get("login") or "").lower() != owner.lower():
+            continue
+        body = str(comment.get("body") or "").replace("\r\n", "\n")
+        if found := list(_VERDICT.finditer(body)):
+            named, heads = _SHA.search(found[-1]["rest"]), _HEAD.findall(body)
+            latest = found[-1]["word"].upper(), named[0] if named else (heads[-1] if heads else None)
+    return latest[0] if latest and latest[0].startswith("PASS") and latest[1] == head else None
+
+
+def _wanted_again(task: Task, merged_at: float) -> bool:
+    """Whether a person did something with *task* after the merge."""
+    from tasks.store import _ts_to_float
+    from tasks.verification import is_human_actor
+
+    return (any(is_human_actor(c.author) and _ts_to_float(c.created_at) > merged_at for c in task.comments)
+            or any(is_human_actor(e.actor) and _ts_to_float(e.timestamp) > merged_at for e in task.execution_log))
+
+
+def _finish(workflow: Any, task: Task, url: str, verdict: str, head: str) -> None:
+    from tasks.verification import TaskVerification
+
+    why = f"Finished: its pull request {url} was verified and merged"
+    if task.status is not TaskStatus.IN_PROGRESS:
+        workflow.transition(task, TaskStatus.IN_PROGRESS, actor=ACTOR, message=why, pending_agent_run=False)
+    # After the step above, which retires an older verdict.
+    task.verification = TaskVerification(verdict=verdict, verifier=ACTOR, evidence=[f"{url} merged at {head}"],
+                                         checked=["The verdict on the pull request names the commit that was merged"])
+    workflow.transition(task, TaskStatus.DONE, actor=ACTOR, message=why)
+    task.error_message = None
+
+
+async def _merged(gh: Any, named: dict[int, set[str]]) -> tuple[dict[str, Any], str] | None:
+    """The newest merged pull request of a task, with its verdict."""
+    from tasks.pr_cleanup import _is_its_own
+
+    for number in sorted(named, reverse=True):
+        pr = await gh.call("GET", f"/pulls/{number}")
+        if pr.get("merged_at") and _is_its_own(pr, named[number]):
+            comments = await gh.pages(f"/issues/{number}/comments")
+            verdict = _passed_verdict(comments, gh.repo.split("/")[0], pr["head"]["sha"])
+            return (pr, verdict) if verdict else None
+    return None
+
+
+async def _settle(gh: Any, store: Any, workflow: Any, task_id: str, pr: dict[str, Any], verdict: str) -> bool:
+    from tasks.store import _ts_to_float
+
+    task, version = await store.get_with_version(task_id)
+    if task is None or task.status not in _OPEN or _wanted_again(task, _ts_to_float(pr["merged_at"])):
+        return False
+    if task.status is TaskStatus.IN_PROGRESS and not task.pending_agent_run:
+        return False  # an agent works on it at this moment
+    url = f"https://github.com/{gh.repo}/pull/{pr['number']}"
+    _finish(workflow, task, url, verdict, pr["head"]["sha"])
+    return await store.update_if(task, version)
+
+
+async def settle_one(gh: Any, store: Any, workflow: Any) -> str | None:
+    """Finish one open task whose own pull request was merged; says which."""
+    from tasks.approval_notice import awaits_execution_approval
+    from tasks.pr_cleanup import _reported
+
+    lookups = 0
+    for task, named in await _reported(store, gh.repo):
+        if task.status not in _OPEN or awaits_execution_approval(task):
+            continue
+        if lookups >= _MAX_LOOKUPS:
+            break
+        lookups += len(named)
+        found = await _merged(gh, named)
+        if found and await _settle(gh, store, workflow, task.task_id, *found):
+            return f"#{found[0]['number']} was merged: task {task.task_id} is done"
+    return None
