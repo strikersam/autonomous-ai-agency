@@ -1,3 +1,6 @@
+# NEXT_ACTION — updated 2027-01-01 (daily routine, branch `claude/upbeat-goodall-28q419`)
+
+**What shipped (PR open):** `POST /api/diagnostics/fix` with `clear_cooldowns` failed on every call (`asyncio.run` inside the server loop) and returned the exception text; it now works and hides it. Tests: `tests/test_doctor_clear_cooldowns.py`. Open items: the 2026-12-26 list below. New one: `restart_ollama` and `restart_background` in `handlers/diagnostics.py` still block the event loop and return exception text.
 # NEXT_ACTION — updated 2026-12-31 (paid audits, branch `paid-audit-checkout`)
 
 **State:** the €199 audit checkout works in test mode behind `AUDIT_PAYMENTS_ENABLED`, off by default (Company → Paid audits, `/v6/audits`). Known limits: public GitHub repositories only; no emails, invoices or public page. **Next:** the operator shows the sample report to 5–10 businesses, sets `PAYPAL_SANDBOX_CLIENT_ID`/`_SECRET` on Altare for a sandbox payment, and asks an accountant about the Partita IVA. Real payments need a registered seller, a PayPal Business account and a separate reviewed change.
