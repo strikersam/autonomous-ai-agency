@@ -186,11 +186,29 @@ async def test_one_known_site_that_is_down_stays_while_a_new_one_is_added(world)
     ("Ghostcorp", "ghostcorp.com", "<p>Welcome to ghostcorp.com</p>", False),
     ("Booking.com", "booking.com", "<title>Booking.com | Hotels</title>", True),
     ("Booking.com", "booking.com", '<a href="https://www.booking.com/x">Hi</a> info@booking.com', False),
+    ("Booking.com", "booking.com", '<meta property="og:site_name" content="Booking.com">', True),
+    ("Crew AI", "crew.ai", "<title>Crew AI - agents for teams</title>", True),
+    ("Crew AI", "crew.ai", "<title>crew.ai</title><h1>Welcome to crew.ai</h1>", False),
+    ("Ghostcorp.com", "ghostcorp.com", "<title>ghostcorp.com. Coming soon</title>", False),
+    ("Ghostcorp.com", "ghostcorp.com", "<h1>404: ghostcorp.com could not be found</h1>", False),
+    ("Ghostcorp.com", "ghostcorp.com", '<script>{"domain":"ghostcorp.com"}</script>', False),
     ("Booking.com", "booking.com", "<h1>booking.com is for sale</h1>", False),
     ("Crew AI", "crewai.com", "<title>CrewAI &amp; friends</title> crewai.com", True),
 ])
 def test_a_page_must_name_the_competitor_itself(name, host, page, named):
     assert market_watch._names(page, name, host) is named
+
+
+@pytest.mark.parametrize("piece", ["www.", "<title ", "<title>", "<meta ", "<meta og:site_name ",
+                                   "domain ", "a.", "&amp;"])
+@pytest.mark.parametrize("name", ["Booking.com", "Booking"])
+def test_a_hostile_page_cannot_keep_the_server_busy(name, piece):
+    import time
+
+    page = piece * (400_000 // len(piece))
+    started = time.process_time()
+    assert market_watch._names(page, name, "booking.com") is False
+    assert time.process_time() - started < 3
 
 
 async def test_an_old_shop_keyword_a_person_changed_stays(world):

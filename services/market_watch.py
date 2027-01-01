@@ -35,6 +35,11 @@ _LLM_S = 120.0
 _NO_NEWS = "feed parsed but contained no entries"
 _FOR_SALE = re.compile(r"\b(buy|own|purchase) this domain\b|\bdomain( name)?\b[^.<]{0,60}\b(for sale|parked)\b"
                        r"|\bparked (domain|free)\b")
+# Every repeat is limited: an outside page must not keep the server busy.
+_SITE_NAME = re.compile(r"<meta\b[^<>]{0,300}\bog:site_name\b[^<>]{0,300}>")
+_TITLES = re.compile(r"<(?:title|h1|h2)\b[^<>]{0,300}>([^<]{1,300})")
+_NO_SITE = re.compile(r"\b(?:coming soon|under construction|welcome to|not (?:be )?found|40[34]|"
+                      r"index of|default page)\b")
 
 _PROPOSE = (
     "You research markets. From the company record name its closest real competitors (existing "
@@ -168,16 +173,23 @@ def _plain(text: str) -> str:
     return re.sub(r"[\W_]+", "", text.casefold())
 
 
+def _titled(page: str, name: str) -> bool:
+    """For a name like its address (Booking.com): an empty page repeats the address too, so only the
+    declared site name counts, or a title or heading that says more than the address."""
+    if any(name in _plain(found) for found in _SITE_NAME.findall(page)):
+        return True
+    return any(name in _plain(t) and _plain(t) != name and not _NO_SITE.search(t) for t in _TITLES.findall(page))
+
+
 def _names(page: str, name: str, host: str) -> bool:
     """The page names the competitor, and not only by repeating its own address."""
     page = html.unescape(page).casefold()
     if _FOR_SALE.search(page) or f"{host} is for sale" in page:
         return False
-    if _plain(name) == _plain(host):  # called like its address (Booking.com): links and mail addresses do not count
-        page = re.sub(rf"(?://|www\.|@)(?:[\w-]+\.)*{re.escape(host)}", " ", page)
-    else:
-        page = page.replace(host, " ")
-    return len(_plain(name)) > 1 and _plain(name) in _plain(page)
+    if _plain(name) == _plain(host):
+        return _titled(page, _plain(name))
+    return len(_plain(name)) > 1 and _plain(name) in _plain(page.replace(host, " "))
+
 
 
 def _answers(name: str, host: str) -> bool | None:
