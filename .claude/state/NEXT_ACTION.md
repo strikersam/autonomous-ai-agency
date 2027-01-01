@@ -1,3 +1,7 @@
+# NEXT_ACTION — updated 2027-01-01 (handover to other agents)
+
+**Start here:** [`docs/handoff/2027-01-01-agency-robustness.md`](../../docs/handoff/2027-01-01-agency-robustness.md). It lists the open pull requests and the next robustness and autonomy tasks in order, with files, checks and what needs the owner.
+
 # NEXT_ACTION — updated 2026-12-31 (paid audits, branch `paid-audit-checkout`)
 
 **State:** the €199 audit checkout works in test mode behind `AUDIT_PAYMENTS_ENABLED`, off by default (Company → Paid audits, `/v6/audits`). Known limits: public GitHub repositories only; no emails, invoices or public page. **Next:** the operator shows the sample report to 5–10 businesses, sets `PAYPAL_SANDBOX_CLIENT_ID`/`_SECRET` on Altare for a sandbox payment, and asks an accountant about the Partita IVA. Real payments need a registered seller, a PayPal Business account and a separate reviewed change.
