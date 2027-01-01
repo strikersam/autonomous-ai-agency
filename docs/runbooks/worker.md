@@ -85,11 +85,21 @@ STORAGE_BACKEND=sqlite python worker_main.py
 
 ---
 
+## What the web process does when the worker runs the tasks
+
+With `RUN_BACKGROUND_IN_WEB=false` the web process starts no task, CEO cycle or schedule. Buttons
+on the board and "Run now" put the task in the queue; the worker takes it at its next look (a few
+seconds). Schedules are read from the database every 15 seconds on both sides. The Doctor row
+"Task worker" comes from a note the worker writes every 30 seconds and fails after 3 silent minutes.
+**With the worker down, no task runs.** To go back, set `RUN_BACKGROUND_IN_WEB=true` and stop the
+worker; the run lease in the database keeps a task from running twice in between.
+
 ## Graceful shutdown
 
-The worker handles `SIGTERM` (Render sends this before stopping a service) and
-`SIGINT` (Ctrl-C).  It stops the dispatcher, waits for the current task to
-finish, then exits cleanly.  Average shutdown time: <5 s.
+On `SIGTERM` or `SIGINT` the worker starts no new task, waits up to `WORKER_FINISH_MINUTES` (0) for
+the running ones, and then stops. A task that takes longer goes on later from its last finished step.
+The host must wait longer than that before it kills the process (`stop_grace_period` in
+`deploy/hoody/worker.yml`; Render allows 30 seconds).
 
 ---
 

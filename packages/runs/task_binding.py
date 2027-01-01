@@ -268,6 +268,21 @@ async def mark(binding: TaskRunBinding | None, state: RunState, reason: str | No
                     exc_info=True)
 
 
+async def add_usage(binding: TaskRunBinding | None, tokens: int, cost_usd: float) -> None:
+    """Add this attempt's model usage to the bound run. Never raises."""
+    if binding is None or not binding.recording or binding.fenced or not (tokens or cost_usd):
+        return
+    try:
+        run = await binding.store.get(binding.run_id)  # type: ignore[union-attr,arg-type]
+        if run is None:
+            return
+        usage = {**run.usage, "tokens": int(run.usage.get("tokens") or 0) + tokens,
+                 "cost_usd": round(float(run.usage.get("cost_usd") or 0.0) + cost_usd, 6)}
+        await binding.store.update(run.run_id, {"usage": usage}, token=binding.token)  # type: ignore[union-attr]
+    except Exception:
+        log.warning("run ledger: could not record usage for run %s", binding.run_id, exc_info=True)
+
+
 async def guard(binding: TaskRunBinding | None, work: Awaitable[T]) -> T:
     """Await *work*, but stop it the moment the lease is lost (``FencedOut``) or a cancel
     is requested (``RunCancelled``)."""

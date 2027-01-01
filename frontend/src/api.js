@@ -412,6 +412,8 @@ export const listCompanies = (params = {}) => API.get('/api/company', { params }
 export const createCompany = (data) => API.post('/api/company', data);
 export const getCompany = (id) => API.get(`/api/company/${id}`);
 export const updateCompany = (id, data) => API.patch(`/api/company/${id}`, data);
+export const getMarket = (id) => API.get(`/api/company/${id}/market`);
+export const refreshMarket = (id) => API.post(`/api/company/${id}/market/refresh`);
 export const getCompanyGraph = (id) => API.get(`/api/company/${id}/graph`);
 export const syncCompanyGraph = (id) => API.post(`/api/company/${id}/graph/sync`);
 export const scanWebsite = (id, url) => API.post(`/api/company/${id}/scan/website`, { website_url: url });
@@ -459,6 +461,23 @@ export async function downloadSeoExport(companyId, auditId, fmt) {
   const a = document.createElement('a');
   a.href = url;
   a.download = `seo-audit-${auditId}-${fmt}.${ext}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+// Paid-audit checkout, test mode (backend/audit_orders_router.py)
+export const getAuditCheckout = () => API.get('/api/audit-orders');
+export const createAuditOrder = (order) => API.post('/api/audit-orders', order);
+export const payAuditOrder = (id) => API.post(`/api/audit-orders/${id}/pay`);
+export const rerunAuditOrder = (id) => API.post(`/api/audit-orders/${id}/rerun`);
+export async function downloadAuditReport(id) {
+  const resp = await API.get(`/api/audit-orders/${id}/report`, { responseType: 'blob' });
+  const url = window.URL.createObjectURL(resp.data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${id}.pdf`;
   document.body.appendChild(a);
   a.click();
   a.remove();

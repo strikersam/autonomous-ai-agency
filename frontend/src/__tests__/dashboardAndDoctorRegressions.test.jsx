@@ -24,6 +24,9 @@ import { DoctorScreen } from '../v5/screens/DoctorScreen';
 
 const idle = { loading: false, error: null };
 
+// The technical cards load only once "System details" is open.
+beforeEach(() => localStorage.setItem('home_details_open', '1'));
+
 describe('DashboardScreen open tasks', () => {
   test('excludes every terminal status, including wont_do', () => {
     const tasks = [
@@ -136,6 +139,7 @@ describe('DashboardScreen matches the Tasks board approval gate', () => {
     const gated = [
       { task_id: 'g1', title: 'Parked at gate', status: 'todo', requires_approval: true },
       { task_id: 'g2', title: 'Gated, off the first page', status: 'todo', requires_approval: true },
+      { task_id: 'g3', title: 'The reviewer decides', status: 'todo', requires_approval: true, approval_by: 'agency' },
     ];
     useSafeData.mockReturnValue([
       { tasks: { tasks }, gated: { tasks: gated } },
@@ -148,6 +152,7 @@ describe('DashboardScreen matches the Tasks board approval gate', () => {
     const needsYou = screen.getByRole('region', { name: 'Needs you' });
     expect(within(needsYou).getByText('Parked at gate')).toBeInTheDocument();
     expect(within(needsYou).getByText('Gated, off the first page')).toBeInTheDocument();
+    expect(within(needsYou).queryByText('The reviewer decides')).not.toBeInTheDocument();
     expect(within(needsYou).queryByText('Approved and running')).not.toBeInTheDocument();
     expect(within(needsYou).queryByText('Approved and shipped')).not.toBeInTheDocument();
     // The running task is open work, as on the board's Running column.
@@ -198,6 +203,30 @@ describe('DashboardScreen gate totals beyond the 50-row gate list', () => {
   });
 });
 
+describe('DashboardScreen main model', () => {
+  const home = (checks) => {
+    useSafeData.mockReturnValue([
+      { health: { status: 'ok' }, doctor: { checks }, providers: { providers: [{ name: 'Home PC', default_model: 'qwen4', is_default: true }] } },
+      new Proxy({}, { get: () => idle }),
+      vi.fn(),
+    ]);
+    render(<DashboardScreen />);
+    const more = screen.queryByRole('button', { name: /system details|more details|show details/i });
+    if (more) fireEvent.click(more);
+  };
+
+  test('stays healthy when only a fallback is out of credit', () => {
+    home([{ id: 'brain_providers', status: 'warn' }, { id: 'main_model', status: 'pass' }]);
+    expect(screen.getByText('Healthy')).toBeInTheDocument();
+    expect(screen.queryByText('Degraded')).not.toBeInTheDocument();
+  });
+
+  test('is degraded when the main model does not answer', () => {
+    home([{ id: 'brain_providers', status: 'warn' }, { id: 'main_model', status: 'warn' }]);
+    expect(screen.getByText('Degraded')).toBeInTheDocument();
+  });
+});
+
 describe('DashboardScreen brain outage', () => {
   const render_ = (brain) => {
     useSafeData.mockReturnValue([
@@ -216,11 +245,11 @@ describe('DashboardScreen brain outage', () => {
     });
     expect(screen.getByRole('status')).toHaveTextContent(/Your team cannot work/);
     expect(screen.getByRole('status')).toHaveTextContent(/Inference privacy mode/);
-    expect(screen.queryByText(/Everything is running/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Your team is working/)).not.toBeInTheDocument();
   });
 
-  test('keeps "Everything is running" while providers can serve', () => {
+  test('says the team is working while providers can serve', () => {
     render_({ status: 'pass', detail: '12/12 brain providers usable' });
-    expect(screen.getByRole('status')).toHaveTextContent(/Everything is running/);
+    expect(screen.getByRole('status')).toHaveTextContent(/Your team is working/);
   });
 });

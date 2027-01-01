@@ -392,6 +392,10 @@ class Settings:
         # are open, it queues no work that would open another one. 0 = no limit.
         self.agency_max_open_prs_raw: str = os.environ.get("AGENCY_MAX_OPEN_PRS", "5")
 
+        # AGENCY_DELIVERY_REVIEW — the CEO checks each cycle whether work reaches Done,
+        # and orders the repair of what stops it (agent/ceo_supervision.py).
+        self.agency_delivery_review: str = os.environ.get("AGENCY_DELIVERY_REVIEW", "true").lower()
+
         # AGENCY_STATE_PERSISTENCE_ENABLED — mirror the per-user token ledger,
         # sticky approval grants and the tool-output offload store into the
         # shared DB so they survive restarts and hold across workers. Default on.
@@ -781,6 +785,10 @@ class Settings:
             return min(3600, max(60, int(self.agency_cycle_timeout_sec_raw.strip())))
         except (TypeError, ValueError):
             return 900
+
+    @property
+    def is_agency_delivery_review_enabled(self) -> bool:
+        return self.agency_delivery_review.strip() in {"1", "true", "yes", "on"}
 
     @property
     def agency_max_open_prs(self) -> int:

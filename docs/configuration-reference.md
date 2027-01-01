@@ -372,6 +372,10 @@ The same view for Altare, which hosts the backend since 2026-12. Guide:
 | `ALTARE_OPS_INTERVAL_SECONDS` | `600` | Poll interval, floored at 60s. Live Platform control. |
 | `AGENCY_DEPLOY_HOOK_SECRET_URL` | (empty) | **Secret, env-only.** Altare deploy hook (Deployments → Deploy hooks), https only. The running build calls it when a merge is not live after ten minutes. |
 | `DEPLOY_CATCHUP_ENABLED` | `true` | Repeat dropped deploys on/off. Live Platform control. Dormant without `AGENCY_DEPLOY_HOOK_SECRET_URL`. |
+| `DEPLOY_WAIT_FOR_TASKS` | `false` | Deploy a merge only when no task is running. Live Platform control. Needs `AGENCY_DEPLOY_HOOK_SECRET_URL` and "When you push: Do nothing" in Altare ([setup](altare-mcp.md#deploys-that-wait-for-running-tasks)). |
+| `DEPLOY_MAX_WAIT_MINUTES` | `60` | Deploy after this long even if a task still runs (1 to 720). Live Platform control. |
+| `WORKER_FINISH_MINUTES` | `0` | Worker only, environment only: how long a stopping `worker_main.py` waits for its running tasks (0 to 720). Docker's `stop_grace_period` must be longer. |
+| `RUN_BACKGROUND_IN_WEB` | `true` | `false` on the web service when a separate worker runs the tasks; the web process then starts no task, CEO cycle or schedule itself. Deploy wiring, environment only. |
 
 ## Browser automation for agents
 
@@ -765,6 +769,7 @@ to `internal_agent`. Full runbook: [`runbooks/prime-agent.md`](runbooks/prime-ag
 | `AGENCY_PROXY_URL` | `http://localhost:8000` | Base URL serving `/v1/chat/completions` (`proxy.py`) |
 | `AGENCY_CYCLE_TIMEOUT_SEC` | `900` | Seconds one CEO cycle may take before it is cancelled and its new work is lost; clamped to 60–3600, an unreadable value means 900. Raise it when the brain is a busy local model. Also a live Platform control |
 | `AGENCY_MAX_OPEN_PRS` | `5` | While this many of the agency's own pull requests (`agent/*`) are open, the CEO and the portfolio queue no work that would open another one; fixes for failing tests and security go on. Drafts, pull requests labelled `needs-human` and those opened more than three days ago do not count. Clamped to 0–50, 0 = no limit, an unreadable value means 5. Also a live Platform control |
+| `AGENCY_DELIVERY_REVIEW` | `true` | Each CEO cycle checks whether tasks reach Done and what stops them. When one known cause stopped at least three tasks in 48 hours, it orders one repair of it, at most every three days. The daily Telegram digest carries the same facts. Also a live Platform control |
 | `AGENCY_TICK_MINUTES` | `60` | How often the CEO loop assesses state and creates work — the single biggest driver of LLM call volume (each tick can materialise tasks that then plan). Default 60 (it was 15, and 5 before that): Render's free plan includes only 5 GB of outbound bandwidth a month and the workspace was suspended at 6.9 GB on 2026-11-16, and on a rate-limited free-tier brain a fast cadence self-inflicts the provider serialization behind `planning: TimeoutError`. Adjustable from **Platform Controls → Autonomy**; lower it once you have paid capacity. Takes effect on the next restart. |
 | `PROXY_API_KEY` | (unset) | **Secret.** Bearer token the extension sends to that proxy |
 
@@ -793,6 +798,18 @@ Promotes a repeated failure lesson into a standing instruction stored in
 | `HARNESS_SPEC_MAX_CHARS` | `1200` | Cap on the injected prompt block |
 
 ---
+
+## Paid audits (test mode)
+
+Read by `packages/config/storefront_settings.py`. Only PayPal's sandbox can be reached; there is no
+setting for real payments.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `AUDIT_PAYMENTS_ENABLED` | `false` | Take new audit orders and (test) payments. Finished reports and paid audits are not affected. Also in Settings → Platform controls. |
+| `AUDIT_PRICE_EUR` | `199` | Price of one website audit in whole euros. Also in Settings → Platform controls. |
+| `PAYPAL_SANDBOX_CLIENT_ID` | unset | Client id of a PayPal **sandbox** app. Unset: payments are simulated. |
+| `PAYPAL_SANDBOX_CLIENT_SECRET` | unset | Secret of the same sandbox app. Set it in the host's environment only. |
 
 ## Bounty hunter
 

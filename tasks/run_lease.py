@@ -20,6 +20,7 @@ import uuid
 from typing import Any
 
 from services.shared_state import claim as _shared_claim, release as _shared_release
+from tasks import deploy_hold
 
 log = logging.getLogger("qwen-proxy")
 
@@ -41,6 +42,9 @@ async def claim_task_run_token(store: Any, task_id: str, run_id: str | None = No
 
     ``0`` means claimed without a fencing token (a store with no token support).
     """
+    if deploy_hold.active():
+        log.info("Task %s stays in the queue: a deploy is waiting for the running tasks", task_id)
+        return None
     if _durable(store):
         return await _claim_durable(store, task_id, run_id)
     if not await _shared_claim(f"task:active:{task_id}", ttl=int(_RUN_LEASE_TTL_S)):
@@ -74,6 +78,12 @@ def held_token(task_id: str) -> int | None:
     """The fencing token this process holds for *task_id*, or ``None``."""
     held = _local_claims.get(task_id)
     return held[0] if held is not None and held[0] else None
+
+
+def claimed_here() -> set[str]:
+    """Ids of the tasks this process holds a live claim on (stores with a durable lease)."""
+    now = time.monotonic()
+    return {task_id for task_id, (_, expiry) in _local_claims.items() if expiry > now}
 
 
 def pin_local_claim(task_id: str) -> None:

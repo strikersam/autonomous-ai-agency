@@ -300,6 +300,20 @@ async def test_what_a_person_does_while_the_model_thinks_stands(world, monkeypat
     assert not world.mgr.active_sprints() and (await world.store.get(task.task_id)).sprint_id is None
 
 
+@pytest.mark.parametrize("fields, running", [
+    ({}, True), ({"pending_agent_run": True}, False),
+    ({"pending_agent_run": True, "rerun_requested": True}, True),
+    ({"requires_approval": True}, False), ({"requires_approval": True, "execution_approved": True}, True),
+])
+async def test_only_work_an_agent_has_counts_as_running(world, fields, running):
+    fields = {"pending_agent_run": False, **fields}
+    task = Task(owner_id="system", title="T", status=TaskStatus.IN_PROGRESS, **fields)
+    await world.store.create(task)
+    sprint = sprint_planner._new_sprint(NOW)
+    assert await sprint_planner._assign(world.store, task, sprint) is not running
+    assert sprint_team.standup(sprint, [task], NOW)[0].endswith("1 running" if running else "0 running, 1 waiting")
+
+
 async def test_left_over_work_keeps_to_the_capacity_in_later_cycles(world):
     for n in range(10):
         await _add(world, f"Tidy module {n}")

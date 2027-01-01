@@ -29,6 +29,7 @@ from tasks.models import (
     VerificationRequest,
     inherit_goal,
 )
+from services.process_role import worker_does_the_work
 from tasks.midrun import arm_run
 from tasks.service import TaskRuleError, TaskWorkflowService
 from tasks.service import TaskExecutionCoordinator
@@ -183,6 +184,9 @@ def _get_workflow(request: Request) -> TaskWorkflowService:
 
 
 def _queue_task_execution(background_tasks: BackgroundTasks, request: Request, task_id: str) -> None:
+    """Run a saved, queued task now; with a separate worker, its next look at the queue does."""
+    if worker_does_the_work():
+        return
     background_tasks.add_task(
         TaskExecutionCoordinator(
             store=_get_store(request),
@@ -261,6 +265,20 @@ def _reviewer(task: Task) -> dict[str, str]:
     from tasks.review_autopilot import agency_reviews
 
     return {"review_by": "agency" if agency_reviews(task) else "person"}
+
+
+def _gated(task: Task) -> dict[str, str]:
+    """Who decides whether a parked task may run: ``approval_by`` is "agency" while the reviewer does.
+
+    Needs the task's log, which the board's lists leave out.
+    """
+    from packages.config.autonomy_limits import kill_switch_engaged
+    from tasks.approval_notice import awaits_execution_approval
+    from tasks.service import reviewer_decides
+
+    if not awaits_execution_approval(task):
+        return {}
+    return {"approval_by": "agency" if reviewer_decides(task) and not kill_switch_engaged() else "person"}
 
 
 def _listed(task: Task) -> dict[str, Any]:
@@ -397,13 +415,13 @@ async def tasks_awaiting_approval(request: Request, user: Any = Depends(_current
     if not _is_admin(user):
         uid = _user_id(user)
         tasks = [task for task in tasks if task.owner_id == uid]
-    return {"tasks": [_listed(task) for task in tasks]}
+    return {"tasks": [{**_listed(task), **_gated(task)} for task in tasks]}
 
 
 @task_router.get("/{task_id}")
 async def get_task(task_id: str, request: Request, user: Any = Depends(_current_user)) -> dict[str, Any]:
     task, _, _ = await _load_task(request, task_id, user)
-    return {"task": {**task.as_dict(), **_reviewer(task)}}
+    return {"task": {**task.as_dict(), **_reviewer(task), **_gated(task)}}
 
 
 @task_router.patch("/{task_id}")

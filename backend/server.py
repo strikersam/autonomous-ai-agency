@@ -74,6 +74,7 @@ from packages.ai.router import (
     extract_openai_text,
 )
 from langfuse_obs import emit_chat_observation
+from packages.ai import usage_ledger
 from runtimes.api import runtime_router
 from router import get_router as _get_model_router
 from runtimes.manager import get_runtime_manager
@@ -1864,6 +1865,7 @@ async def lifespan(app_: "FastAPI"):
     except Exception as exc:  # noqa: BLE001
         log.warning("Platform control overrides not applied: %s", exc)
 
+    companion_tasks: list = []
     if run_background_in_web():
         # Shares warmup_deadline with bootstrap/reliability-hooks/cache-warm
         # rather than getting its own fresh budget: this step runs Hermes
@@ -1890,10 +1892,13 @@ async def lifespan(app_: "FastAPI"):
             "RUN_BACKGROUND_IN_WEB=false — background services skipped "
             "(expected: dedicated worker process is running)"
         )
+        from services import web_companion
+
+        companion_tasks = await web_companion.start(SCHEDULER, _task_store_for_background())
 
     # FreeBuff Telegram bot — optionally run inside this web process so a single
     # free-tier service can host both the API and the phone-control bot.
-    extra_tasks = _start_in_web_bot_tasks()
+    extra_tasks = _start_in_web_bot_tasks() + companion_tasks
 
     # SAM realtime voice worker (LiveKit) — same single-service philosophy:
     # run SAM's ears/voice inside the web process. Safe no-op when the
@@ -1951,37 +1956,11 @@ async def lifespan(app_: "FastAPI"):
         # agency creates tasks from GitHub issues on every cycle, and without
         # dedup at the store level, the same issue gets a new task each cycle.
         try:
-            from tasks.automation import other_run_of_same_schedule
-            from tasks.store import get_task_store
-            store = get_task_store()
-            all_tasks = await store.list_all(limit=10_000)
-            seen_source: dict[str, str] = {}
-            seen_title_source: dict[str, Any] = {}
-            deleted = 0
-            for t in all_tasks:
-                # Dedup by source_id (highest priority — Charter G3)
-                sid = t.source_id or ""
-                if sid:
-                    if sid in seen_source:
-                        await store.delete(t.task_id)
-                        deleted += 1
-                        continue
-                    seen_source[sid] = t.task_id
-                # Dedup by title + source (catches tasks without source_id
-                # but with the same title from the same origin)
-                title_key = f"{t.title}|{t.source or ''}"
-                newer = seen_title_source.get(title_key)
-                if (newer and t.status.value in ("todo", "blocked")
-                        and not other_run_of_same_schedule(t, newer)):
-                    # Only delete duplicates that are still pending — keep
-                    # completed/failed ones for history
-                    await store.delete(t.task_id)
-                    deleted += 1
-                    continue
-                seen_title_source[title_key] = t
+            from tasks.startup_dedupe import delete_repeated_tasks
+
+            deleted, total = await delete_repeated_tasks()
             if deleted > 0:
-                log.info("Startup task dedup: deleted %d duplicate tasks (of %d total)",
-                         deleted, len(all_tasks))
+                log.info("Startup task dedup: deleted %d duplicate tasks (of %d total)", deleted, total)
         except Exception as exc:
             log.warning("Startup task dedup failed (non-fatal): %s", exc)
 
@@ -2195,6 +2174,10 @@ async def lifespan(app_: "FastAPI"):
         _t.cancel()
     if bg is not None:
         await bg.stop()
+    else:
+        from services import web_companion
+
+        web_companion.stop(SCHEDULER)
 
 
 app = FastAPI(title=f"{APP_LABEL} — {APP_TAGLINE}", version=__version__, lifespan=lifespan)
@@ -5318,25 +5301,27 @@ async def call_llm(
         provider = _fallback_local_provider_record()
     provider_type = str(provider.get("type") or "openai-compatible")
     started_at = datetime.now(timezone.utc)
+    who = {k: (observation or {}).get(k) for k in ("email", "department", "task_name")}
     try:
         router, policy, primary_provider = await _build_provider_router(
             primary_provider_id=str(provider.get("provider_id") or "") or None,
             allow_commercial_fallback_once=allow_commercial_fallback_once,
         )
-        result = await router.chat_completion(
-            {
-                "model": model
-                or primary_provider.get("default_model")
-                or provider.get("default_model")
-                or OLLAMA_MODEL,
-                "messages": messages,
-                "temperature": temperature,
-                "stream": False,
-            },
-            max_retries=max_retries,
-            provider_timeout_sec=provider_timeout_sec,
-            allow_commercial_fallback=policy["allow_commercial_fallback"],
-        )
+        with usage_ledger.identity(**who):
+            result = await router.chat_completion(
+                {
+                    "model": model
+                    or primary_provider.get("default_model")
+                    or provider.get("default_model")
+                    or OLLAMA_MODEL,
+                    "messages": messages,
+                    "temperature": temperature,
+                    "stream": False,
+                },
+                max_retries=max_retries,
+                provider_timeout_sec=provider_timeout_sec,
+                allow_commercial_fallback=policy["allow_commercial_fallback"],
+            )
         response_payload = result.response.json()
         response_text = extract_openai_text(response_payload)
         if observation:
@@ -5359,6 +5344,7 @@ async def call_llm(
                         "attempt_count": len(result.attempts),
                     },
                     task_name=str(observation.get("task_name") or "chat completion"),
+                    record_local=False,  # the router's cost hook stored it
                 )
             except Exception as exc:
                 log.warning("Langfuse emit failed for hosted chat: %s", exc)
@@ -5392,15 +5378,16 @@ async def call_llm(
                 failover_chat_completion,
             )
 
-            fo = await failover_chat_completion(
-                {
-                    "model": model or OLLAMA_MODEL,
-                    "messages": messages,
-                    "temperature": temperature,
-                    "stream": False,
-                },
-                timeout_sec=provider_timeout_sec,
-            )
+            with usage_ledger.identity(**who):
+                fo = await failover_chat_completion(
+                    {
+                        "model": model or OLLAMA_MODEL,
+                        "messages": messages,
+                        "temperature": temperature,
+                        "stream": False,
+                    },
+                    timeout_sec=provider_timeout_sec,
+                )
         except BrainFailoverExhausted as failover_exc:
             log.exception(
                 "LLM provider fallback exhausted, brain-failover chain also "
@@ -7506,32 +7493,22 @@ def _period_cutoff(period: str) -> datetime:
     return datetime.fromtimestamp(0, tz=timezone.utc)
 
 
+def _usage_scope(user: dict) -> str | None:
+    """The email whose calls *user* may see; ``None`` means everyone's (admins, power users)."""
+    if str(user.get("role", "user")) in {"admin", "power_user"}:
+        return None
+    return str(user.get("email") or "unknown user")
+
+
 async def _load_local_metrics_since(cutoff: datetime) -> list[dict]:
     """Load local_metrics docs since cutoff. Works with both MongoDB and SQLite."""
     docs: list[dict] = []
+    await usage_ledger.flush()
     try:
         col = get_db().local_metrics
         backend = os.environ.get("STORAGE_BACKEND", "mongo").lower()
         if backend == "sqlite":
-            # SQLite: use find() with a Python-side filter — SQLiteStore
-            # stores timestamps as ISO strings, so we compare via >=.
-            cutoff_iso = cutoff.isoformat() if hasattr(cutoff, 'isoformat') else str(cutoff)
-            all_docs = col.find({}) if hasattr(col, 'find') else []
-            # SQLiteStore.find returns a list (not a cursor)
-            if hasattr(all_docs, 'to_list'):
-                all_docs = await all_docs.to_list(length=100000)
-            elif not isinstance(all_docs, list):
-                all_docs = list(all_docs)
-            for doc in all_docs:
-                ts = doc.get("timestamp")
-                if ts is None:
-                    continue
-                # Compare as strings (ISO format sorts correctly)
-                ts_str = ts.isoformat() if hasattr(ts, 'isoformat') else str(ts)
-                if ts_str >= cutoff_iso:
-                    docs.append(doc)
-            # Sort by timestamp
-            docs.sort(key=lambda d: str(d.get("timestamp", "")))
+            docs = (await usage_ledger.sqlite_rows(col, cutoff))[::-1]
         else:
             # MongoDB: use the cursor with $gte
             cursor = col.find({"timestamp": {"$gte": cutoff}}).sort("timestamp", 1)
@@ -7549,6 +7526,11 @@ async def _load_local_metrics_since(cutoff: datetime) -> list[dict]:
 def _to_dt(value: object) -> Optional[datetime]:
     if isinstance(value, datetime):
         return value.astimezone(timezone.utc)
+    if isinstance(value, str):  # SQLite stores timestamps as ISO strings
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+        except ValueError:
+            return None
     return None
 
 
@@ -7560,10 +7542,8 @@ async def observability_savings(
 ):
     cutoff = _period_cutoff(period)
     docs = await _load_local_metrics_since(cutoff)
-    user_role = str(user.get("role", "user"))
-    user_email = user.get("email")
-    if user_role not in {"admin", "power_user"} and user_email:
-        docs = [doc for doc in docs if doc.get("email") == user_email]
+    if own := _usage_scope(user):
+        docs = [doc for doc in docs if doc.get("email") == own]
 
     total_saved = round(sum(float(doc.get("cost_usd") or 0.0) for doc in docs), 4)
     total_tokens = sum(int(doc.get("prompt_tokens") or 0) + int(doc.get("completion_tokens") or 0) for doc in docs)
@@ -7651,10 +7631,8 @@ async def observability_savings(
 async def observability_usage(period: str = "month", user: dict = Depends(get_current_user)):
     cutoff = _period_cutoff(period)
     docs = await _load_local_metrics_since(cutoff)
-    user_role = str(user.get("role", "user"))
-    user_email = user.get("email")
-    if user_role not in {"admin", "power_user"} and user_email:
-        docs = [doc for doc in docs if doc.get("email") == user_email]
+    if own := _usage_scope(user):
+        docs = [doc for doc in docs if doc.get("email") == own]
 
     by_model: dict[str, dict] = {}
     for doc in docs:
@@ -7669,7 +7647,7 @@ async def observability_usage(period: str = "month", user: dict = Depends(get_cu
     requests_24h = 0
     try:
         day_cutoff = _period_cutoff("day")
-        requests_24h = len([doc for doc in await _load_local_metrics_since(day_cutoff) if user_role in {"admin", "power_user"} or doc.get("email") == user_email])
+        requests_24h = len([doc for doc in await _load_local_metrics_since(day_cutoff) if own is None or doc.get("email") == own])
     except Exception:
         requests_24h = len(docs)
 
@@ -7835,51 +7813,14 @@ async def observability_metrics(user: dict = Depends(get_current_user)):
     """Fetch basic usage metrics from the local_metrics collection."""
     now = datetime.now(timezone.utc)
     day_ago = now - timedelta(days=1)
+    own = _usage_scope(user)
 
-    # 24h Aggregation
-    pipeline = [
-        {"$match": {"timestamp": {"$gte": day_ago}}},
-        {
-            "$group": {
-                "_id": None,
-                "total_requests": {"$sum": 1},
-                "total_tokens": {
-                    "$sum": {"$add": ["$prompt_tokens", "$completion_tokens"]}
-                },
-                "total_savings_usd": {"$sum": "$cost_usd"},
-            }
-        },
-    ]
+    await usage_ledger.flush()
     col = get_db().local_metrics
     backend = os.environ.get("STORAGE_BACKEND", "mongo").lower()
     if backend == "sqlite":
-        # SQLite: no $aggregate support — compute summary in Python
-        all_docs = col.find({}) if hasattr(col, 'find') else []
-        if hasattr(all_docs, 'to_list'):
-            all_docs = await all_docs.to_list(length=100000)
-        elif not isinstance(all_docs, list):
-            all_docs = list(all_docs)
-        day_cutoff = datetime.now(timezone.utc) - timedelta(days=1)
-        day_cutoff_iso = day_cutoff.isoformat()
-        recent_docs = []
-        total_requests = 0
-        total_tokens = 0
-        total_savings = 0.0
-        for doc in all_docs:
-            ts = doc.get("timestamp")
-            ts_str = ts.isoformat() if hasattr(ts, 'isoformat') else str(ts)
-            if ts_str >= day_cutoff_iso:
-                total_requests += 1
-                total_tokens += int(doc.get("prompt_tokens") or 0) + int(doc.get("completion_tokens") or 0)
-                total_savings += float(doc.get("cost_usd") or 0.0)
-                recent_docs.append(doc)
-        summary = {
-            "total_requests": total_requests,
-            "total_tokens": total_tokens,
-            "total_savings_usd": round(total_savings, 6),
-        }
-        # Recent activity (last 10, sorted by timestamp desc)
-        recent_docs.sort(key=lambda d: str(d.get("timestamp", "")), reverse=True)
+        recent_docs = await usage_ledger.sqlite_rows(col, day_ago, own)
+        summary = usage_ledger.summarise(recent_docs)
         recent = []
         for m in recent_docs[:10]:
             m["_id"] = str(m.get("_id", ""))
@@ -7888,18 +7829,12 @@ async def observability_metrics(user: dict = Depends(get_current_user)):
             recent.append(m)
     else:
         # MongoDB: use aggregate pipeline
-        cursor = col.aggregate(pipeline)
-        agg = await cursor.to_list(length=1)
-        summary = (
-            agg[0]
-            if agg
-            else {"total_requests": 0, "total_tokens": 0, "total_savings_usd": 0}
-        )
-        summary.pop("_id", None)
+        cursor = col.aggregate(usage_ledger.group_pipeline(day_ago, own))
+        summary = usage_ledger.summarise(await cursor.to_list(length=1000))
 
         # Recent activity
         recent = []
-        async for m in col.find({}).sort("timestamp", -1).limit(10):
+        async for m in col.find({"email": own} if own else {}).sort("timestamp", -1).limit(10):
             m["_id"] = str(m["_id"])
             m["timestamp"] = m["timestamp"].isoformat()
             recent.append(m)
@@ -7921,20 +7856,15 @@ async def observability_traces(
     Falls back to an empty list when Langfuse is not configured (local-only mode).
     """
     traces: list[dict] = []
+    own = _usage_scope(user)
+    scope = {"email": own} if own else {}
+    await usage_ledger.flush()
     try:
         col = get_db().local_metrics
         backend = os.environ.get("STORAGE_BACKEND", "mongo").lower()
         if backend == "sqlite":
-            # SQLite: load all, sort in Python, apply skip+limit
-            all_docs = col.find({}) if hasattr(col, 'find') else []
-            if hasattr(all_docs, 'to_list'):
-                all_docs = await all_docs.to_list(length=100000)
-            elif not isinstance(all_docs, list):
-                all_docs = list(all_docs)
-            # Sort by timestamp descending
-            all_docs.sort(key=lambda d: str(d.get("timestamp", "")), reverse=True)
-            # Apply skip + limit
-            limited = all_docs[offset:offset + max(1, min(limit, 200))]
+            page = max(1, min(limit, 200))
+            limited = await col.find(scope).sort("created_at", -1).skip(offset).limit(page).to_list(length=page)
             for m in limited:
                 m["_id"] = str(m.get("_id", ""))
                 if hasattr(m.get("timestamp"), "isoformat"):
@@ -7943,7 +7873,7 @@ async def observability_traces(
         else:
             # MongoDB: use cursor with sort/skip/limit
             cursor = (
-                col.find({})
+                col.find(scope)
                 .sort("timestamp", -1)
                 .skip(offset)
                 .limit(max(1, min(limit, 200)))
@@ -8664,6 +8594,7 @@ async def autonomy_status() -> dict[str, object]:
         ("improvement_loop", "agent.improvement_loop", "get_improvement_loop"),
         ("trend_watcher", "agent.trend_watcher", "get_trend_watcher"),
     )
+    from services.process_role import worker_does_the_work
     loops: dict[str, bool] = {}
     for name, module_path, getter_name in loop_specs:
         running = False
@@ -8677,6 +8608,15 @@ async def autonomy_status() -> dict[str, object]:
         except Exception:  # pragma: no cover - defensive
             running = False
         loops[name] = running
+
+    if worker_does_the_work():  # they run there, when it reports at all
+        try:
+            from services.worker_status import health as worker_health
+
+            alive = (await asyncio.wait_for(worker_health(), timeout=5))[0] != "fail"
+            loops = dict.fromkeys(loops, alive)
+        except Exception as exc:  # noqa: BLE001 - the probe still answers
+            log.warning("autonomy_status: worker status not read: %s", type(exc).__name__)
 
     running_count = sum(1 for v in loops.values() if v)
     if not brain["configured"]:
@@ -8763,7 +8703,7 @@ async def autonomy_status() -> dict[str, object]:
     import time as _time_mod
     global _autonomy_bg_task
     _testing = os.environ.get("TESTING", "").lower() == "true"
-    if (not _testing) and (_autonomy_bg_task is None or _autonomy_bg_task.done()) and        (_time_mod.time() - _autonomy_bg_last_run > 30):
+    if (not _testing) and not worker_does_the_work() and (_autonomy_bg_task is None or _autonomy_bg_task.done()) and        (_time_mod.time() - _autonomy_bg_last_run > 30):
         try:
             _autonomy_bg_task = asyncio.create_task(_autonomy_bg_cycle())
         except Exception:
@@ -9094,6 +9034,11 @@ async def autonomy_tick(request: Request) -> dict[str, object]:
         result["ceo"] = {"triggered": False, "skipped": "kill switch engaged"}
         result["dispatch"] = {"skipped": "kill switch engaged"}
         return result
+    from services.process_role import worker_does_the_work
+    if worker_does_the_work():
+        result["ceo"] = {"triggered": False, "skipped": "the worker does this"}
+        result["dispatch"] = {"skipped": "the worker runs the tasks"}
+        return result
 
     # 1. Fire CEO cycle — but SKIP if there are already pending tasks to execute.
     # The CEO cycle takes 10-15s, which eats the tick's timeout and leaves no
@@ -9335,6 +9280,7 @@ async def health():
     # Build identity, so a deploy can be verified instead of assumed. Both are
     # public facts (the version is in the repo, the SHA is a public commit) —
     # nothing here is a secret, which is what keeps /api/health unauthenticated.
+    from packages.config.deploy_settings import deploys_when_quiet
     from tasks.pr_upkeep import may_merge_now
     from version import __version__ as _app_version, deployed_commit
     return {
@@ -9346,6 +9292,8 @@ async def health():
         "version": _app_version,
         # None when the host didn't stamp a commit — "unknown", not "mismatch".
         "commit": deployed_commit(),
+        # deploy-backend.yml then waits for the running tasks instead of asking for a deploy.
+        "deploys_when_quiet": deploys_when_quiet(),
         # Backward compat: old frontend code checks health.mongo.
         # Keep it as an alias so existing dashboards don't show "MongoDB Down"
         # when the backend is actually SQLite (which is healthy).
@@ -9423,7 +9371,7 @@ async def scheduler_tick(request: Request):
                 continue
             if next_run.tzinfo is None:
                 next_run = next_run.replace(tzinfo=timezone.utc)
-            if next_run <= now:
+            if next_run <= now and scheduler.fires_on_cron:
                 try:
                     scheduler.trigger(job.job_id)
                     fired.append(job.job_id)
@@ -10700,6 +10648,42 @@ class _DoctorCheck(BaseModel):
     explanation: Optional[str] = None
 
 
+async def _agents_doctor_check() -> _DoctorCheck:
+    """The agent runtimes here or, with a separate worker, that worker's own report."""
+    from services.process_role import worker_does_the_work
+
+    remote = worker_does_the_work()
+    check_id, label = ("worker", "Task worker") if remote else ("runtimes", "Agent runtimes")
+    try:
+        if remote:
+            from services.worker_status import health
+
+            status, detail = await asyncio.wait_for(health(), timeout=5)
+        else:
+            runtimes = get_runtime_manager().list_runtimes()
+            running = sum(1 for rt in runtimes if rt.get("available", False))
+            status = "pass" if running > 0 else "warn"
+            detail = f"{running}/{len(runtimes)} runtimes available" if runtimes else "No runtimes registered"
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must never 500
+        log.exception("Doctor check query failed")
+        status, detail = "warn", f"Could not query ({type(exc).__name__}); see server logs."
+    return _DoctorCheck(id=check_id, category="Runtime", label=label, status=status, detail=detail)
+
+
+def _main_model_check(main: dict, others: int) -> _DoctorCheck:
+    """The operator's chosen model on its own: an empty fallback says nothing about it."""
+    ok = main["ok"]
+    instead = "a fallback answers" if others else "no fallback can answer either"
+    return _DoctorCheck(
+        id="main_model",
+        category="Provider",
+        label="Main AI model",
+        status="pass" if ok else "warn",
+        detail=f"{main['id']} takes requests" if ok else f"{main['id']} takes no requests now; {instead}",
+        explanation=None if ok else "See the brain failover chain for what can answer instead.",
+    )
+
+
 class _DoctorReport(BaseModel):
     ready: bool
     summary: str
@@ -11110,6 +11094,8 @@ async def get_public_doctor() -> _DoctorReport:
             detail=brain_detail,
             explanation=brain_fix,
         ))
+        if brain.get("main"):
+            checks.append(_main_model_check(brain["main"], usable))
     except Exception as exc:  # noqa: BLE001 — a diagnostic must never 500
         log.exception("Doctor check query failed")
         checks.append(_DoctorCheck(
@@ -11121,26 +11107,7 @@ async def get_public_doctor() -> _DoctorReport:
         ))
 
     # 4. Runtime health
-    try:
-        mgr = get_runtime_manager()
-        runtimes = mgr.list_runtimes()
-        running = sum(1 for rt in runtimes if rt.get("available", False))
-        checks.append(_DoctorCheck(
-            id="runtimes",
-            category="Runtime",
-            label="Agent runtimes",
-            status="pass" if running > 0 else "warn",
-            detail=f"{running}/{len(runtimes)} runtimes available" if runtimes else "No runtimes registered",
-        ))
-    except Exception as exc:
-        log.exception("Doctor check query failed")
-        checks.append(_DoctorCheck(
-            id="runtimes",
-            category="Runtime",
-            label="Agent runtimes",
-            status="warn",
-            detail=f"Could not query ({type(exc).__name__}); see server logs.",
-        ))
+    checks.append(await _agents_doctor_check())
 
     # 4b. Langfuse — so a broken trace export is visible without logging in
     checks.append(await _langfuse_doctor_check())
@@ -11554,6 +11521,10 @@ log.info("v4 Dashboard API mounted at /v4")
 from services.company_graph_store import get_company_graph_store
 import backend.company_api as company_api_module
 app.include_router(company_api_module.router)
+import backend.market_api as market_api_module  # noqa: E402
+app.include_router(market_api_module.router)
+import backend.home_api as home_api_module  # noqa: E402
+app.include_router(home_api_module.router)
 
 # Connector catalogue API (packages/integrations/connector_registry.py) --- the
 # first step toward a Zapier/Make-style connector catalogue. Admin-only; the
@@ -11572,6 +11543,13 @@ try:
     app.include_router(seo_api_module.router)
 except Exception as _seo_err:  # noqa: BLE001 - SEO API must not block startup
     log.warning("SEO audit API not mounted: %s", _seo_err, exc_info=True)
+
+# Paid-audit checkout, test mode, admin-only (services/audit_orders.py)
+try:
+    from backend.audit_orders_router import build_audit_orders_router
+    app.include_router(build_audit_orders_router(get_current_user))
+except Exception as _audit_orders_err:  # noqa: BLE001 - must not block startup
+    log.warning("Audit orders API not mounted: %s", _audit_orders_err, exc_info=True)
 
 # CRISPY Workflow Engine API (workflow/api.py) --- previously built but never
 # mounted, so its 13 endpoints and the hard `awaiting_approval` gate were

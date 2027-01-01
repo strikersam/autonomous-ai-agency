@@ -64,7 +64,7 @@ def _run(tmp_path: Path, *, live: str, hook: str = "https://hook.test/secret-par
     if os.name == "nt" or not all(map(shutil.which, ("bash", "jq", "timeout"))):
         pytest.skip("needs a Unix bash, jq and timeout")
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+    bin_dir.mkdir(parents=True)
     for name, body in {
         "curl": _CURL,
         "sleep": "#!/bin/sh\n",
@@ -149,6 +149,15 @@ def test_a_late_merge_gets_the_full_time_and_its_own_request(tmp_path: Path) -> 
     done, fired = _run(tmp_path, live=OLD, works=False, expected=EARLIER, moves_after=14)
     assert (done.returncode, fired) == (1, 2), done.stdout
     assert done.stdout.count("still the old build") == 14 + 40
+
+
+def test_a_backend_that_deploys_itself_is_given_time_and_never_asked(tmp_path: Path) -> None:
+    """It waits for its running tasks; a request from here would cut them off."""
+    body = '{"commit":"%s","deploys_when_quiet":true}' % OLD
+    done, fired = _run(tmp_path, live=NEW, odd=(130, body))
+    assert (done.returncode, fired) == (0, 0), done.stdout
+    done, fired = _run(tmp_path / "never", live=OLD, odd=(999, body))
+    assert (done.returncode, fired) == (1, 0), done.stdout
 
 
 def test_the_check_reads_the_altare_backend() -> None:

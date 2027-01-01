@@ -723,6 +723,8 @@ def record_usage(
     tag: str = "untagged",
     label: str | None = None,
     cache_write_extra: float = 0.0,
+    latency_ms: int = 0,
+    persist: bool = True,
 ) -> None:
     """Record token usage for *model* (fire-and-forget, never raises).
 
@@ -733,6 +735,8 @@ def record_usage(
     see ``cost_for_tokens`` for how providers discount them.
     ``label`` is an optional project / billing-group label; ``None`` falls back
     to the ``COST_ATTRIBUTION_LABEL`` control, read at call time.
+    ``persist=False`` keeps the call out of the stored usage ledger, for a path
+    that writes its own row.
     """
     global _total_calls, _total_cost_usd
     try:
@@ -750,8 +754,31 @@ def record_usage(
                         prompt_tokens, completion_tokens, tag, cost)
             view["calls"] += 1
             view["cost"] += cost
+        if persist:
+            from packages.ai import usage_ledger
+
+            usage_ledger.record(model, prompt_tokens, completion_tokens, provider_id=provider_id,
+                                latency_ms=latency_ms, spend_usd=cost, tag=tag)
     except Exception as exc:
         log.debug("cost_tracker.record_usage error (ignored): %s", exc)
+
+
+def record_anthropic_usage(
+    model: str, provider_id: str, reply: Any, *, latency_ms: int = 0,
+) -> tuple[int, int]:
+    """Record a native Anthropic reply (SDK object or JSON body); returns its token counts."""
+    usage = reply.get("usage") if isinstance(reply, dict) else getattr(reply, "usage", None)
+    if not isinstance(usage, dict):
+        dump = getattr(usage, "model_dump", None)
+        usage = dump() if callable(dump) else {
+            k: getattr(usage, k, 0) for k in ("input_tokens", "output_tokens")}
+    usage = usage if isinstance(usage, dict) else {}
+    prompt, cached = anthropic_prompt_tokens(usage), cached_prompt_tokens(usage)
+    completion = _usage_int(usage.get("output_tokens"))
+    record_usage(model, provider_id=provider_id, prompt_tokens=prompt, completion_tokens=completion,
+                 cached_tokens=cached, cache_write_extra=cache_write_surcharge_tokens(usage),
+                 latency_ms=latency_ms)
+    return prompt, completion
 
 
 def _snapshot(models: dict, tags: dict, calls: int, cost: float) -> dict[str, Any]:
