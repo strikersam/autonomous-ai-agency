@@ -107,6 +107,7 @@ class QuietDeploy:
             self._leave(asked, "this build was started after it")
         elif before != live:  # not put here by this module: a rollback, or the first start
             self._leave(before or master, "this build was started after it")
+            await _save(live=live, asked=self._skip, accepted=True)  # a restart skips the same one only
         self._started = True
 
     def _leave(self, commit: str, why: str) -> None:

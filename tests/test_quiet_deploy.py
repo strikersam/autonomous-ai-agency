@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -212,6 +213,16 @@ async def test_a_merge_that_lands_before_the_rolled_back_build_looks_is_deployed
 OLDEST = "9" * 40
 
 
+async def test_a_first_start_behind_master_still_deploys_the_next_merge_after_a_restart(world):
+    world.master = NEW  # skipped: nobody knows why this build is behind
+    await _rounds(world, QuietDeploy(), 3)
+    await _rounds(world, QuietDeploy(), 3)
+    assert world.fired == []
+    world.master = NEWER
+    await _rounds(world, QuietDeploy(), 2)
+    assert world.fired == [NEWER]
+
+
 async def test_a_build_that_crashed_at_start_stays_away_after_a_rollback_further_back(world):
     deploy = QuietDeploy()
     await deploy.check()
@@ -352,7 +363,7 @@ async def test_switched_off_while_a_merge_waits_the_repeat_takes_over(world, mon
         if rounds == 20:
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(deploy_catchup.asyncio, "sleep", sleep)
+    _replace_sleep(monkeypatch, sleep)
     with pytest.raises(KeyboardInterrupt):
         await deploy_catchup.deploy_catchup_loop()
     assert world.fired == [NEW]
@@ -375,10 +386,15 @@ async def test_while_switched_off_the_loop_clears_the_note_and_still_repeats(wor
         if rounds == 20:
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(deploy_catchup.asyncio, "sleep", sleep)
+    _replace_sleep(monkeypatch, sleep)
     with pytest.raises(KeyboardInterrupt):
         await deploy_catchup.deploy_catchup_loop()
     assert world.fired == [NEW] and bool(world.saved) is disk_full
+
+
+def _replace_sleep(monkeypatch, sleep) -> None:
+    """In this module only: tasks that other tests left behind sleep on the same event loop."""
+    monkeypatch.setattr(deploy_catchup, "asyncio", SimpleNamespace(sleep=sleep))
 
 
 def _accept(world: _World):
@@ -459,7 +475,7 @@ async def test_the_repeat_runs_only_while_switched_off(monkeypatch, on):
     monkeypatch.setenv("DEPLOY_WAIT_FOR_TASKS", str(on))
     monkeypatch.setattr(QuietDeploy, "check", lambda self: note("quiet"))
     monkeypatch.setattr(deploy_catchup.DeployCatchup, "check", lambda self: note("catchup"))
-    monkeypatch.setattr(deploy_catchup.asyncio, "sleep", stop)
+    _replace_sleep(monkeypatch, stop)
     with pytest.raises(KeyboardInterrupt):
         await deploy_catchup.deploy_catchup_loop()
     assert used == (["quiet"] if on else ["quiet", "catchup"])

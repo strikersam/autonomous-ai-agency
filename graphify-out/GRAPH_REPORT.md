@@ -1,7 +1,7 @@
 # Graph Report - quiet-deploys  (2027-01-01)
 
 ## Corpus Check
-- 1455 files · ~1,637,282 words
+- 1455 files · ~1,637,294 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 135 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `77ae7f00`
+- Built from commit: `f95f6fb0`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1337,13 +1337,11 @@
 5. `get_db()` - 106 edges
 6. `get_task_store()` - 102 edges
 7. `TaskStore` - 85 edges
-8. `TaskWorkflowService` - 84 edges
-9. `RunRecord` - 84 edges
+8. `RunRecord` - 84 edges
+9. `TaskWorkflowService` - 84 edges
 10. `TaskSpec` - 81 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `What it does` --references--> `run_code()`  [INFERRED]
-  docs/altare-mcp.md → agent/code_mode.py
 - `1. Register Runtimes` --references--> `AgentDefinition`  [INFERRED]
   docs/runbooks/agent-runtime-setup.md → agents/store.py
 - `Using Runtimes in AgentRunner` --references--> `AgentDefinition`  [INFERRED]
@@ -1352,6 +1350,8 @@
   docs/render-mcp.md → packages/integrations/render_mcp.py
 - `Root causes (not symptoms)` --references--> `AgentRunner`  [INFERRED]
   docs/architecture/agency-core-audit-2026-05-22.md → agent/loop.py
+- `Key findings (so we don't re-investigate)` --references--> `AgentRunner`  [INFERRED]
+  docs/architecture/agency-core-progress.md → agent/loop.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -6041,17 +6041,17 @@ Nodes (4): Langfuse Issues, Langfuse shows "cost" as $0, No traces appearing in 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `cost_tracker.py`, `get_webhook_info`, `._dispatch_tool`, `KnowledgeScreen.jsx`, `useSafeData`, `NotificationDispatcher`, `AgentRunner`, `services/self_heal.py`, `company_api.py`, `probe_catalogues.py`, `portfolio_intelligence.py`, `telegram_bot.py`, `seo_api.py`, `_env_int`, `_resume_approved_run`, `verification.py`, `MCPClient`?**
-  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **Why does `Settings` connect `Settings` to `typing`, `.is_render_ops_enabled`, `.denied_model_patterns`, `BrainConfig`, `.agency_state_persistence_enabled`, `.sam_avatar_visible_to`, `_env_int`, `REWRITE_PLAN.md — Phased Migration Strategy`, `._truthy`, `guard_enabled`, `protected_identities`, `Technical Debt Register — local-llm-server`, `.governance_auto_approve`, `.browser_automation_enabled`, `.agent_tool_output_offload`, `.agency_cycle_timeout_sec`, `.agent_max_explore_calls`, `.is_nemotron_thinking_enabled`, `ui_evidence.py`, `.governance_enabled`, `.model_auto_heal_enabled`, `.provider_auto_disable_reprobe_sec`, `.task_execution_timeout_sec`, `.agency_review_autopilot`, `.agency_max_open_prs`, `.agent_observation_max_chars`, `.browserbase_connect_url`, `.role_reasoning_effort_enabled`, `.anthropic_default_effort_value`, `.is_freellm_api_model_catalog_enabled`, `mcp_server/skills.py`?**
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.008937198067632851 - nodes in this community are weakly interconnected._
-- **Why does `Roadmap` connect `AgentJobRequest` to `Platform Guide — the full tour`, `useSafeData`?**
-  _High betweenness centrality (0.016) - this node is a cross-community bridge._
+- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `AgentSessionStore`, `backend/server.py`, `harness_spec.py`, `InternalAgentAdapter`, `MCPUnavailableError`, `proxy.py`, `judge_brief.py`, `github_tools.py`, `BrainConfig`, `internal_agent.py`, `failover_client.py`, `Agency Core — Progress & Resume Log`, `WorkspaceTools`, `loop.py`, `Competitor Analysis — Autonomous AI Agency`, `CEODispatcher`, `ContextPruner`, `direct_chat.py`, `prompts.py`, `empirical_verify.py`, `code_mode_mcp_router.py`, `pr_gate.py`, `RepoConnection`, `ceo_dispatcher.py`, `agent/code_mode_connectors.py`, `GitHubTools`, `TokenBudget`, `policy.py`, `Universality: case-coverage matrix`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `AgentJobRequest`, `get_enrichment`, `agent/__init__.py`, `write_gate.py`, `._dispatch_tool`, `EvidenceReport`, `ReactScratchpad`, `WorkflowOrchestrator`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **Should `task_binding.py` be split into smaller, more focused modules?**
   _Cohesion score 0.03540903540903541 - nodes in this community are weakly interconnected._
-- **Why does `useSafeData()` connect `useSafeData` to `DashboardScreen.jsx`, `AgentsScreen.jsx`, `ProvidersScreen.jsx`, `AgentJobRequest`, `KnowledgeScreen.jsx`?**
-  _High betweenness centrality (0.016) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `ai/router.py` to `cost_tracker.py`, `get_webhook_info`, `._dispatch_tool`, `KnowledgeScreen.jsx`, `useSafeData`, `NotificationDispatcher`, `AgentRunner`, `services/self_heal.py`, `company_api.py`, `probe_catalogues.py`, `portfolio_intelligence.py`, `telegram_bot.py`, `seo_api.py`, `_env_int`, `_resume_approved_run`, `verification.py`, `MCPClient`?**
+  _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `ChildOutcome` be split into smaller, more focused modules?**
   _Cohesion score 0.07957393483709273 - nodes in this community are weakly interconnected._
