@@ -1,38 +1,17 @@
 """Tests for agents/portfolio_intelligence.py — autonomous signal → initiative.
 
-Loads modules with a stubbed ``agents`` package so the heavy ``agents/__init__``
-chain is bypassed. All signals (GitHub, research) are injected — no network.
+All signals (GitHub, research) are injected — no network.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-import types
-from pathlib import Path
+import importlib
 
 import pytest
 
-ROOT = Path(__file__).parent.parent
+pi = importlib.import_module("agents.portfolio_intelligence")
 
-
-def _load(name: str, rel: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-if "agents" not in sys.modules or not hasattr(sys.modules.get("agents"), "__path__"):
-    pkg = types.ModuleType("agents")
-    pkg.__path__ = [str(ROOT / "agents")]
-    sys.modules["agents"] = pkg
-_load("agents.agile_sprints", "agents/agile_sprints.py")
-_load("agents.portfolio", "agents/portfolio.py")
-pi = _load("agents.portfolio_intelligence", "agents/portfolio_intelligence.py")
-
-InitiativeStatus = sys.modules["agents.portfolio"].InitiativeStatus
+InitiativeStatus = importlib.import_module("agents.portfolio").InitiativeStatus
 
 SAMPLE_TASKS = """# Active Task Tracker
 
