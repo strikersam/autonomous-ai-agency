@@ -31,6 +31,10 @@ task. Some earlier Done cards had neither. The open burn-in target is ten real o
    `python scripts/check_changelog_parity.py`, `python scripts/check_verification_rule.py`,
    `python agent/loop_registry.py audit --check`. The pre-push hook runs the full suite, which can
    take over 30 minutes. Let it finish; never use `--no-verify`.
+   If `frontend/` changed, also `npm test` and `npm run build` there. After a code change run
+   `graphify update .` and commit `graphify-out/GRAPH_REPORT.md` with it (rule 39).
+   Before touching a file named in rule 15, do the review in the `risky-module-review` skill. Stop and ask
+   the owner in the cases of rule 40.
 7. Have a **separate, fresh session** that did not write the change try to break it (rule 49).
    It posts this PR comment, with the full id of the newest commit:
    `Verdict: PASS <sha>`, `Verdict: PASS+NOTES <sha>` or `Verdict: FAIL <sha>`.
@@ -44,7 +48,7 @@ says yes to that PR. Tasks marked 🔒 do. Never edit that list to get around it
 likely reason why so little reached Done. Collect finished PRs and merge them close together.
 
 **Never:** enter, print or commit secrets; spend money; force-push; delete board tasks; retry many
-failed tasks at once; resume the suspended Render service (it runs an old version on the same database).
+failed tasks at once; resume the suspended Render service.
 
 **Conflicts.** Nearly every merge conflicts in the two changelogs. Keep both sides' lines, then run the
 parity check and confirm that `git diff origin/master -- CHANGELOG.md` shows only your own entry.
@@ -57,7 +61,7 @@ the last few hours: another session may still be on it.
 
 | Order | PR | State | What is left |
 |---|---|---|---|
-| P1 | #2373 🔒 tasks run in a separate worker | Passed its check at `8cfaec36`. **Owner approved the merge.** | Resolve conflicts with #2372 in the Home panel and its changelog lines (keep both sides), new verdict, merge. Changes nothing until R1 |
+| P1 | #2373 🔒 tasks run in a separate worker | Passed its check at `8cfaec36`. **Owner approved the merge.** | Conflicts with master: `backend/server.py`, `HomePanels.jsx`, both changelogs (keep both sides). Run the frontend tests and build, new verdict, merge. Changes nothing until R1 |
 | P2 | #2382 🔒 tasks from the "New task" form can open a PR | PASS+NOTES in its text, but no valid verdict on GitHub | Merge master, verdict, ask the owner. Then retry the board task "Credential rotation runbook": it should end with a PR |
 | P3 | #2381 🔒 clean-up of repeated tasks (draft) | **FAIL** at `5b755a46` | See below. Must be live before R1 |
 | P4 | #2368 🔒 Doctor "clear cooldowns" works | PASS+NOTES at `0ce0c33f` | Merge master, new verdict, ask the owner |
@@ -99,13 +103,16 @@ Done when each has a cause and either a fix PR or a reason to close it. P2 may a
 `github_close_issue` and `github_merge_pull_request`. `_dispatch_tool_unguarded` in `agent/loop.py` handles
 none of them, so an agent wastes steps on "Unsupported tool".
 Connect `github_get_issue` (the method is in `agent/github_tools.py`). Remove the merge tool from the
-prompt: agents may not merge. Remove the two that write, unless the owner wants them.
+prompt: agents may not merge. Remove the two that write, unless the owner wants them, and check the issue
+instruction at about line 80 of the same file. `tests/test_code_mode_connectors.py` expects the comment tool in
+the prompt, so update that test with the change.
 Done when a test compares every tool named in the prompt with what the dispatcher accepts.
 
-### R4. Scans ask for a GitHub issue that agents cannot create (confirmed)
-There is no tool to create an issue, yet the scan and "Health:" tasks ask for one, so the reviewer rejects
-them. Change those task texts to ask for the findings in the report. Search the schedule definitions for "issue".
-Done when a test checks that no scheduled task text asks for an issue.
+### R4. Three task texts ask for a GitHub issue that agents cannot create (confirmed)
+Agents have no tool to create an issue, so the reviewer can reject their work for it. The texts are the council
+review (`agent/agency.py`, about line 742), the release check (same file, about line 766) and the trend research
+(`agent/trend_watcher.py`, about line 950). Ask for the findings in the report instead, as the "Health:" text does.
+Done when a test checks that no task text the agency writes asks for a new issue.
 
 ### R5. Scans cannot read the company data (reported)
 `website-health-scan`, `company-graph-sync` and `stack-change-detection` got 401/403 from the API, so their
@@ -117,10 +124,10 @@ About 11 of 119 calls to the home model got no reply, mostly requests of 80-140 
 request size, duration and how it ended. Then shorten what goes in, or split it.
 Done when the cause is shown with numbers and a repeat of the measurement is clearly better.
 
-### R7. Work is lost when free providers run out (reported)
+### R7. Work is lost when free providers run out (reported; 🔒 if `tasks/service.py` changes)
 On 2027-01-01 Cerebras and Mistral answered 402, Groq 413 and 429, and only NVIDIA worked, so tasks ended
 Blocked with "brain capacity exhausted". Make such a task wait and go on by itself when a provider is back,
-without using up its tries. Look at `tasks/failed_retry.py` and `services/brain_failover.py` first; part of
+without using up its tries. Look at `_requeue_or_block_unavailable` in `tasks/service.py`, `tasks/failed_retry.py` and `services/brain_failover.py` first; part of
 this exists. Never switch to a paid provider. Done when a test with all providers down, then one back,
 ends in Done without a click.
 
@@ -187,21 +194,18 @@ Good first tasks. All confirmed in the code unless marked.
   so workflow approvals are not saved. Adding it also turns on restart recovery there: test that.
 - **S5** The dashboard API can approve a workflow run but not reject it. Telegram can, through
   `WorkflowOrchestrator.reject`. Add the endpoint with the same sign-in as approve, and a test.
-- **S6** `brain_availability_summary()` in `services/brain_failover.py` returns raw exception text. Return a
-  general message and log the detail (rule 27).
-- **S7** `docs/autonomy/AUTONOMY_CHARTER.md` says at the top that risky work pauses for Telegram approval. With
+- **S6** `docs/autonomy/AUTONOMY_CHARTER.md` says at the top that risky work pauses for Telegram approval. With
   full autonomy only spending does; `MASTER_PROMPT.md` already says so.
-- **S8** (reported) `runtimes/adapters/delivery.py` refuses default branches containing `+`, `#` or `@`.
-- **S9** (reported) Tests in `test_agent_delegation_edge.py` and `test_agent_free_brain.py` fail with
+- **S7** (reported) `runtimes/adapters/delivery.py` refuses default branches containing `+`, `#` or `@`.
+- **S8** (reported) Tests in `test_agent_delegation_edge.py` and `test_agent_free_brain.py` fail with
   `-n 4 --dist loadfile` because provider state leaks in from another file.
-- **S10** (reported) The portfolio board takes about 58 seconds to load. Measure, then fix the slowest query.
+- **S9** (reported) The portfolio board takes about 58 seconds to load. Measure, then fix the slowest query.
 
 ## Waiting for the owner
 
 1. Yes or no to merging #2382, and later #2381, #2368 and #2379.
 2. The secrets and the switch for the worker (R1).
 3. A dashboard sign-in for R2.
-4. Are the two customer quotes in `docs/index.html` real? If not, remove them.
 
 ## Known local test problems on the Windows PC
 
