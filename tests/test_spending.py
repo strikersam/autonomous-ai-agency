@@ -20,6 +20,7 @@ def _task(author: str, body: str, **kw) -> Task:
 
 @pytest.mark.parametrize("body", [
     "Customers can pay with PayPal again.",
+    "Visitors who can now pay by card see a receipt.",
     "Fixed: customers and guests can buy a gift card.",
     "Users were able to subscribe to the paid plan in the test.",
     "Changed `services/paid_plan.py` and its test.",
@@ -85,6 +86,13 @@ def test_a_report_about_the_product_is_no_purchase(author, body):
     "Hire a `freelancer`.",
     "NOT USEFUL: the free version is too small so get the paid plan.",
     "NOT USEFUL: only the paid plan works, take the paid plan.",
+    "Run `python scripts/add-credits.py --amount 200`.",
+    "Call tools/subscribe.js to get the plan.",
+    "For more visitors now buy ads.",
+    "Our clients can buy the licence for us.",
+    "To serve new users will buy a server.",
+    "Customers can pay buy the pro plan.",
+    "Customers can buy the paid plan provider we need.",
     "Fixed the limit, buy the pro plan now",
     "Reviewed the options and buy the pro plan",
     "Customers can subscribe, buy the paid plan for us",

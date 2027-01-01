@@ -773,22 +773,35 @@ _SPEND_RE = re.compile(
 _CUSTOMERS_BUY = re.compile(
     r"(?<!\bto )(?<!\bfor )(?<!\bask )(?<!\btell )(?<!\bget )"
     r"\b(?:customers?|visitors?|buyers?|shoppers?|guests?|users|clients|subscribers) "
-    r"(?:(?:can|could|may|might|will|would|cannot|can't|now|again|also|still|once|who|that|are|were|be|able|to) ){1,5}$",
+    r"(?:(?:who|that) )?(?:(?:now|again|also|still) )?"
+    r"(?:can|could|may|might|cannot|can't|(?:are|were|(?:will|would) be) able to) (?:(?:now|again|also|still|once) )?$",
     re.IGNORECASE)
-_ITS_OBJECT = re.compile(r"\w+ (?:(?:to|for|with) )?(?:(?:the|a|an|our) )?", re.IGNORECASE)  # "subscribe to the [paid plan]"
+_FOR_US = re.compile(r"\b(?:for us|we need|our behalf)\b", re.IGNORECASE)
+_ITS_OBJECT = re.compile(r"\w+ (?:(?:to|for|with) )?(?:the|a|an|our) ", re.IGNORECASE)  # "subscribe to the [paid plan]"
 # Whole sentences that can mean nothing else: what a page shows, and a tool that was turned down.
 _HARMLESS = re.compile(
     r"[\W_]*(?:(?:(?:i|we) )?(?:tested|checked|verified) that (?:the|our) (?:[a-z]{1,20} )?(?:page|screen|dialog|button|menu) "
     r"(?:shows|displays|lists) (?:the|a|our)|not useful[*_]*: [*_]*(?:it|this|the tool|the service) "
     r"(?:only )?(?:needs|requires|works with) (?:the|a|its)) paid (?:plan|version|tier|account)s?[\W_]*", re.IGNORECASE)
 _FILE_NAME = re.compile(r"\b[\w/-]{1,200}\.(?:py|jsx?|tsx?|md|html|css|json|ya?ml)\b")
+_STARTS = re.compile(r"\b(?:run|execute|call|start|launch|use|python3?|node|bash|sh)\W{1,3}$", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n")
+
+
+def _without_file_names(text: str) -> str:
+    """A file called paid_plan.py is no purchase, but running one that buys something may be."""
+    def name(found: re.Match[str]) -> str:
+        started = _STARTS.search(text[max(0, found.start() - 20):found.start()])
+        return found.group() if started or text[found.end():found.end() + 2] == " -" else "file"
+    return _FILE_NAME.sub(name, text)
 
 
 def _sentence_proposes(sentence: str) -> bool:
     if _HARMLESS.fullmatch(sentence[:300]) and len(sentence) <= 300:
         return False
     found = _SPEND_RE.search(sentence)
+    if found and _FOR_US.search(sentence):
+        return True
     harmless = None  # where the last purchase began that is only described
     while found:
         before = sentence[:found.start()]
@@ -803,7 +816,7 @@ def _sentence_proposes(sentence: str) -> bool:
 
 def _proposes(text: str) -> bool:
     """Whether an agent's report may propose to spend money. In doubt it does: then a person is asked."""
-    text = _FILE_NAME.sub("file", text)
+    text = _without_file_names(text)
     return bool(_SPEND_RE.search(text)) and any(_sentence_proposes(part) for part in _SENTENCE.split(text))
 
 
