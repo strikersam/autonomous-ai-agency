@@ -193,6 +193,13 @@ async def test_one_known_site_that_is_down_stays_while_a_new_one_is_added(world)
     ("Ghostcorp.com", "ghostcorp.com", "<h1>404: ghostcorp.com could not be found</h1>", False),
     ("Ghostcorp.com", "ghostcorp.com", '<script>{"domain":"ghostcorp.com"}</script>', False),
     ("Booking.com", "booking.com", "<h1>booking.com is for sale</h1>", False),
+    ("CrewAI", "crew.ai", "<title>CrewAI</title>", True),
+    ("CrewAI", "crew.ai", "<h1><span class='x'>CrewAI</span></h1>", True),
+    ("Character.AI", "character.ai", "<TITLE>Character.AI</TITLE>", True),
+    ("Ghostcorp.com", "ghostcorp.com", "<title>Ghostcorp.com</title>", False),
+    ("Ghostcorp.com", "ghostcorp.com", "<title>www.ghostcorp.com</title>", False),
+    ("Ghostcorp.com", "ghostcorp.com", "<h1>ghostcorp.com is launching soon</h1>", False),
+    ("Ghostcorp.com", "ghostcorp.com", "<h1>ghostcorp.com is registered at Namecheap</h1>", False),
     ("Crew AI", "crewai.com", "<title>CrewAI &amp; friends</title> crewai.com", True),
 ])
 def test_a_page_must_name_the_competitor_itself(name, host, page, named):
@@ -200,7 +207,7 @@ def test_a_page_must_name_the_competitor_itself(name, host, page, named):
 
 
 @pytest.mark.parametrize("piece", ["www.", "<title ", "<title>", "<meta ", "<meta og:site_name ",
-                                   "domain ", "a.", "&amp;"])
+                                   "domain ", "a.", "&amp;", "<span ", "<h1><span>"])
 @pytest.mark.parametrize("name", ["Booking.com", "Booking"])
 def test_a_hostile_page_cannot_keep_the_server_busy(name, piece):
     import time
@@ -319,3 +326,8 @@ async def test_the_api_starts_one_refresh_and_refuses_the_next(world, monkeypatc
 def test_the_market_endpoints_need_a_sign_in(client):
     assert client.get("/api/company/c1/market").status_code == 401
     assert client.post("/api/company/c1/market/refresh").status_code == 401
+
+
+def test_a_page_with_an_impossible_character_number_is_not_usable(world):
+    world.reach.pages = {"rival.com": "<title>Rival</title>&#" + "9" * 5_000 + ";"}
+    assert market_watch._answers("Rival", "rival.com") is None

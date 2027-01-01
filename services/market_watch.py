@@ -36,9 +36,11 @@ _NO_NEWS = "feed parsed but contained no entries"
 _FOR_SALE = re.compile(r"\b(buy|own|purchase) this domain\b|\bdomain( name)?\b[^.<]{0,60}\b(for sale|parked)\b"
                        r"|\bparked (domain|free)\b")
 # Every repeat is limited: an outside page must not keep the server busy.
-_SITE_NAME = re.compile(r"<meta\b[^<>]{0,300}\bog:site_name\b[^<>]{0,300}>")
-_TITLES = re.compile(r"<(?:title|h1|h2)\b[^<>]{0,300}>([^<]{1,300})")
-_NO_SITE = re.compile(r"\b(?:coming soon|under construction|welcome to|not (?:be )?found|40[34]|"
+_SITE_NAME = re.compile(r"<meta\b[^<>]{0,300}\bog:site_name\b[^<>]{0,300}>", re.IGNORECASE)
+_TITLES = re.compile(r"<(?:title|h1|h2)\b[^<>]{0,300}>([^<]{1,300})", re.IGNORECASE)
+_INLINE = re.compile(r"</?(?:span|strong|b|em|i|a|br|img)\b[^<>]{0,300}>", re.IGNORECASE)
+_NO_SITE = re.compile(r"\b(?:(?:coming|launching) soon|under construction|registered (?:at|with|by)|"
+                      r"welcome to|not (?:be )?found|40[34]|"
                       r"index of|default page)\b")
 
 _PROPOSE = (
@@ -173,23 +175,33 @@ def _plain(text: str) -> str:
     return re.sub(r"[\W_]+", "", text.casefold())
 
 
-def _titled(page: str, name: str) -> bool:
+def _says_more(title: str, host: str) -> bool:
+    """Whether a title is more than the address: another word, or the name as its owner writes it
+    ("CrewAI" on crew.ai, "Character.AI" on character.ai)."""
+    title = title.strip().removeprefix("www.")
+    if _plain(title) != _plain(host):
+        return not _NO_SITE.search(title.casefold())
+    return "." not in title or title.rpartition(".")[2].strip() != host.rpartition(".")[2]
+
+
+def _titled(page: str, host: str) -> bool:
     """For a name like its address (Booking.com): an empty page repeats the address too, so only the
     declared site name counts, or a title or heading that says more than the address."""
+    name = _plain(host)
     if any(name in _plain(found) for found in _SITE_NAME.findall(page)):
         return True
-    return any(name in _plain(t) and _plain(t) != name and not _NO_SITE.search(t) for t in _TITLES.findall(page))
+    return any(name in _plain(t) and _says_more(t, host) for t in _TITLES.findall(_INLINE.sub("", page)))
 
 
 def _names(page: str, name: str, host: str) -> bool:
     """The page names the competitor, and not only by repeating its own address."""
-    page = html.unescape(page).casefold()
+    raw = html.unescape(page)
+    page = raw.casefold()
     if _FOR_SALE.search(page) or f"{host} is for sale" in page:
         return False
     if _plain(name) == _plain(host):
-        return _titled(page, _plain(name))
+        return _titled(raw, host)
     return len(_plain(name)) > 1 and _plain(name) in _plain(page.replace(host, " "))
-
 
 
 def _answers(name: str, host: str) -> bool | None:
@@ -198,10 +210,10 @@ def _answers(name: str, host: str) -> bool | None:
 
     try:
         page = get_web_reach().safe_get(f"https://{host}/").text[:400_000]
+        return _names(page, name, host)  # also fails on a page with an impossible character number
     except Exception as exc:  # noqa: BLE001 - refused, unknown or broken: not a usable competitor
         log.debug("Market watch: %s not usable: %s", host, exc)
         return None
-    return _names(page, name, host)
 
 
 def _is_auto(entry: dict[str, Any]) -> bool:
