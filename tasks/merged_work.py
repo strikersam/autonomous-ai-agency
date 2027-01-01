@@ -28,7 +28,7 @@ _OPEN = (TaskStatus.TODO, TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW, TaskStat
 _VERDICT = re.compile(r"^[ \t*_\-]*verdict\W{0,4}[:\-]\W{0,4}(?P<word>PASS\+NOTES|PASS|FAIL)\b(?P<rest>[^\n]*)",
                       re.IGNORECASE | re.MULTILINE)
 _FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1", re.MULTILINE | re.DOTALL)
-_HEAD = re.compile(r"^Verified-head: ([0-9a-f]{40})[ \t]*$", re.MULTILINE)
+_HEAD = re.compile(r"^Verified-head:\s*([0-9a-f]{40})\s*$", re.MULTILINE)
 _SHA = re.compile(r"\b[0-9a-f]{40}\b")
 _MAX_LOOKUPS = 20  # pull requests per pass
 _AGAIN_SOON_S, _AGAIN_S = 600.0, 6 * 3600.0
@@ -75,13 +75,21 @@ def _finish(workflow: Any, task: Task, url: str, verdict: str, head: str) -> Non
     task.error_message = None
 
 
-async def _merged(gh: Any, named: dict[int, set[str]]) -> tuple[dict[str, Any], str] | None:
-    """The newest merged pull request of a task, with its verdict; raises while a newer one is open."""
+def _is_of(pr: dict[str, Any], task: Task, goals: set[str]) -> bool:
+    """Whether *task* opened *pr*. A copied report names it too, but the branch names its own task."""
     from tasks.pr_cleanup import _is_its_own
 
+    branch, own = str(pr["head"]["ref"]), f"agent/task-{task.task_id}"
+    if branch.startswith("agent/task-task_") and branch != own and not branch.startswith(f"{own}-"):
+        return False
+    return _is_its_own(pr, goals)
+
+
+async def _merged(gh: Any, task: Task, named: dict[int, set[str]]) -> tuple[dict[str, Any], str] | None:
+    """The newest merged pull request of a task, with its verdict; raises while a newer one is open."""
     for number in sorted(named, reverse=True):
         pr = await gh.call("GET", f"/pulls/{number}")
-        if not _is_its_own(pr, named[number]):
+        if not _is_of(pr, task, named[number]):
             continue
         if pr["state"] == "open":
             raise _LookSoon
@@ -93,14 +101,25 @@ async def _merged(gh: Any, named: dict[int, set[str]]) -> tuple[dict[str, Any], 
 
 
 async def _settle(gh: Any, store: Any, workflow: Any, task_id: str, pr: dict[str, Any], verdict: str) -> bool:
+    """Save the task as done under its run claim: no agent has it, and none can take it meanwhile."""
+    from tasks.run_lease import claim_task_run, release_task_run
+
+    if not await claim_task_run(store, task_id):
+        return False  # an agent works on it at this moment
+    try:
+        return await _save_done(gh, store, workflow, task_id, pr, verdict)
+    finally:
+        await release_task_run(store, task_id)
+
+
+async def _save_done(gh: Any, store: Any, workflow: Any, task_id: str, pr: dict[str, Any], verdict: str) -> bool:
     from tasks.store import _ts_to_float
 
     task, version = await store.get_with_version(task_id)
     if task is None or task.status not in _OPEN or _wanted_again(task, _ts_to_float(pr["merged_at"])):
         return False
-    running = task.status is TaskStatus.IN_PROGRESS and (not task.pending_agent_run or task.rerun_requested)
-    if running or await store._run_lease_live(task_id):  # the lease comes before the run's first save
-        return False  # an agent works on it at this moment
+    if task.status is TaskStatus.IN_PROGRESS and (not task.pending_agent_run or task.rerun_requested):
+        return False  # its run ended or broke off without saving; the reconciler decides
     url = f"https://github.com/{gh.repo}/pull/{pr['number']}"
     _finish(workflow, task, url, verdict, pr["head"]["sha"])
     return await store.update_if(task, version)
@@ -120,7 +139,7 @@ async def settle_one(gh: Any, store: Any, workflow: Any) -> str | None:
         lookups += len(named)
         _next_look[task.task_id] = time.time() + _AGAIN_S
         try:
-            found = await _merged(gh, named)
+            found = await _merged(gh, task, named)
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             _next_look[task.task_id] = time.time() + _AGAIN_SOON_S
             if not isinstance(exc, _LookSoon):

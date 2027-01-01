@@ -30,11 +30,12 @@ _WINDOW_S = 2 * _DAY
 _REPAIR_PAUSE_S = 3 * _DAY
 _MIN_TASKS = 3  # that one cause has to stop before a repair is ordered
 _LOOPS_AFTER = 6  # failed attempts in the window
-_SCAN = 1000
+_SCAN, _MAX_PAGES = 1000, 10
 _TITLE = "Repair the pipeline: "
 _CLOSED = {"done", "wont_do"}
 _REJECTED = "Independent verification failed."
-_REFUSED = "Not delivered: "  # runtimes/adapters/delivery.py
+# runtimes/adapters/delivery.py; internal_agent.py puts it behind the report of the run
+_REFUSED = re.compile(r"^Not delivered: ", re.MULTILINE)
 # agent/loop.py::_build_report opens with the goal, which can have many lines.
 _GOAL = re.compile(r"\A## Goal:.*?(?=^\*\*Applied steps:\*\*)", re.DOTALL | re.MULTILINE)
 _MAX_NOTES, _MAX_NOTE_CHARS = 10, 4000  # per task; the latest notes, and the start of each
@@ -119,7 +120,7 @@ def _failures(task: Any, since: float) -> list[str]:
 
     return [_GOAL.sub("", c.body) for c in task.comments or []
             if not is_human_actor(c.author) and _seconds(c.created_at) >= since
-            and (c.body.startswith((_REJECTED, _REFUSED)) or _FAILED_STEPS.search(c.body))]
+            and (c.body.startswith(_REJECTED) or _REFUSED.search(c.body) or _FAILED_STEPS.search(c.body))]
 
 
 def _count_causes(failures: dict[str, list[str]]) -> list[tuple[Cause, int, list[str]]]:
@@ -223,7 +224,13 @@ def repair_directive(found: Review, tasks: list[Any], make: Callable[..., Any], 
 async def _board() -> list[Any]:
     from tasks.store import get_task_store
 
-    return await get_task_store().list_all(limit=_SCAN, include_log=False)
+    found: dict[str, Any] = {}
+    for page in range(_MAX_PAGES):  # an old task can be finished today, so the newest are not enough
+        tasks = await get_task_store().list_all(limit=_SCAN, offset=page * _SCAN, include_log=False)
+        found |= {task.task_id: task for task in tasks}  # a task created meanwhile moves the pages
+        if len(tasks) < _SCAN:
+            break
+    return list(found.values())
 
 
 async def supervise(make: Callable[..., Any]) -> tuple[str, list[Any]]:

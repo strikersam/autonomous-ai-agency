@@ -71,6 +71,26 @@ def test_the_goal_of_a_failed_run_is_not_taken_for_its_cause():
     assert found.causes == []
 
 
+def test_a_refusal_behind_the_report_of_a_run_without_failed_steps_counts():
+    """runtimes/adapters/internal_agent.py adds it to the report in one comment."""
+    note = ("## Goal: Add a field\n**Applied steps:** 2/2\n\n"
+            "Not delivered: the change failed the pre-PR checks: no changelog entry")
+    [(cause, count, _)] = cs.review([_task(notes=[note])], now=NOW).causes
+    assert cause.name == "the pull request checks refuse the change" and count == 1
+
+
+async def test_an_old_task_finished_today_counts_on_a_board_of_any_size(monkeypatch):
+    monkeypatch.setattr(cs, "_SCAN", 3)
+    store = TaskStore()
+    await store.create(_task(title="old", status=TaskStatus.DONE, completed_at=NOW - HOUR, age_h=900))
+    for n in range(7):
+        await store.create(_task(title=f"new {n}", age_h=n))
+    monkeypatch.setattr("tasks.store.get_task_store", lambda: store)
+    tasks = await cs._board()
+    assert len(tasks) == len({t.task_id for t in tasks}) == 8
+    assert cs.review(tasks, now=NOW).done_day == 1
+
+
 def test_a_change_that_the_pull_request_checks_refuse_counts():
     note = "Not delivered: the change failed the pre-PR checks:\n- only a changelog line"
     [(cause, count, _)] = cs.review([_task(notes=[note])], now=NOW).causes

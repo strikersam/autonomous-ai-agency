@@ -9,7 +9,7 @@ import pytest
 
 from agent.loop import AgentRunner
 from agent.pr_gate import render_pr_body
-from tasks import merged_work, pr_upkeep
+from tasks import merged_work, pr_upkeep, run_lease
 from tasks.models import Task, TaskComment, TaskStatus
 from tasks.service import TaskWorkflowService
 from tasks.store import TaskStore
@@ -44,8 +44,8 @@ class FakeGitHub:
         return [] if path == "/pulls" else self.comments
 
 
-async def _settle(gh=None, *, status=TaskStatus.TODO, pending=True, extra=(), **fields) -> Task:
-    store = TaskStore()
+async def _settle(gh=None, *, status=TaskStatus.TODO, pending=True, extra=(), store=None, **fields) -> Task:
+    store = store or TaskStore()
     report = AgentRunner.__new__(AgentRunner)._build_report(GOAL, [], ["c1"], "https://github.com/acme/shop/pull/7")
     task = Task(owner_id="system", title="T", status=status, pending_agent_run=pending, error_message="old",
                 comments=[TaskComment(author="agent:dev", body=report, created_at=1.0), *extra], **fields)
@@ -67,6 +67,8 @@ async def test_an_open_task_with_a_merged_pull_request_is_done(status, fields):
 
 @pytest.mark.parametrize("comments", [
     [_said(f"Verified-head: {HEAD}\nVerdict: PASS")],
+    [_said(f"Verified-head:  {HEAD}\nVerdict: PASS")],
+    [_said(f"Verified-head:\t{HEAD} \nVerdict: PASS")],
     [_said("Verdict: FAIL"), _said(f"**Verdict:** PASS {HEAD}")]])
 async def test_every_form_the_merge_gate_accepts_counts(comments):
     assert (await _settle(FakeGitHub(*comments))).status is TaskStatus.DONE
@@ -167,9 +169,40 @@ async def test_a_running_task_with_another_run_asked_for_is_left_alone():
     assert task.status is TaskStatus.IN_PROGRESS and task.pending_agent_run
 
 
-async def test_a_task_whose_run_is_just_starting_is_left_alone(monkeypatch):
-    monkeypatch.setattr(TaskStore, "_run_lease_live", AsyncMock(return_value=True))
-    assert (await _settle()).status is TaskStatus.TODO
+class _WhileSettling(TaskStore):
+    """A dispatcher that tries to take the task right before it is saved as done."""
+
+    started: int | None = -1
+
+    async def update_if(self, task, version):
+        if task.status is TaskStatus.DONE:
+            self.started = await run_lease.claim_task_run_token(self, task.task_id)
+        return await super().update_if(task, version)
+
+
+async def test_no_run_starts_while_a_task_is_being_settled():
+    store = _WhileSettling()
+    task = await _settle(store=store)
+    assert store.started is None and task.status is TaskStatus.DONE
+    assert await run_lease.claim_task_run_token(store, task.task_id) is not None  # free again
+    await run_lease.release_task_run(store, task.task_id)
+
+
+async def test_a_task_whose_run_is_just_starting_is_left_alone():
+    store = TaskStore()
+    await run_lease.claim_task_run_token(store, "task_starting")
+    assert (await _settle(store=store, task_id="task_starting")).status is TaskStatus.TODO
+    assert await run_lease.claim_task_run_token(store, "task_starting") is None  # the run keeps its claim
+    await run_lease.release_task_run(store, "task_starting")
+
+
+@pytest.mark.parametrize("branch, done", [
+    ("agent/task-task_mine", True), ("agent/task-task_mine-2", True), ("agent/task-task_other", False),
+    ("agent/task-task_mine2", False), ("agent/old-name", True)])
+async def test_a_copied_report_does_not_finish_another_task(branch, done):
+    gh = FakeGitHub()
+    gh.pr["head"]["ref"] = branch
+    assert ((await _settle(gh, task_id="task_mine")).status is TaskStatus.DONE) is done
 
 
 async def test_the_upkeep_pass_runs_it_with_no_pull_request_open(monkeypatch):
