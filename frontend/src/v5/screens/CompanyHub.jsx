@@ -10,11 +10,14 @@ const KnowledgeScreen = React.lazy(() => import('./KnowledgeScreen'));
 const OnboardingScreen = React.lazy(() => import('./OnboardingScreen'));
 const ExecutiveAdvisoryScreen = React.lazy(() => import('./ExecutiveAdvisoryScreen'));
 
-const TABS = [
+const PaidAuditsScreen = React.lazy(() => import('./PaidAuditsScreen'));
+
+const ALL_TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'team', label: 'Your team' },
   { id: 'advisory', label: 'C-Suite' },
   { id: 'knowledge', label: 'Knowledge' },
+  { id: 'audits', label: 'Paid audits', adminOnly: true },
   { id: 'setup', label: 'Setup' },
 ];
 
@@ -27,7 +30,10 @@ const TABS = [
  * duplicated between them). Setup is a tab here, not a permanent nav entry.
  */
 export default function CompanyHub({ initialTab, onNavigate, isAdmin }) {
-  const [tab, setTab] = React.useState(TABS.some(t => t.id === initialTab) ? initialTab : 'overview');
+  const TABS = ALL_TABS.filter(t => isAdmin || !t.adminOnly);
+  const [chosen, setTab] = React.useState(initialTab);
+  // Derived, not stored: on a direct link the admin role arrives after the first render.
+  const tab = TABS.some(t => t.id === chosen) ? chosen : 'overview';
   useReportSub('company', tab);
   return (
     <div>
@@ -43,6 +49,7 @@ export default function CompanyHub({ initialTab, onNavigate, isAdmin }) {
         )}
         {tab === 'advisory' && <ExecutiveAdvisoryScreen isAdmin={isAdmin} />}
         {tab === 'knowledge' && <KnowledgeScreen />}
+        {tab === 'audits' && <PaidAuditsScreen onOpenSettings={() => onNavigate('controls')} />}
         {tab === 'setup' && <OnboardingScreen onComplete={() => setTab('overview')} isAdmin={isAdmin} />}
       </React.Suspense>
       </ErrorBoundary>
