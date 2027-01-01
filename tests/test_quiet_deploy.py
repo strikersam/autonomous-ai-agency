@@ -445,16 +445,21 @@ async def test_the_note_for_the_next_build_survives_in_the_settings_store(tmp_pa
 
 
 @pytest.mark.parametrize("on", [True, False])
-async def test_the_loop_uses_one_way_only(monkeypatch, on):
+async def test_the_repeat_runs_only_while_switched_off(monkeypatch, on):
+    """Switched off, the other one is called too, but only clears its note (see above)."""
     used: list[str] = []
 
     async def note(name: str) -> bool:
         used.append(name)
+        return False
+
+    async def stop(_seconds: float) -> None:
         raise KeyboardInterrupt
 
     monkeypatch.setenv("DEPLOY_WAIT_FOR_TASKS", str(on))
     monkeypatch.setattr(QuietDeploy, "check", lambda self: note("quiet"))
     monkeypatch.setattr(deploy_catchup.DeployCatchup, "check", lambda self: note("catchup"))
+    monkeypatch.setattr(deploy_catchup.asyncio, "sleep", stop)
     with pytest.raises(KeyboardInterrupt):
         await deploy_catchup.deploy_catchup_loop()
-    assert used == ["quiet" if on else "catchup"]
+    assert used == (["quiet"] if on else ["quiet", "catchup"])
