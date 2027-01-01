@@ -1,7 +1,7 @@
 # Graph Report - qwen-server-eval-fix  (2027-01-01)
 
 ## Corpus Check
-- 1453 files · ~1,635,661 words
+- 1453 files · ~1,635,671 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `d6bf7196`
+- Built from commit: `4c27834d`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -5957,17 +5957,17 @@ Nodes (16): _note_phase_end(), _note_phase_start(), _timed_phase(), note_phase_e
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `register_webhook` to `WorkspaceTools`, `cost_tracker.py`, `get_task_store`, `tasks/service.py`, `company_api.py`, `seo_api.py`, `Glyph`, `NotificationDispatcher`, `PortfolioManager`, `KnowledgeScreen.jsx`, `ai/router.py`, `probe_catalogues.py`, `telegram_bot.py`, `prompts.py`, `MCPClient`, `_env_int`, `._dispatch_tool`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+- **Why does `SQLiteStore` connect `SQLiteStore` to `models/company_graph.py`, `CompanyGraphStore`?**
+  _High betweenness centrality (0.019) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.009903752266703864 - nodes in this community are weakly interconnected._
-- **Why does `SQLiteStore` connect `SQLiteStore` to `models/company_graph.py`, `CompanyGraphStore`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `register_webhook` to `WorkspaceTools`, `cost_tracker.py`, `get_task_store`, `tasks/service.py`, `company_api.py`, `seo_api.py`, `Glyph`, `NotificationDispatcher`, `PortfolioManager`, `KnowledgeScreen.jsx`, `ai/router.py`, `probe_catalogues.py`, `telegram_bot.py`, `prompts.py`, `MCPClient`, `_env_int`, `._dispatch_tool`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Should `workspace_baseline.py` be split into smaller, more focused modules?**
   _Cohesion score 0.022575183423365314 - nodes in this community are weakly interconnected._
-- **Why does `TeamCoordinator` connect `Agent` to `typing`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `listCompanies()` connect `Glyph` to `WorkspaceTools`, `KnowledgeScreen.jsx`, `api.js`, `register_webhook`?**
+  _High betweenness centrality (0.013) - this node is a cross-community bridge._
 - **Should `proxy.py` be split into smaller, more focused modules?**
   _Cohesion score 0.030324154757755316 - nodes in this community are weakly interconnected._

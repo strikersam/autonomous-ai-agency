@@ -738,7 +738,7 @@ _HARD_LIMIT_RE = re.compile(
 
 # ── What counts as spending the operator's money ──
 # What a person wrote and what the task asks for counts in full. An agent's report counts too, except
-# for a sentence that plainly tells what customers do or what was done: "customers can pay again".
+# when customers are the ones who buy ("customers can pay again") and for a few exact sentences.
 _AGENT_ID = re.compile(r"specialist:[0-9a-f]+|agent_[0-9a-f]+")  # as agents sign their comments
 _SPEND_TAGS = frozenset({"risk:spend", "spend", "billing"})
 _SPEND_RE = re.compile(
@@ -775,26 +775,25 @@ _CUSTOMERS_BUY = re.compile(
     r"\b(?:customers?|visitors?|buyers?|shoppers?|guests?|users|clients|subscribers) "
     r"(?:(?:can|could|may|might|will|would|cannot|can't|now|again|also|still|once|who|that|are|were|be|able|to) ){1,5}$",
     re.IGNORECASE)
-# The whole sentence up to a purchase reports finished work; a comma, colon or dash may start something new.
-_WORK_DONE = re.compile(
-    r"[\W\d_]*(?:(?:i|we) )?(?:reviewed|fixed|tested|checked|verified|updated|refactored|restored|repaired|"
-    r"corrected|documented|read|ran)\b"
-    r"(?:(?! (?:so|then|next|now|but|and|must|should|need\w*|please|will|can) )[^,:;()\u2013\u2014-]){0,200}", re.IGNORECASE)
 _ITS_OBJECT = re.compile(r"\w+ (?:(?:to|for|with) )?(?:(?:the|a|an|our) )?", re.IGNORECASE)  # "subscribe to the [paid plan]"
-_TURNED_DOWN = re.compile(r"[\W\d_]*NOT USEFUL\b[*_]*:", re.IGNORECASE)
-_CODE_NAME = re.compile(r"`[^`\s]{1,200}`")
+# Whole sentences that can mean nothing else: what a page shows, and a tool that was turned down.
+_HARMLESS = re.compile(
+    r"[\W_]*(?:(?:(?:i|we) )?(?:tested|checked|verified) that (?:the|our) (?:[a-z]{1,20} )?(?:page|screen|dialog|button|menu) "
+    r"(?:shows|displays|lists) (?:the|a|our)|not useful[*_]*: [*_]*(?:it|this|the tool|the service) "
+    r"(?:only )?(?:needs|requires|works with) (?:the|a|its)) paid (?:plan|version|tier|account)s?[\W_]*", re.IGNORECASE)
+_FILE_NAME = re.compile(r"\b[\w/-]{1,200}\.(?:py|jsx?|tsx?|md|html|css|json|ya?ml)\b")
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n")
 
 
 def _sentence_proposes(sentence: str) -> bool:
+    if _HARMLESS.fullmatch(sentence[:300]) and len(sentence) <= 300:
+        return False
     found = _SPEND_RE.search(sentence)
     harmless = None  # where the last purchase began that is only described
     while found:
         before = sentence[:found.start()]
         described = (_CUSTOMERS_BUY.search(before[-120:])
-                     or (harmless is not None and _ITS_OBJECT.fullmatch(before[harmless:]))
-                     or _WORK_DONE.fullmatch(before[:300])
-                     or (_TURNED_DOWN.match(before[:300]) and found.group().lower().startswith("paid")))
+                     or (harmless is not None and _ITS_OBJECT.fullmatch(before[harmless:])))
         if not described:
             return True
         harmless = found.start()
@@ -804,7 +803,7 @@ def _sentence_proposes(sentence: str) -> bool:
 
 def _proposes(text: str) -> bool:
     """Whether an agent's report may propose to spend money. In doubt it does: then a person is asked."""
-    text = _CODE_NAME.sub("code", text)
+    text = _FILE_NAME.sub("file", text)
     return bool(_SPEND_RE.search(text)) and any(_sentence_proposes(part) for part in _SENTENCE.split(text))
 
 
