@@ -1,3 +1,7 @@
+# NEXT_ACTION — updated 2027-01-01 (handover to other agents)
+
+**Start here:** [`docs/handoff/2027-01-01-agency-robustness.md`](../../docs/handoff/2027-01-01-agency-robustness.md). It lists the open pull requests and the next robustness and autonomy tasks in order, with files, checks and what needs the owner.
+
 # NEXT_ACTION — updated 2027-01-01 (daily routine, branch `claude/upbeat-goodall-28q419`)
 
 **What shipped (PR open):** `POST /api/diagnostics/fix` with `clear_cooldowns` failed on every call (`asyncio.run` inside the server loop) and returned the exception text; it now works and hides it. Tests: `tests/test_doctor_clear_cooldowns.py`. Open items: the 2026-12-26 list below. New one: `restart_ollama` and `restart_background` in `handlers/diagnostics.py` still block the event loop and return exception text.
