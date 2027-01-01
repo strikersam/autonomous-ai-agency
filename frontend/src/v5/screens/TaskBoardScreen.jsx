@@ -268,12 +268,17 @@ function SprintSection({ sprint, tasks, onCardClick, onApprove, onRetry }) {
   const healthColor = HEALTH_COLORS[health] || 'var(--text-muted)';
   const pct = sprint?.metrics?.completion_percentage ?? 0;
   const daysLeft = sprint?.metrics?.days_remaining ?? 0;
+  const review = sprint?.review || {};
+  const notes = [...(sprint?.standup || []), ...(review.went_well || []), ...(review.went_poorly || []), ...(review.action_items || [])];
 
   return (
     <div style={{ marginBottom: 24 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
         <span style={{ fontSize: 14, fontWeight: 700, color:'var(--text-primary)' }}>{sprint?.name || 'No Sprint'}</span>
-        {sprint && (
+        {sprint?.status === 'completed' && (
+          <span style={{ fontSize:13, color: 'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>Closed · {Math.round(pct)}% finished</span>
+        )}
+        {sprint && sprint.status !== 'completed' && (
           <>
             <span style={{ fontSize:13, color: healthColor, fontVariantNumeric:'tabular-nums' }}>
               {HEALTH_DOTS[health]} {health.replace(/_/g, ' ')}
@@ -285,6 +290,12 @@ function SprintSection({ sprint, tasks, onCardClick, onApprove, onRetry }) {
         )}
         <span style={{ fontSize:13, color: 'var(--text-muted)', fontVariantNumeric:'tabular-nums', background: 'color-mix(in oklab, var(--ink) 5%, transparent)', padding: '1px 7px', borderRadius: 999 }}>{tasks.length}</span>
       </div>
+      {sprint?.goal && <div style={{ fontSize:13, color:'var(--text-secondary)', marginBottom: 6 }}>{sprint.goal}</div>}
+      {notes.length > 0 && (
+        <ul style={{ margin: '0 0 10px', paddingLeft: 18, fontSize:13, color:'var(--text-muted)' }}>
+          {notes.map(note => <li key={note}>{note}</li>)}
+        </ul>
+      )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
         {tasks.map(task => (
           <div key={task.task_id} style={{ width: 240 }}>
@@ -529,7 +540,7 @@ function TaskBoardScreen() {
   const sprintById = Object.fromEntries(sprints.map(s => [s.sprint_id, s]));
   // Ordered: known sprints first, then "No Sprint"
   const sprintGroups = [
-    ...sprints.filter(s => sprintMap[s.sprint_id]?.length > 0).map(s => ({ sprint: s, tasks: sprintMap[s.sprint_id] || [] })),
+    ...sprints.filter(s => s.status === 'active' || sprintMap[s.sprint_id]?.length > 0).map(s => ({ sprint: s, tasks: sprintMap[s.sprint_id] || [] })),
     ...(sprintMap['__none__']?.length > 0 ? [{ sprint: null, tasks: sprintMap['__none__'] }] : []),
   ];
 
@@ -692,7 +703,7 @@ function TaskBoardScreen() {
           <div style={{ background:'color-mix(in oklab, var(--bg-surface) 98%, transparent)', border:'1px solid color-mix(in oklab, var(--ink) 12%, transparent)', borderRadius:14, padding:'28px 24px', width:'100%', maxWidth:440 }}>
             <div style={{ fontSize:15, fontWeight:700, color:'var(--text-primary)', marginBottom:16 }}>New Sprint</div>
             <div style={{ padding:'8px 12px', borderRadius:8, background:'color-mix(in oklab, var(--violet) 6%, transparent)', border:'1px solid color-mix(in oklab, var(--violet) 15%, transparent)', fontSize:13, color:'var(--violet)', marginBottom:14 }}>
-              Sprint planning is in-memory — restarts reset sprint data.
+              While your sprint runs, the agency does not start one of its own.
             </div>
             <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
               <input value={newSprintName} onChange={e => setNewSprintName(e.target.value)} placeholder="Sprint name (e.g. Sprint 12)" autoFocus
