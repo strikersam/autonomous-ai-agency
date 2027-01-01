@@ -285,6 +285,12 @@ def test_the_main_model_warns_when_only_fallbacks_answer(client, monkeypatch, he
     assert check["status"] == "warn" and "fallback" in check["detail"]
 
 
+def test_no_fallback_is_promised_when_none_can_answer(client, monkeypatch):
+    _patch_providers(monkeypatch, [_main("home-pc", healthy=False)])
+    check = _doctor(client)["main_model"]
+    assert check["status"] == "warn" and "a fallback answers" not in check["detail"]
+
+
 def test_without_a_chosen_main_model_there_is_no_such_check(client, monkeypatch):
     _patch_providers(monkeypatch, [_P("groq")])
     assert "main_model" not in _doctor(client)

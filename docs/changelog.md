@@ -6,8 +6,8 @@
 
 - **Home no longer calls the main AI model "Degraded" when only a fallback is missing** (2027-01-01). The
   card showed the state of the whole fallback chain, so Cloudflare being out of credit marked the home PC's
-  model, which answered every call. The Doctor now has its own check "Main AI model" for the model the
-  operator chose, and the card follows it; the chain keeps its own warning. Files:
+  model, which answered every call. The system checks on Home now have their own "Main AI model" for a
+  self-hosted model the operator chose, and the card follows it; the chain keeps its own warning. Files:
   `services/brain_failover.py`, `backend/server.py`, `frontend/src/v5/screens/DashboardScreen.jsx`,
   `frontend/src/v5/screens/home/HomePanels.jsx`.
 - **Two CEO reviews at the same time order one repair** (2027-01-01). Two overlapping cycles could both find that a cause had no repair yet and order it twice. And a task that was parked for approval while the agency looked up its merged pull request keeps waiting for that approval. Comments of agents that sign with their bare id no longer count as yours in either place. Files: `agent/ceo_supervision.py`, `agent/agency.py`, `tasks/merged_work.py`.
