@@ -1,3 +1,7 @@
+# NEXT_ACTION — updated 2027-01-01 (daily routine, branch `claude/upbeat-goodall-28q419`)
+
+**What shipped (PR open):** `POST /api/diagnostics/fix` with `clear_cooldowns` failed on every call (`asyncio.run` inside the server loop) and returned the exception text; it now works and hides it. Tests: `tests/test_doctor_clear_cooldowns.py`. Open items: the 2026-12-26 list below. New one: `restart_ollama` and `restart_background` in `handlers/diagnostics.py` still block the event loop and return exception text.
+
 # NEXT_ACTION — updated 2026-12-27 (triage routine, branch `claude/nice-brahmagupta-53e9ex`)
 
 **What shipped (PR open):** the Redis address is masked in the shared-state startup log, and `redact_connection_url` / `redact_secrets` cover database passwords holding `/` or `@`. Tests: `tests/test_company_graph_store_credential_redaction.py`. Known limit: `http(s)` addresses keep the narrower rule.
@@ -9,10 +13,6 @@
 # NEXT_ACTION — updated 2026-12-26 (daily routine, branch `routine/daily-2026-12-26`)
 
 **What shipped (PR open):** the agent's `github_create_branch` and `github_open_pull_request` tools raised `TypeError` on every call; they now reach GitHub, and `agent/branch_guard.py` checks their branch. Tests: `tests/test_github_tool_dispatch.py`. Known limit: a pull request opened with this tool skips `agent/pr_gate.py`; in this repository CI, the verifier verdict and the merge gate still apply.
-
-## Open items found 2026-12-27 (by the independent verifier, not fixed)
-
-1. `handlers/diagnostics.py::_fix_clear_cooldowns` calls `asyncio.run` from the running server loop, so `POST /api/diagnostics/fix` with `clear_cooldowns` always fails, and it returns the exception text to the client.
 
 ## Open items (found with `pylint --enable=E1101,E1120,E1123,E0611`, read but not fixed; one fix per run)
 

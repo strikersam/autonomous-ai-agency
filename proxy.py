@@ -3927,7 +3927,7 @@ async def diagnostics_fix(req: DiagnosticsFixRequest, auth: AuthContext = Depend
 
     """Attempt a named one-click fix — requires authentication. Runs privileged ops."""
 
-    result = run_fix(req.fix_name)
+    result = await run_fix(req.fix_name)
 
     if "error" in result:
 
