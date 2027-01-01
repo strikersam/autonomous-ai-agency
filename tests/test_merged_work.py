@@ -94,6 +94,12 @@ async def test_a_person_who_asks_for_more_after_the_merge_gets_it():
     assert (await _settle(extra=[later])).status is TaskStatus.TODO
 
 
+@pytest.mark.parametrize("author", ["agent_4a11b2c3d4e5", "specialist:4a11b2c3", "my-builder"])
+async def test_a_report_of_an_agent_after_the_merge_does_not_keep_it_open(author):
+    later = TaskComment(author=author, body="All steps done", created_at=time.time() + 9e8)
+    assert (await _settle(extra=[later], agent_id=author)).status is TaskStatus.DONE
+
+
 async def test_a_check_that_failed_after_the_merge_keeps_it_open():
     later = TaskComment(author="system:verifier", body="Independent verification failed. Only half of it is there",
                         created_at=time.time() + 9e8)

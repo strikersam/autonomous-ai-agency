@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -33,6 +34,7 @@ _LOOPS_AFTER = 6  # failed attempts in the window
 _SCAN, _MAX_PAGES = 1000, 10
 _JUST_ORDERED_S = 3600.0
 _ordered_at: dict[str, float] = {}  # by title, in this process
+_order_lock = threading.Lock()
 _TITLE = "Repair the pipeline: "
 _CLOSED = {"done", "wont_do"}
 _REJECTED = "Independent verification failed."
@@ -118,10 +120,10 @@ def _is_repair(task: Any) -> bool:
 
 def _failures(task: Any, since: float) -> list[str]:
     """What the notes of failed attempts since *since* say. A person's comment is not one."""
-    from tasks.verification import is_human_actor
+    from tasks.service import by_a_person
 
     return [_GOAL.sub("", c.body) for c in task.comments or []
-            if not is_human_actor(c.author) and _seconds(c.created_at) >= since
+            if not by_a_person(c.author, task) and _seconds(c.created_at) >= since
             and (c.body.startswith(_REJECTED) or _REFUSED.search(c.body) or _FAILED_STEPS.search(c.body))]
 
 
@@ -229,9 +231,10 @@ def claim_repair(title: str) -> bool:
     Cycles can overlap, and a repair is on the board only some time after it was handed out.
     """
     now = time.monotonic()
-    if now - _ordered_at.get(title, -_JUST_ORDERED_S) < _JUST_ORDERED_S:
-        return False
-    _ordered_at[title] = now
+    with _order_lock:
+        if now - _ordered_at.get(title, -_JUST_ORDERED_S) < _JUST_ORDERED_S:
+            return False
+        _ordered_at[title] = now
     return True
 
 

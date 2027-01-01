@@ -67,6 +67,12 @@ def test_a_cause_counts_once_per_task_and_a_persons_words_do_not_count():
     assert cause.name == "evidence is cut off" and count == 2 and len(examples) == 2
 
 
+@pytest.mark.parametrize("author", ["agent_4a11b2c3d4e5", "specialist:4a11b2c3", "my-builder"])
+def test_notes_of_an_agent_that_signs_with_its_bare_id_count(author):
+    found = cs.review([_task(notes=[CUT], author=author, agent_id=author)], now=NOW)
+    assert [count for _, count, _ in found.causes] == [1]
+
+
 def test_old_notes_do_not_count():
     old = _task(notes=[CUT])
     old.comments[0].created_at = NOW - 72 * HOUR

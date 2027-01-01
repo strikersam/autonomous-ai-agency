@@ -55,11 +55,11 @@ def _passed_verdict(comments: list[dict[str, Any]], owner: str, head: str) -> st
 def _wanted_again(task: Task, merged_at: float) -> bool:
     """Whether a person did something with *task*, or it failed a check, after the merge."""
     from tasks.store import _ts_to_float
-    from tasks.verification import is_human_actor
+    from tasks.service import by_a_person
 
-    return (any((is_human_actor(c.author) or c.body.startswith("Independent verification failed"))
+    return (any((by_a_person(c.author, task) or c.body.startswith("Independent verification failed"))
                 and _ts_to_float(c.created_at) > merged_at for c in task.comments)
-            or any(is_human_actor(e.actor) and _ts_to_float(e.timestamp) > merged_at for e in task.execution_log))
+            or any(by_a_person(e.actor, task) and _ts_to_float(e.timestamp) > merged_at for e in task.execution_log))
 
 
 def _finish(workflow: Any, task: Task, url: str, verdict: str, head: str) -> None:
