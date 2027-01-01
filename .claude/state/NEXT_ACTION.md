@@ -18,6 +18,10 @@
 
 **What shipped (PR open):** the agent's `github_create_branch` and `github_open_pull_request` tools raised `TypeError` on every call; they now reach GitHub, and `agent/branch_guard.py` checks their branch. Tests: `tests/test_github_tool_dispatch.py`. Known limit: a pull request opened with this tool skips `agent/pr_gate.py`; in this repository CI, the verifier verdict and the merge gate still apply.
 
+# NEXT_ACTION — updated 2027-01-01 (branch `claude/vibrant-gauss-4jvz7f`)
+
+**What was done (PR #2379):** the SEO fixer reads tags with `services/seo_tags.py` instead of `<tag[^>]*>`, never guesses a language, leaves bound and templated attributes alone, and gives a neutral header list when several hosts are configured. Tests: `tests/test_seo_fixer.py`. Known limits (a fix is missed, nothing breaks): everything after a self-closed `<title/>` or `<iframe/>` is skipped, and so is a tag whose end is unclear (a template expression with markup and the same quotes as the attribute around it).
+
 ## Open items found 2026-12-27 (by the independent verifier, not fixed)
 
 1. `handlers/diagnostics.py::_fix_clear_cooldowns` calls `asyncio.run` from the running server loop, so `POST /api/diagnostics/fix` with `clear_cooldowns` always fails, and it returns the exception text to the client.
