@@ -64,8 +64,16 @@ def from_doc(doc: dict[str, Any]) -> AgileSprint:
     return sprint
 
 
+def _content(sprint: AgileSprint) -> dict[str, Any]:
+    return {key: value for key, value in to_doc(sprint).items() if key != "saved_at"}
+
+
 async def refresh(mgr: AgileManager) -> bool:
-    """Read the stored sprints into *mgr*. False when there is a database but it could not be read."""
+    """Read the stored sprints into *mgr*. False when there is a database but it could not be read.
+
+    A sprint changed in memory only (by the ``agentic-agile`` skill, or when a save failed) is
+    stored instead of being replaced by its older copy.
+    """
     col = _collection()
     if col is None:
         return True
@@ -74,9 +82,15 @@ async def refresh(mgr: AgileManager) -> bool:
     except Exception as exc:  # noqa: BLE001 - the sprints in memory are still there
         log.warning("Sprints: could not read the stored ones: %s", exc)
         return False
+    unsaved = {s.sprint_id for s in list(mgr._sprints.values()) if _content(s) != s._stored}
+    for sprint_id in unsaved:
+        await save(mgr._sprints[sprint_id])
     for doc in docs:
         try:
-            mgr._sprints[doc["key"]] = from_doc(doc)
+            if doc["key"] not in unsaved:
+                sprint = from_doc(doc)
+                sprint._stored = _content(sprint)
+                mgr._sprints[doc["key"]] = sprint
         except Exception as exc:  # noqa: BLE001 - one odd record must not hide the others
             log.warning("Sprints: skipped an unreadable record: %s", exc)
     return True
@@ -88,6 +102,8 @@ async def save(sprint: AgileSprint) -> None:
     if col is None:
         return
     try:
+        content = _content(sprint)
         await col.update_one({"key": sprint.sprint_id}, {"$set": to_doc(sprint)}, upsert=True)
+        sprint._stored = content
     except Exception as exc:  # noqa: BLE001 - never break the caller
         log.warning("Sprints: could not save %s: %s", sprint.sprint_id, exc)

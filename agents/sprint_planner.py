@@ -12,7 +12,8 @@ it (operator, 2026-12-31). Every ten minutes the dispatcher runs one cycle:
 
 Within one priority, tasks of a sprint run first (``TaskStore.list_pending``). Starting and
 closing happen only while full autonomy is on, and never next to a sprint a person started.
-A task that is running is never touched: it joins the next sprint once it stops.
+A task that is running is never touched: it joins the next sprint once it stops. Only the
+agency's own tasks are planned, never those of another owner or company.
 """
 from __future__ import annotations
 
@@ -60,34 +61,57 @@ async def tick(store: TaskStore) -> None:
 
 
 async def run_cycle(store: TaskStore, *, now: datetime | None = None) -> None:
-    """One cycle; see the module description."""
+    """One cycle; see the module description. The lock is free while the model is asked."""
     from agents.agile_api import _get_mgr
-    from tasks.independent_verifier import full_autonomy
 
     now, mgr = now or datetime.now(timezone.utc), _get_mgr()
+    company = await sprint_team.own_company()
+    async with sprint_store.lock:
+        carried = await _follow(store, mgr, company, now)
+    if carried is None:
+        return
+    queued, specialists = await _queue(store, mgr, carried, company)
     async with sprint_store.lock:
         if not await sprint_store.refresh(mgr):
-            return  # a sprint may be running that cannot be seen now
-        members = await _members(store)
-        left: dict[str, list[Task]] = {}
-        for sprint in mgr.active_sprints():
-            left[sprint.sprint_id] = await _count(store, sprint, members.get(sprint.sprint_id, []))
-            sprint.standup = sprint_team.standup(sprint, left[sprint.sprint_id], now)
-        if left:
-            await sprint_team.record_work(sprint_team.SCRUM_MASTER)
-        if full_autonomy():
-            await _plan(store, mgr, members, left, now)
-        for sprint in mgr.active_sprints():
+            return
+        active = mgr.active_sprints()
+        own = next((s for s in active if s.automatic), None)
+        if own is None and active:
+            return  # a person started one meanwhile
+        sprint = own or _new_sprint(now)
+        await _fill(store, mgr, sprint, [*carried, *queued], specialists)
+        if own is None and sprint.story_count:
+            _start(mgr, sprint, now)
+        if sprint.story_count:
             await sprint_store.save(sprint)
 
 
-async def _members(store: TaskStore) -> dict[str, list[Task]]:
-    """The unfinished tasks per sprint, as the tasks say; a person may have added one."""
+async def _follow(store: TaskStore, mgr: AgileManager, company: Any, now: datetime) -> list[Task] | None:
+    """Bring the sprints up to date. Returns the left-over tasks when a sprint needs work, else None."""
+    from tasks.independent_verifier import full_autonomy
+
+    if not await sprint_store.refresh(mgr):
+        return None  # a sprint may be running that cannot be seen now
+    members = await _members(store, company)
+    left: dict[str, list[Task]] = {}
+    for sprint in mgr.active_sprints():
+        left[sprint.sprint_id] = await _count(store, sprint, members.get(sprint.sprint_id, []))
+        sprint.standup = sprint_team.standup(sprint, left[sprint.sprint_id], now)
+    if left:
+        await sprint_team.record_work(sprint_team.SCRUM_MASTER)
+    wanted = await _review(store, mgr, members, left, now) if full_autonomy() else None
+    for sprint in mgr.active_sprints():
+        await sprint_store.save(sprint)
+    return wanted
+
+
+async def _members(store: TaskStore, company: Any) -> dict[str, list[Task]]:
+    """The agency's unfinished tasks per sprint, as the tasks say; a person may have added one."""
     found: dict[str, list[Task]] = {}
     for status in _OPEN:
-        for task in await store.list_all(status=status, limit=_SCAN, include_log=False):
-            if task.sprint_id:
-                found.setdefault(task.sprint_id, []).append(task)
+        tasks = [t for t in await store.list_all(status=status, limit=_SCAN, include_log=False) if t.sprint_id]
+        for task in await sprint_team.own_tasks(tasks, company):
+            found.setdefault(task.sprint_id, []).append(task)
     return found
 
 
@@ -134,8 +158,12 @@ def _runs(task: Task) -> bool:
     return task.status is TaskStatus.IN_PROGRESS and not task.pending_agent_run
 
 
-async def _plan(store: TaskStore, mgr: AgileManager, members: dict[str, list[Task]],
-                left: dict[str, list[Task]], now: datetime) -> None:
+async def _review(store: TaskStore, mgr: AgileManager, members: dict[str, list[Task]],
+                  left: dict[str, list[Task]], now: datetime) -> list[Task] | None:
+    """Close the agency's sprint when it is over and let left-over tasks join the running one.
+
+    Returns the left-over tasks when a sprint has to be started or filled again, else None.
+    """
     active = mgr.active_sprints()
     own = next((s for s in active if s.automatic), None)
     if own is not None and own.end_date is not None and now >= own.end_date:
@@ -144,13 +172,13 @@ async def _plan(store: TaskStore, mgr: AgileManager, members: dict[str, list[Tas
         active.remove(own)
         own = None
     carried = _left_over(mgr, members)
-    if own is not None:
-        for task in carried:
-            await _assign(store, task, own)
-        if not carried and not left[own.sprint_id] and own.end_date - now > timedelta(days=1):
-            await _fill(store, mgr, own, [])
-    elif not active:
-        await _start(store, mgr, carried, now)
+    if own is None:
+        # A person who closed today's sprint gets the next one tomorrow.
+        return None if active or _new_sprint(now).sprint_id in mgr._sprints else carried
+    if not left[own.sprint_id] and own.end_date - now > timedelta(days=1):
+        return carried
+    await _fill(store, mgr, own, carried, {}, used=own.total_points)
+    return None
 
 
 def _close(sprint: AgileSprint, unfinished: list[Task]) -> None:
@@ -165,27 +193,28 @@ def _close(sprint: AgileSprint, unfinished: list[Task]) -> None:
         if story.status is not StoryStatus.DONE and story.story_id not in waiting:
             sprint.add_retro_note(went_poorly=f"Failed: {story.title}")
     if unfinished:
-        sprint.add_action_item(f"{len(unfinished)} unfinished tasks move to the next sprint")
+        count = len(unfinished)
+        sprint.add_action_item("1 unfinished task moves to the next sprint" if count == 1
+                               else f"{count} unfinished tasks move to the next sprint")
     sprint.complete()
     log.info("Sprint planner: closed %s with %d of %d tasks finished", sprint.name, len(done), len(stories))
 
 
 def _capacity(mgr: AgileManager) -> int:
-    past = [s._historical_velocity[-1] for s in mgr._sprints.values()
+    past = [s for s in mgr._sprints.values()
             if s.automatic and s.status is SprintStatus.COMPLETED and s._historical_velocity]
     if not past:
         return _FIRST_CAPACITY
-    recent = past[-3:]
+    past.sort(key=lambda s: s.end_date.timestamp() if s.end_date else 0.0)
+    recent = [s._historical_velocity[-1] for s in past[-3:]]
     return min(max(math.ceil(sum(recent) / len(recent) * 1.2), _MIN_CAPACITY), _MAX_CAPACITY)
 
 
-async def _start(store: TaskStore, mgr: AgileManager, carried: list[Task], now: datetime) -> None:
-    sprint = AgileSprint(sprint_id=f"week-{now:%Y%m%d}", name=f"Week of {now.day} {now:%B %Y}", automatic=True)
-    if sprint.sprint_id in mgr._sprints:
-        return  # a person closed today's sprint: the next one starts tomorrow
-    await _fill(store, mgr, sprint, carried)
-    if not sprint.story_count:
-        return
+def _new_sprint(now: datetime) -> AgileSprint:
+    return AgileSprint(sprint_id=f"week-{now:%Y%m%d}", name=f"Week of {now.day} {now:%B %Y}", automatic=True)
+
+
+def _start(mgr: AgileManager, sprint: AgileSprint, now: datetime) -> None:
     sprint.start(duration_days=SPRINT_DAYS)
     sprint.start_date, sprint.end_date = now, now + timedelta(days=SPRINT_DAYS)
     first = "; ".join(s.title for s in sprint.stories[:3])
@@ -195,20 +224,28 @@ async def _start(store: TaskStore, mgr: AgileManager, carried: list[Task], now: 
              sprint.total_points)
 
 
-async def _fill(store: TaskStore, mgr: AgileManager, sprint: AgileSprint, carried: list[Task]) -> None:
-    """Add *carried* and then the tasks that would run next, up to the capacity."""
+async def _queue(store: TaskStore, mgr: AgileManager, carried: list[Task], company: Any,
+                 ) -> tuple[list[Task], dict[str, str]]:
+    """The agency's tasks that would run next, in the Delivery Manager's order, and their specialists."""
+    if sum(_points(t) for t in carried) >= _capacity(mgr):
+        return [], {}
     running = {s.sprint_id for s in mgr._sprints.values() if s.status in (SprintStatus.ACTIVE, SprintStatus.PLANNING)}
     ids = {t.task_id for t in carried}
     queued = [t for t in await store.list_pending(limit=_SCAN)
               if t.task_id not in ids and t.sprint_id not in running
               and not (t.requires_approval and not t.execution_approved)]
-    room = _capacity(mgr) - sum(_points(t) for t in carried)
-    queued, specialists = await sprint_team.order(queued) if room > 0 else ([], {})
-    room = _capacity(mgr)
-    for task in [*carried, *queued]:
+    return await sprint_team.order(await sprint_team.own_tasks(queued, company), company)
+
+
+async def _fill(store: TaskStore, mgr: AgileManager, sprint: AgileSprint, tasks: list[Task],
+                specialists: dict[str, str], *, used: int = 0) -> None:
+    """Add *tasks* in this order while they fit; the first one of an empty sprint always fits."""
+    room = _capacity(mgr) - used
+    for task in tasks:
         if room <= 0:
             break
-        if _points(task) <= room and await _assign(store, task, sprint, specialists.get(task.task_id)):
+        fits = _points(task) <= room or not sprint.story_count
+        if fits and await _assign(store, task, sprint, specialists.get(task.task_id)):
             room -= _points(task)
 
 

@@ -11,6 +11,7 @@ import tasks.independent_verifier as verifier
 from agents import agile_api, sprint_planner, sprint_store, sprint_team
 from agents.agile_sprints import AgileManager, SprintStatus, StoryStatus
 from agents.store import AgentDefinition, AgentStore
+from tasks import company_repo
 from tasks.models import Task, TaskPriority, TaskStatus
 from tasks.store import TaskStore
 
@@ -52,6 +53,9 @@ def world(monkeypatch):
     async def company():
         return w.company
 
+    async def of_platform(owner):
+        return owner == "system"
+
     async def ask(priorities, families, tasks):
         w.asked.append((priorities, families, [t.title for t in tasks]))
         if isinstance(w.answer, Exception):
@@ -61,14 +65,15 @@ def world(monkeypatch):
     monkeypatch.setattr(agile_api, "_get_mgr", lambda: w.mgr)
     monkeypatch.setattr(sprint_store, "_collection", lambda: w.col)
     monkeypatch.setattr(agent_store_module, "_store", w.agents)
-    monkeypatch.setattr(sprint_team, "_own_company", company)
+    monkeypatch.setattr(sprint_team, "own_company", company)
+    monkeypatch.setattr(company_repo, "_may_use_platform_token", of_platform)
     monkeypatch.setattr(sprint_team, "_ask", ask)
     monkeypatch.setattr(verifier, "full_autonomy", lambda: w.autonomy)
     return w
 
 
 async def _add(w, title: str, **fields) -> Task:
-    task = Task(owner_id="system", title=title, pending_agent_run=fields.pop("pending", True), **fields)
+    task = Task(owner_id=fields.pop("owner", "system"), title=title, pending_agent_run=fields.pop("pending", True), **fields)
     await w.store.create(task)
     return task
 
@@ -143,7 +148,7 @@ async def test_a_finished_week_is_reviewed_and_its_open_tasks_move_on(world):
     review = sprint_planner.summary(old)
     assert review["went_well"] == ["1 of 3 tasks finished (3 of 9 points)"]
     assert review["went_poorly"] == ["Failed: Tidy module 1"]
-    assert review["action_items"] == ["1 unfinished tasks move to the next sprint"]
+    assert review["action_items"] == ["1 unfinished task moves to the next sprint"]
     assert (await world.store.get(open_.task_id)).sprint_id == new.sprint_id
     assert [s.story_id for s in new.stories] == [open_.task_id]
 
@@ -195,7 +200,12 @@ async def test_the_pace_of_earlier_weeks_sets_the_capacity(world):
     for n, points in enumerate((40, 60, 50)):
         sprint = world.mgr.create_sprint(f"w{n}")
         sprint.automatic, sprint.status, sprint._historical_velocity = True, SprintStatus.COMPLETED, [points]
+        sprint.end_date = NOW + timedelta(days=7 * n)
     assert sprint_planner._capacity(world.mgr) == 60
+    oldest = world.mgr.create_sprint("old")
+    oldest.automatic, oldest.status, oldest._historical_velocity = True, SprintStatus.COMPLETED, [1]
+    oldest.end_date = NOW - timedelta(days=7)
+    assert sprint_planner._capacity(world.mgr) == 60  # whatever order the database returns them in
 
 
 async def test_company_priorities_and_specialists_shape_the_plan(world):
@@ -204,7 +214,6 @@ async def test_company_priorities_and_specialists_shape_the_plan(world):
                                               tags=["company:c1"], is_public=True))
     tidy, errors, seo = [await _add(world, t) for t in ("Tidy module", "Catch the timeout", "Write page titles")]
     urgent = await _add(world, "Repair the login", priority=TaskPriority.HIGH)
-    foreign = await _add(world, "Audit", tags=["company:other"])
     # The queue offers the urgent task first, then the others by age.
     world.answer = ('Here: [{"task": 1, "priority": 0}, {"task": 2, "priority": 0, "specialist": "ceo"}, '
                     '{"task": 3, "priority": 2}, {"task": 4, "priority": 1, "specialist": "SEO"}, '
@@ -212,11 +221,125 @@ async def test_company_priorities_and_specialists_shape_the_plan(world):
     await _run(world)
     (sprint,) = world.mgr.active_sprints()
     assert [s.story_id for s in sprint.stories] == [
-        t.task_id for t in (urgent, seo, errors, tidy, foreign)]
+        t.task_id for t in (urgent, seo, errors, tidy)]
     assert world.asked == [(["Grow search traffic", "Fewer errors"], ["seo"],
                             ["Repair the login", "Tidy module", "Catch the timeout", "Write page titles"])]
     assert (await world.store.get(seo.task_id)).agent_id == "specialist:s1"
     assert (await world.store.get(tidy.task_id)).agent_id is None
+
+
+async def test_work_of_other_owners_and_companies_is_never_planned_or_shown_to_the_model(world):
+    world.company = SimpleNamespace(id="c1", priorities=["Grow"])
+    mine = await _add(world, "Ours", tags=["company:c1"])
+    await _add(world, "Secret of a tenant", owner="tenant")
+    await _add(world, "Tenant using our tag", owner="tenant", tags=["company:c1"])
+    await _add(world, "Another company by id", company_id="other")
+    await _add(world, "Another company by tag", tags=["company:other"])
+    await _add(world, "Put into our sprint by a tenant", owner="tenant", sprint_id="week-20261231")
+    await _run(world)
+    await _run(world, days=1)
+    (sprint,) = world.mgr.active_sprints()
+    assert [s.story_id for s in sprint.stories] == [mine.task_id]
+    assert [titles for _, _, titles in world.asked] == [["Ours"]]
+
+
+async def test_a_task_that_changed_meanwhile_or_runs_is_not_written(world, monkeypatch):
+    sprint = world.mgr.create_sprint("s")
+    task = await _add(world, "Tidy module")
+    read = world.store.get_with_version
+
+    async def finished_right_after_reading(task_id):
+        answer = await read(task_id)
+        await _finish(world, answer[0].model_copy(deep=True))
+        return answer
+
+    monkeypatch.setattr(world.store, "get_with_version", finished_right_after_reading)
+    assert not await sprint_planner._assign(world.store, task, sprint)
+    monkeypatch.undo()
+    assert (await world.store.get(task.task_id)).status is TaskStatus.DONE
+    running = await _add(world, "Running", status=TaskStatus.IN_PROGRESS, pending=False)
+    assert not await sprint_planner._assign(world.store, running, sprint)
+    assert (await world.store.get(running.task_id)).sprint_id is None and not sprint.story_count
+
+
+async def test_a_task_larger_than_the_capacity_is_planned_alone(world):
+    big = await _add(world, "Rewrite everything", story_points=100)
+    await _add(world, "Small")
+    await _run(world)
+    assert [s.story_id for s in world.mgr.active_sprints()[0].stories] == [big.task_id]
+
+
+async def test_left_over_work_keeps_to_the_capacity_in_later_cycles(world):
+    for n in range(10):
+        await _add(world, f"Tidy module {n}")
+    await _run(world)
+    for days in (7, 7.1, 7.2):  # nothing was finished: the capacity is now the minimum, 15 points
+        await _run(world, days=days)
+    (new,) = world.mgr.active_sprints()
+    assert new.total_points == 15
+
+
+async def test_the_lock_is_free_while_the_model_thinks(world, monkeypatch):
+    world.company, locked = SimpleNamespace(id="c1", priorities=["Grow"]), []
+
+    async def ask(*_args):
+        locked.append(sprint_store.lock.locked())
+        world.mgr.create_sprint("Mine").start()  # a person is faster
+        return "[]"
+
+    monkeypatch.setattr(sprint_team, "_ask", ask)
+    await _add(world, "Tidy module")
+    await _run(world)
+    assert locked == [False]
+    assert [s.name for s in world.mgr.active_sprints()] == ["Mine"]
+
+
+async def test_a_change_made_in_memory_is_stored_not_overwritten(world):
+    sprint = world.mgr.create_sprint("By the skill")
+    await sprint_store.refresh(world.mgr)
+    sprint.start()
+    await sprint_store.refresh(world.mgr)
+    assert world.mgr.get_sprint(sprint.sprint_id).status is SprintStatus.ACTIVE
+    world.mgr = AgileManager()
+    await sprint_store.refresh(world.mgr)
+    assert world.mgr.get_sprint(sprint.sprint_id).status is SprintStatus.ACTIVE
+
+
+async def test_sprints_are_kept_in_a_real_sqlite_file(world, monkeypatch, tmp_path):
+    from packages.storage.sqlite import SQLiteStore
+
+    database = SQLiteStore(str(tmp_path / "t.db"))
+    monkeypatch.setattr(sprint_store, "_collection", lambda: getattr(database, sprint_store.COLLECTION))
+    await _add(world, "Tidy module")
+    await _run(world)
+    world.mgr = AgileManager()
+    assert await sprint_store.refresh(world.mgr)
+    assert world.mgr.active_sprints()[0].story_count == 1
+    await database.close()
+
+
+def test_task_titles_in_sprints_are_for_admins(world):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    sprint = world.mgr.create_sprint("Week", goal="Finish 1 tasks, first: Secret work")
+    sprint.automatic, sprint.standup = True, ["0 of 1 tasks finished", "Stuck: Secret work"]
+    sprint_planner._put(sprint, Task(owner_id="system", title="Secret work"))
+    sprint.start()
+    sprint.add_retro_note(went_poorly="Failed: Secret work")
+    seen = {}
+    for role in ("admin", "user"):
+        app = FastAPI()
+
+        @app.middleware("http")
+        async def sign_in(request, call_next, role=role):
+            request.state.user = {"email": "x@example.com", "role": role}
+            return await call_next(request)
+
+        app.include_router(agile_api.agile_router)
+        seen[role] = TestClient(app).get("/api/agile/sprints").text
+    assert seen["admin"].count("Secret work") == 3
+    assert "Secret work" not in seen["user"] and '"story_count":1' in seen["user"]
 
 
 @pytest.mark.parametrize("answer", [RuntimeError("no provider"), "no json", "[broken]", "{}"])

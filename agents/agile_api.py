@@ -54,22 +54,23 @@ async def _require_auth(request: Request) -> Any:
     raise HTTPException(status_code=401, detail="Not authenticated")
 
 
-def _sprint_to_dict(sprint: Any) -> dict[str, Any]:
+def _sprint_to_dict(sprint: Any, *, titles: bool = True) -> dict[str, Any]:
+    """A sprint for the board; without *titles* nothing that quotes a task."""
     from agents.sprint_planner import pace, summary
 
     metrics = sprint.get_metrics()
     return {
         "sprint_id": sprint.sprint_id,
         "name": sprint.name,
-        "goal": sprint.goal,
+        "goal": sprint.goal if titles or not sprint.automatic else "",
         "status": sprint.status.value,
         "start_date": sprint.start_date.isoformat() if sprint.start_date else None,
         "end_date": sprint.end_date.isoformat() if sprint.end_date else None,
         "story_count": sprint.story_count,
         "scope_added": sprint.scope_added,
         "automatic": sprint.automatic,
-        "review": summary(sprint),
-        "standup": list(sprint.standup) if sprint.status.value == "active" else [],
+        "review": summary(sprint) if titles else {},
+        "standup": list(sprint.standup) if titles and sprint.status.value == "active" else [],
         "metrics": {
             "total_points": metrics.total_points,
             "completed_points": metrics.completed_points,
@@ -79,6 +80,13 @@ def _sprint_to_dict(sprint: Any) -> dict[str, Any]:
             "burndown_rate": round(metrics.burndown_rate, 2),
         },
     }
+
+
+def _is_admin(request: Request) -> bool:
+    try:
+        return bool(_require_admin(request))
+    except HTTPException:
+        return False
 
 
 def _require_admin(request: Request) -> Any:
@@ -102,11 +110,12 @@ class SprintStartRequest(BaseModel):
 # ── Endpoints ───────────────────────────────────────────────────────────────
 
 @agile_router.get("/sprints")
-async def list_sprints() -> dict[str, Any]:
-    mgr = _get_mgr()
-    await sprint_store.refresh(mgr)
-    sprints = list(mgr._sprints.values())
-    return {"ok": True, "data": [_sprint_to_dict(s) for s in sprints]}
+async def list_sprints(request: Request) -> dict[str, Any]:
+    """All sprints. Task titles are for admins: a sprint holds the agency's tasks, not the caller's."""
+    mgr, titles = _get_mgr(), _is_admin(request)
+    async with sprint_store.lock:
+        await sprint_store.refresh(mgr)
+        return {"ok": True, "data": [_sprint_to_dict(s, titles=titles) for s in mgr._sprints.values()]}
 
 
 @agile_router.post("/sprints", status_code=201)
@@ -159,7 +168,8 @@ async def complete_sprint(sprint_id: str, _user: Any = Depends(_require_admin)) 
 async def get_velocity() -> dict[str, Any]:
     from agents.agile_sprints import SprintStatus
     mgr = _get_mgr()
-    await sprint_store.refresh(mgr)
+    async with sprint_store.lock:
+        await sprint_store.refresh(mgr)
     predicted = mgr.predicted_velocity()
     history = []
     for sprint in mgr._sprints.values():

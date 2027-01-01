@@ -71,11 +71,29 @@ async def record_work(agent_id: str) -> None:
         log.warning("Sprint team: could not record work of %s: %s", agent_id, exc)
 
 
-async def _own_company() -> Any | None:
+async def own_company() -> Any | None:
+    """The agency's own company; None when there is none or it cannot be read."""
     from services import self_company
 
-    companies = await self_company._platform_companies(None, self_company.self_domains(""))
-    return self_company.pick_canonical(companies, {}) if companies else None
+    try:
+        companies = await self_company._platform_companies(None, self_company.self_domains(""))
+        return self_company.pick_canonical(companies, {}) if companies else None
+    except Exception as exc:  # noqa: BLE001 - tasks without a company are still planned
+        log.warning("Sprint team: could not read the agency's company: %s", exc)
+        return None
+
+
+async def own_tasks(tasks: list[Task], company: Any) -> list[Task]:
+    """The agency's own work among *tasks*: owned by the platform, for no company or for *company*.
+
+    Tags are typed by users, so the owner decides first.
+    """
+    from tasks.company_repo import _may_use_platform_token, company_id_of
+
+    allowed = {None, getattr(company, "id", None)}
+    owners = {t.owner_id for t in tasks if company_id_of(t) in allowed}
+    trusted = {owner for owner in owners if await _may_use_platform_token(owner)}
+    return [t for t in tasks if t.owner_id in trusted and company_id_of(t) in allowed]
 
 
 async def _specialists(company_id: str) -> dict[str, str]:
@@ -118,11 +136,10 @@ def _read_answer(text: str, tasks: list[Task], priorities: int, families: dict[s
     return plan
 
 
-async def order(tasks: list[Task]) -> tuple[list[Task], dict[str, str]]:
+async def order(tasks: list[Task], company: Any) -> tuple[list[Task], dict[str, str]]:
     """The Delivery Manager's plan: *tasks* in order, and a specialist's agent id per task id.
 
-    Urgency stays first; the company's priorities decide between equally urgent tasks.
-    Tasks of another company keep their place among those that serve no priority.
+    Urgency stays first; the priorities of *company* decide between equally urgent tasks.
     """
     from tasks.store import _priority_rank
 
@@ -132,24 +149,18 @@ async def order(tasks: list[Task]) -> tuple[list[Task], dict[str, str]]:
     plan: dict[str, tuple[int, str | None]] = {}
     priorities: list[str] = []
     try:
-        company = await _own_company()
         if company is not None:
             priorities = [str(p) for p in (getattr(company, "priorities", None) or []) if str(p).strip()]
             families = await _specialists(company.id)
-            own = [t for t in tasks if _is_own(t, company.id)][:_ASK_MAX]
-            if own and (priorities or families):
-                answer = await _ask(priorities, sorted(families), own)
-                plan = _read_answer(answer, own, len(priorities), families)
+            asked = tasks[:_ASK_MAX]
+            if priorities or families:
+                answer = await _ask(priorities, sorted(families), asked)
+                plan = _read_answer(answer, asked, len(priorities), families)
     except Exception as exc:  # noqa: BLE001 - the sprint still starts, in the queue's order
         log.warning("Delivery Manager: planning without the model: %s", exc or type(exc).__name__)
     last = (len(priorities) + 1, None)
     ordered = sorted(tasks, key=lambda t: (-_priority_rank(t.priority), plan.get(t.task_id, last)[0]))
     return ordered, {task_id: agent for task_id, (_, agent) in plan.items() if agent}
-
-
-def _is_own(task: Task, company_id: str) -> bool:
-    tags = [t for t in (task.tags or []) if t.startswith("company:")]
-    return not tags or f"company:{company_id}" in tags
 
 
 def may_reassign(task: Task) -> bool:

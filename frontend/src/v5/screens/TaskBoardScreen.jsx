@@ -272,7 +272,10 @@ function SprintSection({ sprint, tasks, onCardClick, onApprove, onRetry }) {
     <div style={{ marginBottom: 24 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
         <span style={{ fontSize: 14, fontWeight: 700, color:'var(--text-primary)' }}>{sprint?.name || 'No Sprint'}</span>
-        {sprint && (
+        {sprint?.status === 'completed' && (
+          <span style={{ fontSize:13, color: 'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>Closed · {Math.round(pct)}% finished</span>
+        )}
+        {sprint && sprint.status !== 'completed' && (
           <>
             <span style={{ fontSize:13, color: healthColor, fontVariantNumeric:'tabular-nums' }}>
               {HEALTH_DOTS[health]} {health.replace(/_/g, ' ')}
@@ -693,7 +696,7 @@ function TaskBoardScreen() {
           <div style={{ background:'color-mix(in oklab, var(--bg-surface) 98%, transparent)', border:'1px solid color-mix(in oklab, var(--ink) 12%, transparent)', borderRadius:14, padding:'28px 24px', width:'100%', maxWidth:440 }}>
             <div style={{ fontSize:15, fontWeight:700, color:'var(--text-primary)', marginBottom:16 }}>New Sprint</div>
             <div style={{ padding:'8px 12px', borderRadius:8, background:'color-mix(in oklab, var(--violet) 6%, transparent)', border:'1px solid color-mix(in oklab, var(--violet) 15%, transparent)', fontSize:13, color:'var(--violet)', marginBottom:14 }}>
-              Sprint planning is in-memory — restarts reset sprint data.
+              While your sprint runs, the agency does not start one of its own.
             </div>
             <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
               <input value={newSprintName} onChange={e => setNewSprintName(e.target.value)} placeholder="Sprint name (e.g. Sprint 12)" autoFocus

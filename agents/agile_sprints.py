@@ -138,6 +138,8 @@ class AgileSprint:
     automatic: bool = False
     # The Scrum Master's latest note (agents/sprint_team.py).
     standup: List[str] = field(default_factory=list)
+    # What the database holds, to notice changes that were not saved (agents/sprint_store.py).
+    _stored: Optional[Dict[str, object]] = field(default=None, repr=False, compare=False)
 
     def add_story(self, story: UserStory) -> None:
         """Add a user story to the sprint."""
