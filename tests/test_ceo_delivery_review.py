@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -12,8 +13,10 @@ from agent.agency import Agency, AgentRole, _build_ceo_prompt
 from packages.config import control_overrides
 from packages.config.control_registry import get_control
 from services.daily_digest import build_daily_digest
+from tasks.directive_dedupe import LLM_DIRECTIVE_TAG
 from tasks.models import Task, TaskComment, TaskStatus
 from tasks.store import TaskStore
+from tasks.verification import REPORT_ONLY_TAG
 
 NOW = time.time()
 
@@ -21,6 +24,7 @@ NOW = time.time()
 @pytest.fixture(autouse=True)
 def _nothing_ordered(monkeypatch):
     monkeypatch.setattr(cs, "_ordered_at", {}, raising=False)
+    monkeypatch.setattr(cs, "_LIVE_SINCE", 0.0, raising=False)
 
 
 HOUR = 3600.0
@@ -189,6 +193,70 @@ def test_one_repair_is_ordered_for_a_cause_that_stops_three_tasks():
     assert _repair(stopped=2) is None
 
 
+def test_a_cause_this_version_has_not_shown_yet_is_not_repaired_again(monkeypatch):
+    """Five repairs of 2027-01-01 chased failures from before a fix went live."""
+    monkeypatch.setattr(cs, "_LIVE_SINCE", NOW - HOUR / 2)  # the notes are an hour old
+    assert _repair() is None
+    fresh = _task(notes=[CUT])
+    fresh.comments[0].created_at = NOW - 60
+    assert _repair(fresh).title == "Repair the pipeline: evidence is cut off"
+
+
+REFUSED = "Not delivered: the change failed the pre-PR checks:\n- x"
+
+
+def test_a_repair_that_agents_may_not_make_is_ordered_as_a_diagnosis():
+    tasks = [_task(notes=[REFUSED]) for _ in range(3)]
+    directive = cs.repair_directive(cs.review(tasks, now=NOW), tasks, _make, now=NOW)
+    assert directive.tags == [REPORT_ONLY_TAG]
+    assert "change no files" in directive.instruction and "CHANGELOG" not in directive.instruction
+
+
+def test_an_order_to_change_code_names_no_file_that_agents_may_not_change():
+    for cause in cs.CAUSES:
+        text = cs._instruction(cause, 3, ["x"])
+        refused = [path for path in cause.start.split(", ") if cs.off_limits(path)]
+        assert ("change no files" in text) is bool(refused), cause.name
+        assert all(Path(path).is_file() for path in cause.start.split(", ")), cause.name
+    directive = _repair()
+    assert REPORT_ONLY_TAG not in (directive.tags or []) and "Reproduce it first" in directive.instruction
+
+
+@pytest.mark.parametrize("path, refused", [
+    ("agent/tools.py", True), ("agent/pr_gate.py", True), ("agent/web_reach.py", True),
+    ("packages/auth/rbac.py", True), ("agent/judge_brief.py", False), ("agent/loop.py", False)])
+def test_which_files_are_off_limits(path, refused):
+    assert cs.off_limits(path) is refused
+
+
+def test_a_finished_diagnosis_is_named_in_the_facts():
+    done = _task("agency: Repair the pipeline: web research fails", TaskStatus.DONE, source="scheduler",
+                 tags=[REPORT_ONLY_TAG], completed_at=NOW - HOUR)
+    assert any(done.task_id in line and "diagnosis" in line for line in cs.facts(cs.review([done], now=NOW)))
+
+
+@pytest.mark.parametrize("title, copy", [
+    ("Fix evidence cut-off issue (13 tasks stalled)", True),
+    ("Fix pull request checks refusing changes (19 tasks stalled)", True),
+    ("Fix web research failures (8 tasks stalled)", True),
+    ("Repair the pipeline: run_code fails", True),
+    ("Resolve GitHub rate limit errors", True),
+    ("Add a fallback for failed web search requests", False),
+    ("Fix the Telegram webhook", False),
+    ("Write a report on web accessibility", False),
+    ("Fix pull request template wording", False)])
+def test_which_titles_order_the_same_repair_again(title, copy):
+    assert cs.restates_repair(title) is copy
+
+
+async def test_the_models_own_copy_of_a_repair_is_dropped(monkeypatch):
+    copy = _make(role=AgentRole.DEV, title="Fix web research failures (8 tasks stalled)", instruction="x", priority=3)
+    other = _make(role=AgentRole.DEV, title="Fix the broken footer link", instruction="y", priority=2)
+    copy.tags, other.tags = [LLM_DIRECTIVE_TAG], [LLM_DIRECTIVE_TAG]
+    result, _ = await _cycle(monkeypatch, [], ordered=[copy, other])
+    assert [d["title"] for d in result.directives] == ["Fix the broken footer link"]
+
+
 @pytest.mark.parametrize("status, age_h, again", [
     (TaskStatus.TODO, 200, False),     # still open
     (TaskStatus.DONE, 24, False),      # give it time to work
@@ -228,7 +296,7 @@ async def test_two_overlapping_cycles_order_one_repair(monkeypatch):
     assert dispatch.call_count == 1
 
 
-async def _cycle(monkeypatch, tasks, earlier=()):
+async def _cycle(monkeypatch, tasks, earlier=(), ordered=()):
     store = TaskStore()
     for task in tasks:
         await store.create(task)
@@ -239,7 +307,7 @@ async def _cycle(monkeypatch, tasks, earlier=()):
 
     async def assess(state):
         seen.update(state)
-        return "", []
+        return "", list(ordered)
 
     with patch("agent.agency._fetch_github_quick_notes", new_callable=AsyncMock, return_value=[]), \
          patch.object(agency, "_dispatch_directive"), patch.object(agency, "_ceo_assess_llm", assess):

@@ -1,12 +1,15 @@
 """The agent's GitHub write tools reach the GitHub API when the model calls them as the prompt describes."""
 from __future__ import annotations
 
+import inspect
 import json
+import re
 
 import httpx
 import pytest
 
 from agent.loop import AgentRunner
+from agent.prompts import build_tool_prompt
 
 _REAL_CLIENT = httpx.AsyncClient
 _DUMMY_TOKEN = "not-a-real-token"  # nosec B105 - every request is answered in memory
@@ -91,3 +94,36 @@ async def test_a_companys_run_still_cannot_reach_another_repository(runner, api,
 
     assert "refused" in result
     assert api == []
+
+
+async def test_get_issue_tool_reads_the_issue(runner, monkeypatch):
+    issue = {"number": 42, "title": "Broken", "state": "open", "labels": [{"name": "bug"}], "body": None,
+             "html_url": "https://github.com/acme/shop/issues/42", "user": {"login": "someone"}}
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(f"{request.method} {request.url.path}")
+        return httpx.Response(200, json=issue)
+
+    monkeypatch.setattr("agent.github_tools.httpx.AsyncClient",
+                        lambda **kwargs: _REAL_CLIENT(transport=httpx.MockTransport(answer), **kwargs))
+    result = await runner._dispatch_tool("github_get_issue", {"repo_name": "acme/shop", "issue_number": "#42"})
+    assert asked == ["GET /repos/acme/shop/issues/42"]
+    assert result == {"number": 42, "title": "Broken", "state": "open", "labels": ["bug"], "body": "",
+                      "url": "https://github.com/acme/shop/issues/42"}
+
+
+@pytest.mark.parametrize("args", [{"repo_name": "acme/shop", "issue_number": "../../other"}, {"repo_name": "acme/shop"},
+                                  {"repo_name": "acme", "issue_number": 1}])
+async def test_get_issue_refuses_what_is_no_issue(runner, api, args):
+    with pytest.raises(ValueError):
+        await runner._dispatch_tool("github_get_issue", args)
+    assert api == []
+
+
+def test_every_github_tool_in_the_prompt_is_connected():
+    """An agent that calls a tool nobody handles loses a step to "Unsupported tool"."""
+    prompt = build_tool_prompt(goal="g", step={"description": "d", "files": []}, observations=[], remaining_calls=3)
+    offered = set(re.findall(r"^- (github_\w+)\(", "\n".join(m["content"] for m in prompt), re.MULTILINE))
+    handled = set(re.findall(r'tool == "(github_\w+)"', inspect.getsource(AgentRunner._dispatch_tool_unguarded)))
+    assert "github_get_issue" in offered and offered <= handled

@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **The agency's own repair orders can be carried out** (2027-01-01). Five orders to repair how the agency finishes work had no result: some told agents to start in files that they may not change, and some chased failures from before a fix went live. Where agents may not change the code, the order now asks for a diagnosis without file changes, and the daily digest names it when it is finished. A repair is ordered only when the running version has failed that way too, and the defect has to be reproduced first. Copies of these orders that the CEO model writes itself are dropped. Files: `agent/ceo_supervision.py`, `agent/agency.py`, `agent/pr_gate.py`, `tests/test_ceo_delivery_review.py`.
+- **Agents can read a GitHub issue** (2027-01-01). `github_get_issue` was offered to agents but not connected. Three tools that were offered without working are no longer offered: commenting on an issue, closing one and merging a pull request. Files: `agent/loop.py`, `agent/github_tools.py`, `agent/prompts.py`, `tests/test_github_tool_dispatch.py`, `tests/test_code_mode_connectors.py`.
 - **A blocked or login page no longer counts as a source** (2027-01-01). `fetch_url.meaningful()` checked
   only the text length, so a reader error page ("Warning: Target URL returned error 403"), a login wall or a
   bot check with enough text passed as article content. The quick-note planner and the agents' web reach

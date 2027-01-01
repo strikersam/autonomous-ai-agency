@@ -369,6 +369,19 @@ class GitHubTools:
         owner, repo = repo_name.split("/", 1)
         return await self.open_pull_request(owner, repo, title, head, base, body)
 
+    async def get_issue_compat(self, repo_name: str, issue_number: Any) -> dict[str, Any]:
+        """What an agent needs of one issue. Accepts 'owner/repo' format."""
+        owner, _, repo = repo_name.partition("/")
+        number = str(issue_number or "").strip().lstrip("#")
+        if not (number.isascii() and number.isdigit()):
+            raise ValueError("issue_number must be a number, for example 42")
+        issue = await self.get_issue(owner, repo, int(number))
+        return {
+            "number": issue.get("number"), "title": issue.get("title"), "state": issue.get("state"),
+            "labels": [label.get("name") if isinstance(label, dict) else label for label in issue.get("labels") or []],
+            "body": issue.get("body") or "", "url": issue.get("html_url"),
+        }
+
     async def list_branches_compat(self, repo_name: str) -> list[dict[str, Any]]:
         """Backwards-compat: accepts 'owner/repo' format."""
         owner, repo = repo_name.split("/", 1)
