@@ -352,15 +352,15 @@ def test_two_long_answers_both_reach_the_judge_whole():
 
     def step(n):
         return {"step_id": n, "status": "applied", "description": "d", "observations": [
-            *[{"tool": "read_file", "result": "x" * 700}] * 10,
+            *[{"tool": "read_file", "result": f"{n}-{i:03}" + "x" * 700} for i in range(40)],
             {"tool": "finish", "result": f"START{n} " + "word " * 1000 + f"END{n}"}]}
 
     text, shown = findings([step(1), step(2)]), conclusions([step(1), step(2)])
     assert "Step 1 (applied): d" in text and "Step 2 (applied): d" in text
     for mark in ("START1", "END1", "START2", "END2"):
         assert mark in text and mark in shown
-    assert text.startswith("[earlier findings clipped") and len(text) < 20_000
-    assert len(findings([step(n) for n in range(30)])) < 36_000
+    assert text.startswith("[earlier findings clipped") and len(text) < 48_000
+    assert len(findings([step(n) for n in range(30)])) < 63_000
 
 
 def test_a_resumed_run_keeps_the_answer_and_marks_what_it_cut():

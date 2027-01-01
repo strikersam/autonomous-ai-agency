@@ -50,9 +50,9 @@ def test_a_run_that_changed_files_keeps_the_code_review_judge():
 
 def test_findings_are_bounded_and_clipping_is_marked():
     big = [{"step_id": 1, "status": "applied", "changed_files": [],
-            "observations": [{"tool": "read_file", "result": "x" * 5000}] * 20}]
+            "observations": [{"tool": "read_file", "result": f"{n:03}" + "x" * 4997} for n in range(60)]}]
     text = judge_brief.findings(big)
-    assert len(text) < 10_000
+    assert len(text) < 36_100
     assert "[clipped, 5000 chars in total]" in text
     assert text.startswith("[earlier findings clipped")
     assert judge_brief.findings([]) == "(no findings recorded)"
