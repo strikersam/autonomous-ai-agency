@@ -153,3 +153,17 @@ test('an incomplete bulk retry is reported, not silent', async () => {
   fireEvent.click(await screen.findByText(/Retry all failed \(2\)/));
   expect(await screen.findByText(/Retried 1 of 2 failed tasks/)).toBeTruthy();
 });
+
+test('a card the reviewer decides about asks nothing of a person', async () => {
+  const gate = { status: 'todo', priority: 'medium', owner_id: 'system', requires_approval: true };
+  mockBoard([], [
+    { ...gate, task_id: 'task_a', title: 'Rotate the keys', approval_by: 'agency' },
+    { ...gate, task_id: 'task_b', title: 'Buy more credits', approval_by: 'person' },
+  ]);
+  render(<TaskBoardScreen />);
+  await screen.findByText('Rotate the keys');
+  expect(screen.getAllByText('✓ Approve')).toHaveLength(1);
+  expect(screen.getByText(/reviewer decides about this/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Decide yourself'));
+  expect(screen.getAllByText('✓ Approve')).toHaveLength(2);
+});

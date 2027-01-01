@@ -1,4 +1,7 @@
 """Tests for AgentRunner._empirical_verify (opt-in executable validation gate)."""
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -531,3 +534,31 @@ def test_nothing_is_installed_with_the_control_off(tmp_path, monkeypatch):
     runner = _sandbox_runner(tmp_path, monkeypatch, [])
     asyncio.run(runner._dispatch_tool_unguarded("run_command", {"cmd": "pytest -x"}))
     assert runner._mcp.cmds == ["pytest -x"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the sandbox runs Linux")
+@pytest.mark.parametrize("code", [0, 1])
+def test_files_made_by_the_install_are_not_the_agents_change(tmp_path, code):
+    import agent.empirical_verify as ev
+
+    repo, bin_dir = tmp_path / "repo", tmp_path / "bin"
+    repo.mkdir(), bin_dir.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "requirements.txt").write_text("-e .\n")
+    (repo / "mine.py").write_text("x = 1\n")
+    pip = bin_dir / "python3"
+    pip.write_text(f"#!/bin/sh\nmkdir -p 'a [b].egg-info'\ntouch 'a [b].egg-info/PKG-INFO' '#built'\nexit {code}\n")
+    pip.chmod(0o755)
+
+    class Shell(E2BSandboxSession):
+        async def call_tool(self, name, args):
+            ran = subprocess.run(["bash"], input=args["cmd"], cwd=repo, capture_output=True, text=True,  # nosec
+                                 env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
+            return json.dumps({"stdout": ran.stdout, "stderr": ran.stderr, "exit_code": ran.returncode})
+
+    assert ev.install_deps_enabled()
+    assert bool(asyncio.run(ev.ensure_dependencies(Shell([])))) is bool(code)
+    assert (repo / "#built").exists()
+    left = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"], cwd=repo,  # nosec
+                          capture_output=True, text=True).stdout.split("\n")
+    assert sorted(filter(None, left)) == ["mine.py", "requirements.txt"]

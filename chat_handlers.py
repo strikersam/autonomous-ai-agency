@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from agent.context_pruner import ContextPruner
 from langfuse_obs import emit_chat_observation
+from packages.ai import usage_ledger
 from packages.gateway import config as _gw_config
 from packages.gateway import proxy_cache as _gw_cache
 from packages.gateway import token_quota as _gw_quota
@@ -495,6 +496,7 @@ async def _emit_safely(
             session_id=session_id,
             prompt_id=prompt_id,
         )
+        usage_ledger.schedule_flush()
     except Exception as e:
         log.warning("Observation emit error: %s", e)
 

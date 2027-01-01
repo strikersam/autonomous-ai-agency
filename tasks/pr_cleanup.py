@@ -53,8 +53,10 @@ def _is_its_own(pr: dict[str, Any], goals: set[str]) -> bool:
     return str(pr["head"]["ref"]).startswith("agent/") and any(f"## Goal\n{goal}\n" in body for goal in goals)
 
 
-async def _reported(store: Any, repo: str) -> list[tuple[Task, dict[int, set[str]]]]:
-    tasks = await store.list_all(limit=_SCAN, include_log=False)
+async def _reported(store: Any, repo: str, statuses: tuple[TaskStatus | None, ...] = (None,)
+                    ) -> list[tuple[Task, dict[int, set[str]]]]:
+    """Tasks that report pull requests, among the newest of each of *statuses* (None: of all)."""
+    tasks = [t for s in statuses for t in await store.list_all(status=s, limit=_SCAN, include_log=False)]
     return [(task, named) for task in tasks if (named := _opened_by(task, repo))]
 
 

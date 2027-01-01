@@ -253,7 +253,8 @@ async def test_a_purchase_runs_only_once_per_approval(store, workflow, how, titl
 
 
 @pytest.mark.asyncio
-async def test_a_report_about_paying_does_not_make_a_repair_a_purchase(store, workflow):
+@pytest.mark.parametrize("author", ["agent:a", "agent_4a117aa435edac28"])  # both forms are in use
+async def test_a_report_about_paying_does_not_make_a_repair_a_purchase(store, workflow, author):
     from tasks.models import TaskComment
 
     rm = _RecordingRuntimeManager()
@@ -262,11 +263,33 @@ async def test_a_report_about_paying_does_not_make_a_repair_a_purchase(store, wo
     await store.update(task)
     await _coordinator(store, rm).execute(task.task_id)
     task = await store.get(task.task_id)
-    task.comments.append(TaskComment(author="agent:a", body="Customers can pay with PayPal again."))
+    task.comments.append(TaskComment(author=author, body="Customers can pay with PayPal again."))
     workflow.retry(task, actor="system:dispatcher")
     await store.update(task)
     await _coordinator(store, rm).execute(task.task_id)
     assert rm.calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("author", ["agent:a", "agent_4a117aa435edac28"])  # both forms are in use
+async def test_an_approval_does_not_cover_a_purchase_proposed_later(store, workflow, author):
+    from tasks.models import TaskComment
+
+    rm = _RecordingRuntimeManager()
+    task = await store.create(Task(owner_id="o@x.com", title="Fix the cart total", agent_id="a", requires_approval=True))
+    workflow.approve_execution(task, actor="boss@x.com")
+    await store.update(task)
+    await _coordinator(store, rm).execute(task.task_id)
+    task = await store.get(task.task_id)
+    task.comments.append(TaskComment(author=author, body="Next: buy the pro plan."))
+    workflow.retry(task, actor="system:dispatcher")
+    await store.update(task)
+    for calls in (1, 2):  # asks again, and then runs once
+        await _coordinator(store, rm).execute(task.task_id)
+        task = await store.get(task.task_id)
+        assert rm.calls == calls and bool(task.execution_approved) is (calls == 2)
+        workflow.approve_execution(task, actor="boss@x.com")
+        await store.update(task)
 
 
 @pytest.mark.asyncio

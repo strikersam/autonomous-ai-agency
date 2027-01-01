@@ -221,6 +221,46 @@ def test_advisory_memory_roundtrips_via_store(tmp_path):
     assert "Raise to $49" in recalled
 
 
+def test_asking_again_does_not_recall_the_last_answer(tmp_path):
+    from agent.persistent_memory import PersistentMemoryStore
+
+    mem = AdvisoryMemory(store=PersistentMemoryStore(db_path=str(tmp_path / "mem.db")))
+    mem.remember_sync("Should the agency pivot?", "Yes, pivot")
+    mem.remember_sync("How large is the agency team?", "Four people")
+    recalled = mem.recall_sync("should the  agency pivot")
+    assert "Yes, pivot" not in recalled
+    assert "Four people" in recalled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ground,stated", [(True, True), (False, False)])
+async def test_empty_research_is_stated_only_when_it_was_asked_for(ground, stated):
+    llm = _recording_llm(["opinion"])
+
+    async def research(question):
+        return Grounding()
+
+    adv = ExecutiveAdvisory(llm=llm, research=research)
+    await adv.advise("pricing?", roles=["cfo"], ground=ground, remember=False)
+    assert ("The search returned nothing" in llm.calls[0][1]["content"]) is stated
+
+
+@pytest.mark.asyncio
+async def test_the_synthesis_is_told_that_research_was_empty():
+    llm = _recording_llm(["a", "b", "final"])
+
+    async def research(question):
+        return Grounding()
+
+    adv = ExecutiveAdvisory(llm=llm, research=research)
+    await adv.advise("pricing?", roles=["cfo", "cso"], remember=False)
+    assert "The search returned nothing" in llm.calls[-1][1]["content"]
+
+
+def test_prior_advice_is_marked_as_opinion_not_evidence():
+    assert "not evidence" in _compose_context(None, Grounding(), "raise prices")
+
+
 def test_advisory_memory_is_fail_soft_on_broken_store():
     class _Broken:
         def search_memories(self, *a, **k):

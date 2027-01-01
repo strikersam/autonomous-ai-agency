@@ -1606,6 +1606,7 @@ class ProviderRouter:
                                 cached_tokens=_cached,
                                 tag=_tag,
                                 cache_write_extra=_write_extra,
+                                latency_ms=latency_ms or 0,
                             )
                             from packages.ai.cost_tracker import cost_for_tokens as _cost_for
                             record_user_tokens(_tokens_for_director)

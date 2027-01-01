@@ -14,7 +14,8 @@ takes one step for the oldest pull request that needs one:
 * finished without any verdict: verify it, because the merge gate never takes it otherwise;
 * held up by open comments of review bots: resolve those the verifier judged (tasks/review_threads.py).
 
-Before that, tasks/pr_cleanup.py closes those that nothing will ever merge.
+Before that, tasks/merged_work.py finishes the tasks whose pull request was merged, and
+tasks/pr_cleanup.py closes the pull requests that nothing will ever merge.
 
 A pull request that already waits in GitHub's merge queue is taken out before it is updated:
 GitHub would merge the new commit as soon as its checks are green, with nobody having verified it.
@@ -463,6 +464,14 @@ async def keep_mergeable(store: Any, workflow: Any, gh: GitHub | None = None) ->
         if not repo or not token:
             return None
         gh = GitHub(repo, token)
+    from tasks.merged_work import settle_one
+
+    try:
+        if settled := await settle_one(gh, store, workflow):
+            log.info("Pull request upkeep: %s", settled)
+            return settled
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        log.warning("Pull request upkeep: merged work not looked at: %s", type(exc).__name__)
     opened = [pr for pr in await gh.pages("/pulls", state="open", sort="created", direction="asc")
               if not pr.get("draft") and str(pr["head"]["ref"]).startswith("agent/")]
     if not opened:

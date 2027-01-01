@@ -40,6 +40,13 @@ except Exception as _exc:  # pragma: no cover - import path requires live tw
     NotificationDispatcher = None  # type: ignore[assignment]  # noqa: N806
 
 
+async def digest_lines() -> list[str]:
+    """What the CEO's supervision found, for the digest."""
+    from agent.ceo_supervision import digest_lines as delivery
+
+    return await delivery()
+
+
 def _expected_secret() -> str:
     return (
         os.environ.get("DIGEST_SECRET", "").strip()
@@ -57,7 +64,7 @@ def _check_secret(provided: Optional[str]) -> bool:
     return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
-def _build_payload_or_500():
+def _build_payload_or_500(delivery: list[str] | None = None):
     """Returns a DigestPayload (or raises HTTPException(503/500))."""
     try:
         from services.daily_digest import build_daily_digest
@@ -71,6 +78,7 @@ def _build_payload_or_500():
             decisions_store=get_decisions_store(),
             workflow_orchestrator=get_workflow_orchestrator,
             cutoff_utc=None,
+            delivery=delivery,
         )
     except Exception as exc:
         log.exception("admin_digest.build_failed exc=%s", exc)
@@ -90,7 +98,7 @@ async def send_daily_digest_endpoint(
     if not _check_secret(x_admin_secret):
         raise HTTPException(status_code=401, detail="digest authentication failed")
 
-    payload = _build_payload_or_500()
+    payload = _build_payload_or_500(await digest_lines())
 
     if NotificationDispatcher is None:
         raise HTTPException(status_code=503, detail="telegram dispatcher not available")
@@ -122,7 +130,7 @@ async def preview_digest_endpoint(
     dispatch to Telegram. Useful for the cron workflow's `dry_run` path."""
     if not _check_secret(x_admin_secret):
         raise HTTPException(status_code=401, detail="digest authentication failed")
-    payload = _build_payload_or_500()
+    payload = _build_payload_or_500(await digest_lines())
     return {
         "ok": True,
         "cutoff_utc": payload.cutoff_utc,
