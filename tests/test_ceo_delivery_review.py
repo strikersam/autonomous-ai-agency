@@ -85,6 +85,7 @@ async def test_an_old_task_finished_today_counts_on_a_board_of_any_size(monkeypa
     await store.create(_task(title="old", status=TaskStatus.DONE, completed_at=NOW - HOUR, age_h=900))
     for n in range(7):
         await store.create(_task(title=f"new {n}", age_h=n))
+    store._mem["bad"] = {"task_id": "bad", "created_at": NOW}  # left out by the store: a short page is not the last
     monkeypatch.setattr("tasks.store.get_task_store", lambda: store)
     tasks = await cs._board()
     assert len(tasks) == len({t.task_id for t in tasks}) == 8

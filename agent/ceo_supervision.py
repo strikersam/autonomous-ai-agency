@@ -227,9 +227,9 @@ async def _board() -> list[Any]:
     found: dict[str, Any] = {}
     for page in range(_MAX_PAGES):  # an old task can be finished today, so the newest are not enough
         tasks = await get_task_store().list_all(limit=_SCAN, offset=page * _SCAN, include_log=False)
-        found |= {task.task_id: task for task in tasks}  # a task created meanwhile moves the pages
-        if len(tasks) < _SCAN:
+        if not tasks:  # a page is also short when a record could not be read
             break
+        found |= {task.task_id: task for task in tasks}  # a task created meanwhile moves the pages
     return list(found.values())
 
 
