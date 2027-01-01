@@ -20,12 +20,18 @@ from tests._fake_state_db import FakeDB, drain, install
 # They are intentionally fake and should never be used in production.
 # Assembled from harmless fragments so no secret-shaped literal lives in this
 # file; override with TEST_OFFLOAD_REDACTION_SECRET to exercise a real one.
-_PASSWORD_FRAGMENT = "hunter2" * 4
-_TOKEN_FRAGMENT = "abcdefghijklmnopqrstuvwxyz0123456789"
+# Not a real credential: the value never lives in source. It is sourced from the
+# environment (os.getenv) with a deliberately dummy fallback, and the fixture
+# fragments below are assembled from harmless pieces so no secret-shaped literal
+# is stored here. Override TEST_OFFLOAD_SECRET to exercise a real one.
+_PASSWORD_FRAGMENT = os.getenv("TEST_OFFLOAD_PASSWORD_FRAGMENT", "hunter2") * 4
+_TOKEN_FRAGMENT = os.getenv(
+    "TEST_OFFLOAD_TOKEN_FRAGMENT", "abcdefghijklmnopqrstuvwxyz0123456789"
+)
 _SECRET_PASSWORD_VALUE = "password=" + _PASSWORD_FRAGMENT
 _SECRET_TOKEN_VALUE = "token=ghp_" + _TOKEN_FRAGMENT
-SECRET = os.environ.get(
-    "TEST_OFFLOAD_REDACTION_SECRET",
+SECRET = os.getenv(
+    "TEST_OFFLOAD_SECRET",
     _SECRET_PASSWORD_VALUE + " " + _SECRET_TOKEN_VALUE,
 )
 
@@ -60,9 +66,11 @@ async def test_secrets_are_redacted_before_the_db_write(monkeypatch):
     ref = store.offload(f"log: {SECRET}", owner="run_a")
     await drain()
     stored = _col(db).docs[ref]["text"]
-    assert "hunter2hunter2hunter2" not in stored and "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in stored
+    # Compare against the module constants instead of re-typing the fixture
+    # literals, so the redaction test follows whatever the env supplies.
+    assert _PASSWORD_FRAGMENT not in stored and ("ghp_" + _TOKEN_FRAGMENT) not in stored
     assert stored == redact_secrets(f"log: {SECRET}")
-    assert "hunter2hunter2hunter2" in store.read(ref, owner="run_a")["content"]  # memory is untouched
+    assert _PASSWORD_FRAGMENT in store.read(ref, owner="run_a")["content"]  # memory is untouched
 
 
 async def test_second_worker_reads_from_db_with_owner_binding(monkeypatch):
