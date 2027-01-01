@@ -1004,6 +1004,15 @@ _AUTONOMY: tuple[ControlSpec, ...] = (
         minimum=0,
         maximum=50,
     ),
+    _toggle(
+        "AGENCY_DELIVERY_REVIEW",
+        "CEO supervises delivery",
+        "autonomy",
+        "true",
+        "Each cycle the CEO checks whether tasks reach Done and orders one repair of "
+        "the cause that stops most of them. The daily digest carries the same facts.",
+        live=True,
+    ),
     _toggle("AGENCY_IMPROVEMENT_ENABLED", "Improvement loop", "autonomy", "true", "Continuous self-improvement engine."),
     _toggle("AGENCY_SELF_HEAL_ENABLED", "Self-healing loop", "autonomy", "true", "Diagnose and fix detected failures."),
     _toggle("AGENCY_LOG_MONITOR_ENABLED", "Log monitor loop", "autonomy", "true", "Watch logs and file work from them."),

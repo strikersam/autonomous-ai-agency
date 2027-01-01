@@ -34,8 +34,15 @@ export function age(ts, now = Date.now() / 1000) {
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const money = (v) => `$${v.toFixed(v < 1 ? 4 : 2)}`;
 
-/** "$0.0420 / $1.00", "$0.0420", "budget $1.00" or "—". */
+const compact = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
+
+/** "$0.0420 / $1.00", "$0.0420 · 12.3k tok", "budget $1.00" or "—". */
 export function costText(run) {
+  const tokens = num(run?.usage?.tokens);
+  return tokens ? `${spendText(run)} · ${compact(tokens)} tok` : spendText(run);
+}
+
+function spendText(run) {
   const spent = num(run?.usage?.cost_usd ?? run?.usage?.cost);
   const cap = num(run?.budget?.max_cost_usd ?? run?.budget?.cost_usd);
   if (spent != null && cap != null) return `${money(spent)} / ${money(cap)}`;
