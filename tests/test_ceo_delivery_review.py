@@ -235,26 +235,46 @@ def test_a_finished_diagnosis_is_named_in_the_facts():
     assert any(done.task_id in line and "diagnosis" in line for line in cs.facts(cs.review([done], now=NOW)))
 
 
-@pytest.mark.parametrize("title, copy", [
-    ("Fix evidence cut-off issue (13 tasks stalled)", True),
-    ("Fix pull request checks refusing changes (19 tasks stalled)", True),
-    ("Fix web research failures (8 tasks stalled)", True),
-    ("Repair the pipeline: run_code fails", True),
-    ("Resolve GitHub rate limit errors", True),
-    ("Add a fallback for failed web search requests", False),
-    ("Fix the Telegram webhook", False),
-    ("Write a report on web accessibility", False),
-    ("Fix pull request template wording", False)])
-def test_which_titles_order_the_same_repair_again(title, copy):
-    assert cs.restates_repair(title) is copy
+ALL = {cause.name for cause in cs.CAUSES}
 
 
-async def test_the_models_own_copy_of_a_repair_is_dropped(monkeypatch):
-    copy = _make(role=AgentRole.DEV, title="Fix web research failures (8 tasks stalled)", instruction="x", priority=3)
-    other = _make(role=AgentRole.DEV, title="Fix the broken footer link", instruction="y", priority=2)
+@pytest.mark.parametrize("title", [
+    "Fix evidence cut-off issue (13 tasks stalled)", "Fix pull request checks refusing changes (19 tasks stalled)",
+    "Fix web research failures (8 tasks stalled)", "Repair the pipeline: run_code fails",
+    "Resolve GitHub rate limit errors", *(f"agency: Repair the pipeline: {name}" for name in sorted(ALL))])
+def test_an_order_for_the_same_repair_is_a_copy_while_it_is_handled(title):
+    assert cs.restates_repair(title, ALL)
+    assert not cs.restates_repair(title, set())
+
+
+@pytest.mark.parametrize("title", [
+    "Fix GitHub OAuth 403 on sign-in", "Fix GitHub login refused for new users", "Fix PR check failure in llm-wiki",
+    "Fix web search UI: failed state has no retry button", "Fix GitHub webhook 403 in llm-wiki",
+    "Fix #2301: web search returns failed state in the dashboard", "Stop web search box failing on mobile",
+    "Fix run_code error message wording", "Fix evidence PDF cutting off long tables",
+    "Fix reports page: 'not written yet' label", "Add a fallback for failed web search requests",
+    "Fix the Telegram webhook", "Write a report on web accessibility", "Fix pull request template wording"])
+def test_other_work_is_never_taken_for_a_copy(title):
+    assert not cs.restates_repair(title, ALL)
+
+
+WEB = f"{cs._REJECTED}\n- fetch_url returned an error"
+
+
+@pytest.mark.parametrize("board, switch, kept", [
+    ("failures", "true", False),
+    ("open repair", "true", False),
+    ("empty", "true", True),     # nothing says that this repair is needed or on its way
+    ("failures", "false", True)])  # nobody else orders it then
+async def test_the_models_own_copy_is_dropped_only_while_the_review_handles_it(monkeypatch, board, switch, kept):
+    tasks = {"empty": [], "failures": [_task(notes=[WEB])],
+             "open repair": [_task("agency: Repair the pipeline: web research fails")]}[board]
+    monkeypatch.setattr("packages.config.settings.agency_delivery_review", switch)
+    copy = _make(role=AgentRole.DEV, title="Fix web research failures (8 tasks stalled)", instruction="x", priority=2)
+    other = _make(role=AgentRole.DEV, title="Fix GitHub OAuth 403 on sign-in", instruction="y", priority=2)
     copy.tags, other.tags = [LLM_DIRECTIVE_TAG], [LLM_DIRECTIVE_TAG]
-    result, _ = await _cycle(monkeypatch, [], ordered=[copy, other])
-    assert [d["title"] for d in result.directives] == ["Fix the broken footer link"]
+    result, _ = await _cycle(monkeypatch, tasks, ordered=[copy, other])
+    assert [d["title"] for d in result.directives] == [copy.title] * kept + [other.title]
 
 
 @pytest.mark.parametrize("status, age_h, again", [
@@ -342,7 +362,7 @@ async def test_the_switch_is_live(monkeypatch):
 
 async def test_a_board_that_cannot_be_read_stops_nothing(monkeypatch):
     monkeypatch.setattr(cs, "_board", AsyncMock(side_effect=RuntimeError("down")))
-    assert await cs.supervise(_make) == ("", []) and await cs.digest_lines() == []
+    assert await cs.supervise(_make) == ("", [], set()) and await cs.digest_lines() == []
 
 
 @pytest.mark.parametrize("pending", [0, 60])  # the second is too long for one message

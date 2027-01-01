@@ -67,6 +67,8 @@ class GitHubTools:
         """Strictly validate GitHub parameters to prevent URL injection or SSRF."""
         if not re.match(r"^[a-zA-Z0-9._-]+$", owner):
             raise ValueError(f"Invalid GitHub owner name: {owner}")
+        if {owner, repo} & {".", ".."}:
+            raise ValueError("Invalid GitHub repository: '.' and '..' are not names")
         if not re.match(r"^[a-zA-Z0-9._-]+$", repo):
             raise ValueError(f"Invalid GitHub repository name: {repo}")
         if branch and (".." in branch or not re.match(r"^[a-zA-Z0-9._/\-]+$", branch)):
@@ -380,6 +382,7 @@ class GitHubTools:
             "number": issue.get("number"), "title": issue.get("title"), "state": issue.get("state"),
             "labels": [label.get("name") if isinstance(label, dict) else label for label in issue.get("labels") or []],
             "body": issue.get("body") or "", "url": issue.get("html_url"),
+            "is_pull_request": bool(issue.get("pull_request")),
         }
 
     async def list_branches_compat(self, repo_name: str) -> list[dict[str, Any]]:

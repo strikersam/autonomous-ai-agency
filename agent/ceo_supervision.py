@@ -55,11 +55,13 @@ class Cause:
     name: str
     pattern: re.Pattern[str]
     start: str
-    topic: re.Pattern[str]  # a title about this cause
+    topic: re.Pattern[str]  # what a title about this cause says
+    words: frozenset[str]  # with the general ones, all the words such a title has
 
 
-def _cause(name: str, pattern: str, start: str, topic: str) -> Cause:
-    return Cause(name, re.compile(pattern, re.IGNORECASE), start, re.compile(topic, re.IGNORECASE))
+def _cause(name: str, pattern: str, start: str, topic: str, words: str) -> Cause:
+    return Cause(name, re.compile(pattern, re.IGNORECASE), start, re.compile(topic, re.IGNORECASE),
+                 frozenset(words.split()))
 
 
 _GAP = r"(?:[^\n.]|\.(?=\S)){0,80}"  # within one sentence; the dot in a file name or address is no end
@@ -74,25 +76,35 @@ CAUSES = (
     _cause("evidence is cut off",
            rf"\b{_SHOWN}\b{_GAP}\b(?:is|was|are|were|got|been|ends?) (?:\w+ )?(?:{_CUT}|mid-(?:sentence|line|word))\b"
            rf"|\b{_CUT} (?:evidence|diff|excerpt|snippet)\b|\b(?:evidence|diff) truncated\b",
-           "agent/judge_brief.py", r"\bevidence\b.{0,30}\b(?:cut|clipp|truncat)"),
+           "agent/judge_brief.py", r"\bevidence\b.{0,30}\b(?:cut|clipp|truncat)",
+           "evidence cut off cut-off cutoff clipped clipping truncated truncation judge verifier"),
     _cause("GitHub refuses requests", rf"\bgithub\b{_GAP}(?:\brate.?limit\w* (?:exceeded|reached|hit)|\b(?:403|429)\b)"
            rf"|(?:\brate.?limited\b|\b(?:403|429)\b){_GAP}\bgithub\b", "agent/github_tools.py, tasks/issue_units.py",
-           r"\bgithub\b.{0,30}\b(?:refus|rate.?limit|403|429)"),
+           r"\bgithub\b.{0,30}\b(?:refus|rate.?limit|403|429)",
+           "github api request requests refuse refuses refused refusing rate limit limits limited rate-limit 403 429"),
     _cause("web research fails", rf"\b(?:web_search|web search|fetch_url)\b{_GAP}\b(?:{_BROKE}|no results)\b",
-           "agent/web_reach.py", r"\bweb (?:research|search)\b.{0,30}\bfail"),
+           "agent/web_reach.py", r"\bweb (?:research|search)\b.{0,30}\bfail",
+           "web research search"),
     _cause("run_code fails", rf"\brun_code\b{_GAP}\b{_BROKE}", "agent/code_mode.py, agent/prompts.py",
-           r"\brun_code\b.{0,30}\b(?:fail|error)"),
+           r"\brun_code\b.{0,30}\b(?:fail|error)", "run_code"),
     _cause("the report was never written",
            rf"\breport\b{_GAP}\b(?:(?:is|was|were) (?:missing|absent|(?:never|not) (?:written|produced|created|delivered|found))"
            r"|(?:does|did) not exist)\b|\breport missing\b"
            r"|\b(?:never|did not|didn't) (?:write|wrote|produced?|deliver(?:ed)?|created?) (?:\w+ ){0,3}report\b"
            r"|\bno (?:\w+ )?report (?:was|is|exists|file|has been)\b", "agent/loop.py, agent/prompts.py",
-           r"\breports?\b.{0,20}\b(?:never|not) (?:being )?written"),
+           r"\breports?\b.{0,20}\b(?:never|not) (?:being )?written",
+           "report reports never not written being was"),
     _cause("the pull request checks refuse the change", r"failed the pre-PR checks", "agent/pr_gate.py, agent/loop.py",
-           r"\b(?:pull request|(?:pre-)?pr) checks?\b.{0,20}\b(?:refus|reject|fail)"),
+           r"\b(?:pull request|(?:pre-)?pr) checks?\b.{0,20}\b(?:refus|reject|fail)",
+           "pull request pr pre-pr check checks refuse refuses refused refusing reject rejects rejected rejecting "
+           "change changes"),
 )
 # Only an order to repair one is a copy of ours; "Add a web search fallback" is work of its own.
-_ORDERS_REPAIR = re.compile(r"(?:agency: )?(?:fix|repair|resolve|stop|investigate|diagnose|unblock)\b", re.IGNORECASE)
+_ORDERS_REPAIR = re.compile(r"(?:agency: )?(?:repair the pipeline: |(?:fix|repair|resolve|stop|investigate|diagnose"
+                            r"|unblock)\b)", re.IGNORECASE)
+_STALLED = re.compile(r"\(\d{1,6} tasks? [a-z]{1,20}\)", re.IGNORECASE)
+_GENERAL = frozenset("a an the in of for and by is are that issue issues problem problems error errors fail fails "
+                     "failed failing failure failures agency agency's pipeline task tasks stalled stopped".split())
 
 
 @dataclass
@@ -137,10 +149,18 @@ def off_limits(path: str) -> bool:
     return is_protected_path(path) or protected({path})
 
 
-def restates_repair(title: str) -> bool:
-    """Whether the CEO model's *title* orders a repair that :func:`repair_directive` is responsible for."""
-    title = title[:200]
-    return bool(_ORDERS_REPAIR.match(title)) and any(cause.topic.search(title) for cause in CAUSES)
+def restates_repair(title: str, handled: set[str]) -> bool:
+    """Whether the CEO model's *title* orders the repair of one of the *handled* causes and nothing else.
+
+    Every word has to belong to the cause: a wrong match drops real work ("Fix GitHub login refused for new users"),
+    a missed copy costs one task.
+    """
+    order = _ORDERS_REPAIR.match(title)
+    if not order or len(title) > 200:
+        return False
+    words = set(re.findall(r"[^\s,.:;()]+", _STALLED.sub(" ", title[order.end():]).lower()))
+    return any(cause.name in handled and cause.topic.search(title) and words <= cause.words | _GENERAL
+               for cause in CAUSES)
 
 
 def _failures(task: Any, since: float) -> list[str]:
@@ -308,20 +328,29 @@ async def _board() -> list[Any]:
     return list(found.values())
 
 
-async def supervise(make: Callable[..., Any]) -> tuple[str, list[Any]]:
-    """The prompt section and the directives (built by *make*) of one CEO cycle. Never raises."""
+def _handled(found: Review, tasks: list[Any]) -> set[str]:
+    """Names of the causes that :func:`repair_directive` decides about now: one in the review, or its repair is open."""
+    open_titles = {t.title.lower() for t in tasks
+                   if _is_repair(t) and str(getattr(t.status, "value", t.status)) not in _CLOSED | {"failed"}}
+    return {cause.name for cause, _, _ in found.causes} | {
+        cause.name for cause in CAUSES if any((_TITLE + cause.name).lower() in title for title in open_titles)}
+
+
+async def supervise(make: Callable[..., Any]) -> tuple[str, list[Any], set[str]]:
+    """Of one CEO cycle: the prompt section, the directives (built by *make*) and the names of the causes that are
+    handled here. Never raises."""
     from packages.config import settings
 
     if not settings.is_agency_delivery_review_enabled:
-        return "", []
+        return "", [], set()
     try:
         tasks = await _board()
         found = await asyncio.to_thread(review, tasks)  # seconds on a full board
         directive = repair_directive(found, tasks, make)
-        return render(found), [directive] if directive else []
+        return render(found), [directive] if directive else [], _handled(found, tasks)
     except Exception as exc:  # noqa: BLE001 - supervision must never stop a CEO cycle
         log.warning("CEO delivery review unavailable: %s", exc)
-        return "", []
+        return "", [], set()
 
 
 async def digest_lines() -> list[str]:

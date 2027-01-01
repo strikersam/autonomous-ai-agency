@@ -110,11 +110,12 @@ async def test_get_issue_tool_reads_the_issue(runner, monkeypatch):
     result = await runner._dispatch_tool("github_get_issue", {"repo_name": "acme/shop", "issue_number": "#42"})
     assert asked == ["GET /repos/acme/shop/issues/42"]
     assert result == {"number": 42, "title": "Broken", "state": "open", "labels": ["bug"], "body": "",
-                      "url": "https://github.com/acme/shop/issues/42"}
+                      "url": "https://github.com/acme/shop/issues/42", "is_pull_request": False}
 
 
 @pytest.mark.parametrize("args", [{"repo_name": "acme/shop", "issue_number": "../../other"}, {"repo_name": "acme/shop"},
-                                  {"repo_name": "acme", "issue_number": 1}])
+                                  {"repo_name": "acme", "issue_number": 1},
+                                  {"repo_name": "../..", "issue_number": 1}])
 async def test_get_issue_refuses_what_is_no_issue(runner, api, args):
     with pytest.raises(ValueError):
         await runner._dispatch_tool("github_get_issue", args)
