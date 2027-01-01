@@ -272,16 +272,20 @@ class SelfHealingAgent:
                     "heal %s REGRESSED", signature[:8], event.event_id,
                 )
                 self._regress(event)
-            still_open = event.state == HealState.FIXING.value
-        if still_open:
-            self._list(event)  # the improvement loop drops an error that stayed away for two days
-        return True
+            return True
 
     def last_seen(self, title: str) -> str:
         """When the problem called *title* last occurred, as far as this process knows; else ``""``."""
         with self._lock:
             return max((max(e.created_at, e.last_recurrence_at or "") for e in self._events if e.title == title),
                        default="")
+
+    def close_quiet(self, title: str) -> None:
+        """Close the open heals called *title*: the problem stayed away, so a new occurrence opens a new one."""
+        with self._lock:
+            for event in self._events:
+                if event.title == title and event.state in {s.value for s in _ACTIVE_STATES}:
+                    event.state, event.resolved, event.resolved_at = HealState.RESOLVED.value, True, _now()
 
     def mark_fix_landed(self, signature: str) -> bool:
         """Signal that the fix for *signature* has been applied/merged.
@@ -453,31 +457,22 @@ class SelfHealingAgent:
         return hints.get(category, hints["unknown"])
 
     async def _dispatch_fix(self, event: HealingEvent) -> None:
-        from agent.improvement_loop import get_improvement_loop
+        from agent.improvement_loop import (
+            DetectedIssue,
+            IssueCategory,
+            IssueSeverity,
+            get_improvement_loop,
+        )
 
         with self._lock:
             event.state = HealState.FIXING.value
             event.attempts += 1
 
-        issue = self._list(event)
-        loop = get_improvement_loop()
-        if not loop or issue is None:
-            log.warning("SelfHealingAgent: ImprovementLoop not available — fix not dispatched")
-            return
-        loop._schedule_fix(issue)
-        log.info(
-            "SelfHealingAgent: fix dispatched for %s (attempt %d/%d)",
-            event.event_id, event.attempts, HEAL_MAX_ATTEMPTS,
-        )
-
-    @staticmethod
-    def _list(event: HealingEvent) -> Any:
-        """Put the problem on the improvement loop's list unless it is there. Returns the entry, or None."""
-        from agent.improvement_loop import DetectedIssue, IssueCategory, IssueSeverity, get_improvement_loop
-
         loop = get_improvement_loop()
         if not loop:
-            return None
+            log.warning("SelfHealingAgent: ImprovementLoop not available — fix not dispatched")
+            return
+
         sev = IssueSeverity.HIGH if event.severity in ("critical", "high") else IssueSeverity.MEDIUM
         cat = IssueCategory.TEST_FAILURE if event.source == "ci" else IssueCategory.TODO_FIXME
         issue = DetectedIssue(
@@ -491,7 +486,11 @@ class SelfHealingAgent:
         # the CEO reads that list and wrote a "fix the duplicates" task for each copy.
         if loop._filter_new_issues([issue]):
             loop._register_issue(issue)
-        return issue
+        loop._schedule_fix(issue)
+        log.info(
+            "SelfHealingAgent: fix dispatched for %s (attempt %d/%d)",
+            event.event_id, event.attempts, HEAL_MAX_ATTEMPTS,
+        )
 
     def _regress(self, event: HealingEvent) -> None:
         """Handle a recurrence during verification: retry or escalate.

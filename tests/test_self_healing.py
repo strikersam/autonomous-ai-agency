@@ -129,13 +129,19 @@ async def test_a_problem_already_on_the_list_is_not_listed_twice(tmp_path, monke
 
 
 @pytest.mark.asyncio
-async def test_an_error_that_returns_after_it_was_retired_is_listed_again(tmp_path, monkeypatch):
-    from agent import improvement_loop
+async def test_an_error_that_returns_after_it_was_retired_is_reported_again(tmp_path, monkeypatch):
+    from agent import improvement_loop, self_healing
 
     loop = improvement_loop.ImprovementLoop(repo_root=tmp_path, scan_interval_hours=24)
-    monkeypatch.setattr(improvement_loop, "get_improvement_loop", lambda: loop)
     healer = SelfHealingAgent()
-    await healer.on_manual_report("Backend ERROR: llm-wiki", "same line", signature="s")
-    loop.mark_resolved(loop.get_status()["active_issues"][0]["issue_id"])
-    assert healer.note_recurrence("s") and healer.note_recurrence("s")
+    monkeypatch.setattr(improvement_loop, "get_improvement_loop", lambda: loop)
+    monkeypatch.setattr(self_healing, "get_self_healing_agent", lambda: healer)
+    first = await healer.on_manual_report("Backend ERROR: llm-wiki", "same line", signature="s")
+    first.created_at = "2026-01-01T00:00:00Z"
+    loop._state.active_issues[0]["detected_at"] = first.created_at
+    loop._retire_solved_findings()
+    assert loop.get_status()["active_issues"] == [] and first.state == "resolved"
+
+    again = await healer.on_manual_report("Backend ERROR: llm-wiki", "same line", signature="s")
+    assert again.event_id != first.event_id and again.state == "fixing"
     assert len(loop.get_status()["active_issues"]) == 1

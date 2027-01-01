@@ -381,14 +381,20 @@ def test_a_logged_error_that_still_occurs_stays_listed(tmp_path: Path, monkeypat
     assert loop.get_status()["active_issues"] == []
 
 
-def test_an_operational_failure_that_is_reported_again_stays_listed(tmp_path: Path, monkeypatch):
-    """Its title holds a count, so the next report may have another title but the same id."""
-    from agent import self_healing
+def test_an_operational_failure_that_still_occurs_now_and_then_stays_listed(tmp_path: Path, monkeypatch):
+    """Once an hour is too rare to be reported as an incident again."""
+    from agent import improvement_loop, self_healing
+    from agent.log_monitor import _record_operational
+    from agent.operational_incidents import signature_for
 
-    monkeypatch.setattr(self_healing, "get_self_healing_agent", lambda: None)
     loop = ImprovementLoop(repo_root=tmp_path)
-    loop._register_issue(_logged_error("Recurring operational failure (9x in 60m): timeout", 900, "ops-abc"))
+    monkeypatch.setattr(self_healing, "get_self_healing_agent", lambda: None)
+    monkeypatch.setattr(improvement_loop, "get_improvement_loop", lambda: loop)
+    mine = f"ops-{signature_for('qwen-proxy', 'LLM call timed out')}"
+    loop._register_issue(_logged_error("Recurring operational failure (9x in 60m): timeout", 900, mine))
     loop._register_issue(_logged_error("Recurring operational failure (5x in 60m): refused", 900, "ops-def"))
-    loop.register_external_issue(_logged_error("Recurring operational failure (12x in 60m): timeout", 1, "ops-abc"))
-    loop._retire_solved_findings()
-    assert {i["issue_id"] for i in loop.get_status()["active_issues"]} == {"ops-abc"}
+    with loop._lock:  # a line logged while the list is being saved must not block
+        _record_operational("qwen-proxy", "LLM call timed out")
+    for _ in range(2):  # the time is kept with the entry
+        loop._retire_solved_findings()
+        assert [i["issue_id"] for i in loop.get_status()["active_issues"]] == [mine]

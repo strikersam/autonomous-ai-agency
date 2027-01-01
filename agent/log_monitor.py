@@ -233,9 +233,13 @@ def _record_operational(logger_name: str, message: str) -> None:
     path that every other log line in the process shares.
     """
     try:
-        from agent.operational_incidents import record_operational_error
+        from agent.improvement_loop import get_improvement_loop
+        from agent.operational_incidents import record_operational_error, signature_for
 
         record_operational_error(logger_name, message)
+        loop = get_improvement_loop()
+        if loop:  # every occurrence, also those too rare to be reported as an incident again
+            loop.note_seen(f"ops-{signature_for(logger_name, message)}")
     except Exception as exc:  # noqa: BLE001 - incident tracking is best-effort
         # An ImportError here disables incident tracking for the whole process
         # life, which is exactly the kind of silent degradation that let this

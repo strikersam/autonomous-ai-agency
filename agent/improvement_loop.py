@@ -197,6 +197,7 @@ class ImprovementLoop:
         self._interval = scan_interval_hours * 3600
         self._state = self._load_state()
         self._lock = threading.Lock()
+        self._seen: dict[str, str] = {}  # issue id → when its failure was last logged; see note_seen()
         # The server loop the durable copy is written through (None outside the server).
         self._main_loop = improvement_state_durable.current_loop()
         self._hydrated = False
@@ -231,6 +232,20 @@ class ImprovementLoop:
     def set_on_task(self, callback: Callable[..., Any] | None) -> None:
         self._on_task = callback
 
+    def note_seen(self, issue_id: str) -> None:
+        """A logged failure occurred again. Called while logging, so it takes no lock and does no I/O."""
+        self._seen[issue_id] = _now()
+
+    def _store_seen(self) -> None:
+        """Keep the times from :meth:`note_seen` with the listed problems, so they survive a restart."""
+        seen, self._seen = self._seen, {}
+        with self._lock:
+            again = [i for i in self._state.active_issues if i.get("issue_id") in seen]
+            for issue in again:
+                issue["last_seen_at"] = seen[issue["issue_id"]]
+            if again:
+                self._save_state()
+
     def register_external_issue(self, issue: DetectedIssue) -> bool:
         """Register + schedule a fix for an issue detected outside the scan cycle.
 
@@ -240,7 +255,6 @@ class ImprovementLoop:
         issues instead of maintaining a second issue pipeline. Returns False
         if the issue (by title) is already tracked.
         """
-        self._note_seen_again(issue)
         if not self._filter_new_issues([issue]):
             return False
         self._register_issue(issue)
@@ -467,6 +481,7 @@ class ImprovementLoop:
         retired keeps producing new tasks about code that needs none.
         """
         tested = self._tested_modules()
+        self._store_seen()
         for issue in self.get_status()["active_issues"]:
             try:
                 # The id says who filed it: a person's report may carry any title.
@@ -474,6 +489,7 @@ class ImprovementLoop:
                 if not path:
                     if source in ("he_", "ops") and self._error_lapsed(issue):
                         self.mark_resolved(issue["issue_id"])
+                        self._close_heal(str(issue.get("title")))
                     continue
                 if source == _MARKER_ID:
                     stands = self._marker_stands(path, issue.get("line_number"))
@@ -499,11 +515,20 @@ class ImprovementLoop:
         from agent.self_healing import get_self_healing_agent
 
         healer = get_self_healing_agent()
-        # Operational failures never reach the healer; each new report of one sets last_seen_at.
+        # Operational failures never reach the healer; agent/log_monitor.py reports them to note_seen().
         seen = max(str(issue.get("detected_at") or ""), str(issue.get("last_seen_at") or ""),
                    healer.last_seen(title) if healer else "")
         oldest = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - _LOG_REPORT_HOURS * 3600))
         return bool(seen) and seen < oldest
+
+    @staticmethod
+    def _close_heal(title: str) -> None:
+        """An open heal would swallow the error when it returns, so it ends with the entry."""
+        from agent.self_healing import get_self_healing_agent
+
+        healer = get_self_healing_agent()
+        if healer:
+            healer.close_quiet(title)
 
     def _tested_modules(self) -> set[str]:
         return {f.stem.replace("test_", "") for f in (self._repo_root / "tests").glob("test_*.py")}
@@ -572,17 +597,6 @@ class ImprovementLoop:
         with self._lock:
             known = {i.get("title") for i in self._state.active_issues}
         return [i for i in issues if i.title not in known]
-
-    def _note_seen_again(self, issue: DetectedIssue) -> None:
-        """Remember when a listed problem was last reported (at most hourly), so it is not retired as gone."""
-        hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
-        with self._lock:
-            same = [i for i in self._state.active_issues if str(i.get("last_seen_at") or "") < hour_ago
-                    and (i.get("issue_id") == issue.issue_id or i.get("title") == issue.title)]
-            for known in same:
-                known["last_seen_at"] = issue.detected_at
-            if same:
-                self._save_state()
 
     def _register_issue(self, issue: DetectedIssue) -> None:
         with self._lock:
