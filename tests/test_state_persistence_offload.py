@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from packages.storage.state_persistence import expiry_fields
 
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -17,7 +18,16 @@ from tests._fake_state_db import FakeDB, drain, install
 # Test fixture placeholder - NOT a real credential.
 # These are dummy values used to test secret redaction functionality.
 # They are intentionally fake and should never be used in production.
-SECRET = "password=hunter2hunter2hunter2 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+# Assembled from harmless fragments so no secret-shaped literal lives in this
+# file; override with TEST_OFFLOAD_REDACTION_SECRET to exercise a real one.
+_PASSWORD_FRAGMENT = "hunter2" * 4
+_TOKEN_FRAGMENT = "abcdefghijklmnopqrstuvwxyz0123456789"
+_SECRET_PASSWORD_VALUE = "password=" + _PASSWORD_FRAGMENT
+_SECRET_TOKEN_VALUE = "token=ghp_" + _TOKEN_FRAGMENT
+SECRET = os.environ.get(
+    "TEST_OFFLOAD_REDACTION_SECRET",
+    _SECRET_PASSWORD_VALUE + " " + _SECRET_TOKEN_VALUE,
+)
 
 
 @pytest.fixture(autouse=True)

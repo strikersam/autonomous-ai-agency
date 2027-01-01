@@ -74,6 +74,9 @@ async def test_an_uncertain_side_effect_parks_the_run_for_a_person(tmp_path):
     async with sqlite_pair(tmp_path) as (worker, survivor):
         task = await queued_task(worker)
         job, finish, binding = await start_dead_worker(worker, task, before_death=push_in_flight)
+        asked = await survivor.get(task.task_id)
+        asked.rerun_requested = asked.pending_agent_run = True  # a follow-up during the run
+        await survivor.update(asked)
         report = await RecoveryService(survivor).tick(now=time.time() + LATER)
         assert report.parked == [binding.run_id] and report.requeued == []
         run = await task_binding.run_store_for(survivor).get(binding.run_id)
@@ -81,7 +84,7 @@ async def test_an_uncertain_side_effect_parks_the_run_for_a_person(tmp_path):
         assert run.waiting_reason == "uncertain_side_effect"
         parked = await survivor.get(task.task_id)
         assert parked.requires_approval is True and parked.execution_approved is False
-        assert parked.pending_agent_run is False
+        assert parked.pending_agent_run is False and parked.rerun_requested is False
         assert any(e.event_type == "run_parked" for e in parked.execution_log)
         finish.set()
         await job
