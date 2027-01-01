@@ -22,6 +22,7 @@ class _Reach:
         self.pages = {"rival.com": "<h1>Rival</h1>", "other.com": "<p>parked domain</p>"}
         self.feeds: dict[str, list[tuple[str, str]]] = {}
         self.queries: list[str] = []
+        self.error = market_watch._NO_NEWS
 
     def safe_get(self, url):
         host = url.split("/")[2]
@@ -34,7 +35,7 @@ class _Reach:
         for word, items in self.feeds.items():
             if word in url:
                 return {"ok": True, "entries": [{"title": t, "url": u} for t, u in items][:limit]}
-        return {"ok": False, "error": "no entries"}
+        return {"ok": False, "error": self.error}
 
 
 @pytest.fixture()
@@ -129,7 +130,7 @@ async def test_unchanged_news_is_not_briefed_again_and_failures_keep_the_old_bri
     asked = len(world.asked)
     await market_watch.refresh(world.company, suggest=False)
     assert len(world.asked) == asked
-    world.reach.feeds = {}
+    world.reach.feeds, world.reach.error = {}, "timeout"
     await market_watch.refresh(world.company, suggest=False)
     view = await market_watch.view("c1")
     assert "did not answer" in view["problem"] and view["points"]
@@ -137,6 +138,112 @@ async def test_unchanged_news_is_not_briefed_again_and_failures_keep_the_old_bri
     await market_watch.refresh(world.company, suggest=False)
     view = await market_watch.view("c1")
     assert "could not be written" in view["problem"] and view["points"] and not view["running"]
+
+
+@pytest.mark.parametrize("lists", ["intelligence_competitors", "intelligence_keywords"])
+async def test_a_suggestion_a_person_took_over_and_removed_later_stays_away(world, lists):
+    await market_watch.refresh(world.company, suggest=True)
+    (entry,) = getattr(world.company, lists)
+    world.company = world.company.model_copy(update={lists: [{**entry, "auto": False}]})
+    await market_watch.refresh(world.company, suggest=True)
+    world.company = world.company.model_copy(update={lists: []})
+    for _ in range(2):
+        await market_watch.refresh(world.company, suggest=True)
+        assert getattr(world.company, lists) == []
+
+
+async def test_nothing_is_lost_when_no_website_answers_or_the_model_proposes_nothing(world):
+    await market_watch.refresh(world.company, suggest=True)
+    before = (world.company.intelligence_competitors, world.company.intelligence_keywords)
+    suggested = (await market_watch.view("c1"))["suggested_at"]
+    world.reach.pages = {}
+    world.answers["propose"]["competitors"] = [{"name": "New", "url": "new.com"}]
+    await market_watch.refresh(world.company, suggest=True)
+    view = await market_watch.view("c1")
+    assert world.company.intelligence_competitors == before[0]
+    assert "No competitor website answered" in view["problem"] and view["suggested_at"] == suggested
+    world.answers["propose"] = {}
+    await market_watch.refresh(world.company, suggest=True)
+    view = await market_watch.view("c1")
+    assert "could not be renewed" in view["problem"] and view["suggested_at"] == suggested
+    assert [k["keyword"] for k in world.company.intelligence_keywords] == [k["keyword"] for k in before[1]]
+
+
+async def test_one_known_site_that_is_down_stays_while_a_new_one_is_added(world):
+    await market_watch.refresh(world.company, suggest=True)
+    world.reach.pages = {"new.com": "<title>New</title>"}
+    world.answers["propose"]["competitors"].append({"name": "New", "url": "new.com"})
+    await market_watch.refresh(world.company, suggest=True)
+    assert [c["name"] for c in world.company.intelligence_competitors] == ["Rival", "New"]
+
+
+@pytest.mark.parametrize("name, host, page, named", [
+    ("北京发明", "shoes.com", "<h1>Shoes</h1>", False),
+    ("北京发明", "shoes.com", "<h1>北京发明</h1>", True),
+    ("--", "shoes.com", "<h1>Shoes</h1>", False),
+    ("Ghostcorp", "ghostcorp.com", "<h1>ghostcorp.com is for sale</h1>", False),
+    ("Ghostcorp", "ghostcorp.com", "<h1>Ghostcorp</h1> Buy this domain", False),
+    ("Ghostcorp", "ghostcorp.com", "<p>Welcome to ghostcorp.com</p>", False),
+    ("Crew AI", "crewai.com", "<title>CrewAI &amp; friends</title> crewai.com", True),
+])
+def test_a_page_must_name_the_competitor_itself(name, host, page, named):
+    assert market_watch._names(page, name, host) is named
+
+
+async def test_an_old_shop_keyword_a_person_changed_stays(world):
+    changed = {"id": "k-default-1", "keyword": "AI shopping", "tracked": False, "auto": False}
+    world.company = world.company.model_copy(update={"intelligence_keywords": [changed]})
+    await market_watch.refresh(world.company, suggest=True)
+    assert world.company.intelligence_keywords[0] == changed
+
+
+async def test_no_news_is_an_answer_and_an_article_is_used_once(world):
+    world.answers["brief"] = {"points": [{"news": 1, "text": "One"}, {"news": 1, "text": "Again"}]}
+    await market_watch.refresh(world.company, suggest=True)
+    assert [p["text"] for p in (await market_watch.view("c1"))["points"]] == ["One"]
+    world.reach.feeds = {}
+    await market_watch.refresh(world.company, suggest=False)
+    view = await market_watch.view("c1")
+    assert view["points"] == [] and view["problem"] == ""
+
+
+async def test_an_edit_while_the_model_thinks_is_kept(world, monkeypatch):
+    mine = {"id": "c-1", "name": "Mine", "url": "mine.com", "auto": False, "tracked": ["pricing"]}
+    shown = world.company
+
+    def edited(_name, _host):
+        world.company = world.company.model_copy(update={"intelligence_competitors": [mine]})
+        return False
+
+    monkeypatch.setattr(market_watch, "_answers", edited)
+    await market_watch.refresh(shown, suggest=True)
+    assert world.company.intelligence_competitors == [mine]
+
+
+async def test_a_lookup_error_counts_as_a_try_and_a_deleted_company_leaves_nothing(world):
+    world.answers["propose"] = KeyError("choices")
+    await market_watch.refresh(world.company, suggest=True)
+    view = await market_watch.view("c1")
+    assert view["updated_at"] and "could not be renewed" in view["problem"]
+    await market_watch.forget("c1")
+    assert (await market_watch.view("c1"))["updated_at"] is None
+
+
+@pytest.mark.parametrize("switch", ["kill", "web"])
+async def test_nothing_runs_while_it_is_switched_off(world, monkeypatch, switch):
+    from fastapi import HTTPException
+
+    from packages.config import autonomy_limits
+
+    if switch == "kill":
+        monkeypatch.setattr(autonomy_limits, "kill_switch_engaged", lambda: True)
+    else:
+        monkeypatch.setattr(web_reach, "web_access_enabled", lambda: False)
+    monkeypatch.setattr(market_watch, "_last_tick", -1e9)
+    await market_watch.tick()
+    with pytest.raises(HTTPException) as refused:
+        await market_api.refresh_market(world.company)
+    assert refused.value.status_code == 409 and not world.asked
 
 
 async def test_the_briefing_is_kept_in_a_real_sqlite_file(world, monkeypatch, tmp_path):
@@ -147,6 +254,8 @@ async def test_the_briefing_is_kept_in_a_real_sqlite_file(world, monkeypatch, tm
     await market_watch.refresh(world.company, suggest=True)
     market_watch._memory.clear()
     assert len((await market_watch.view("c1"))["points"]) == 1
+    await market_watch.forget("c1")
+    assert (await market_watch.view("c1"))["points"] == []
     await database.close()
 
 

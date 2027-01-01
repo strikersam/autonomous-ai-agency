@@ -43,10 +43,8 @@ async def get_market(company: Any = Depends(get_company_access)) -> dict[str, An
 @router.post("/{company_id}/market/refresh", response_model=MarketView, status_code=202)
 async def refresh_market(company: Any = Depends(get_company_access)) -> dict[str, Any]:
     """Renew competitors, keywords, news and briefing in the background."""
-    from agent.web_reach import web_access_enabled
-
-    if not web_access_enabled():
-        raise HTTPException(status_code=409, detail="Web access is switched off in the platform controls")
+    if reason := market_watch.blocked():
+        raise HTTPException(status_code=409, detail=reason)
     if await market_watch.start(company) == "too_soon":
         raise HTTPException(status_code=429, detail="It was renewed a moment ago. Try again in five minutes")
     return await market_watch.view(company.id)
