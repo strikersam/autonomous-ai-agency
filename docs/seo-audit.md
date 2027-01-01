@@ -170,7 +170,8 @@ auto-fixable findings directly:
 
 | Fix | Check |
 |-----|-------|
-| `<meta charset>`, viewport, `lang` attribute | validation_* |
+| `<meta charset>`, viewport | validation_* |
+| `lang` attribute, only with `default_lang` in the request (otherwise the page is listed as a suggestion) | validation_missing_lang (suggested without it) |
 | Meta description derived from page copy | meta_desc_missing |
 | Canonical link (needs `base_url`) | canonical_missing |
 | Open Graph + Twitter card tags | social_* |
@@ -180,10 +181,12 @@ auto-fixable findings directly:
 | Image `width`/`height` (measured with Pillow) | image_missing_size_attributes |
 | `loading="lazy"` on below-the-fold images | image_not_lazy_loaded |
 | robots.txt / sitemap.xml / llms.txt generation | geo_* |
-| Security-header config (netlify.toml / vercel.json / `_headers`) | security_missing_* (suggested) |
+| Security-header config (netlify.toml / vercel.json / `_headers`; a neutral list when several of them exist) | security_missing_* (suggested) |
 
 Default is a **dry run** returning unified diffs; pass `"apply": true` to write.
 Edits are targeted text edits (not DOM re-serialization) so diffs stay minimal.
+Attributes that are bound or filled in by a template (`[alt]`, `:alt`, `{{ ... }}`)
+are left alone, and no alt text is made from a file name such as `IMG_2041.jpg`.
 
 ```bash
 curl -X POST "$HOST/api/company/$COMPANY/seo/fix" \

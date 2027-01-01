@@ -4,7 +4,8 @@ services/seo_fixer.py - Repo-Aware SEO Auto-Fixer
 When a company has a code repository available, this service remediates the
 auto-fixable findings from a SEO audit directly in the repo checkout:
 
-- HTML hygiene: meta charset, viewport, lang attribute, meta description,
+- HTML hygiene: meta charset, viewport, lang attribute (only when the request
+  names the language), meta description,
   canonical link, Open Graph + Twitter card tags
 - Image fixes: alt attributes (humanized from the filename), width/height
   size attributes (measured with Pillow when the image file exists locally)
@@ -14,7 +15,8 @@ auto-fixable findings from a SEO audit directly in the repo checkout:
 - AIO/AEO: JSON-LD for pages with none (WebPage, plus Organization and
   WebSite on the homepage when the site has no entity markup)
 - Security headers: ready-to-apply config suggestions for the platform
-  detected in the repo (netlify.toml / vercel.json / generic)
+  detected in the repo (netlify.toml / vercel.json / Wrangler), or a neutral
+  list when there is none or more than one
 
 All edits are *targeted text edits* (regex-scoped insertions and attribute
 rewrites) rather than full DOM re-serialization, so diffs stay minimal and
@@ -28,6 +30,7 @@ to write changes to disk. The caller is responsible for restricting
 from __future__ import annotations
 
 import difflib
+import html
 import json
 import logging
 import os
@@ -39,6 +42,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from bs4 import BeautifulSoup
 
 from models.seo_audit import SeoFixAction, SeoFixRequest, SeoFixResult
+from services.seo_tags import StartTag, alt_from_src, iter_start_tags
 
 log = logging.getLogger("seo_fixer")
 
@@ -50,11 +54,13 @@ _SKIP_DIRS = {
 _HTML_SUFFIXES = {".html", ".htm"}
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"}
 
-_HEAD_OPEN_RE = re.compile(r"<head[^>]*>", re.IGNORECASE)
 _HEAD_CLOSE_RE = re.compile(r"</head>", re.IGNORECASE)
-_HTML_TAG_RE = re.compile(r"<html(?P<attrs>[^>]*)>", re.IGNORECASE)
-_IMG_TAG_RE = re.compile(r"<img\b[^>]*?/?>", re.IGNORECASE | re.DOTALL)
-_A_BLANK_RE = re.compile(r"<a\b[^>]*target\s*=\s*([\"'])_blank\1[^>]*>", re.IGNORECASE | re.DOTALL)
+# Hosting config files that show where the site is deployed.
+_HOSTING_FILES = {
+    "netlify": ("netlify.toml",),
+    "vercel": ("vercel.json",),
+    "cloudflare": ("wrangler.jsonc", "wrangler.json", "wrangler.toml"),
+}
 # Where static sites keep the files served at "/" (robots.txt, sitemap.xml...).
 _WEB_ROOT_CANDIDATES = ("public", "frontend/public", "static", "site", "web/public")
 _SITE_FILES = ("robots.txt", "sitemap.xml", "llms.txt")
@@ -80,6 +86,16 @@ def _unified_diff(before: str, after: str, rel_path: str) -> str:
     ))
 
 
+def _apply_edits(content: str, edits: List[Tuple[int, int, str]]) -> str:
+    """Replace each ``(start, end, text)``; the edits are in order and do not overlap."""
+    parts: List[str] = []
+    pos = 0
+    for start, end, text in edits:
+        parts += [content[pos:start], text]
+        pos = end
+    return "".join(parts) + content[pos:]
+
+
 class SeoFixer:
     """Applies (or proposes) automatic SEO remediations inside a repo checkout."""
 
@@ -91,6 +107,7 @@ class SeoFixer:
         self._wanted = set(request.include_checks)
         self.web_root = self._detect_web_root()
         self._site_has_entity = False
+        self._pages_without_lang: List[str] = []
 
     # ------------------------------------------------------------------
     # public entry point
@@ -115,6 +132,7 @@ class SeoFixer:
                 log.warning("SEO fixer skipped %s: %s", path, exc)
 
         self._fix_site_files(html_files)
+        self._suggest_lang()
         self._suggest_security_headers()
 
         modified = sum(1 for a in self.actions if a.action == "modified")
@@ -210,16 +228,16 @@ class SeoFixer:
         descriptions: List[str] = []
         fired: List[str] = []
 
-        head_open = _HEAD_OPEN_RE.search(content)
+        head_open = next(iter_start_tags(content, "head"), None)
         head_close = _HEAD_CLOSE_RE.search(content)
         title = (soup.title.get_text().strip() if soup.title else "") or _humanize_filename(rel)
 
         def insert_in_head(snippet: str, at_start: bool = False) -> bool:
             nonlocal content
-            m_open = _HEAD_OPEN_RE.search(content)
+            m_open = next(iter_start_tags(content, "head"), None)
             m_close = _HEAD_CLOSE_RE.search(content)
             if at_start and m_open:
-                pos = m_open.end()
+                pos = m_open.end
             elif m_close:
                 pos = m_close.start()
             else:
@@ -246,17 +264,10 @@ class SeoFixer:
 
         # lang attribute
         if self._enabled("validation_missing_lang"):
-            html_tag = soup.find("html")
-            if html_tag is not None and not (html_tag.get("lang") or "").strip():
-                m = _HTML_TAG_RE.search(content)
-                if m and "lang=" not in m.group("attrs").lower():
-                    content = (
-                        content[:m.start()]
-                        + f'<html lang="{self.request.default_lang}"{m.group("attrs")}>'
-                        + content[m.end():]
-                    )
-                    fired.append("validation_missing_lang")
-                    descriptions.append(f'added lang="{self.request.default_lang}"')
+            content, added = self._add_lang(content, rel)
+            if added:
+                fired.append("validation_missing_lang")
+                descriptions.append(f'added lang="{self.request.default_lang}"')
 
         # meta description derived from the first substantial paragraph
         description_text = ""
@@ -403,66 +414,80 @@ class SeoFixer:
             slug = slug[: -len("index.html")]
         return f"{self.base_url}/{slug}".rstrip("/") or self.base_url
 
+    def _add_lang(self, content: str, rel: str) -> Tuple[str, bool]:
+        """Declare the requested language; without one, note the page for a suggestion."""
+        tag = next(iter_start_tags(content, "html"), None)
+        if tag is None or tag.opaque or tag.mentions("lang"):
+            return content, False
+        if not self.request.default_lang:
+            self._pages_without_lang.append(rel)
+            return content, False
+        pos = tag.start + len("<html")
+        lang = html.escape(self.request.default_lang)
+        return f'{content[:pos]} lang="{lang}"{content[pos:]}', True
+
+    def _suggest_lang(self) -> None:
+        """Ask for the language instead of guessing it: a wrong one is worse than none."""
+        for rel in self._pages_without_lang:
+            self._record(
+                "validation_missing_lang", Path(rel), "suggested",
+                "The <html> tag declares no language. Set default_lang in the fix "
+                "request to the language of the page text to add it.", "",
+            )
+
     @staticmethod
     def _add_noopener(content: str) -> Tuple[str, int]:
-        count = 0
-
-        def repl(m: re.Match[str]) -> str:
-            nonlocal count
-            tag = m.group(0)
-            rel_match = re.search(r"rel\s*=\s*([\"'])(.*?)\1", tag, re.IGNORECASE)
-            if rel_match:
-                if re.search(r"\bnoopener\b|\bnoreferrer\b", rel_match.group(2), re.IGNORECASE):
-                    return tag
-                count += 1
-                return tag.replace(
-                    rel_match.group(0),
-                    f'rel={rel_match.group(1)}{rel_match.group(2)} noopener{rel_match.group(1)}',
-                    1,
-                )
-            count += 1
-            return tag[:-1] + ' rel="noopener">'
-
-        return _A_BLANK_RE.sub(repl, content), count
+        edits: List[Tuple[int, int, str]] = []
+        for tag in iter_start_tags(content, "a"):
+            target, rel = tag.get("target"), tag.get("rel")
+            if target is None or (target.value or "").lower() != "_blank" or tag.opaque:
+                continue
+            if rel is None:
+                if not tag.mentions("rel", include_data=False):
+                    edits.append((tag.insert_at, tag.insert_at, ' rel="noopener"'))
+                continue
+            value = rel.value or ""
+            if rel.templated or re.search(r"\bnoopener\b|\bnoreferrer\b", value, re.IGNORECASE):
+                continue
+            quote = rel.quote or '"'
+            if not rel.quote:
+                value = value.replace('"', "&quot;")
+            edits.append((rel.start, rel.end, f"rel={quote}{f'{value} noopener'.strip()}{quote}"))
+        return _apply_edits(content, edits), len(edits)
 
     def _fix_images(self, content: str, html_path: Path) -> Tuple[str, int, int, int]:
-        alt_count = 0
-        size_count = 0
-        lazy_count = 0
-        img_index = 0
-        fix_alt = self._enabled("image_missing_alt_attribute")
-        fix_size = self._enabled("image_missing_size_attributes")
-        fix_lazy = self._enabled("image_not_lazy_loaded")
+        counts = {"alt": 0, "size": 0, "lazy": 0}
+        edits: List[Tuple[int, int, str]] = []
+        for index, tag in enumerate(iter_start_tags(content, "img")):
+            additions = self._image_additions(tag, html_path, first=index == 0)
+            for kind in additions:
+                counts[kind] += 1
+            if additions:
+                edits.append((tag.insert_at, tag.insert_at, "".join(additions.values())))
+        return _apply_edits(content, edits), counts["alt"], counts["size"], counts["lazy"]
 
-        def repl(m: re.Match[str]) -> str:
-            nonlocal alt_count, size_count, lazy_count, img_index
-            img_index += 1
-            tag = m.group(0)
-            src_match = re.search(r"src\s*=\s*([\"'])(.*?)\1", tag, re.IGNORECASE)
-            src = src_match.group(2) if src_match else ""
-            closing = " />" if tag.rstrip().endswith("/>") else ">"
-            body = tag[: -len(closing)] if tag.endswith(closing) else tag[:-1]
-
-            additions = ""
-            if fix_alt and not re.search(r"\balt\s*=", tag, re.IGNORECASE) and src:
-                additions += f' alt="{_humanize_filename(src)}"'
-                alt_count += 1
-            if (fix_size and src and not src.startswith(("http:", "https:", "//", "data:"))
-                    and not re.search(r"\bwidth\s*=", tag, re.IGNORECASE)):
-                dims = self._measure_image(html_path, src)
-                if dims:
-                    additions += f' width="{dims[0]}" height="{dims[1]}"'
-                    size_count += 1
-            # The first image is treated as the LCP/hero candidate and kept eager.
-            if (fix_lazy and img_index > 1
-                    and not re.search(r"\bloading\s*=", tag, re.IGNORECASE)):
-                additions += ' loading="lazy"'
-                lazy_count += 1
-            if not additions:
-                return tag
-            return body + additions + closing
-
-        return _IMG_TAG_RE.sub(repl, content), alt_count, size_count, lazy_count
+    def _image_additions(self, tag: StartTag, html_path: Path, first: bool) -> Dict[str, str]:
+        """The attributes to add to one <img>, by kind (alt, size, lazy)."""
+        additions: Dict[str, str] = {}
+        if tag.opaque:
+            return additions
+        # With a lazy-loading script, data-src is the image and src a placeholder.
+        source = tag.get("data-src") or tag.get("src")
+        src = "" if source is None or source.templated else (source.value or "")
+        if self._enabled("image_missing_alt_attribute") and not tag.mentions("alt"):
+            alt = alt_from_src(src)
+            if alt:
+                additions["alt"] = f' alt="{html.escape(alt)}"'
+        if (self._enabled("image_missing_size_attributes") and src
+                and not src.startswith(("http:", "https:", "//", "data:"))
+                and not tag.mentions("width")):
+            dims = self._measure_image(html_path, src)
+            if dims:
+                additions["size"] = f' width="{dims[0]}" height="{dims[1]}"'
+        # The first image is treated as the LCP/hero candidate and kept eager.
+        if self._enabled("image_not_lazy_loaded") and not first and not tag.mentions("loading"):
+            additions["lazy"] = ' loading="lazy"'
+        return additions
 
     def _measure_image(self, html_path: Path, src: str) -> Optional[Tuple[int, int]]:
         raw_src = src.split("?")[0]
@@ -581,14 +606,7 @@ class SeoFixer:
         if not enabled:
             return
 
-        if (self.repo / "netlify.toml").exists():
-            target, snippet = "netlify.toml", self._netlify_headers_snippet()
-        elif (self.repo / "vercel.json").exists():
-            target, snippet = "vercel.json", self._vercel_headers_snippet()
-        elif (self.repo / "wrangler.jsonc").exists() or (self.repo / "wrangler.toml").exists():
-            target, snippet = "_headers", self._headers_file_snippet()
-        else:
-            target, snippet = "security-headers (server config)", self._headers_file_snippet()
+        target, snippet, scope = self._header_config()
 
         # One suggestion per enabled check so SeoFixAction.check_code stays
         # accurate for include_checks filtering and downstream consumers.
@@ -596,11 +614,31 @@ class SeoFixer:
             self._record(
                 code, Path(target), "suggested",
                 f"Set the {header} header on all responses (snippet covers the "
-                "full recommended set for the detected hosting platform). "
+                f"full recommended set for {scope}). "
                 "Review the CSP policy against the site's actual resource "
                 "origins before applying.",
                 snippet,
             )
+
+    def _header_config(self) -> Tuple[str, str, str]:
+        """Target file, snippet and a description of what the snippet is for."""
+        found = {platform: [n for n in names if (self.repo / n).is_file()]
+                 for platform, names in _HOSTING_FILES.items()}
+        platforms = [platform for platform, names in found.items() if names]
+        neutral = "security-headers (server config)"
+        if len(platforms) > 1:
+            files = ", ".join(name for names in found.values() for name in names)
+            plain = "".join(f"{k}: {v}\n" for k, v in self._SECURITY_HEADERS.items())
+            return neutral, plain, (
+                f"any host; the repo has config for several ({files}), so add it to the "
+                "one that serves the site")
+        detected = "the detected hosting platform"
+        if platforms == ["netlify"]:
+            return "netlify.toml", self._netlify_headers_snippet(), detected
+        if platforms == ["vercel"]:
+            return "vercel.json", self._vercel_headers_snippet(), detected
+        target = "_headers" if platforms else neutral
+        return target, self._headers_file_snippet(), detected
 
     def _netlify_headers_snippet(self) -> str:
         lines = ['[[headers]]', '  for = "/*"', "  [headers.values]"]
