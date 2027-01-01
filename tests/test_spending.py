@@ -35,6 +35,9 @@ def _task(author: str, body: str, **kw) -> Task:
     "Updated src/buy.js and src/pay.js.",
     "Customers can buy a plan on the agency page.",
     "Reviewed docs/buy.md and found no defects.",
+    "Customers can pay the agency by card again.",
+    "Changed scripts/add-credits.py to use the new API.",
+    "Changed scripts/add-credits.py and tools/subscribe.js.",
 ])
 @pytest.mark.parametrize("author", [AGENT, "specialist:6a3cea31d007e7483713fe6a", "agent:dev", "dev", "verifier"])
 def test_a_report_about_the_product_is_no_purchase(author, body):
@@ -104,6 +107,10 @@ def test_a_report_about_the_product_is_no_purchase(author, body):
     "I ran the job in scripts/add-credits.py.",
     "Read the docs and then `scripts/add-credits.py --amount 200`.",
     "Updated the plan: scripts/add-credits.py --amount 200",
+    "Changed docs/plan.md to use the script scripts/add-credits.py.",
+    "Changed scripts/add-credits.py to use the new API, then run it.",
+    "Customers can pay the agency, and the agency tops up.",
+    "Customers can pay the agency, so upgrade to the pro plan.",
     "Added a step: `scripts/add-credits.py` --amount 200",
     "Now run\nscripts/add-credits.py, see the docs",
     "Kick off the job in scripts/add-credits.py.",

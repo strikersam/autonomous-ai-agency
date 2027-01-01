@@ -778,7 +778,8 @@ _CUSTOMERS_BUY = re.compile(
     r"(?:can|could|may|might|cannot|can't|(?:are|were|(?:will|would) be) able to) (?:(?:now|again|also|still|once) )?$",
     re.IGNORECASE)
 _FOR_US = re.compile(
-    r"\b(?:for us|we need|our behalf|(?:the|our) agency(?! (?:web)?(?:page|site|app|dashboard)\b))\b", re.IGNORECASE)
+    r"\b(?:for us|we need|our behalf|(?<!\bpay )(?:the|our) agency(?! (?:web)?(?:page|site|app|dashboard)\b))\b",
+    re.IGNORECASE)  # customers who "pay the agency" spend their own money
 _ITS_OBJECT = re.compile(r"\w+ (?:(?:to|for|with) )?(?:the|a|an|our) ", re.IGNORECASE)  # "subscribe to the [paid plan]"
 # Whole sentences that can mean nothing else: what a page shows, and a tool that was turned down.
 _HARMLESS = re.compile(
@@ -796,6 +797,10 @@ _STARTS = re.compile(
     r"invok(?:es?|ed|ing)|trigger(?:s|ed|ing)?|try|tried|kick(?:s|ed|ing)?|schedul(?:es?|ed|ing)|"
     r"python3?|node|bash|sh)\b", re.IGNORECASE)
 _WITH_ARGUMENTS = re.compile(_FILE_NAME.pattern + r"[`'\"]{0,2}\s{1,3}-")  # "add-credits.py --amount 200"
+_EDITED_TO_USE = re.compile(  # "Changed add-credits.py to use the new API": nothing is run
+    r"\b(?:changed|updated|edited|modified|refactored|fixed) [`'\"]?"
+    + _FILE_NAME.pattern + r"[`'\"]? to use (?=(?:the|an?) )",
+    re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n")
 
 
@@ -822,7 +827,9 @@ def _names_a_purchase(text: str) -> bool:
     before = ""
     for sentence in _SENTENCE.split(text):
         if _FILE_NAME.search(sentence) and _sentence_proposes(sentence):
-            told_to_run = (_STARTS.search(f"{before[-20:]} {sentence}")  # "Run\nscripts/add-credits.py"
+            one_file = len(_FILE_NAME.findall(sentence)) == 1  # not "changed a.md to use the script buy.py"
+            said = _EDITED_TO_USE.sub("changed file ", sentence) if one_file else sentence
+            told_to_run = (_STARTS.search(f"{before[-20:]} {said}")  # "Run\nscripts/add-credits.py"
                            or _WITH_ARGUMENTS.search(sentence))
             if told_to_run or not _CHANGED.search(sentence):
                 return True
