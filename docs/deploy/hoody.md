@@ -147,17 +147,24 @@ the same MongoDB Atlas database; nothing is opened to the internet on this serve
 git clone https://github.com/strikersam/autonomous-ai-agency.git /opt/agency/app
 cd /opt/agency/app
 cp deploy/hoody/worker.env.example deploy/hoody/worker.env && chmod 600 deploy/hoody/worker.env
-nano deploy/hoody/worker.env                 # the same values as on Altare
-deploy/hoody/update-worker.sh                # builds the image and starts the worker
-cp deploy/hoody/agency-worker-update.* /etc/systemd/system/
-systemctl daemon-reload && systemctl enable --now agency-worker-update.timer
+nano deploy/hoody/worker.env                 # the same values as on Altare, DB_NAME only if it is set there
+GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/hoody/worker.yml build   # does not start it
 ```
 
 If MongoDB Atlas limits the addresses that may connect, add this server's outgoing address there.
 
-Then, and only once `docker logs agency-worker` shows "worker is running", set
-`RUN_BACKGROUND_IN_WEB=false` on Altare. Until then both take tasks; the run lease in the database
-keeps a task from running twice.
+Then set `RUN_BACKGROUND_IN_WEB=false` on Altare, wait until it is back, and start the worker:
+
+```bash
+deploy/hoody/update-worker.sh                # starts the worker
+docker logs agency-worker 2>&1 | grep "worker is running"
+cp deploy/hoody/agency-worker-update.* /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now agency-worker-update.timer
+```
+
+Keep this order. While both run, the lease in the database keeps one task from running twice, but
+schedules and one-time jobs fire in both. To go back, stop the timer and the worker first, then set
+the variable to `true`.
 
 After a change in `worker.env`, restart it with
 `GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/hoody/worker.yml up -d --force-recreate`; the timer only reacts to commits.
