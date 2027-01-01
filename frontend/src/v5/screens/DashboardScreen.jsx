@@ -1,6 +1,6 @@
 import React from 'react';
 import { useSafeData } from '../hooks/useSafeData';
-import { HOME_PAGES, NEWEST_TASKS, listState, tasksFrom, waitsForAgent } from '../taskPages';
+import { HOME_PAGES, NEWEST_TASKS, agencyReviews, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Icon } from '../AppShell';
 import {
@@ -279,13 +279,15 @@ function DashboardScreen({ onNavigate } = {}) {
     .map(t => ({ id: idOf(t), title: t.title, status: waitsForAgent(t) ? 'queued' : t.status }));
   const needsYou = [
     ...gatedTasks.map(t => ({ id: idOf(t), title: t.title, status: 'awaiting_approval', why: reason(t), updated: t.updated_at })),
-    ...boardTasks.filter(t => NEEDS_HUMAN.has(t.status)).map(t => ({ id: idOf(t), title: t.title, status: t.status, why: reason(t), updated: t.updated_at })),
+    ...boardTasks.filter(t => NEEDS_HUMAN.has(t.status) && !agencyReviews(t)).map(t => ({ id: idOf(t), title: t.title, status: t.status, why: reason(t), updated: t.updated_at })),
   ];
 
   const lists = listState(states, ['tasks', 'gated', ...Object.keys(HOME_PAGES)]);
-  const { counts, awaiting_approval: gatedBy } = data.taskCounts || {};
+  const { counts, awaiting_approval: gatedBy, agency_reviews: automatic } = data.taskCounts || {};
+  // Work the agency checks itself asks nothing of a person.
   const waiting = Math.max(needsYou.length, sumOf(gatedBy)
-    + ['in_review', 'needs_clarification', 'blocked'].reduce((n, s) => n + (Number(counts?.[s]) || 0), 0));
+    + ['in_review', 'needs_clarification', 'blocked'].reduce((n, s) => n + (Number(counts?.[s]) || 0), 0)
+    - (automatic ?? boardTasks.filter(agencyReviews).length));
   const systems = systemsFrom(data.doctor);
   const [line, tone] = statusOf({ data, states, lists, waiting, systems });
   const today = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });

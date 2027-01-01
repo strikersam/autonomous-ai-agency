@@ -106,17 +106,18 @@ def merge(local: dict, durable: dict) -> dict:
     out = dict(local)
     active = list(local.get("active_issues") or [])
     titles = {i.get("title") for i in active}
-    resolved_ids = {
-        i.get("issue_id")
-        for i in list(local.get("resolved_issues") or []) + list(durable.get("resolved_issues") or [])
-        if i.get("issue_id")
-    }
+    resolved_at: dict[Any, str] = {}  # issue id → when the occurrence that was resolved began
+    for issue in list(local.get("resolved_issues") or []) + list(durable.get("resolved_issues") or []):
+        key = issue.get("issue_id")
+        if key:
+            resolved_at[key] = max(resolved_at.get(key, ""), str(issue.get("detected_at") or ""))
     for issue in durable.get("active_issues") or []:
         if issue.get("title") not in titles:
             active.append(issue)
             titles.add(issue.get("title"))
-    # An issue resolved in either copy is not active any more.
-    out["active_issues"] = [i for i in active if i.get("issue_id") not in resolved_ids]
+    # An issue resolved in either copy is not active any more, unless it came back later.
+    out["active_issues"] = [i for i in active if i.get("issue_id") not in resolved_at
+                            or str(i.get("detected_at") or "") > resolved_at[i.get("issue_id")]]
     seen: set = set()
     resolved: list[dict] = []
     for issue in list(durable.get("resolved_issues") or []) + list(local.get("resolved_issues") or []):

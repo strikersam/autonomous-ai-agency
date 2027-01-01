@@ -32,6 +32,7 @@ test('leaving the title empty restores it and saves nothing', async () => {
 
 test.each([
   [{ status: 'in_review', review_reason: 'Awaiting human approval' }, /waits for your review. Awaiting human approval/],
+  [{ status: 'in_review', review_by: 'agency' }, /checked automatically; you have nothing to do/],
   [{ status: 'needs_clarification', blocked_reason: 'Which repo?' }, /question for you. Which repo\?/],
   [{ status: 'blocked', blocked_reason: 'No model' }, /stuck. No model/],
   [{ status: 'todo', requires_approval: true }, /needs your approval before it runs/],

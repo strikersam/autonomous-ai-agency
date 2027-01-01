@@ -338,6 +338,7 @@ class RuntimeRoutingPolicyEngine:
             Appends the produced RoutingDecision to the engine's internal decision log.
         """
         task_type = spec.task_type or "general"
+        spec.started = False
 
         # Step 2: Choose runtime
         preferred_id = (
@@ -469,16 +470,19 @@ class RuntimeRoutingPolicyEngine:
             report = await primary_runtime.readiness_check(spec)
             if not report.ready:
                 raise RuntimePreflightError(primary_runtime.RUNTIME_ID, report)
+            spec.started = True
             result = await primary_runtime.execute(_primary_spec(spec, primary_runtime.RUNTIME_ID))
             decision.model_used = result.model_used
             decision.provider_used = result.provider_used
-            if result.success or primary_runtime.RUNTIME_ID in _RUNS_AGENT_LOOP:
+            if result.success or spec.run_once or primary_runtime.RUNTIME_ID in _RUNS_AGENT_LOOP:
                 return result
             # A command-line agent that reports failure gets a second opinion from
             # the built-in one; its own report is kept if nobody else can run.
             failed_result = result
             last_exec_error = (result.output or "")[:300]
         except (RuntimeUnavailableError, RuntimeExecutionError, RuntimePreflightError) as exc:
+            if spec.run_once and spec.started:
+                raise
             last_exec_error = str(exc)
             log.warning("Primary runtime %s failed: %s — attempting fallback",
                         primary_runtime.RUNTIME_ID, exc)
@@ -509,6 +513,7 @@ class RuntimeRoutingPolicyEngine:
                     report = await fb_runtime.readiness_check(spec)
                     if not report.ready:
                         raise RuntimePreflightError(fid, report)
+                    spec.started = True
                     result = await fb_runtime.execute(spec)
                     decision.fallback_attempted = True
                     decision.fallback_runtime_id = fid
@@ -517,6 +522,8 @@ class RuntimeRoutingPolicyEngine:
                     decision.provider_used = result.provider_used
                     return result
                 except (RuntimeUnavailableError, RuntimeExecutionError, RuntimePreflightError) as fb_exc:
+                    if spec.run_once and spec.started:
+                        raise
                     last_exec_error = str(fb_exc)
                     log.warning("Fallback runtime %s also failed: %s", fid, fb_exc)
 

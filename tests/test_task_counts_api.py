@@ -106,3 +106,21 @@ async def test_queued_is_the_same_from_the_database(tmp_path):
         await _seed_in_progress(store)
         assert store._mode == "mongo"
         assert (await store.count_queued(), await store.count_queued("me@x.com")) == (6, 3)  # with the gate
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("full, tags, decides", [(True, ["deploy"], "agency"), (False, [], "agency"),
+                                                 (False, ["deploy"], "person"), (None, [], "person")])
+async def test_finished_work_says_who_decides_about_it(task_store, monkeypatch, full, tags, decides):
+    """*full* None: the review autopilot is switched off."""
+    from tasks import review_autopilot
+
+    monkeypatch.setattr(review_autopilot, "enabled", lambda: full is not None)
+    monkeypatch.setattr(review_autopilot, "full_autonomy", lambda: bool(full))
+    monkeypatch.setattr(tasks_api, "_LIST_ALL_CACHE", {})
+    await task_store.create(Task(task_id="r", owner_id="me@x.com", title="r", status=TaskStatus.IN_REVIEW, tags=tags))
+    await task_store.create(Task(task_id="t", owner_id="me@x.com", title="t", status=TaskStatus.TODO))
+    client = _client("admin", "me@x.com")
+    listed = {t["task_id"]: t for t in client.get("/api/tasks/").json()["tasks"]}
+    assert listed["r"]["review_by"] == client.get("/api/tasks/r").json()["task"]["review_by"] == decides
+    assert "review_by" not in listed["t"]
