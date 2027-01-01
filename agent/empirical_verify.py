@@ -130,6 +130,18 @@ def install_deps_enabled() -> bool:
     return bool(getattr(settings, "agent_sandbox_install_deps", True))
 
 
+_NEW_FILES = "git -c core.quotepath=off ls-files --others --exclude-standard"
+# "-e ." and build steps write files into the project. Those that are new after the install are not the
+# agent's work: git ignores them, so the judge does not see them and no pull request gets them.
+_INSTALL = (
+    "b=$(mktemp); " + _NEW_FILES + " > $b 2>/dev/null; listed=$?; "
+    "python3 -m pip install -q --disable-pip-version-check --prefer-binary -r $f; code=$?; "
+    'if [ $listed = 0 ]; then x=$(git rev-parse --git-path info/exclude); mkdir -p "$(dirname "$x")"; '
+    + _NEW_FILES + """ | grep -vxF -f $b | sed 's/[][*?\\\\!# ]/\\\\&/g; s|^|/|' >> "$x"; fi; """
+    "rm -f $b; exit $code"
+)
+
+
 async def ensure_dependencies(session: Any) -> str | None:
     """Install the project's Python requirements in the sandbox, once per session.
 
@@ -145,7 +157,7 @@ async def ensure_dependencies(session: Any) -> str | None:
     if done is not None:
         return done or None
     pick = "f=requirements.txt; [ -f $f ] || f=backend/requirements.txt; [ -f $f ] || exit 3; "
-    cmd = pick + "python3 -m pip install -q --disable-pip-version-check --prefer-binary -r $f"
+    cmd = pick + _INSTALL
     try:
         code, out = await _sh(session, cmd, _INSTALL_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001 - timeout or dead sandbox: note it, never retry
