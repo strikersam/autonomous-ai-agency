@@ -117,13 +117,33 @@ def _extract_url(title: str, body: str) -> str | None:
     return m.group(0) if m else None
 
 
-def _fetch_url_content(url: str) -> str:
+def _parse_source_meta(content: str) -> dict:
+    """Read the coverage lines fetch_url.py writes at the top of its output.
+
+    Returns ``read_chars``, ``total_chars`` and ``partial``. An old-format file
+    without the lines is treated as a full read of what it contains.
+    """
+    length_match = re.search(r"^Source length: (\d+) chars$", content, re.M)
+    read_match = re.search(
+        r"^Source read: (\d+) chars \((partial|full)[^)]*\)$", content, re.M
+    )
+    total_chars = int(length_match.group(1)) if length_match else len(content)
+    read_chars = int(read_match.group(1)) if read_match else total_chars
+    partial = (read_match.group(2) == "partial") if read_match else False
+    partial = partial or read_chars < total_chars
+    return {"read_chars": read_chars, "total_chars": total_chars, "partial": partial}
+
+
+def _fetch_url_content(url: str) -> tuple[str, dict]:
     """Fetch article text via the shared fetch_url.py script (multi-strategy).
 
-    Returns up to 6000 chars of plain text, or "" if the fetch fails. The fetch
-    script writes to /tmp/note_content.txt; we read it back. FETCH_URL_SCRIPT
-    overrides the script path so this works after the bulk workflow copies the
-    scripts to /tmp (git branch switches remove them from the working tree).
+    Returns (content, meta). content is the output file written by the fetch
+    script (header lines plus the read text, up to the fetch limit); meta holds
+    ``read_chars``, ``total_chars`` and ``partial`` from its coverage lines.
+    Returns ("", {}) if the fetch fails. The fetch script writes to
+    /tmp/note_content.txt; we read it back. FETCH_URL_SCRIPT overrides the
+    script path so this works after the bulk workflow copies the scripts to /tmp
+    (git branch switches remove them from the working tree).
     """
     script = os.environ.get(
         "FETCH_URL_SCRIPT", str(Path(__file__).parent / "fetch_url.py")
@@ -143,17 +163,23 @@ def _fetch_url_content(url: str) -> str:
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
         log.warning("URL fetch failed for %s: %s", url, exc)
-        return ""
+        return "", {}
 
     if os.path.exists(out_file):
         try:
-            content = Path(out_file).read_text()[:6000]
-            log.info("Fetched %d chars of article content", len(content))
-            return content
+            content = Path(out_file).read_text()
         except OSError:
-            return ""
+            return "", {}
+        meta = _parse_source_meta(content)
+        log.info(
+            "Fetched article content: read %d of %d chars%s",
+            meta["read_chars"],
+            meta["total_chars"],
+            " (partial - the rest was not read)" if meta["partial"] else "",
+        )
+        return content, meta
     log.warning("URL fetch produced no content for %s", url)
-    return ""
+    return "", {}
 
 
 # ---------------------------------------------------------------------------
@@ -213,6 +239,9 @@ SYSTEM_PROMPT = textwrap.dedent("""\
     R14 Every repository path you cite anywhere (reason, notes, prompt) must
         exist. A plausible-looking path that does not exist sends a reviewer
         hunting and makes a correct verdict look wrong.
+    R15 If only part of the linked page was read, say so, and never claim that
+        nothing is missing or that the source contains nothing else. A partial
+        read supports no claim about the rest of the page.
 
     ## What makes a good prompt field
 
@@ -231,22 +260,40 @@ def _build_user_message(
     codebase_ctx: str,
     article_content: str = "",
     prior_art: list | None = None,
+    source_meta: dict | None = None,
 ) -> str:
     label_str = ", ".join(labels) if labels else "none"
     prior_section = context_rules.prior_art_section(prior_art or [])
 
     # Built as a list of lines (no source indentation) to avoid textwrap.dedent
     # failing when interpolated multi-line values have zero leading whitespace.
-    article_section = (
-        f"---\n## Linked Article Content (fetched from the issue URL)\n\n"
-        f"{article_content}\n\n"
-        f"Base your prompt and TODOs on what this article ACTUALLY describes — "
-        f"do not guess or assume.\n\n"
-        if article_content
-        else "---\n## Linked Article Content\n\n"
-        "_No URL content available — base the plan on the issue body and your "
-        "knowledge of the topic, and state assumptions explicitly._\n\n"
-    )
+    if article_content:
+        meta = source_meta or {}
+        read_chars = meta.get("read_chars", len(article_content))
+        total_chars = meta.get("total_chars", read_chars)
+        if meta.get("partial"):
+            coverage = (
+                f"**Coverage:** read {read_chars:,} of {total_chars:,} characters of the page; "
+                "the rest was NOT read. Say this in `notes` and do not claim the source "
+                "contains nothing else or that nothing is missing (R15).\n\n"
+            )
+        else:
+            coverage = (
+                f"**Coverage:** read {read_chars:,} of {total_chars:,} characters of the "
+                "page (full page).\n\n"
+            )
+        article_section = (
+            f"---\n## Linked Article Content (fetched from the issue URL)\n\n"
+            f"{coverage}{article_content}\n\n"
+            f"Base your prompt and TODOs on what this article ACTUALLY describes — "
+            f"do not guess or assume.\n\n"
+        )
+    else:
+        article_section = (
+            "---\n## Linked Article Content\n\n"
+            "_No URL content available — base the plan on the issue body and your "
+            "knowledge of the topic, and state assumptions explicitly._\n\n"
+        )
 
     output_format = (
         "{\n"
@@ -494,12 +541,18 @@ def _build_grounding_block(provenance: dict) -> str:
     """
     url = provenance.get("url") or ""
     chars = provenance.get("source_chars", 0)
+    total = provenance.get("source_total_chars", chars)
+    partial = bool(provenance.get("source_partial", False))
     fetched = provenance.get("source_fetched", False)
-    fetch_cell = (
-        f"✅ fetched — {chars:,} chars of content"
-        if fetched
-        else "⚠️ **NOT FETCHED** — the plan below is unverified against the source"
-    )
+    if not fetched:
+        fetch_cell = "⚠️ **NOT FETCHED** — the plan below is unverified against the source"
+    elif partial:
+        fetch_cell = (
+            f"✅ fetched — read {chars:,} of {total:,} chars "
+            "(partial — the rest was not read)"
+        )
+    else:
+        fetch_cell = f"✅ fetched — read {chars:,} of {total:,} chars (full page)"
     return (
         "## Source Grounding\n\n"
         "| | |\n"
@@ -627,13 +680,15 @@ def main() -> None:
     # Fetch the linked article so the plan is grounded in real content, not a
     # guess. Quick-note issues carry their entire value in the URL.
     article_content = ""
+    source_meta: dict = {}
     url = _extract_url(title, body)
     if url:
-        article_content = _fetch_url_content(url)
+        article_content, source_meta = _fetch_url_content(url)
     prior_art = context_rules.find_prior_art(url, REPO_ROOT)
 
     user_msg = _build_user_message(
-        issue_number, title, body, labels, codebase_ctx, article_content, prior_art
+        issue_number, title, body, labels, codebase_ctx, article_content, prior_art,
+        source_meta,
     )
 
     result: dict = {}
@@ -659,7 +714,7 @@ def main() -> None:
     # shipping slop silently. See docs/QUICK_NOTE_CONTEXT_RULEBOOK.md.
     result, violations, repair_rounds = _enforce_rulebook(
         result, raw, messages, bool(article_content), title, caller_name, model_label,
-        prior_art,
+        prior_art, partial_read=bool(source_meta.get("partial", False)),
     )
 
     if is_quick_note(title, labels, body):
@@ -669,7 +724,9 @@ def main() -> None:
     provenance = {
         "url": url,
         "source_fetched": bool(article_content),
-        "source_chars": len(article_content),
+        "source_chars": source_meta.get("read_chars", len(article_content)),
+        "source_total_chars": source_meta.get("total_chars", len(article_content)),
+        "source_partial": bool(source_meta.get("partial", False)),
         "provider": caller_name,
         "model": model_label,
         "repair_rounds": repair_rounds,
@@ -738,6 +795,7 @@ def _enforce_rulebook(
     caller_name: str,
     model_label: str,
     prior_art: list | None = None,
+    partial_read: bool = False,
 ) -> tuple[dict, list, int]:
     """Validate, attempt one repair, and keep whichever result scored better.
 
@@ -746,7 +804,7 @@ def _enforce_rulebook(
     """
     violations = context_rules.validate(
         result, source_fetched=source_fetched, repo_root=REPO_ROOT, title=title,
-        prior_art=prior_art,
+        prior_art=prior_art, partial_read=partial_read,
     )
     if not violations:
         log.info("Quality gate passed on the first attempt")
@@ -773,7 +831,7 @@ def _enforce_rulebook(
 
     repaired_violations = context_rules.validate(
         repaired, source_fetched=source_fetched, repo_root=REPO_ROOT, title=title,
-        prior_art=prior_art,
+        prior_art=prior_art, partial_read=partial_read,
     )
     # Keep the repair only if it is actually better; a model can regress.
     if len(repaired_violations) < len(violations):
