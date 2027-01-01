@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `6a5025e7`
+- Built from commit: `6d60e1fa`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1342,16 +1342,16 @@
 10. `TaskSpec` - 81 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `How I would make the smaller model behave like me` --references--> `AgentRunner`  [INFERRED]
-  audit/fable5/README.md → agent/loop.py
-- `Root causes (not symptoms)` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/agency-core-audit-2026-05-22.md → agent/loop.py
-- `Key findings (so we don't re-investigate)` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/agency-core-progress.md → agent/loop.py
-- `Phase 1 — Plan-PR → Implementation  *(highest leverage; closes the live gap)*` --references--> `AgentRunner`  [INFERRED]
-  docs/architecture/autonomous-sdlc-loop.md → agent/loop.py
-- `Running it yourself` --references--> `AgentRunner`  [INFERRED]
-  docs/verification.md → agent/loop.py
+- `B. Wiring — where things must go` --references--> `BrainConfig`  [INFERRED]
+  CLAUDE.md → packages/ai/brain_config.py
+- `B. Wiring — where things must go` --references--> `BrainConfig`  [INFERRED]
+  .claude/rules-archive/KEPT-RULES.md → packages/ai/brain_config.py
+- `3c. Admin API — `backend/server.py`` --references--> `BrainConfig`  [INFERRED]
+  docs/plans/db-brain-switcher.md → packages/ai/brain_config.py
+- `Step 2.4: Consolidate brain config` --references--> `BrainConfig`  [INFERRED]
+  REWRITE_PLAN.md → packages/ai/brain_config.py
+- `Scope: what was checked` --references--> `MCPClient`  [INFERRED]
+  docs/research/mcp-secret-audit-2026-12.md → agent/mcp_client.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -6040,7 +6040,7 @@ Cohesion: 0.67
 Nodes (3): name, runs-on, image-scan
 
 ## Knowledge Gaps
-- **31 isolated node(s):** `ADR-0008`, `ADR-0008`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` (+26 more)
+- **31 isolated node(s):** `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008`, `OPENAI_API_BASE`, `OPENAI_API_KEY` (+26 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 15176 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **241 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
@@ -6048,16 +6048,16 @@ Nodes (3): name, runs-on, image-scan
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `company_api.py`, `ai/router.py`, `AgentRunner`, `Glyph`, `telegram_bot.py`, `portfolio_intelligence.py`, `verification.py`, `TaskStatus`, `seo_api.py`, `NotificationDispatcher`, `MCPClient`, `._dispatch_tool`, `probe_catalogues.py`, `KnowledgeScreen.jsx`, `Active Task Tracker`, `ProviderRouter`, `_env_int`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
-- **What connects `ADR-0008`, `ADR-0008`, `ANTHROPIC_API_KEY` to the rest of the system?**
+  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.008016549146962653 - nodes in this community are weakly interconnected._
 - **Why does `AgentRunner` connect `AgentRunner` to `typing`, `backend/server.py`, `ceo_dispatcher.py`, `workflow_orchestrator.py`, `proxy.py`, `InternalAgentAdapter`, `WorkspaceTools`, `loop.py`, `failover_client.py`, `RepoConnection`, `record_event`, `sandbox_extract.py`, `empirical_verify.py`, `write_gate.py`, `CEODispatcher`, `BrainConfig`, `PolicyEngine`, `capability_registry.py`, `MultiAgentSwarm`, `MCPUnavailableError`, `StuckDetector`, `._dispatch_tool`, `Evidence-driven verification`, `AgentJobRequest`, `run_code`, `_get_store`, `GitHubTools`, `direct_chat.py`, `AgentSessionStore`, `TokenBudget`, `judge_brief.py`, `LocalWorkspace`, `Universality: case-coverage matrix`, `internal_agent.py`, `HarnessEnrichment`, `.__init__`, `Security Analysis — local-llm-server`, `ReactScratchpad`, `ContextPruner`, `Section-by-Section Acceptance Criteria`, `openai_finish_reason`, `Competitor Analysis — Autonomous AI Agency`, `Agency Core — Progress & Resume Log`, `resolve_identity_for_runner`, `AdaptiveHalter`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`, `Issue #656: Bugs`?**
-  _High betweenness centrality (0.024) - this node is a cross-community bridge._
+  _High betweenness centrality (0.013) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.018631419792225528 - nodes in this community are weakly interconnected._
-- **Why does `WorkspaceTools` connect `WorkspaceTools` to `typing`, `AgentRunner`, `redact_secrets`, `ToolRegistry`, `._dispatch_tool`, `RepowiseIntelligence`, `direct_chat.py`, `Docker AI Governance Audit — Final Report`, `AgentSessionStore`, `bounty/sandbox.py`, `Conflicts and Stale Facts`, `.__init__`, `WorkspaceManager`, `Issue #656: Bugs`, `.get_answer`, `.search_codebase`, `._identity_headers`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+- **Why does `CompanyGraphPanel()` connect `KnowledgeScreen.jsx` to `WorkspaceTools`, `Glyph`, `Completed Task Archive — October 2026`?**
+  _High betweenness centrality (0.013) - this node is a cross-community bridge._
 - **Should `ceo_dispatcher.py` be split into smaller, more focused modules?**
   _Cohesion score 0.06009615384615385 - nodes in this community are weakly interconnected._
