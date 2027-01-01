@@ -139,13 +139,15 @@ at that seam — the judging half became `services/ceo_quality.py`.
 It is one `Settings` object of independent env-backed fields and properties; split it by
 control group (as `control_catalogue.py` groups them) in a standalone refactor.
 
-**`tasks/store.py`** (854) and **`agent/skill_registry.py`** (864; 2026-12-19's fetch size caps added 11 lines of wiring, with the logic in `agent/skill_fetch_limits.py`) were both
+**`tasks/store.py`** (984; 956 on master, grew by `count_queued` for the board, 2026-12-31) and **`agent/skill_registry.py`** (864; 2026-12-19's fetch size caps added 11 lines of wiring, with the logic in `agent/skill_fetch_limits.py`) were both
 already past the limit on master (833 and 839) when 2026-11-14's event-loop work touched
 them; that work added a few lines each and moved no logic. Neither is a split worth
 doing as a rider on a behaviour change. `tasks/store.py` divides along its query methods
 (`list_*`, `get_due_soon`) versus its write path; `agent/skill_registry.py` along remote
 fetching (`_fetch_*`) versus the pure text-analysis helpers (`_extract_*`, `_analyse_text`),
 which need no registry state.
+
+**`tasks/api.py`** (836) was already past the limit on master (832) when `queued` was added to the task totals (2026-12-31). It divides along its read routes (lists, totals) versus the routes that change a task.
 
 **`packages/llm/router.py`** (1,268) and **`services/brain_failover.py`** (1,588) were already past the limit on master (1,246 and 1,539) when 2026-12-05's failover fixes added `_ready_first` and the timed auto-disable. The router divides along candidate building (`_candidates`, `_models_for`, `_limit`, `_ready_first`) versus dispatch; `brain_failover.py` along its kill-switch store versus the legacy `FailoverManager`. Both are standalone refactors, not riders on a production fix.
 

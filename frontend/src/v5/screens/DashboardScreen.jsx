@@ -3,7 +3,7 @@ import React from 'react';
 import { usd } from '../utils/usd';
 import Glyph from '../components/ui/Glyph';
 import { useSafeData } from '../hooks/useSafeData';
-import { NEWEST_TASKS, OPEN_PAGES, listState, tasksFrom } from '../taskPages';
+import { NEWEST_TASKS, OPEN_PAGES, agencyReviews, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Sparkline, Donut, BarChart } from '../components/Charts';
 import { Icon } from '../AppShell';
@@ -555,7 +555,8 @@ function DashboardScreen({ onNavigate } = {}) {
     const gatedTotal = Object.values(gatedBy).reduce((n, v) => n + (Number(v) || 0), 0);
     const buckets = {
       awaiting_approval: { label: 'Awaiting approval', value: counts ? gatedTotal : gatedTasks.length, color: 'var(--warning)' },
-      in_progress: { label: 'In progress', value: 0, color: 'var(--accent)' },
+      queued: { label: 'Waiting for an agent', value: 0, color: 'var(--text-muted)' },
+      in_progress: { label: 'Running', value: 0, color: 'var(--accent)' },
       todo: { label: 'To do', value: 0, color: 'var(--text-muted)' },
       in_review: { label: 'In review', value: 0, color: 'var(--warning)' },
       done: { label: 'Done', value: 0, color: 'var(--success)' },
@@ -570,9 +571,13 @@ function DashboardScreen({ onNavigate } = {}) {
         const b = buckets[status] || buckets.todo;
         b.value += Math.max(0, (Number(n) || 0) - (gatedBy[status] || 0));
       });
+      // A backend without `queued`: count the loaded ones, as the board does.
+      const queued = data.taskCounts.queued ?? boardTasks.filter(waitsForAgent).length;
+      buckets.queued.value = Math.min(Number(queued) || 0, buckets.in_progress.value);
+      buckets.in_progress.value -= buckets.queued.value;
     } else {
       boardTasks.forEach((t) => {
-        const b = buckets[t.status] || buckets.todo;
+        const b = buckets[waitsForAgent(t) ? 'queued' : t.status] || buckets.todo;
         b.value += 1;
       });
     }
@@ -602,18 +607,18 @@ function DashboardScreen({ onNavigate } = {}) {
   const needsYou = React.useMemo(() => [
     ...gatedTasks.map(t => ({ id: t.task_id || t.id, title: t.title, status: 'awaiting_approval' })),
     ...boardTasks
-      .filter(t => NEEDS_HUMAN.has(t.status))
+      .filter(t => NEEDS_HUMAN.has(t.status) && !agencyReviews(t))
       .map(t => ({ id: t.task_id || t.id, title: t.title, status: t.status })),
   ], [gatedTasks, boardTasks]);
 
   const lists = listState(states, ['tasks', 'gated', ...Object.keys(OPEN_PAGES)]);
   // The lists are capped; the totals per status are not.
   const waitingTotal = React.useMemo(() => {
-    const { counts, awaiting_approval: gatedBy } = data.taskCounts || {};
+    const { counts, awaiting_approval: gatedBy, agency_reviews: automatic } = data.taskCounts || {};
     const total = ['in_review', 'needs_clarification', 'blocked'].reduce((n, s) => n + (Number(counts?.[s]) || 0), 0)
-      + Object.values(gatedBy || {}).reduce((n, v) => n + (Number(v) || 0), 0);
+      + Object.values(gatedBy || {}).reduce((n, v) => n + (Number(v) || 0), 0) - (automatic ?? boardTasks.filter(agencyReviews).length);
     return Math.max(total, needsYou.length);
-  }, [data.taskCounts, needsYou]);
+  }, [data.taskCounts, needsYou, boardTasks]);
   const more = waitingTotal - Math.min(needsYou.length, NEEDS_SHOWN);
 
   const [detailsOpen, setDetailsOpen] = React.useState(() => {

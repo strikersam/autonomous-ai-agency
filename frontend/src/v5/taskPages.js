@@ -32,6 +32,16 @@ export const BOARD_PAGES = {
   wontDo: page('wont_do', 25),
 };
 
+/**
+ * in_progress, but no agent has it: sent back, approved or reopened work, or work at the
+ * approval gate. With `rerun_requested` an agent is still on it and starts again after.
+ */
+export const waitsForAgent = (task) => task.status === 'in_progress' && !task.rerun_requested
+  && Boolean(task.pending_agent_run || (task.requires_approval && !task.execution_approved));
+
+/** Finished work that the agency checks and closes itself; nobody has to approve it. */
+export const agencyReviews = (task) => task.status === 'in_review' && task.review_by === 'agency';
+
 const idOf = (t) => t.task_id || t.id;
 
 /** One list from several responses: each task once, in its latest version, newest first. */

@@ -425,3 +425,34 @@ async def test_an_allowed_fallback_still_runs():
     assert result.success is True
     assert fallback.executed == ["task_1"]
     assert decision.fallback_runtime_id == "fallback_runtime"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_once, executed", [(True, ["t"]), (False, ["t", "t"])])
+@pytest.mark.parametrize("breaks_off", [True, False])
+async def test_work_that_may_run_once_gets_no_second_runtime(run_once, executed, breaks_off):
+    """A purchase that broke off may have been paid; another runtime would pay again."""
+    tried: list[str] = []
+
+    class _Fails(StubAdapter):
+        async def execute(self, spec: TaskSpec) -> TaskResult:
+            tried.append(spec.task_id)
+            if breaks_off:
+                raise RuntimeExecutionError(self.RUNTIME_ID, "connection lost")
+            return TaskResult(runtime_id=self.RUNTIME_ID, task_id=spec.task_id, success=False, output="failed")
+
+    class _Second(_Fails):
+        RUNTIME_ID = "second_runtime"
+
+    _engine("observe")
+    second = _Second()
+    engine = _routing_engine(_Fails())
+    engine._registry.register(second)
+    engine._health._cache[second.RUNTIME_ID] = RuntimeHealth(runtime_id=second.RUNTIME_ID, available=True)
+    engine.update_policy(preferred_runtime_id="stub_runtime", fallback_runtime_ids=["second_runtime"])
+    spec = TaskSpec(task_id="t", instruction="buy", task_type="code_generation", run_once=run_once)
+    try:
+        await engine.route_and_execute(spec)
+    except (RuntimeExecutionError, RuntimeUnavailableError):
+        pass
+    assert tried == executed and spec.started is True

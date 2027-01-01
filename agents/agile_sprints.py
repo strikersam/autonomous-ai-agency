@@ -134,6 +134,12 @@ class AgileSprint:
     # Points committed at sprint start; lets us measure mid-sprint scope creep.
     committed_points: Optional[int] = None
     retrospective: Retrospective = field(default_factory=Retrospective)
+    # Planned and closed by the agency itself (agents/sprint_planner.py), not by a person.
+    automatic: bool = False
+    # The Scrum Master's latest note (agents/sprint_team.py).
+    standup: List[str] = field(default_factory=list)
+    # What the database holds, to notice changes that were not saved (agents/sprint_store.py).
+    _stored: Optional[Dict[str, object]] = field(default=None, repr=False, compare=False)
 
     def add_story(self, story: UserStory) -> None:
         """Add a user story to the sprint."""
