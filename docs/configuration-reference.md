@@ -233,7 +233,7 @@ These settings apply to the "LLM Relay" dashboard (`frontend/` + `backend/server
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MONGO_URL` | `mongodb://localhost:27017` | MongoDB connection string for wiki pages, sources, providers, and chat sessions. |
-| `DB_NAME` | `llm_wiki_dashboard` | Mongo database name. |
+| `DB_NAME` | (unset) | One Mongo database for everything. Unset, each store uses its own default: `llm_platform` for the main store (users, chats, tasks, schedules), `agency_core` for the company graph, `llm_wiki_dashboard` for agent lessons, the CEO playbook and the setup wizard. Leave it as it is on a running system: a change hides the existing data. |
 | `JWT_SECRET` | (random per start) | Secret used to sign access/refresh tokens. Set a stable value for production. |
 | `ADMIN_EMAIL` | `admin@llmrelay.local` | Seeded admin email for the dashboard login. |
 | `ADMIN_PASSWORD` | (none) | Seeded admin password. Set this explicitly before exposing the dashboard. |
