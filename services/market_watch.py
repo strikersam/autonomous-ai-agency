@@ -173,7 +173,11 @@ def _names(page: str, name: str, host: str) -> bool:
     page = html.unescape(page).casefold()
     if _FOR_SALE.search(page) or f"{host} is for sale" in page:
         return False
-    return len(_plain(name)) > 1 and _plain(name) in _plain(page.replace(host, " "))
+    if _plain(name) == _plain(host):  # called like its address (Booking.com): links and mail addresses do not count
+        page = re.sub(rf"(?://|www\.|@)(?:[\w-]+\.)*{re.escape(host)}", " ", page)
+    else:
+        page = page.replace(host, " ")
+    return len(_plain(name)) > 1 and _plain(name) in _plain(page)
 
 
 def _answers(name: str, host: str) -> bool | None:
@@ -325,7 +329,8 @@ async def refresh(company: Any, *, suggest: bool) -> None:
                 problem = "Competitors and keywords could not be renewed. It is tried again tomorrow."
             else:
                 if state.get("unchecked"):
-                    problem = "No competitor website answered, so the list was not renewed. It is tried again tomorrow."
+                    problem = ("No competitor could be confirmed on its own website, so the list was not renewed. "
+                               "It is tried again tomorrow.")
         articles, answered = await _news(company)
         if not articles and answered < len(_searches(company)):
             problem = "The news search did not answer. It is tried again tomorrow."

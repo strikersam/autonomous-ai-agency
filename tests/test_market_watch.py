@@ -161,7 +161,7 @@ async def test_nothing_is_lost_when_no_website_answers_or_the_model_proposes_not
     await market_watch.refresh(world.company, suggest=True)
     view = await market_watch.view("c1")
     assert world.company.intelligence_competitors == before[0]
-    assert "No competitor website answered" in view["problem"] and view["suggested_at"] == suggested
+    assert "No competitor could be confirmed" in view["problem"] and view["suggested_at"] == suggested
     world.answers["propose"] = {}
     await market_watch.refresh(world.company, suggest=True)
     view = await market_watch.view("c1")
@@ -184,6 +184,9 @@ async def test_one_known_site_that_is_down_stays_while_a_new_one_is_added(world)
     ("Ghostcorp", "ghostcorp.com", "<h1>ghostcorp.com is for sale</h1>", False),
     ("Ghostcorp", "ghostcorp.com", "<h1>Ghostcorp</h1> Buy this domain", False),
     ("Ghostcorp", "ghostcorp.com", "<p>Welcome to ghostcorp.com</p>", False),
+    ("Booking.com", "booking.com", "<title>Booking.com | Hotels</title>", True),
+    ("Booking.com", "booking.com", '<a href="https://www.booking.com/x">Hi</a> info@booking.com', False),
+    ("Booking.com", "booking.com", "<h1>booking.com is for sale</h1>", False),
     ("Crew AI", "crewai.com", "<title>CrewAI &amp; friends</title> crewai.com", True),
 ])
 def test_a_page_must_name_the_competitor_itself(name, host, page, named):
