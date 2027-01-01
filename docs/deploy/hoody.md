@@ -166,6 +166,10 @@ Keep this order. While both run, the lease in the database keeps one task from r
 schedules and one-time jobs fire in both. To go back, stop the timer and the worker first, then set
 the variable to `true`.
 
+Where the provider answers SSH outside the server (no `sshd` in `ss -ltnp`), the worker cannot reach
+its own server, so the `hoody` sandbox times out after 20 seconds and the next provider takes over.
+Keep another provider's key in `worker.env`: with only `hoody`, tasks would wait.
+
 After a change in `worker.env`, restart it with
 `GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/hoody/worker.yml up -d --force-recreate`; the timer only reacts to commits.
 
