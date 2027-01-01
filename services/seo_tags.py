@@ -14,13 +14,13 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Iterator, Optional, Tuple
 
-_MARKUP_RE = re.compile(r"<!--|<([a-z][^\s/>]*)", re.IGNORECASE)
-_RAW_TEXT_TAGS = {"script", "style", "textarea", "title", "xmp", "iframe"}
-# Bounded and never across a tag, so that a stray "{{" cannot swallow the page.
-_INSIDE = r"(?:(?!<[a-z/!]).){0,500}?"
-_TEMPLATE_SPAN_RE = re.compile(
-    rf"\{{\{{{_INSIDE}\}}\}}|\{{%{_INSIDE}%\}}|<%{_INSIDE}%>|<\?{_INSIDE}\?>",
-    re.DOTALL | re.IGNORECASE)
+_RAW_TEXT_TAGS = {"script", "style", "textarea", "title", "xmp", "iframe", "noembed",
+                  "noframes", "plaintext"}
+# Bounded, so that a stray "{{" neither swallows the page nor costs quadratic time.
+_TEMPLATE_SPAN = (r"\{\{.{0,500}?\}\}|\{%.{0,500}?%\}|<%.{0,500}?%>|<\?.{0,500}?\?>")
+_TEMPLATE_SPAN_RE = re.compile(_TEMPLATE_SPAN, re.DOTALL)
+_MARKUP_RE = re.compile(rf"<!--|{_TEMPLATE_SPAN}|<([a-z][^\s/>]*)", re.DOTALL | re.IGNORECASE)
+_TAG_LIKE_RE = re.compile(r"<[a-z/!]", re.IGNORECASE)
 _TEMPLATE_VALUE_RE = re.compile(r"[{}]|<%|<\?|\$[a-z_]|^\s*(?:\[|@(?!/)|__\w+__\s*$)", re.IGNORECASE)
 # Attributes that can set any other attribute, so a missing one may not be missing.
 _SPREAD_NAMES = {":", "v-bind", "x-bind", "data-bind", "th:attr", "th:attrappend",
@@ -40,6 +40,14 @@ _MEANINGLESS_WORDS = frozenset("""
     untitled unnamed download file copy final edited scaled thumb thumbnail min small large
     placeholder spacer blank pixel default temp tmp test at am pm
 """.split())
+
+
+class _UnclearTag(Exception):
+    """Where a tag ends cannot be told; *resume* is the first index known to be past the doubt."""
+
+    def __init__(self, resume: int) -> None:
+        super().__init__(resume)
+        self.resume = resume
 
 
 @dataclass(frozen=True)
@@ -79,11 +87,24 @@ class StartTag:
                    if include_data or not a.name.startswith("data-"))
 
 
-def _scan_until(text: str, pos: int, stops: str) -> int:
+def _template_end(text: str, pos: int, quote: str = "") -> int:
+    """End of the template expression at *pos*, or *pos* when there is none.
+
+    An expression with markup in it is unclear when it also holds *quote*, the
+    one around the value: ``"{{ "<a>" }}"`` reads like ``"{{"`` and later tags.
+    """
+    span = _TEMPLATE_SPAN_RE.match(text, pos) if text[pos] in "{<" else None
+    if not span:
+        return pos
+    if quote in span[0] and _TAG_LIKE_RE.search(span[0], 2):
+        raise _UnclearTag(span.end())
+    return span.end()
+
+
+def _scan_until(text: str, pos: int, stops: str, quote: str = "") -> int:
     """First index from *pos* holding one of *stops*, stepping over template expressions."""
     while pos < len(text) and text[pos] not in stops:
-        span = _TEMPLATE_SPAN_RE.match(text, pos) if text[pos] in "{<" else None
-        pos = span.end() if span else pos + 1
+        pos = max(pos + 1, _template_end(text, pos, quote))
     return pos
 
 
@@ -93,8 +114,8 @@ def _skip_space(text: str, pos: int) -> int:
     return pos
 
 
-def _parse_attribute(text: str, start: int) -> Optional[Attribute]:
-    """The attribute at *start*, or None when its value is never closed."""
+def _parse_attribute(text: str, start: int) -> Attribute:
+    """The attribute at *start*."""
     name_end = _scan_until(text, start + 1, " \t\r\n\f/>=")
     name = text[start:name_end].lower()
     pos = _skip_space(text, name_end)
@@ -103,19 +124,19 @@ def _parse_attribute(text: str, start: int) -> Optional[Attribute]:
     pos = _skip_space(text, pos + 1)
     quote = text[pos:pos + 1]
     if quote in ("'", '"'):
-        end = _scan_until(text, pos + 1, quote)
+        end = _scan_until(text, pos + 1, quote, quote)
         if end >= len(text):
-            return None
+            raise _UnclearTag(end)
         return Attribute(name, text[pos + 1:end], quote, start, end + 1)
     end = _scan_until(text, pos, " \t\r\n\f>")
     value = text[pos:end]
     if value.startswith("{") and value.count("{") != value.count("}"):
-        return None  # an expression with spaces or ">" in it: the tag's end is unknown
+        raise _UnclearTag(end)  # an expression with spaces or ">" in it
     return Attribute(name, value, "", start, end)
 
 
-def _parse_start_tag(text: str, start: int, name: str) -> Optional[StartTag]:
-    """The tag at *start*, or None when its end cannot be told for certain."""
+def _parse_start_tag(text: str, start: int, name: str) -> StartTag:
+    """The tag at *start*; raises _UnclearTag when its end cannot be told for certain."""
     pos = insert_at = start + 1 + len(name)
     attrs = []
     opaque = False
@@ -125,40 +146,49 @@ def _parse_start_tag(text: str, start: int, name: str) -> Optional[StartTag]:
         if text[pos].isspace() or text[pos] == "/":
             pos += 1
             continue
-        span = _TEMPLATE_SPAN_RE.match(text, pos)
-        if span:
-            opaque, pos = True, span.end()
+        template_end = _template_end(text, pos)
+        if template_end > pos:
+            opaque, pos = True, template_end
             continue
         attr = _parse_attribute(text, pos)
-        if attr is None or re.search("[<\"']", _TEMPLATE_SPAN_RE.sub("", attr.name)):
-            return None  # a quote or the tag itself is not closed where it should be
+        if re.search("[<\"']", _TEMPLATE_SPAN_RE.sub("", attr.name)):
+            raise _UnclearTag(attr.end)  # a quote or the tag is not closed where it should be
         attrs.append(attr)
         opaque = opaque or "{" in attr.name or attr.name.split(".")[0] in _SPREAD_NAMES
         pos = insert_at = attr.end
-    return None
+    raise _UnclearTag(pos)
 
 
 def iter_start_tags(text: str, name: str) -> Iterator[StartTag]:
-    """Every well-formed ``<name ...>`` in *text*, outside comments and raw text."""
+    """Every well-formed ``<name ...>`` in *text*, outside comments, raw text and templates."""
     pos = 0
-    while m := _MARKUP_RE.search(text, pos):
-        if not m.group(1):
-            close = text.find("-->", m.end())
-            if close < 0:
-                return
-            pos = close + 3
+    while pos >= 0 and (m := _MARKUP_RE.search(text, pos)):
+        if m[0] == "<!--":
+            pos = _after(text, "-->", m.start() + 2)  # "<!-->" is a complete comment
             continue
-        found = m.group(1).lower()
+        if not m[1]:
+            pos = m.end()
+            continue
         # Every tag is parsed, so that markup inside an attribute is not taken for a tag.
-        tag = _parse_start_tag(text, m.start(), m.group(1))
-        pos = tag.end if tag else m.end()
-        if tag and found == name:
+        try:
+            tag = _parse_start_tag(text, m.start(), m[1])
+        except _UnclearTag as unclear:
+            pos = _after(text, ">", unclear.resume)
+            continue
+        pos = tag.end
+        if tag.name == name:
             yield tag
-        if found in _RAW_TEXT_TAGS:
-            closing = re.compile(rf"</{found}\b", re.IGNORECASE).search(text, pos)
-            if not closing:
+        if tag.name in _RAW_TEXT_TAGS:
+            closing = re.compile(rf"</{tag.name}(?=[\s/>])", re.IGNORECASE).search(text, pos)
+            if not closing or tag.name == "plaintext":
                 return
             pos = closing.end()
+
+
+def _after(text: str, what: str, pos: int) -> int:
+    """Index just past the next *what*, or -1 when there is none."""
+    found = text.find(what, pos)
+    return found + len(what) if found >= 0 else -1
 
 
 def alt_from_src(src: str) -> str:

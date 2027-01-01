@@ -450,6 +450,8 @@ class SeoFixer:
             if rel.templated or re.search(r"\bnoopener\b|\bnoreferrer\b", value, re.IGNORECASE):
                 continue
             quote = rel.quote or '"'
+            if not rel.quote:
+                value = value.replace('"', "&quot;")
             edits.append((rel.start, rel.end, f"rel={quote}{f'{value} noopener'.strip()}{quote}"))
         return _apply_edits(content, edits), len(edits)
 

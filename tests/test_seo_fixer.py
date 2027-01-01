@@ -1,12 +1,14 @@
 """tests/test_seo_fixer.py - repo-aware SEO auto-fixer tests (issue #533)."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
 
 from models.seo_audit import SeoFixRequest
 from services.seo_fixer import SeoFixer, _humanize_filename, run_fixes
+from services.seo_tags import iter_start_tags
 
 BROKEN_HTML = """<!DOCTYPE html>
 <html>
@@ -292,10 +294,39 @@ class TestQuoteAwareTags:
         content = _fix_page(tmp_path, before + '<img src="team-photo.jpg">', ALT)
         assert before + '<img src="team-photo.jpg" alt="Team photo">' in content
 
-    def test_stray_braces_do_not_move_the_edit_to_another_tag(self, tmp_path: Path):
-        rest = '<p>hi</p><p title="}}">y</p>'
-        content = _fix_page(tmp_path, f'<img src="team-photo.jpg" title="{{{{">{rest}', ALT)
-        assert f'<img src="team-photo.jpg" title="{{{{" alt="Team photo">{rest}' in content
+    @pytest.mark.parametrize("body", [
+        """<img src="team-photo.jpg" title="{{"><p>hi</p><p title="}}">y</p>""",
+        """<div title="{{ "<a target=_blank href=x>" }}">x</div>""",
+        """<div title="{{ "<b>go</b><a target=_blank href=x>" }}">x</div>""",
+        """<div data-t="{{ f("<a href='x' target='_blank'>") }}">x</div>""",
+        """<p>{{ link("<a href='x' target='_blank'>") }}</p>""",
+        """<script>const t = "</script-x><a target=_blank href=x>";</script>""",
+        "<noembed><a target=_blank href=x></noembed>",
+        "<noframes><a target=_blank href=x></noframes>",
+        "<plaintext><a target=_blank href=x>go</a></plaintext><a target=_blank href=x>",
+    ])
+    def test_unclear_or_plain_text_is_left_alone(self, tmp_path: Path, body: str):
+        assert f"<body>{body}</body>" in _fix_page(tmp_path, body, ALT, NOOPENER)
+
+    @pytest.mark.parametrize("before", [
+        "<!-->", "<!--->", """<div title="{{ "<b>" }}">x</div>""", '<p title="a"b">x</p>',
+        "<button onclick={() => go()}>x</button>", "{{ a < b }}",
+    ])
+    def test_tag_after_an_unclear_region_is_still_fixed(self, tmp_path: Path, before: str):
+        content = _fix_page(tmp_path, before + '<img src="team-photo.jpg">', ALT)
+        assert before + '<img src="team-photo.jpg" alt="Team photo">' in content
+
+    def test_quote_in_an_unquoted_rel_is_escaped(self, tmp_path: Path):
+        content = _fix_page(tmp_path, '<a target="_blank" rel=one"two>t</a>', NOOPENER)
+        assert '<a target="_blank" rel="one&quot;two noopener">t</a>' in content
+
+    @pytest.mark.parametrize("piece", ["<div a=", "<div a=<", "<a x='", "<a {{ ", "<p {x ", "<a x={ "])
+    @pytest.mark.parametrize("end", ["", ">", ' b=" >'])
+    def test_malformed_input_is_read_in_linear_time(self, piece: str, end: str):
+        # Quadratic scanning took over 6 s here; the limit leaves room for a slow machine.
+        started = time.perf_counter()
+        list(iter_start_tags(piece * 2000 + end, "a"))
+        assert time.perf_counter() - started < 2
 
     def test_tag_after_a_script_is_still_fixed(self, tmp_path: Path):
         body = '<script>if (a <b) {}</script><!-- x --><img src="team-photo.jpg">'
