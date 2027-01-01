@@ -3,13 +3,14 @@ import React from 'react';
 import Glyph from '../components/ui/Glyph';
 import * as api from '../../api';
 import { useSafeData } from '../hooks/useSafeData';
-import { BOARD_PAGES, listState, tasksFrom } from '../taskPages';
+import { BOARD_PAGES, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import TaskDetailPanel from './TaskDetailPanel';
 
 // taskboard.jsx — Task / Job Lifecycle Board
 
 const LIFECYCLE_STAGES = [
   { id: 'todo',                 label: 'To Do',              color: 'var(--text-muted)', desc: 'Not started' },
+  { id: 'queued',              label: 'Waiting',            color: 'var(--text-muted)', desc: 'In line for an agent' },
   { id: 'in_progress',         label: 'Running',            color: 'var(--accent)', desc: 'Agent executing' },
   { id: 'in_review',           label: 'Review',             color: 'var(--warning)', desc: 'Needs approval' },
   { id: 'blocked',             label: 'Blocked',            color: 'var(--warning)', desc: 'Waiting on input' },
@@ -18,6 +19,8 @@ const LIFECYCLE_STAGES = [
   { id: 'failed',              label: 'Failed',             color: 'var(--danger)', desc: 'Error / retry' },
   { id: 'wont_do',             label: "Won't Do",           color: 'var(--text-muted)', desc: 'Human declined' },
 ];
+
+const stageOf = (task) => (waitsForAgent(task) ? 'queued' : task.status);
 
 const CLOSED = ['done', 'failed', 'wont_do'];
 
@@ -504,6 +507,10 @@ function TaskBoardScreen() {
   const filtered = filter === 'all' ? rawTasks
     : rawTasks.filter(t => t.priority === filter || t.task_type === filter);
 
+  // A backend without `queued` in /counts: count the loaded ones.
+  const queuedCount = data.counts?.queued
+    ?? rawTasks.filter(t => stageOf(t) === 'queued' && !gatedIds.has(t.task_id)).length;
+
   // A list that failed must say so: its tasks would otherwise just be missing.
   const { loading, error } = listState(states, ['gated', ...Object.keys(BOARD_PAGES)]);
 
@@ -727,15 +734,17 @@ function TaskBoardScreen() {
           ) : (
             LIFECYCLE_STAGES.map(stage => {
               const stageTasks = filtered.filter(
-                t => t.status === stage.id && !gatedIds.has(t.task_id),
+                t => stageOf(t) === stage.id && !gatedIds.has(t.task_id),
               );
               // Counts are unfiltered, so they only apply to the "all" view.
               // awaiting_approval is uncapped; the gated list stops at 50.
               const gatedInStage = data.counts?.awaiting_approval
                 ? (data.counts.awaiting_approval[stage.id] || 0)
                 : gatedTasks.filter(t => t.status === stage.id).length;
+              const queuedInStage = stage.id === 'in_progress' ? queuedCount : 0;
+              const stageCount = stage.id === 'queued' ? queuedCount : data.counts?.counts?.[stage.id] || 0;
               const stageTotal = filter === 'all' && data.counts?.counts
-                ? Math.max(0, (data.counts.counts[stage.id] || 0) - gatedInStage)
+                ? Math.max(0, stageCount - gatedInStage - queuedInStage)
                 : undefined;
               return (
                 <StageColumn
