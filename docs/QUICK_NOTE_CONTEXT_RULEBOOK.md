@@ -237,6 +237,24 @@ evidence for its reject.
 
 ---
 
+### R15 — A partial read must not claim completeness **[gate]**
+
+When only part of the linked page was read (the page was longer than the read
+limit), the plan must state how much of the page was read and must not claim that
+nothing is missing or that the source contains nothing else. The Source Grounding
+table always records how many characters were read and whether the read was full
+or partial. On a partial read, a completeness claim in `source_summary`,
+`verdict_reason`, `prompt` or `notes` is a violation.
+
+*Prevents:* a plan that read the first part of a long page and then stated that the
+page has nothing else to offer.
+
+**Check:** only when the generator reports a partial read; case-insensitive scan
+for completeness phrases (`nothing is missing`, `nothing else in the page`,
+`the whole source`, `read in full`, and the like).
+
+---
+
 ## How the gate behaves
 
 `generate_context.py` runs the gate after the model returns:

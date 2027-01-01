@@ -20,6 +20,11 @@ TARGET = sys.argv[1] if len(sys.argv) > 1 else ""
 OUT_FILE = "/tmp/note_content.txt"  # nosec: B108
 MIN_CHARS = 500
 
+#: R12 — how much of the page is passed to the planner. A longer page is cut
+#: here and the output file records how much of the whole page was read, so
+#: the plan can state it and cannot claim that nothing is missing.
+MAX_SOURCE_CHARS = 24_000
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -131,7 +136,7 @@ MAX_DEDUPE_LINE = 120
 def strip_boilerplate(text: str) -> str:
     """Drop site navigation chrome and repeated nav blocks from stripped text.
 
-    A fetch is capped at 6000 chars before it reaches the LLM. On a GitHub gist
+    A fetch is capped at MAX_SOURCE_CHARS before it reaches the LLM. On a GitHub gist
     roughly a quarter of that budget was nav furniture ("Sign in", "You must be
     signed in to star a gist", the embed block rendered twice), which pushed the
     actual article out of the window and left the model planning from the title.
@@ -251,6 +256,26 @@ def meaningful(text: str) -> bool:
     return len(text) >= MIN_CHARS and not looks_blocked(text)
 
 
+def write_output(
+    path: str, target: str, text: str, final_url: str | None = None
+) -> tuple[int, int, bool]:
+    """Write the read text and its coverage to *path*; return (read, total, partial)."""
+    total = len(text)
+    read = min(total, MAX_SOURCE_CHARS)
+    partial = read < total
+    lines = [f"Source URL: {target}"]
+    if final_url:
+        lines.append(f"Fetched from: {final_url}")
+    lines.append(f"Source length: {total} chars")
+    lines.append(
+        f"Source read: {read} chars "
+        f"({'partial - the rest was not read' if partial else 'full'})"
+    )
+    with open(path, "w") as f:  # nosec: B603
+        f.write("\n".join(lines) + "\n\n" + text[:MAX_SOURCE_CHARS])
+    return read, total, partial
+
+
 def main() -> None:
     if not TARGET:
         print("ERROR: no URL argument", file=sys.stderr)
@@ -270,9 +295,8 @@ def main() -> None:
             print(f"[fetch] Strategy 0 — video transcript: {TARGET}")
             transcript = video_transcript.fetch_transcript(TARGET)
             if meaningful(transcript):
-                with open(OUT_FILE, "w") as f:  # nosec: B603
-                    f.write(f"Source URL: {TARGET}\n\n{transcript}")
-                print(f"[fetch] OK — {len(transcript)} chars of transcript")
+                read, total, _partial = write_output(OUT_FILE, TARGET, transcript)
+                print(f"[fetch] OK — transcript, read {read} of {total} chars")
                 return
             print("[fetch] No transcript available — falling through to page fetch")
     except ImportError:
@@ -288,9 +312,8 @@ def main() -> None:
             print(f"[fetch] Strategy 0b — GitHub source: {TARGET}")
             source = github_source.fetch_github_source(TARGET, _github_fetch_text)
             if meaningful(source):
-                with open(OUT_FILE, "w") as f:  # nosec: B603
-                    f.write(f"Source URL: {TARGET}\n\n{source[:6000]}")
-                print(f"[fetch] OK — {len(source)} chars from GitHub")
+                read, total, _partial = write_output(OUT_FILE, TARGET, source)
+                print(f"[fetch] OK — GitHub source, read {read} of {total} chars")
                 return
             print("[fetch] GitHub source unreadable — falling through to page fetch")
     except ImportError:
@@ -356,9 +379,11 @@ def main() -> None:
         )
         sys.exit(2)
 
-    with open(OUT_FILE, "w") as f:  # nosec: B603
-        f.write(f"Source URL: {TARGET}\nFetched from: {final_url}\n\n{text[:6000]}")
-    print(f"[fetch] OK — {len(text)} chars from {final_url}")
+    read, total, partial = write_output(OUT_FILE, TARGET, text, final_url)
+    print(
+        f"[fetch] OK — read {read} of {total} chars from {final_url}"
+        f"{' (partial - the rest was not read)' if partial else ''}"
+    )
 
 
 if __name__ == "__main__":
