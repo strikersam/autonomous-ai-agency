@@ -1952,37 +1952,11 @@ async def lifespan(app_: "FastAPI"):
         # agency creates tasks from GitHub issues on every cycle, and without
         # dedup at the store level, the same issue gets a new task each cycle.
         try:
-            from tasks.automation import other_run_of_same_schedule
-            from tasks.store import get_task_store
-            store = get_task_store()
-            all_tasks = await store.list_all(limit=10_000)
-            seen_source: dict[str, str] = {}
-            seen_title_source: dict[str, Any] = {}
-            deleted = 0
-            for t in all_tasks:
-                # Dedup by source_id (highest priority — Charter G3)
-                sid = t.source_id or ""
-                if sid:
-                    if sid in seen_source:
-                        await store.delete(t.task_id)
-                        deleted += 1
-                        continue
-                    seen_source[sid] = t.task_id
-                # Dedup by title + source (catches tasks without source_id
-                # but with the same title from the same origin)
-                title_key = f"{t.title}|{t.source or ''}"
-                newer = seen_title_source.get(title_key)
-                if (newer and t.status.value in ("todo", "blocked")
-                        and not other_run_of_same_schedule(t, newer)):
-                    # Only delete duplicates that are still pending — keep
-                    # completed/failed ones for history
-                    await store.delete(t.task_id)
-                    deleted += 1
-                    continue
-                seen_title_source[title_key] = t
+            from tasks.startup_dedupe import delete_repeated_tasks
+
+            deleted, total = await delete_repeated_tasks()
             if deleted > 0:
-                log.info("Startup task dedup: deleted %d duplicate tasks (of %d total)",
-                         deleted, len(all_tasks))
+                log.info("Startup task dedup: deleted %d duplicate tasks (of %d total)", deleted, total)
         except Exception as exc:
             log.warning("Startup task dedup failed (non-fatal): %s", exc)
 
@@ -10651,6 +10625,20 @@ class _DoctorCheck(BaseModel):
     explanation: Optional[str] = None
 
 
+def _main_model_check(main: dict, others: int) -> _DoctorCheck:
+    """The operator's chosen model on its own: an empty fallback says nothing about it."""
+    ok = main["ok"]
+    instead = "a fallback answers" if others else "no fallback can answer either"
+    return _DoctorCheck(
+        id="main_model",
+        category="Provider",
+        label="Main AI model",
+        status="pass" if ok else "warn",
+        detail=f"{main['id']} takes requests" if ok else f"{main['id']} takes no requests now; {instead}",
+        explanation=None if ok else "See the brain failover chain for what can answer instead.",
+    )
+
+
 class _DoctorReport(BaseModel):
     ready: bool
     summary: str
@@ -11061,6 +11049,8 @@ async def get_public_doctor() -> _DoctorReport:
             detail=brain_detail,
             explanation=brain_fix,
         ))
+        if brain.get("main"):
+            checks.append(_main_model_check(brain["main"], usable))
     except Exception as exc:  # noqa: BLE001 — a diagnostic must never 500
         log.exception("Doctor check query failed")
         checks.append(_DoctorCheck(
@@ -11527,6 +11517,13 @@ try:
     app.include_router(seo_api_module.router)
 except Exception as _seo_err:  # noqa: BLE001 - SEO API must not block startup
     log.warning("SEO audit API not mounted: %s", _seo_err, exc_info=True)
+
+# Paid-audit checkout, test mode, admin-only (services/audit_orders.py)
+try:
+    from backend.audit_orders_router import build_audit_orders_router
+    app.include_router(build_audit_orders_router(get_current_user))
+except Exception as _audit_orders_err:  # noqa: BLE001 - must not block startup
+    log.warning("Audit orders API not mounted: %s", _audit_orders_err, exc_info=True)
 
 # CRISPY Workflow Engine API (workflow/api.py) --- previously built but never
 # mounted, so its 13 endpoints and the hard `awaiting_approval` gate were

@@ -65,7 +65,10 @@ function SystemDetails({ home, homeStates, boardTasks, gatedTasks }) {
   const providerData = React.useMemo(() => {
     const h = data.health || {};
     const stats = data.stats || {};
-    const brainStatus = (data.doctor?.checks || []).find(c => c.id === 'brain_providers')?.status;
+    const check = (id) => (data.doctor?.checks || []).find(c => c.id === id)?.status;
+    const brainStatus = check('brain_providers');
+    // An empty fallback says nothing about the model shown here.
+    const modelStatus = check('main_model') || brainStatus;
     const raw = data.providers;
     const provList = Array.isArray(raw?.providers) ? raw.providers : (Array.isArray(raw) ? raw : []);
     const active = provList.find(p => p.is_default) || provList[0] || null;
@@ -73,7 +76,7 @@ function SystemDetails({ home, homeStates, boardTasks, gatedTasks }) {
       provider: {
         name: active?.name || stats.llm_provider || h.provider || 'No provider',
         model: active?.default_model || '—',
-        status: brainStatus === 'fail' ? 'down' : brainStatus === 'warn' || h.status !== 'ok' ? 'degraded' : 'healthy',
+        status: brainStatus === 'fail' ? 'down' : modelStatus === 'warn' || h.status !== 'ok' ? 'degraded' : 'healthy',
       },
     };
   }, [data.health, data.stats, data.providers, data.doctor]);
