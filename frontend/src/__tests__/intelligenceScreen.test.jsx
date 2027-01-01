@@ -69,7 +69,7 @@ test('adding a competitor saves only that list', async () => {
   expect(id).toBe('co-1');
   expect(Object.keys(body)).toEqual(['intelligence_competitors']);
   expect(body.intelligence_competitors[1]).toMatchObject({ name: 'Other', url: 'other.com', auto: false });
-  expect(screen.getByRole('link', { name: 'other.com' })).toHaveAttribute('href', 'https://other.com/');
+  expect(await screen.findByRole('link', { name: 'other.com' })).toHaveAttribute('href', 'https://other.com/');
 });
 
 test('changing a suggested keyword makes it the person\'s own', async () => {
@@ -79,7 +79,18 @@ test('changing a suggested keyword makes it the person\'s own', async () => {
   fireEvent.click(screen.getByText('Following'));
   await waitFor(() => expect(api.updateCompany).toHaveBeenCalledWith('co-1', {
     intelligence_keywords: [{ ...WORD, auto: false, tracked: false }] }));
-  expect(screen.getByText('Set by you')).toBeInTheDocument();
+  expect(await screen.findByText('Set by you')).toBeInTheDocument();
+});
+
+test('a change on an old page keeps what the agency added since', async () => {
+  render(<IntelligenceScreen />);
+  await screen.findByText('Update now');
+  fireEvent.click(screen.getByText('Trend keywords'));
+  const added = { ...WORD, id: 'k-auto-1', keyword: 'new topic' };
+  api.getCompany.mockResolvedValue({ data: { company: { id: 'co-1', name: 'Acme', intelligence_keywords: [WORD, added] } } });
+  fireEvent.click(screen.getByLabelText('Remove agent platforms'));
+  await waitFor(() => expect(api.updateCompany).toHaveBeenCalledWith('co-1', { intelligence_keywords: [added] }));
+  expect(await screen.findByText('new topic')).toBeInTheDocument();
 });
 
 test('a failed save is shown and undone', async () => {

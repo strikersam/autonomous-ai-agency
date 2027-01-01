@@ -73,6 +73,35 @@ async def test_a_user_sees_own_and_agency_work_only(store):
     assert (await home_summary.summary(store, None, now=NOW))["finished_this_week"] == 3
 
 
+async def test_dates_stored_as_text_count_and_an_unknown_date_does_not(store):
+    texts = await _add(store, "Old format", tags=["auto-improvement"])
+    undated = await _add(store, "Undated")
+    for task, change in ((texts, {"updated_at": "2026-12-31T10:00:00+00:00", "completed_at": "2026-12-31T10:00:00+00:00"}),
+                         (undated, {"completed_at": None})):
+        if store._mode == "mongo":
+            await store._collection.update_one({"task_id": task.task_id}, {"$set": change})
+        else:
+            store._mem[task.task_id].update(change)
+    found = await home_summary.summary(store, None, now=NOW)
+    assert [r["title"] for r in found["results"]] == ["Old format"]
+    assert found["finished_this_week"] == 1 and found["self_repair"]["fixed"] == 1
+
+
+async def test_a_number_that_is_too_low_says_so(store, monkeypatch):
+    monkeypatch.setattr(home_summary, "_MAX_ROWS", 2)
+    for n in range(3):
+        await _add(store, f"T{n}", days_ago=n)
+    assert (await home_summary.summary(store, None, now=NOW))["capped"] is True
+    monkeypatch.setattr(home_summary, "_MAX_ROWS", 9)
+    assert (await home_summary.summary(store, None, now=NOW))["capped"] is False
+
+
+def test_a_very_long_line_does_not_block_the_server():
+    started = time.perf_counter()
+    home_summary._headline("[" * 200_000 + "\n" + "x" * 30)
+    assert time.perf_counter() - started < 1
+
+
 async def test_without_tasks_everything_is_zero(store):
     found = await home_summary.summary(store, None, now=NOW)
     assert found["results"] == [] and found["finished_this_week"] == 0 and len(found["days"]) == 14

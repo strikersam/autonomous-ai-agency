@@ -26,7 +26,7 @@ const safeHref = url => {
   } catch { return undefined; }
 };
 const errorText = e => (e?.response?.data?.detail && api.fmtErr(e.response.data.detail)) || e?.message || 'unknown error';
-const isAuto = e => e.auto === true || String(e.id || '').startsWith('k-default-');
+const isAuto = e => e.auto ?? String(e.id || '').startsWith('k-default-');
 const isOn = e => (Array.isArray(e.tracked) ? e.tracked.length > 0 : !!e.tracked);
 
 function Entry({ entry, title, href, note, onToggle, onRemove }) {
@@ -108,7 +108,8 @@ function Competitors({ list, onChange }) {
   const [url, setUrl] = React.useState('');
   const add = () => {
     if (!name.trim() || !safeHref(url)) return;
-    onChange([...list, { id: `c-${Date.now()}`, name: name.trim(), url: url.trim(), tracked: ['features', 'pricing'], auto: false }]);
+    const entry = { id: `c-${Date.now()}`, name: name.trim(), url: url.trim(), tracked: ['features', 'pricing'], auto: false };
+    onChange(now => [...now, entry]);
     setName(''); setUrl('');
   };
   return (
@@ -122,8 +123,8 @@ function Competitors({ list, onChange }) {
       {list.length === 0 && <div style={{ ...box, ...muted }}>No competitors yet. The agency adds them with its next update.</div>}
       {list.map(c => (
         <Entry key={c.id} entry={c} title={c.name} href={c.url || ''} note={c.description || c.industry}
-          onToggle={() => onChange(list.map(x => (x.id === c.id ? { ...x, auto: false, tracked: isOn(x) ? [] : ['features', 'pricing'] } : x)))}
-          onRemove={() => onChange(list.filter(x => x.id !== c.id))} />
+          onToggle={() => onChange(now => now.map(x => (x.id === c.id ? { ...x, auto: false, tracked: isOn(x) ? [] : ['features', 'pricing'] } : x)))}
+          onRemove={() => onChange(now => now.filter(x => x.id !== c.id))} />
       ))}
     </div>
   );
@@ -134,7 +135,8 @@ function Keywords({ list, onChange }) {
   const add = () => {
     const keyword = word.trim();
     if (!keyword || list.some(k => k.keyword.toLowerCase() === keyword.toLowerCase())) return;
-    onChange([...list, { id: `k-${Date.now()}`, keyword, category: 'Yours', tracked: true, auto: false }]);
+    const entry = { id: `k-${Date.now()}`, keyword, category: 'Yours', tracked: true, auto: false };
+    onChange(now => [...now, entry]);
     setWord('');
   };
   return (
@@ -148,8 +150,8 @@ function Keywords({ list, onChange }) {
       {list.length === 0 && <div style={{ ...box, ...muted }}>No keywords yet. The agency adds them with its next update.</div>}
       {list.map(k => (
         <Entry key={k.id} entry={k} title={k.keyword} note={k.why}
-          onToggle={() => onChange(list.map(x => (x.id === k.id ? { ...x, auto: false, tracked: !isOn(x) } : x)))}
-          onRemove={() => onChange(list.filter(x => x.id !== k.id))} />
+          onToggle={() => onChange(now => now.map(x => (x.id === k.id ? { ...x, auto: false, tracked: !isOn(x) } : x)))}
+          onRemove={() => onChange(now => now.filter(x => x.id !== k.id))} />
       ))}
     </div>
   );
@@ -190,13 +192,20 @@ function IntelligenceScreen() {
   const refresh = async () => {
     try { setMarket((await api.refreshMarket(companyId)).data); setError(''); } catch (e) { setError(errorText(e)); }
   };
-  const save = field => async list => {
-    const before = company;
-    setCompany({ ...company, [field]: list });
-    try { await api.updateCompany(companyId, { [field]: list }); setError(''); } catch (e) {
-      setCompany(before);
-      setError(`Not saved: ${errorText(e)}`);
-    }
+  // The list is saved as a whole, so each change is made to the newest one: the agency may have
+  // renewed it since the page was opened. Changes wait for each other.
+  const queue = React.useRef(Promise.resolve());
+  const save = field => change => {
+    queue.current = queue.current.then(async () => {
+      try {
+        const { data } = await api.getCompany(companyId);
+        const fresh = data.company || data;
+        const list = change(fresh[field] || []);
+        await api.updateCompany(companyId, { [field]: list });
+        setCompany({ ...fresh, [field]: list });
+        setError('');
+      } catch (e) { setError(`Not saved: ${errorText(e)}`); }
+    });
   };
 
   return (

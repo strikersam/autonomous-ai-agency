@@ -1224,7 +1224,8 @@ textarea:focus-visible { outline: none; }
 .dash-bad { font-size: 13px; color: var(--danger); }
 .dash-open { text-align: left; }
 .dash-quiet { font-size: 14px; color: var(--text-muted); line-height: 1.5; padding: 6px 0; }
-.dash-fine { display: flex; gap: 8px; font-size: 14px; color: var(--text-secondary); line-height: 1.5; padding: 8px 0; }
+.dash-mini li > .dash-mini-sub { flex-shrink: 0; }
+.dash-fine { overflow-wrap: anywhere; display: flex; gap: 8px; font-size: 14px; color: var(--text-secondary); line-height: 1.5; padding: 8px 0; }
 .dash-h4 { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--border-soft); font-size: 14px; font-weight: 600; color: var(--text-secondary); }
 .dash-mini a { color: var(--accent); }
 .dash-mini .dash-tag { align-self: center; }
@@ -1289,7 +1290,7 @@ textarea:focus-visible { outline: none; }
 .dash-mini li + li { border-top: 1px solid var(--border-soft); }
 .dash-mini-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .dash-mini-title { font-size: 15px; color: var(--text-primary); overflow-wrap: anywhere; line-height: 1.4; }
-.dash-mini-sub { font-size: 13px; color: var(--text-muted); }
+.dash-mini-sub { font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
 
 /* ═══ Sign in ═══ */
 

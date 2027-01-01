@@ -1,6 +1,6 @@
 import React from 'react';
 import { useSafeData } from '../hooks/useSafeData';
-import { HOME_PAGES, NEWEST_TASKS, listState, tasksFrom } from '../taskPages';
+import { HOME_PAGES, NEWEST_TASKS, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Icon } from '../AppShell';
 import {
@@ -39,6 +39,9 @@ const reason = t => {
   const text = String(t.blocked_reason || t.escalation_reason || t.review_reason || '').split('\n')[0].trim();
   return text.length > 160 ? `${text.slice(0, 157)}…` : text;
 };
+
+/** in_progress without an agent. A server that does not count them: the loaded ones, as the board does. */
+const queuedOf = (taskCounts, boardTasks) => Number(taskCounts?.queued ?? boardTasks.filter(waitsForAgent).length) || 0;
 
 /** "3 more than the week before" */
 function change(now = 0, before = 0) {
@@ -108,7 +111,8 @@ function SystemDetails({ home, homeStates, boardTasks, gatedTasks }) {
     const gatedTotal = Object.values(gatedBy).reduce((n, v) => n + (Number(v) || 0), 0);
     const buckets = {
       awaiting_approval: { label: 'Awaiting approval', value: counts ? gatedTotal : gatedTasks.length, color: 'var(--warning)' },
-      in_progress: { label: 'In progress', value: 0, color: 'var(--accent)' },
+      queued: { label: 'Waiting for an agent', value: 0, color: 'var(--text-muted)' },
+      in_progress: { label: 'Running', value: 0, color: 'var(--accent)' },
       todo: { label: 'To do', value: 0, color: 'var(--text-muted)' },
       in_review: { label: 'In review', value: 0, color: 'var(--warning)' },
       done: { label: 'Done', value: 0, color: 'var(--success)' },
@@ -123,9 +127,11 @@ function SystemDetails({ home, homeStates, boardTasks, gatedTasks }) {
         const b = buckets[status] || buckets.todo;
         b.value += Math.max(0, (Number(n) || 0) - (gatedBy[status] || 0));
       });
+      buckets.queued.value = Math.min(queuedOf(data.taskCounts, boardTasks), buckets.in_progress.value);
+      buckets.in_progress.value -= buckets.queued.value;
     } else {
       boardTasks.forEach((t) => {
-        const b = buckets[t.status] || buckets.todo;
+        const b = buckets[waitsForAgent(t) ? 'queued' : t.status] || buckets.todo;
         b.value += 1;
       });
     }
@@ -163,7 +169,7 @@ function NeedsYou({ items, total, lists, onOpen, onBoard, onDone }) {
       <h2 id="needs-you" className="dash-h2">Needs you</h2>
       {total > 0 ? (
         <ul className="dash-list">
-          {items.slice(0, NEEDS_SHOWN).map(t => <NeedRow key={t.id} task={t} onOpen={() => onOpen(t.id)} onDone={onDone}/>)}
+          {items.slice(0, NEEDS_SHOWN).map(t => <NeedRow key={`${t.id}:${t.status}:${t.updated}`} task={t} onOpen={() => onOpen(t.id)} onDone={onDone}/>)}
           {more > 0 && (
             <li>
               <button type="button" className="dash-row" onClick={onBoard}>
@@ -206,17 +212,15 @@ function statusOf({ data, states, lists, waiting, systems }) {
   return [`${start} ${lists.loading ? 'Checking what needs you…' : 'Nothing needs you right now.'}`, tone];
 }
 
-function Numbers({ data, systems, waitingInLine, go }) {
+function Numbers({ data, systems, waitingInLine, queued, go }) {
   const { summary, taskCounts } = data;
   const repair = summary?.self_repair;
   const fine = systems.filter(s => s.status === 'pass').length;
-  // in_progress also holds work that no agent has picked up yet; newer servers count it.
-  const queued = Number(taskCounts?.queued) || 0;
   const running = Math.max(0, (Number(taskCounts?.counts?.in_progress) || 0) - queued);
   return (
     <div className="dash-tiles">
-      <Tile label="Finished in 7 days" value={summary?.finished_this_week} onClick={() => go('tasks')}
-        note={summary ? change(summary.finished_this_week, summary.finished_week_before) : 'not loaded yet'}/>
+      <Tile label="Finished in 7 days" value={summary?.capped ? `${summary.finished_this_week}+` : summary?.finished_this_week} onClick={() => go('tasks')}
+        note={summary?.capped ? 'more than can be counted here' : summary ? change(summary.finished_this_week, summary.finished_week_before) : 'not loaded yet'}/>
       <Tile label="Being worked on" value={taskCounts?.counts ? running : undefined} onClick={() => go('tasks')}
         note={taskCounts?.counts ? `${waitingInLine + queued} waiting in line` : 'not loaded yet'}/>
       <Tile label="Fixed by itself" value={repair?.fixed} onClick={() => go('tasks')} tone={repair?.stuck ? 'warn' : ''}
@@ -240,7 +244,7 @@ function useDetailsOpen() {
 }
 
 function DashboardScreen({ onNavigate } = {}) {
-  const [data, states, fetchAll] = useSafeData(null, {
+  const [loaded, states, fetchAll] = useSafeData(null, {
     health:    '/api/health',
     doctor:    '/api/doctor/public',
     summary:   '/api/home/summary',
@@ -252,6 +256,9 @@ function DashboardScreen({ onNavigate } = {}) {
     gated:     '/api/tasks/awaiting-approval',
     sprints:   '/api/agile/sprints',
   }, REFRESH);
+  // A server without this address may answer with the web page instead.
+  const noSummary = Boolean(loaded.summary) && !Array.isArray(loaded.summary.days);
+  const data = noSummary ? { ...loaded, summary: null } : loaded;
   const [detailsOpen, onToggleDetails] = useDetailsOpen();
   const go = (id, search) => onNavigate && onNavigate(id, search);
   const open = id => go('tasks', `?task=${encodeURIComponent(id)}`);
@@ -269,10 +276,10 @@ function DashboardScreen({ onNavigate } = {}) {
     .filter(t => !TERMINAL_TASK_STATUSES.has(t.status) && !NEEDS_HUMAN.has(t.status))
     .sort((a, b) => (b.status === 'in_progress') - (a.status === 'in_progress'))
     .slice(0, 5)
-    .map(t => ({ id: idOf(t), title: t.title, status: t.status }));
+    .map(t => ({ id: idOf(t), title: t.title, status: waitsForAgent(t) ? 'queued' : t.status }));
   const needsYou = [
-    ...gatedTasks.map(t => ({ id: idOf(t), title: t.title, status: 'awaiting_approval', why: reason(t) })),
-    ...boardTasks.filter(t => NEEDS_HUMAN.has(t.status)).map(t => ({ id: idOf(t), title: t.title, status: t.status, why: reason(t) })),
+    ...gatedTasks.map(t => ({ id: idOf(t), title: t.title, status: 'awaiting_approval', why: reason(t), updated: t.updated_at })),
+    ...boardTasks.filter(t => NEEDS_HUMAN.has(t.status)).map(t => ({ id: idOf(t), title: t.title, status: t.status, why: reason(t), updated: t.updated_at })),
   ];
 
   const lists = listState(states, ['tasks', 'gated', ...Object.keys(HOME_PAGES)]);
@@ -283,7 +290,8 @@ function DashboardScreen({ onNavigate } = {}) {
   const [line, tone] = statusOf({ data, states, lists, waiting, systems });
   const today = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   const guard = (key, child) => <ErrorBoundary onRetry={fetchAll} resetKey={String(states[key]?.error || '')}>{child}</ErrorBoundary>;
-  const slot = key => ({ loading: states[key]?.loading, error: states[key]?.error, onRetry: fetchAll });
+  const slot = key => ({ loading: states[key]?.loading, onRetry: fetchAll,
+    error: states[key]?.error || (key === 'summary' && noSummary ? 'The server does not offer this yet.' : null) });
 
   return (
     <div className="dash">
@@ -292,12 +300,13 @@ function DashboardScreen({ onNavigate } = {}) {
         <h1 className="dash-title">{greeting()}</h1>
         <p className="dash-status" role="status"><span className={`dash-status-dot ${tone}`} aria-hidden="true"/>{line}</p>
       </header>
-      {guard('summary', <Numbers data={data} systems={systems} go={go}
+      {guard('summary', <Numbers data={data} systems={systems} go={go} queued={queuedOf(data.taskCounts, boardTasks)}
         waitingInLine={Math.max(0, (Number(counts?.todo) || 0) - (Number(gatedBy?.todo) || 0))}/>)}
       <NeedsYou items={needsYou} total={waiting} lists={lists} onOpen={open} onBoard={() => go('tasks')} onDone={fetchAll}/>
       <div className="dash-pair">
         {guard('summary', <ResultsPanel summary={data.summary} {...slot('summary')} onOpen={open} onAll={() => go('tasks')}/>)}
-        {guard('sprints', <WeekPanel sprints={data.sprints?.data} tasks={openTasks} {...slot('tasks')} onOpen={open} onAll={() => go('tasks')}/>)}
+        {guard('sprints', <WeekPanel sprints={data.sprints?.data} tasks={openTasks} onRetry={fetchAll}
+          sprintState={states.sprints || {}} taskState={listState(states, ['tasks', 'inProgress'])} onOpen={open} onAll={() => go('tasks')}/>)}
         {guard('market', <MarketPanel onAll={() => go('intelligence')}/>)}
         {guard('doctor', <SystemsPanel systems={systems} repair={data.summary?.self_repair} {...slot('doctor')}
           onOpen={open} onAll={() => go('doctor')}/>)}

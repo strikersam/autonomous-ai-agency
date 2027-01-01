@@ -152,11 +152,7 @@ def _left_over(mgr: AgileManager, members: dict[str, list[Task]]) -> list[Task]:
     """Unfinished tasks of sprints that are over, without those running right now."""
     over = {s.sprint_id for s in mgr._sprints.values()
             if s.status in (SprintStatus.COMPLETED, SprintStatus.CANCELLED)}
-    return [t for sprint_id in over for t in members.get(sprint_id, []) if not _runs(t)]
-
-
-def _runs(task: Task) -> bool:
-    return task.status is TaskStatus.IN_PROGRESS and not task.pending_agent_run
+    return [t for sprint_id in over for t in members.get(sprint_id, []) if not sprint_team.runs(t)]
 
 
 async def _review(store: TaskStore, mgr: AgileManager, members: dict[str, list[Task]],
@@ -253,7 +249,7 @@ async def _fill(store: TaskStore, mgr: AgileManager, sprint: AgileSprint, tasks:
 async def _assign(store: TaskStore, seen: Task, sprint: AgileSprint, specialist: str | None = None) -> bool:
     """Put the task in *sprint* unless it changed or was finished meanwhile."""
     task, version = await store.get_with_version(seen.task_id)
-    if task is None or task.status not in _OPEN or task.sprint_id != seen.sprint_id or _runs(task):
+    if task is None or task.status not in _OPEN or task.sprint_id != seen.sprint_id or sprint_team.runs(task):
         return False
     task.sprint_id = sprint.sprint_id
     if specialist and sprint_team.may_reassign(task):

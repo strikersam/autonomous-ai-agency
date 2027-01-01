@@ -4,8 +4,9 @@ import { Icon } from '../../AppShell';
 
 // The technical cards behind "System details" on Home.
 
-// Widget wrapper with per-widget loading/error states
-export function Widget({ title, action, actionLabel, loading, error, errorSeverity = 'warning', onRetry, children, span = 1 }) {
+// Widget wrapper with per-widget loading/error states. What failed to load shows its error and
+// nothing else, unless the card has a part that loaded (`partial`).
+export function Widget({ partial = false, title, action, actionLabel, loading, error, errorSeverity = 'warning', onRetry, children, span = 1 }) {
   return (
     <section className="dash-widget" style={{ gridColumn: `span ${span}` }} aria-label={title}>
       <div className="dash-widget-head">
@@ -25,7 +26,7 @@ export function Widget({ title, action, actionLabel, loading, error, errorSeveri
             <Icon name="AlertCircle" size={16} style={{ flexShrink: 0, marginTop: 2 }}/><span>{error}</span>
           </div>
         )}
-        {loading ? <SkeletonBlock/> : children}
+        {loading ? <SkeletonBlock/> : error && !partial ? null : children}
       </div>
     </section>
   );

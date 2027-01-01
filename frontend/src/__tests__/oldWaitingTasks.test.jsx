@@ -178,6 +178,7 @@ describe('tasks in line for an agent are not shown as running', () => {
     const real = api.API.get.getMockImplementation();
     api.API.get.mockImplementation((url) => real(url).then((r) => (
       url === '/api/tasks/counts' ? { data: { ...r.data, queued } } : r)));
+    localStorage.setItem('home_details_open', '1');
     render(<DashboardScreen />);
     const count = (label) => Number(screen.getByText(label).parentElement.textContent.match(/\d+/)[0]);
     await waitFor(() => expect(count(/Waiting for an agent/)).toBe(waiting));

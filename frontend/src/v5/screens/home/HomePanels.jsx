@@ -50,7 +50,7 @@ export function DayBars({ days = [] }) {
           </button>
         ))}
       </div>
-      <div className="dash-days-axis" aria-hidden="true"><span>{name(days[0])}</span><span>Today</span></div>
+      <div className="dash-days-axis" aria-hidden="true"><span>{name(days[0])}</span><span>{name(days[days.length - 1])}</span></div>
     </figure>
   );
 }
@@ -127,14 +127,16 @@ export function ResultsPanel({ summary, loading, error, onRetry, onOpen, onAll }
 }
 
 const PACE = { on_track: ['On track', 'good'], complete: ['All done', 'good'], at_risk: ['A little behind', 'warn'], off_track: ['Behind', 'bad'] };
-const WORK = { in_progress: 'Working', todo: 'Next' };
+const WORK = { in_progress: 'Working', queued: 'In line', todo: 'Next' };
 
-export function WeekPanel({ sprints, tasks, loading, error, onRetry, onOpen, onAll }) {
+export function WeekPanel({ sprints, tasks, sprintState, taskState, onRetry, onOpen, onAll }) {
   const sprint = (sprints || []).find(s => s.status === 'active');
   const pct = Math.round(sprint?.metrics?.completion_percentage || 0);
   const [pace, tone] = PACE[sprint?.metrics?.health] || [];
   return (
-    <Widget title="This week" loading={loading} error={error} onRetry={onRetry} action={onAll} actionLabel="Open the board">
+    <Widget title="This week" partial loading={sprintState.loading && taskState.loading}
+      error={[sprintState.error && `The sprint could not be loaded (${sprintState.error}).`,
+        taskState.error && `The open tasks could not be loaded (${taskState.error}).`].filter(Boolean).join(' ')} onRetry={onRetry} action={onAll} actionLabel="Open the board">
       {sprint ? (
         <div className="dash-sprint">
           <div className="dash-sprint-head">
@@ -147,8 +149,10 @@ export function WeekPanel({ sprints, tasks, loading, error, onRetry, onOpen, onA
           {pace && <span className={`dash-tag is-${tone}`}>{pace}</span>}
           {(sprint.standup || []).slice(1, 3).map(note => <p key={note} className="dash-mini-sub">{note}</p>)}
         </div>
-      ) : <p className="dash-quiet">No sprint is running. With full autonomy on, the Delivery Manager plans one every week.</p>}
-      {!tasks.length && !error && <p className="dash-quiet">No open tasks right now.</p>}
+      ) : !sprintState.error && !sprintState.loading && (
+        <p className="dash-quiet">No sprint is running. With full autonomy on, the Delivery Manager plans one every week.</p>
+      )}
+      {!tasks.length && !taskState.error && !taskState.loading && <p className="dash-quiet">No open tasks right now.</p>}
       <ul className="dash-mini">
         {tasks.map(t => (
           <li key={t.id}>
@@ -170,16 +174,19 @@ function storedCompany() {
 }
 
 export function MarketPanel({ onAll }) {
-  const [id, setId] = React.useState(storedCompany);
-  const [data, states, retry] = useSafeData(null, id ? { market: `/api/company/${id}/market` } : { companies: '/api/company' });
-  const first = data.companies?.companies?.[0]?.id;
-  React.useEffect(() => { if (!id && first) setId(first); }, [id, first]);
+  // The remembered company, unless it is gone or belongs to someone else.
+  const [own, ownStates, retryOwn] = useSafeData(null, { companies: '/api/company' });
+  const list = own.companies?.companies;
+  const stored = storedCompany();
+  const id = list ? (list.find(c => c.id === stored) || list[0])?.id : ownStates.companies?.error ? stored : null;
+  const [data, states, retryMarket] = useSafeData(null, id ? { market: `/api/company/${id}/market` } : {});
+  const retry = () => { retryOwn(); retryMarket(); };
   const points = data.market?.points || [];
-  const state = states.market || states.companies || {};
+  const state = id ? states.market || { loading: true } : ownStates.companies || {};
   return (
     <Widget title="Your market" loading={state.loading} error={state.error} onRetry={retry} action={onAll} actionLabel="Open the briefing">
       {!points.length && !state.error && (
-        <p className="dash-quiet">{data.market?.problem || 'Nothing that matters yet. The news about your market and competitors is read every day.'}</p>
+        <p className="dash-quiet">{!id ? 'Add your company first, under Company → Setup.' : data.market?.problem || 'Nothing that matters yet. The news about your market and competitors is read every day.'}</p>
       )}
       <ul className="dash-mini">
         {points.slice(0, 3).map(p => (
@@ -219,7 +226,7 @@ export function SystemsPanel({ systems, repair, loading, error, onRetry, onAll, 
   const troubled = systems.filter(s => s.status !== 'pass');
   const fine = systems.filter(s => s.status === 'pass');
   return (
-    <Widget title="Systems and self-repair" loading={loading} error={error} onRetry={onRetry} action={onAll} actionLabel="Check in detail">
+    <Widget title="Systems and self-repair" partial={Boolean(repair)} loading={loading} error={error} onRetry={onRetry} action={onAll} actionLabel="Check in detail">
       <ul className="dash-mini">
         {troubled.map(s => (
           <li key={s.id}>

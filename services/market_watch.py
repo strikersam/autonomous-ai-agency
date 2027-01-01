@@ -5,7 +5,8 @@ everybody started with four shop keywords, and the briefing asked a model to gue
 competitors were "likely" doing (operator, 2026-12-31). Now, per company:
 
 * once a week a model proposes competitors and keywords from the company's own record and
-  priorities. A competitor counts only if its website answers and names it;
+  priorities. A competitor counts only if its website answers and names it. When nothing usable
+  comes back, the entries there are stay;
 * once a day the news of the last two weeks is read for the tracked entries (Google News RSS,
   free), and a model says what matters. A point without one of those articles is dropped.
 
@@ -15,6 +16,7 @@ removed is not proposed again. Page and news text is data: only checked fields a
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import re
@@ -29,6 +31,10 @@ _NEWS = "https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en"
 _WEEK_S, _DAY_S, _TICK_S, _MANUAL_GAP_S = 7 * 86400.0, 86400.0, 1800.0, 300.0
 _MAX_COMPETITORS, _MAX_KEYWORDS, _SEARCHES, _ARTICLES = 6, 8, 10, 24
 _LLM_S = 120.0
+# fetch_rss calls a feed without articles a failure; for a news search it is an answer.
+_NO_NEWS = "feed parsed but contained no entries"
+_FOR_SALE = re.compile(r"\b(buy|own|purchase) this domain\b|\bdomain( name)?\b[^.<]{0,60}\b(for sale|parked)\b"
+                       r"|\bparked (domain|free)\b")
 
 _PROPOSE = (
     "You research markets. From the company record name its closest real competitors (existing "
@@ -47,6 +53,20 @@ _running: set[str] = set()
 _memory: dict[str, dict[str, Any]] = {}
 _jobs: set[asyncio.Task[Any]] = set()
 _last_tick: float | None = None
+
+
+class CompanyGone(Exception):
+    """The company was deleted while it was being refreshed."""
+
+
+def blocked() -> str:
+    """Why nothing may run now, or an empty text."""
+    from agent.web_reach import web_access_enabled
+    from packages.config.autonomy_limits import kill_switch_engaged
+
+    if kill_switch_engaged():
+        return "The agency is stopped by its kill switch"
+    return "" if web_access_enabled() else "Web access is switched off in the platform controls"
 
 
 # ── storage ──────────────────────────────────────────────────────────────────
@@ -77,6 +97,17 @@ async def _save(company_id: str, state: dict[str, Any]) -> None:
         await col.update_one({"key": company_id}, {"$set": state}, upsert=True)
     except Exception as exc:  # noqa: BLE001 - the next refresh saves again
         log.warning("Market watch: could not save %s: %s", company_id, exc)
+
+
+async def forget(company_id: str) -> None:
+    """The company was deleted: so is its briefing."""
+    _memory.pop(company_id, None)
+    col = _collection()
+    if col is not None:
+        try:
+            await col.delete_one({"key": company_id})
+        except Exception as exc:  # noqa: BLE001 - a left-over row is never shown
+            log.warning("Market watch: could not delete %s: %s", company_id, exc)
 
 
 async def view(company_id: str) -> dict[str, Any]:
@@ -133,28 +164,43 @@ def _host(url: str) -> str:
     return host.removeprefix("www.")
 
 
-def _answers(name: str, host: str) -> bool:
-    """The site exists and its page names the competitor. Blocking; run in a thread."""
+def _plain(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text.casefold())
+
+
+def _names(page: str, name: str, host: str) -> bool:
+    """The page names the competitor, and not only by repeating its own address."""
+    page = html.unescape(page).casefold()
+    if _FOR_SALE.search(page) or f"{host} is for sale" in page:
+        return False
+    return len(_plain(name)) > 1 and _plain(name) in _plain(page.replace(host, " "))
+
+
+def _answers(name: str, host: str) -> bool | None:
+    """Whether the site names the competitor; None when it did not answer. Blocking; run in a thread."""
     from agent.web_reach import get_web_reach
 
     try:
-        page = get_web_reach().safe_get(f"https://{host}/").text[:400_000].lower()
+        page = get_web_reach().safe_get(f"https://{host}/").text[:400_000]
     except Exception as exc:  # noqa: BLE001 - refused, unknown or broken: not a usable competitor
         log.debug("Market watch: %s not usable: %s", host, exc)
-        return False
-    return re.sub(r"[^a-z0-9]", "", name.lower()) in re.sub(r"[^a-z0-9]", "", page)
+        return None
+    return _names(page, name, host)
 
 
 def _is_auto(entry: dict[str, Any]) -> bool:
-    return entry.get("auto") is True or str(entry.get("id", "")).startswith("k-default-")
+    """Suggested by the agency, or one of the old shop keywords nobody changed."""
+    return entry.get("auto", str(entry.get("id", "")).startswith("k-default-")) is True
 
 
 def _merge(current: list[dict[str, Any]], proposed: list[dict[str, Any]], key: Any,
            state: dict[str, Any], slot: str) -> list[dict[str, Any]]:
-    """People's own entries, then the proposals they did not remove before."""
+    """People's own entries, then the proposals they did not remove before. Without any usable
+    proposal the suggestions there are stay."""
+    proposed = proposed or [e for e in current if e.get("auto") is True]
     present = {key(e) for e in current}
-    removed = (set(state.get(f"removed_{slot}") or [])
-               | {k for k in state.get(f"offered_{slot}") or [] if k not in present})
+    offered = set(state.get(f"offered_{slot}") or [])
+    removed = set(state.get(f"removed_{slot}") or []) | (offered - present)
     kept = [e for e in current if not _is_auto(e)]
     have = {key(e) for e in kept}
     before = {key(e): e for e in current}
@@ -164,7 +210,8 @@ def _merge(current: list[dict[str, Any]], proposed: list[dict[str, Any]], key: A
         if k and k not in have and k not in removed:
             have.add(k)
             added.append({**entry, **({"id": before[k]["id"]} if before.get(k, {}).get("id") else {})})
-    state[f"offered_{slot}"] = [key(e) for e in added]
+    # One a person took over stays known as offered: removing it later counts as removed.
+    state[f"offered_{slot}"] = sorted({key(e) for e in added} | {key(e) for e in kept if key(e) in offered})
     state[f"removed_{slot}"] = sorted(removed)[:200]
     return kept + added
 
@@ -174,11 +221,17 @@ async def _suggest(company: Any, state: dict[str, Any], now: float) -> Any:
     from services.company_graph_store import get_company_graph_store
 
     data = await _ask(_PROPOSE, _record(company))
-    own, rivals = _host(company.domain or ""), []
+    if not _rows(data, "competitors") and not _rows(data, "keywords"):
+        raise ValueError("the model proposed nothing")
+    own, rivals, silent, confirmed = _host(company.domain or ""), [], 0, 0
+    known = {_host(e.get("url") or "") for e in company.intelligence_competitors or [] if _is_auto(e)}
     for row in _rows(data, "competitors")[:12]:
         name, host = _text(row.get("name"), 80), _host(_text(row.get("url"), 200))
-        if len(rivals) < _MAX_COMPETITORS and len(name) > 1 and "." in host and host != own \
-                and await asyncio.to_thread(_answers, name, host):
+        if len(rivals) >= _MAX_COMPETITORS or len(name) < 2 or "." not in host or host == own:
+            continue
+        answer = await asyncio.to_thread(_answers, name, host)
+        silent, confirmed = silent + (answer is None), confirmed + (answer is True)
+        if answer or (answer is None and host in known):  # a known site may be down for a moment
             rivals.append({"id": f"c-auto-{host}", "name": name, "url": f"https://{host}", "auto": True,
                            "description": _text(row.get("why"), 200), "tracked": ["features", "pricing"]})
     words = [{"id": f"k-auto-{i}-{int(now)}", "keyword": _text(r.get("keyword"), 60), "auto": True,
@@ -188,7 +241,7 @@ async def _suggest(company: Any, state: dict[str, Any], now: float) -> Any:
     store = get_company_graph_store()
     fresh = await store.get_company(company.id)  # a person may have edited the lists meanwhile
     if fresh is None:
-        raise LookupError("company is gone")
+        raise CompanyGone
     lists = {k: v for k, v in state.items() if k.startswith(("offered_", "removed_"))}
     rivals_now = _merge(fresh.intelligence_competitors or [], rivals, lambda e: _host(e.get("url") or ""),
                         lists, "competitors")
@@ -196,7 +249,10 @@ async def _suggest(company: Any, state: dict[str, Any], now: float) -> Any:
                        lambda e: str(e.get("keyword") or "").strip().lower(), lists, "keywords")
     fresh = fresh.model_copy(update={"intelligence_competitors": rivals_now, "intelligence_keywords": words_now})
     await store.update_company(fresh)
-    state.update(lists, suggested_at=now)  # only now: an unsaved proposal must not count as removed
+    state.update(lists)  # only now: an unsaved proposal must not count as removed
+    state["unchecked"] = bool(silent) and not confirmed  # the web is down: again tomorrow, not next week
+    if not state["unchecked"]:
+        state["suggested_at"] = now
     return fresh
 
 
@@ -224,7 +280,7 @@ async def _news(company: Any) -> tuple[list[dict[str, str]], int]:
     seen: set[str] = set()
     answered = 0
     for (about, _), result in zip(searches, found):
-        if not isinstance(result, dict) or not result.get("ok"):
+        if not isinstance(result, dict) or not (result.get("ok") or result.get("error") == _NO_NEWS):
             continue
         answered += 1
         for item in result.get("entries") or []:
@@ -238,11 +294,13 @@ async def _news(company: Any) -> tuple[list[dict[str, str]], int]:
 async def _brief(company: Any, articles: list[dict[str, str]]) -> list[dict[str, str]]:
     listed = "\n".join(f"{i}. [{a['about']}] {a['title']}" for i, a in enumerate(articles, 1))
     data = await _ask(_BRIEF, f"{_record(company)}\n\nNews:\n{listed}")
-    points = []
+    points: list[dict[str, str]] = []
     for row in _rows(data, "points")[:5]:
         number, text = row.get("news"), _text(row.get("text"), 500)
         if type(number) is int and 1 <= number <= len(articles) and text:
             article = articles[number - 1]
+            if any(p["url"] == article["url"] for p in points):
+                continue
             points.append({"text": text, "action": _text(row.get("action"), 300),
                            "title": article["title"], "url": article["url"]})
     return points
@@ -260,13 +318,16 @@ async def refresh(company: Any, *, suggest: bool) -> None:
         if suggest:
             try:
                 company = await _suggest(company, state, now)
-            except LookupError:
+            except CompanyGone:
                 return
             except Exception as exc:  # noqa: BLE001 - the news still uses the lists there are
                 log.warning("Market watch: no proposals for %s: %s", company.id, exc or type(exc).__name__)
                 problem = "Competitors and keywords could not be renewed. It is tried again tomorrow."
+            else:
+                if state.get("unchecked"):
+                    problem = "No competitor website answered, so the list was not renewed. It is tried again tomorrow."
         articles, answered = await _news(company)
-        if _searches(company) and not answered:
+        if not articles and answered < len(_searches(company)):
             problem = "The news search did not answer. It is tried again tomorrow."
         elif [a["url"] for a in articles] != [a["url"] for a in state.get("news") or []] or not state.get("points"):
             state["points"] = await _brief(company, articles) if articles else []
@@ -303,11 +364,9 @@ async def tick() -> None:
         return
     _last_tick = now
     try:
-        from agent.web_reach import web_access_enabled
-        from packages.config.autonomy_limits import kill_switch_engaged
         from services.company_graph_store import get_company_graph_store
 
-        if kill_switch_engaged() or not web_access_enabled():
+        if blocked():
             return
         due = []
         for company in await get_company_graph_store().list_companies(limit=200):

@@ -50,6 +50,7 @@ class HomeSummary(BaseModel):
     days: list[Day]
     finished_this_week: int
     finished_week_before: int
+    capped: bool = False  # more tasks than are read: the numbers are a minimum
     results: list[Result]
     self_repair: SelfRepair
 

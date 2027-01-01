@@ -99,6 +99,47 @@ test('one failed request leaves the rest, and no number is made up', async () =>
   expect(await screen.findByText('Rival cut prices.')).toBeInTheDocument();
 });
 
+test('what could not be loaded is not called empty', async () => {
+  localStorage.setItem('home_details_open', '1');
+  ['/api/agile/sprints', '/api/tasks/?status=in_progress&limit=200', '/api/observability/metrics', '/api/tasks/counts']
+    .forEach(url => { answers[url] = new Error('boom'); });
+  render(<DashboardScreen />);
+  const week = await region('This week');
+  expect(await within(week).findByText(/The sprint could not be loaded \(boom\)\. The open tasks could not be loaded/)).toBeInTheDocument();
+  expect(within(await region('Cost and usage')).getByRole('alert')).toHaveTextContent('boom');
+  expect(within(await region('Tasks by status')).getByRole('alert')).toHaveTextContent('boom');
+  expect(screen.queryByText(/No sprint is running|No open tasks|No request was recorded|^TASKS$/i)).toBeNull();
+});
+
+test('a task that is stuck again can be tried again', async () => {
+  const list = '/api/tasks/?status=blocked&limit=200';
+  const stuck = at => ({ tasks: [{ task_id: 'b1', title: 'Deploy', status: 'blocked', updated_at: at }] });
+  answers[list] = stuck(1);
+  let finish;
+  api.retryTask.mockReturnValue(new Promise(r => { finish = r; }));
+  render(<DashboardScreen />);
+  fireEvent.click(await screen.findByText('Try again'));
+  fireEvent.click(screen.getByText('Try again'));
+  expect(api.retryTask).toHaveBeenCalledTimes(1);
+  answers[list] = stuck(2);
+  finish({});
+  await waitFor(() => expect(screen.getByText('Try again')).toBeEnabled());
+});
+
+test('a remembered company that is gone gives way to the own one', async () => {
+  localStorage.setItem('v5_company_id', 'gone');
+  render(<DashboardScreen />);
+  expect(await screen.findByText('Rival cut prices.')).toBeInTheDocument();
+  expect(api.API.get.mock.calls.some(([url]) => url.includes('gone'))).toBe(false);
+});
+
+test('an older server that answers with its web page shows no made-up numbers', async () => {
+  answers['/api/home/summary'] = '<!doctype html>';
+  render(<DashboardScreen />);
+  expect(await screen.findByText('The server does not offer this yet.')).toBeInTheDocument();
+  expect(screen.queryByText(/same as the week before|Nothing was finished/)).toBeNull();
+});
+
 test('the technical cards ask for nothing until they are opened', async () => {
   render(<DashboardScreen />);
   await screen.findByText('Rival cut prices.');
