@@ -25,6 +25,7 @@ class Checkout(BaseModel):
     """The offer and its orders."""
 
     test_mode: bool = True
+    payments_enabled: bool
     price_cents: int
     currency: str = CURRENCY
     paypal_sandbox: bool
@@ -56,7 +57,8 @@ def build_audit_orders_router(get_current_user: Callable[..., Any]) -> APIRouter
 
     @router.get("", response_model=Checkout)
     async def checkout() -> Checkout:
-        return Checkout(price_cents=storefront_settings.audit_price_cents(),
+        return Checkout(payments_enabled=storefront_settings.audit_payments_enabled(),
+                        price_cents=storefront_settings.audit_price_cents(),
                         paypal_sandbox=storefront_settings.paypal_sandbox_credentials() is not None,
                         orders=await audit_orders.list_orders())
 

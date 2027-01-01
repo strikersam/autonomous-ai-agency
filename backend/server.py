@@ -11502,6 +11502,10 @@ log.info("v4 Dashboard API mounted at /v4")
 from services.company_graph_store import get_company_graph_store
 import backend.company_api as company_api_module
 app.include_router(company_api_module.router)
+import backend.market_api as market_api_module  # noqa: E402
+app.include_router(market_api_module.router)
+import backend.home_api as home_api_module  # noqa: E402
+app.include_router(home_api_module.router)
 
 # Connector catalogue API (packages/integrations/connector_registry.py) --- the
 # first step toward a Zapier/Make-style connector catalogue. Admin-only; the

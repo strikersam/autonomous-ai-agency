@@ -25,6 +25,9 @@ export const OPEN_PAGES = {
   inProgress: page('in_progress'),
 };
 
+/** Home: what waits for a person and what is being worked on. */
+export const HOME_PAGES = { ...WAITING_PAGES, inProgress: OPEN_PAGES.inProgress };
+
 export const BOARD_PAGES = {
   ...OPEN_PAGES,
   done: page('done', 50),
@@ -41,6 +44,9 @@ export const waitsForAgent = (task) => task.status === 'in_progress' && !task.re
 
 /** Finished work that the agency checks and closes itself; nobody has to approve it. */
 export const agencyReviews = (task) => task.status === 'in_review' && task.review_by === 'agency';
+
+/** A task at the approval gate that the agency's reviewer decides about; nobody has to approve it. */
+export const agencyDecides = (task) => task.approval_by === 'agency';
 
 const idOf = (t) => t.task_id || t.id;
 

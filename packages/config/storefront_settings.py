@@ -3,6 +3,7 @@
 The checkout runs in test mode only: nothing here names a live PayPal credential, and
 :mod:`services.paypal_sandbox` can reach PayPal's sandbox host and no other.
 
+* ``AUDIT_PAYMENTS_ENABLED`` (off): take new orders and payments. Also a dashboard control.
 * ``AUDIT_PRICE_EUR`` (199): the price of one audit in whole euros. Also a dashboard control.
 * ``PAYPAL_SANDBOX_CLIENT_ID`` / ``PAYPAL_SANDBOX_CLIENT_SECRET``: a PayPal *sandbox* app.
   Without them an order is paid with a simulated payment instead.
@@ -11,10 +12,16 @@ from __future__ import annotations
 
 import os
 
+from packages.config.runs_settings import _flag
 from packages.config.runs_settings import _seconds as _int_between
 
 # What git needs to reach GitHub through a corporate or container proxy; never a credential.
 _NETWORK_KEYS = ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "GIT_SSL_CAINFO", "SSL_CERT_FILE")
+
+
+def audit_payments_enabled() -> bool:
+    """``AUDIT_PAYMENTS_ENABLED``: new orders and payments are accepted (default off)."""
+    return _flag("AUDIT_PAYMENTS_ENABLED", False)
 
 
 def audit_price_cents() -> int:

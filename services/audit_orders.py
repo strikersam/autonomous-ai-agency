@@ -120,8 +120,14 @@ def _view(doc: dict[str, Any]) -> Order:
     return order
 
 
+def _require_payments_on() -> None:
+    if not storefront_settings.audit_payments_enabled():
+        raise OrderError("Payments are turned off. An admin can turn them on in Settings, Platform controls.")
+
+
 async def create(request: OrderRequest) -> Order:
     """Open an order and, when the sandbox is configured, its PayPal payment."""
+    _require_payments_on()
     order_id = f"audit-{secrets.token_hex(8)}"
     cents = storefront_settings.audit_price_cents()
     doc: dict[str, Any] = {"_id": order_id, "order_id": order_id, **request.model_dump(),
@@ -151,6 +157,7 @@ async def pay(order_id: str) -> Order:
         doc = await _document(order_id)
         if doc["status"] != "awaiting_payment":
             return _view(doc)
+        _require_payments_on()
         if doc["payment"] == "paypal_sandbox":
             await paypal_sandbox.capture(doc["paypal_id"], order_id, doc["price_cents"])
         await _save(order_id, status="paid", paid_at=_now())

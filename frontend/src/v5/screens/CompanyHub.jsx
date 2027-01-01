@@ -49,7 +49,7 @@ export default function CompanyHub({ initialTab, onNavigate, isAdmin }) {
         )}
         {tab === 'advisory' && <ExecutiveAdvisoryScreen isAdmin={isAdmin} />}
         {tab === 'knowledge' && <KnowledgeScreen />}
-        {tab === 'audits' && <PaidAuditsScreen />}
+        {tab === 'audits' && <PaidAuditsScreen onOpenSettings={() => onNavigate('controls')} />}
         {tab === 'setup' && <OnboardingScreen onComplete={() => setTab('overview')} isAdmin={isAdmin} />}
       </React.Suspense>
       </ErrorBoundary>

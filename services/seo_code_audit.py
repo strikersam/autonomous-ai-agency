@@ -159,7 +159,7 @@ async def audit_repository(repo_url: str, live: SeoAuditReport) -> CodeAudit:
     """Clone, read and delete the repository behind *live*; raises :class:`CodeAuditError`."""
     repo = parse_repo(repo_url)
     await _require_small_public(repo)
-    with TaskDir("llm-task-code-audit-") as tmp:
+    with TaskDir("llm-task-code-audit-", ignore_cleanup_errors=True) as tmp:
         dest = Path(tmp) / "repo"
         await _clone(repo, dest)
         return await _read(dest, repo, live)

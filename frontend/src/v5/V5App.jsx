@@ -79,10 +79,11 @@ export default function V5App() {
 
   React.useEffect(() => { setScreen(current.screen); }, [current.screen]);
 
-  const go = React.useCallback((id) => {
+  // `search` opens one thing on that screen, e.g. go('tasks', '?task=<id>').
+  const go = React.useCallback((id, search = '') => {
     const t = resolveTarget(id);
     setCurrent(t);
-    navigate(`/v6/${t.screen === 'home' ? '' : t.screen}`, { replace: false });
+    navigate(`/v6/${t.screen === 'home' ? '' : t.screen}${typeof search === 'string' ? search : ''}`, { replace: false });
   }, [navigate]);
 
   // Back/forward and external URL changes keep the screen in sync. Old ids

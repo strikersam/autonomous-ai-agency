@@ -17,7 +17,7 @@ const order = (extra) => ({
   order_id: 'audit-1', business_name: 'Acme', website_url: 'https://acme.example', repo_url: '',
   price_cents: 19900, currency: 'EUR', status: 'awaiting_payment', approve_url: '', note: '', code_findings: null, ...extra,
 });
-const shop = (orders, extra) => ({ data: { test_mode: true, price_cents: 19900, currency: 'EUR', paypal_sandbox: false, orders, ...extra } });
+const shop = (orders, extra) => ({ data: { test_mode: true, payments_enabled: true, price_cents: 19900, currency: 'EUR', paypal_sandbox: false, orders, ...extra } });
 
 beforeEach(() => { vi.clearAllMocks(); });
 
@@ -67,4 +67,16 @@ test('delivered and failed orders offer the report or another run', async () => 
   await waitFor(() => expect(screen.getByRole('button', { name: 'Run audit again' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Run audit again' }));
   await waitFor(() => expect(api.rerunAuditOrder).toHaveBeenCalledWith('audit-2'));
+});
+
+test('with payments off it offers the switch and the finished reports, nothing to pay', async () => {
+  const open = vi.fn();
+  api.getAuditCheckout.mockResolvedValue(shop([
+    order(), order({ order_id: 'audit-2', status: 'delivered', health_score: 80, pages_crawled: 1 }),
+  ], { payments_enabled: false }));
+  render(<PaidAuditsScreen onOpenSettings={open} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Platform controls' }));
+  expect(open).toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Download report' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Simulate payment|Order audit/ })).toBeNull();
 });

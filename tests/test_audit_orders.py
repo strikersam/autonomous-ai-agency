@@ -42,6 +42,7 @@ async def shop(monkeypatch, tmp_path):
     monkeypatch.setattr("agent.web_reach.unsafe_target_reason", lambda url: "private" if "10.0." in url else "")
     monkeypatch.delenv("PAYPAL_SANDBOX_CLIENT_ID", raising=False)
     monkeypatch.delenv("PAYPAL_SANDBOX_CLIENT_SECRET", raising=False)
+    monkeypatch.setenv("AUDIT_PAYMENTS_ENABLED", "true")
     crawls: list[str] = []
 
     async def crawl(url: str, audit_id: str) -> SeoAuditReport:
@@ -268,6 +269,30 @@ def test_every_route_is_admin_only(monkeypatch):
 
 def test_the_server_mounts_the_checkout_behind_login(client):
     assert client.get("/api/audit-orders").status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_payments_are_off_until_an_admin_turns_them_on(shop, monkeypatch):
+    waiting, done = await audit_orders.create(_order()), await audit_orders.create(_order())
+    await audit_orders.pay(done.order_id)
+    await _finish(done.order_id)
+    monkeypatch.delenv("AUDIT_PAYMENTS_ENABLED")
+    with pytest.raises(audit_orders.OrderError, match="turned off"):
+        await audit_orders.create(_order())
+    with pytest.raises(audit_orders.OrderError, match="turned off"):
+        await audit_orders.pay(waiting.order_id)
+    assert (await audit_orders.get(waiting.order_id)).status == "awaiting_payment"
+    assert (await audit_orders.report_pdf(done.order_id)).startswith(b"%PDF")
+    await audit_orders._save(done.order_id, status="failed")
+    await audit_orders.rerun(done.order_id)  # already paid
+    assert (await _finish(done.order_id)).status == "delivered"
+
+
+def test_the_payment_switch_is_a_live_control_that_starts_off():
+    from packages.config.control_catalogue import CONTROLS
+
+    control = next(c for c in CONTROLS if c.key == "AUDIT_PAYMENTS_ENABLED")
+    assert (control.live, control.default) == (True, "false")
 
 
 def test_price_override_is_live(monkeypatch):

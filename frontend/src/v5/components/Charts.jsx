@@ -71,7 +71,7 @@ export function BarChart({ data = [], height = 120, accent = ACCENT }) {
   const max = Math.max(...rows.map((d) => d.value), 1);
 
   return (
-    <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height, padding: '4px 0' }}>
+    <div style={{ display: 'flex', alignItems: 'stretch', gap: 6, height, padding: '4px 0' }}>
       {rows.map((d, i) => {
         const pct = Math.max(2, Math.round((d.value / max) * 100));
         return (

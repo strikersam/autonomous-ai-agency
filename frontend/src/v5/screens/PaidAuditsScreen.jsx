@@ -42,7 +42,7 @@ function Button({ children, primary, ...props }) {
   );
 }
 
-function OrderCard({ order, busy, onAct }) {
+function OrderCard({ order, busy, payments, onAct }) {
   const waiting = order.status === 'awaiting_payment';
   return (
     <li style={{ border: LINE, borderRadius: 14, padding: '14px 16px', listStyle: 'none' }}>
@@ -61,12 +61,12 @@ function OrderCard({ order, busy, onAct }) {
       )}
       {order.note && <p style={{ margin: '4px 0', fontSize: 14 }}>{order.note}</p>}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-        {waiting && order.approve_url && (
+        {waiting && payments && order.approve_url && (
           <a href={order.approve_url} target="_blank" rel="noopener noreferrer" style={{ alignSelf: 'center', fontSize: 14 }}>
             1. Approve in the PayPal sandbox
           </a>
         )}
-        {waiting && (
+        {waiting && payments && (
           <Button primary disabled={busy} onClick={() => onAct(order.order_id, api.payAuditOrder)}>
             {order.approve_url ? '2. Confirm payment' : 'Simulate payment'}
           </Button>
@@ -109,7 +109,7 @@ function OrderForm({ busy, onCreate, label }) {
   );
 }
 
-export default function PaidAuditsScreen() {
+export default function PaidAuditsScreen({ onOpenSettings }) {
   const [shop, setShop] = React.useState(null);
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -156,16 +156,25 @@ export default function PaidAuditsScreen() {
       {error && <p role="alert" style={{ margin: 0, color: 'var(--danger)', fontSize: 14 }}>{error}</p>}
       {shop && (
         <>
-          <OrderForm
-            busy={busy}
-            label={`Order audit for ${price(shop.price_cents, shop.currency)}`}
-            onCreate={(order) => act(() => api.createAuditOrder(order))}
-          />
+          {shop.payments_enabled ? (
+            <OrderForm
+              busy={busy}
+              label={`Order audit for ${price(shop.price_cents, shop.currency)}`}
+              onCreate={(order) => act(() => api.createAuditOrder(order))}
+            />
+          ) : (
+            <div style={{ border: LINE, borderRadius: 14, padding: '14px 16px', display: 'grid', gap: 10 }}>
+              <p style={{ margin: 0, fontSize: 14 }}>
+                Payments are off, so no new orders are taken. Turn on “Website audit payments” in Platform controls.
+              </p>
+              <div><Button primary onClick={onOpenSettings}>Open Platform controls</Button></div>
+            </div>
+          )}
           {shop.orders.length === 0
             ? <p style={{ margin: 0, fontSize: 14, color: 'var(--text-muted)' }}>No orders yet.</p>
             : (
               <ul style={{ display: 'grid', gap: 12, margin: 0, padding: 0 }}>
-                {shop.orders.map((o) => <OrderCard key={o.order_id} order={o} busy={busy} onAct={(id, call) => act(() => call(id))} />)}
+                {shop.orders.map((o) => <OrderCard key={o.order_id} order={o} busy={busy} payments={shop.payments_enabled} onAct={(id, call) => act(() => call(id))} />)}
               </ul>
             )}
         </>

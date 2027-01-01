@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import operator
 import logging
 import os
 import random
@@ -99,6 +100,7 @@ _COLLECTIONS = [
     "agent_specs",
     # State mirrors: new names, so they safely take this store's (id, data) schema.
     "user_token_usage", "governance_grants", "tool_output_offload",
+    "market_watch",  # services/market_watch.py
     "agile_sprints",  # agents/sprint_store.py
     "improvement_loop_state",  # agent/improvement_state_durable.py
     # Per-agent memory (services/agent_memory).
@@ -237,6 +239,14 @@ class _DeleteResult:
         self.deleted_count = deleted
 
 
+def _ordered(a: Any, op: str, b: Any) -> bool:
+    """``a op b``; as in MongoDB, values of different types (a date as text or number) do not match."""
+    try:
+        return {"$gt": operator.gt, "$gte": operator.ge, "$lt": operator.lt, "$lte": operator.le}[op](a, b)
+    except TypeError:
+        return False
+
+
 def _match(doc: dict, query: dict) -> bool:
     """Return True if *doc* satisfies the MongoDB-style *query*.
 
@@ -262,17 +272,8 @@ def _match(doc: dict, query: dict) -> bool:
                 elif op == "$nin":
                     if doc_val in operand:
                         return False
-                elif op == "$gt":
-                    if not (doc_val is not None and doc_val > operand):
-                        return False
-                elif op == "$gte":
-                    if not (doc_val is not None and doc_val >= operand):
-                        return False
-                elif op == "$lt":
-                    if not (doc_val is not None and doc_val < operand):
-                        return False
-                elif op == "$lte":
-                    if not (doc_val is not None and doc_val <= operand):
+                elif op in ("$gt", "$gte", "$lt", "$lte"):
+                    if not _ordered(doc_val, op, operand):
                         return False
                 elif op == "$ne":
                     if doc_val == operand:
@@ -285,6 +286,10 @@ def _match(doc: dict, query: dict) -> bool:
                 elif op == "$regex":
                     if not _re.search(operand, str(doc_val or ""), _re.IGNORECASE):
                         return False
+        elif isinstance(doc_val, list) and not isinstance(val, list):
+            # As in MongoDB, a plain value matches a list that contains it.
+            if str(val) not in map(str, doc_val):
+                return False
         else:
             # Exact match — handle ObjectId-like string comparison
             str_val = str(val) if val is not None else None
