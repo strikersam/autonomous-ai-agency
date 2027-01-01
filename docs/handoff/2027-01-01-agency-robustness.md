@@ -29,8 +29,9 @@ task. Some earlier Done cards had neither. The open burn-in target is ten real o
 5. For a `feat:` or `fix:` commit, add one line under `## [Unreleased]` in `CHANGELOG.md` **and** the same line in `docs/changelog.md`.
 6. Run the checks: the tests of what you changed, `python -m compileall -q .`,
    `python scripts/check_changelog_parity.py`, `python scripts/check_verification_rule.py`,
-   `python agent/loop_registry.py audit --check`. The pre-push hook runs the full suite, which can
-   take over 30 minutes. Let it finish; never use `--no-verify`.
+   `python agent/loop_registry.py audit --check`. Commit and push code with the repository's hooks:
+   `git -c core.hooksPath=.claude/hooks commit` and `... push` (a clone may point to another hook folder).
+   The push hook runs the full suite, which can take over 30 minutes. Let it finish; never use `--no-verify`.
    If `frontend/` changed, also `npm test` and `npm run build` there. After a code change run
    `graphify update .` and commit `graphify-out/GRAPH_REPORT.md` with it (rule 39).
    Before touching a file named in rule 15, do the review in the `risky-module-review` skill. Stop and ask
