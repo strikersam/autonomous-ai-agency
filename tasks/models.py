@@ -228,6 +228,8 @@ class Task(BaseModel):
     # stranded reconciler and the blocked auto retry leave such a task alone).
     current_run_id: str | None = None
     waiting_on_children: bool = False
+    # Someone asked for another run while an agent was working on it (tasks/midrun.py).
+    rerun_requested: bool = False
 
     @field_validator("created_at", "updated_at", "started_at", "completed_at", "due_date", mode="before")
     @classmethod
