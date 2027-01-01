@@ -207,3 +207,12 @@ def test_the_sqlite_backend_can_hold_the_durable_copy(tmp_path) -> None:
 
     doc = asyncio.run(roundtrip())
     assert doc and doc["state"]["scan_count"] == 3
+
+
+def test_a_problem_that_came_back_after_it_was_resolved_stays_active():
+    solved = {"issue_id": "ops-1", "title": "timeout", "detected_at": "2026-12-01T00:00:00Z"}
+    back = {**solved, "detected_at": "2026-12-20T00:00:00Z"}
+    after = {"active_issues": [back], "resolved_issues": [solved]}
+    assert durable.merge(after, after)["active_issues"] == [back]
+    assert durable.merge({"active_issues": [back]}, {"resolved_issues": [solved]})["active_issues"] == [back]
+    assert durable.merge({"active_issues": [back]}, {"resolved_issues": [solved, back]})["active_issues"] == []

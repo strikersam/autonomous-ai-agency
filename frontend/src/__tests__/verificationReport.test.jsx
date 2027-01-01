@@ -35,6 +35,12 @@ test('a task waiting in review says nothing has confirmed it yet', () => {
   expect(screen.getByText('Waiting for an independent check')).toBeInTheDocument();
 });
 
+test('work the agency checks itself says so, and a person can still decide', () => {
+  render(<VerificationReport task={{ status: 'in_review', review_by: 'agency' }} onRecord={() => true} />);
+  expect(screen.getByText(/It is checked automatically/)).toBeInTheDocument();
+  expect(screen.getByText('It works, pass it')).toBeInTheDocument();
+});
+
 test('failing needs a reason and sends the defects', async () => {
   const onRecord = vi.fn(() => Promise.resolve(true));
   render(<VerificationReport task={{ status: 'in_review' }} onRecord={onRecord} />);

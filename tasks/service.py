@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -29,7 +30,7 @@ from tasks.verification import (
 from services.sandbox_loss import may_run_tasks
 from tasks import midrun, outage
 from tasks.models import Task, TaskComment, TaskStatus, discussion, goal_ancestry_block
-from tasks.store import TaskStore, get_task_store
+from tasks.store import TaskStore, _ts_to_float, get_task_store
 from agent.workflow import WorkflowEngine, WorkflowPhase, classify_domain
 from packages.lifecycle.catalogue import TASK_LIFECYCLE
 
@@ -776,7 +777,46 @@ def _has_tag(task: Task, tags: frozenset[str]) -> bool:
 
 def _is_spending(task: Task) -> bool:
     """True when a task may spend the operator's money."""
-    return _has_tag(task, _SPEND_TAGS) or bool(_SPEND_RE.search(_told_to_the_runtime(task)))
+    return _has_tag(task, _SPEND_TAGS) or _mentions_spending(_told_to_the_runtime(task))
+
+
+_spending_texts: dict[bytes, bool] = {}  # digest of a text → whether _SPEND_RE finds something in it
+
+
+def _mentions_spending(text: str) -> bool:
+    """Remembered, because lists ask for every task again and a long text takes some milliseconds."""
+    key = hashlib.sha256(text.encode("utf-8", "replace")).digest()
+    found = _spending_texts.get(key)
+    if found is None:
+        if len(_spending_texts) >= 20_000:
+            _spending_texts.clear()
+        found = _spending_texts[key] = bool(_SPEND_RE.search(text))
+    return found
+
+
+_NOT_STARTED = "runtime_not_started"  # log entry: no runtime was given the task in this run
+
+
+def _may_have_spent(task: Task) -> bool:
+    """True when a task that may spend money has run since it was last approved.
+
+    Rework, the automatic retries and a restart all start another run, which could pay a second time.
+    What an agent wrote after that run began does not count: a report that says "customers can pay"
+    does not make a repair a purchase. What it wrote before may be why a person was asked.
+    """
+    began: float | None = None
+    for entry in reversed(task.execution_log):
+        if entry.event_type == "approval_decision" and (entry.metadata or {}).get("gate") == "pre_execution":
+            break
+        if entry.event_type == _NOT_STARTED and began is None:
+            return False
+        if entry.event_type == "execution_context":
+            began = _ts_to_float(entry.timestamp)  # in the end, the first run since the approval
+    if began is None:
+        return False
+    said = [c.body for c in discussion(task) if is_human_actor(c.author) or _ts_to_float(c.created_at) <= began]
+    return _has_tag(task, _SPEND_TAGS) or _mentions_spending(
+        "\n".join(filter(None, (task.title, task.description, task.prompt, *said))))
 
 
 def _is_hard_limit(task: Task) -> bool:
@@ -1001,7 +1041,7 @@ class TaskExecutionCoordinator:
         # parks at the gate and sends the Telegram Approve/Reject prompt. A task a
         # human already approved (execution_approved) is left alone.
         hard_limit = _is_hard_limit(task)
-        if _approved_automatically(task) and only_a_person_may_approve(task):
+        if (_approved_automatically(task) and only_a_person_may_approve(task)) or _may_have_spent(task):
             task.execution_approved = False
         if (
             not task.requires_approval
@@ -1118,6 +1158,8 @@ class TaskExecutionCoordinator:
             return task
 
         binding = await _runs.bind(self.store, task)
+        spec: TaskSpec | None = None
+        handed_over = False
         try:
             agent = await self._resolve_agent(task)
 
@@ -1148,6 +1190,7 @@ class TaskExecutionCoordinator:
             may_ship = await _owner_may_ship_code(task.owner_id)
             company_repo = await _company_ship_context(task, self._company_graph_store) if may_ship else None
             spec = self._build_spec(task, agent, may_ship=may_ship, limit_s=limit_s, company_repo=company_repo)
+            spec.run_once = _is_spending(task)
             # Per-agent memory (services/agent_memory): the agent's index notes and
             # the notes relevant to this task ride along with the instruction.
             memory_key = await resolve_memory_key(agent.agent_id if agent else None, task_owner=task.owner_id,
@@ -1190,6 +1233,7 @@ class TaskExecutionCoordinator:
             import services.workflow_orchestrator as _wo
 
             _bypass_token = _wo._BYPASS.set(True)
+            handed_over = True
             try:
                 result, decision = await asyncio.wait_for(
                     _runs.guard(binding, self.runtime_manager.execute(spec)),
@@ -1322,6 +1366,9 @@ class TaskExecutionCoordinator:
                 except Exception:
                     pass
         finally:
+            if not handed_over or spec is None or spec.started is False:
+                task.add_log("No runtime was given the task", event_type=_NOT_STARTED, actor="system:dispatcher",
+                             task_status=task.status)
             if await self._reopened_meanwhile(binding, task):
                 saved = False
                 await _runs.mark(binding, RunState.CANCELLED, "closed and reopened while it was running")
