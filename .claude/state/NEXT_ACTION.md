@@ -1,3 +1,7 @@
+# NEXT_ACTION — updated 2027-01-01 (branch `claude/vibrant-gauss-4jvz7f`)
+
+**What was done (no PR yet):** the SEO fixer reads tags with `services/seo_tags.py` instead of `<tag[^>]*>`, never guesses a language, leaves bound and templated attributes alone, and gives a neutral header list when several hosts are configured. Tests: `tests/test_seo_fixer.py`. Known limits (a fix is missed, nothing breaks): everything after `<!-->`, or after a self-closed `<title/>` or `<iframe/>`, is skipped.
+
 # NEXT_ACTION — updated 2026-12-27 (triage routine, branch `claude/nice-brahmagupta-53e9ex`)
 
 **What shipped (PR open):** the Redis address is masked in the shared-state startup log, and `redact_connection_url` / `redact_secrets` cover database passwords holding `/` or `@`. Tests: `tests/test_company_graph_store_credential_redaction.py`. Known limit: `http(s)` addresses keep the narrower rule.

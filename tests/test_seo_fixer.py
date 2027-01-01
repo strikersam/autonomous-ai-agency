@@ -67,7 +67,7 @@ class TestApply:
     def applied(self, repo: Path):
         result = run_fixes(SeoFixRequest(
             repo_path=str(repo), base_url="https://example.com",
-            site_name="Example Store", apply=True,
+            site_name="Example Store", default_lang="en", apply=True,
         ))
         return repo, result
 
@@ -204,3 +204,230 @@ class TestScoping:
                                 include_checks=["image_missing_size_attributes"]))
         content = (tmp_path / "page.html").read_text()
         assert 'width="320" height="200"' in content
+
+
+def _fix_page(tmp_path: Path, body: str, *checks: str, html_attrs: str = "", **request) -> str:
+    """Apply *checks* to a page holding *body* and return the resulting file."""
+    page = tmp_path / "page.html"
+    page.write_text(
+        f"<!DOCTYPE html><html{html_attrs}><head><title>X</title></head><body>{body}</body></html>",
+        encoding="utf-8",
+    )
+    run_fixes(SeoFixRequest(repo_path=str(tmp_path), apply=True,
+                            include_checks=list(checks), **request))
+    return page.read_text(encoding="utf-8")
+
+
+ALT = "image_missing_alt_attribute"
+NOOPENER = "security_unsafe_cross_origin_links"
+LANG = "validation_missing_lang"
+
+
+class TestQuoteAwareTags:
+    @pytest.mark.parametrize(("tag", "expected"), [
+        ('<img src="team-photo.jpg" title="Prezzo > 10">',
+         '<img src="team-photo.jpg" title="Prezzo > 10" alt="Team photo">'),
+        ("<img title='a > b' src='team-photo.jpg'/>",
+         "<img title='a > b' src='team-photo.jpg' alt=\"Team photo\"/>"),
+        ('<img title="say alt=x" src="team-photo.jpg" />',
+         '<img title="say alt=x" src="team-photo.jpg" alt="Team photo" />'),
+        ("<img src=team-photo.jpg title=it's>",
+         "<img src=team-photo.jpg title=it's alt=\"Team photo\">"),
+        ("""<img src='a"b-team.jpg'>""", """<img src='a"b-team.jpg' alt="A&quot;b team">"""),
+    ])
+    def test_image(self, tmp_path: Path, tag: str, expected: str):
+        assert f"<body>{expected}</body>" in _fix_page(tmp_path, tag, ALT)
+
+    def test_reported_image_keeps_its_title(self, tmp_path: Path):
+        tag = '<img src="p.jpg" title="Prezzo > 10">'
+        assert f"<body>{tag}</body>" in _fix_page(tmp_path, tag, ALT)
+
+    @pytest.mark.parametrize(("tag", "expected"), [
+        ('<a href="x" target="_blank" title="Home > Menu">',
+         '<a href="x" target="_blank" title="Home > Menu" rel="noopener">'),
+        ('<a title="Home > Menu" href="x" target="_blank">',
+         '<a title="Home > Menu" href="x" target="_blank" rel="noopener">'),
+        ('<a rel="nofollow" title="a > b" target="_blank" href="x">',
+         '<a rel="nofollow noopener" title="a > b" target="_blank" href="x">'),
+        ('<a rel=nofollow target="_blank" href="x">',
+         '<a rel="nofollow noopener" target="_blank" href="x">'),
+        ('<a data-rel="box" target="_blank" href="x">',
+         '<a data-rel="box" target="_blank" href="x" rel="noopener">'),
+        ('<a data-note="target=\'_blank\'" href="x">', '<a data-note="target=\'_blank\'" href="x">'),
+    ])
+    def test_link(self, tmp_path: Path, tag: str, expected: str):
+        assert f"<body>{expected}t</a></body>" in _fix_page(tmp_path, f"{tag}t</a>", NOOPENER)
+
+    def test_html_tag(self, tmp_path: Path):
+        content = _fix_page(tmp_path, "", LANG, html_attrs=' data-x="a > b"', default_lang="it")
+        assert '<html lang="it" data-x="a > b"><head>' in content
+
+    def test_head_tag(self, tmp_path: Path):
+        (tmp_path / "page.html").write_text(
+            '<html><head data-x="a > b"><title>X</title></head></html>', encoding="utf-8")
+        run_fixes(SeoFixRequest(repo_path=str(tmp_path), apply=True,
+                                include_checks=["validation_missing_charset"]))
+        assert '<head data-x="a > b">\n    <meta charset="utf-8"><title>' in (
+            tmp_path / "page.html").read_text(encoding="utf-8")
+
+    @pytest.mark.parametrize("body", [
+        """<script>el.innerHTML = "<img src='team-photo.jpg'>";</script>""",
+        """<script>var h = "<img src='" + url + "'>";</script>""",
+        '<!-- <img src="team-photo.jpg"> -->',
+        '<textarea><img src="team-photo.jpg"></textarea>',
+        '<img src="team-photo.jpg>',  # unclosed quote
+    ])
+    def test_text_that_is_not_a_tag_is_left_alone(self, tmp_path: Path, body: str):
+        assert f"<body>{body}</body>" in _fix_page(tmp_path, body, ALT)
+
+    @pytest.mark.parametrize("body", [
+        """<button data-content="<img src='team-photo.jpg'>">i</button>""",
+        """<button title="<a href='x' target='_blank'>Docs</a>">i</button>""",
+    ])
+    def test_markup_inside_an_attribute_is_left_alone(self, tmp_path: Path, body: str):
+        assert f"<body>{body}</body>" in _fix_page(tmp_path, body, ALT, NOOPENER)
+
+    @pytest.mark.parametrize("before", ['<div data-x="<!--"></div>', '<div data-x="<script>"></div>'])
+    def test_tag_after_such_an_attribute_is_still_fixed(self, tmp_path: Path, before: str):
+        content = _fix_page(tmp_path, before + '<img src="team-photo.jpg">', ALT)
+        assert before + '<img src="team-photo.jpg" alt="Team photo">' in content
+
+    def test_stray_braces_do_not_move_the_edit_to_another_tag(self, tmp_path: Path):
+        rest = '<p>hi</p><p title="}}">y</p>'
+        content = _fix_page(tmp_path, f'<img src="team-photo.jpg" title="{{{{">{rest}', ALT)
+        assert f'<img src="team-photo.jpg" title="{{{{" alt="Team photo">{rest}' in content
+
+    def test_tag_after_a_script_is_still_fixed(self, tmp_path: Path):
+        body = '<script>if (a <b) {}</script><!-- x --><img src="team-photo.jpg">'
+        assert 'src="team-photo.jpg" alt="Team photo">' in _fix_page(tmp_path, body, ALT)
+
+
+class TestLanguageIsNotGuessed:
+    ITALIAN = "<p>Benvenuti nel nostro negozio di attrezzi da giardino forgiati a mano.</p>"
+
+    def test_no_lang_without_a_requested_language(self, tmp_path: Path):
+        content = _fix_page(tmp_path, self.ITALIAN, LANG)
+        assert "<html><head>" in content
+
+    def test_result_says_what_is_needed(self, tmp_path: Path):
+        (tmp_path / "page.html").write_text("<html><body>Ciao</body></html>", encoding="utf-8")
+        result = run_fixes(SeoFixRequest(repo_path=str(tmp_path), include_checks=[LANG]))
+        assert [(a.check_code, a.action, a.file_path) for a in result.actions] == [
+            (LANG, "suggested", "page.html")]
+        assert "default_lang" in result.actions[0].description
+
+    def test_requested_language_is_used(self, tmp_path: Path):
+        assert '<html lang="it">' in _fix_page(tmp_path, self.ITALIAN, LANG, default_lang="it")
+
+    @pytest.mark.parametrize("attrs", [
+        ' [attr.lang]="locale"', ' :lang="locale"', ' lang="{{ locale }}"', " {{ html_attrs }}",
+        ' {% if a > b %}class="x"{% endif %}',
+    ])
+    def test_bound_language_is_left_alone(self, tmp_path: Path, attrs: str):
+        content = _fix_page(tmp_path, "", LANG, html_attrs=attrs, default_lang="it")
+        assert f"<html{attrs}><head>" in content
+
+
+class TestTemplatesAndFileNames:
+    @pytest.mark.parametrize("tag", [
+        '<img src="team-photo.jpg" [attr.alt]="t">',
+        '<img src="team-photo.jpg" [alt]="n">',
+        '<img src="team-photo.jpg" :alt="n">',
+        '<img src="team-photo.jpg" v-bind:alt="n">',
+        '<img src="team-photo.jpg" ng-attr-alt="{{ n }}">',
+        '<img src="team-photo.jpg" th:alt="${n}">',
+        '<img src="team-photo.jpg" v-bind="attrs">',
+        '<img src="team-photo.jpg" data-bind="attr: {alt: n}">',
+        '<img src="team-photo.jpg" {{ attrs }}>',
+        '<img src="team-photo.jpg" {...attrs}>',
+        '<img src="team-photo.jpg" {% if a > b %}alt="x"{% endif %}>',
+        '<img src="{{ product.url }}">',
+        '<img src="{{ asset("img/team-photo.jpg") }}">',
+        '<img src="{{ a > b }}" class="x">',
+        '<img src="<%= product.url %>">',
+        '<img src="<?php echo $product->url; ?>">',
+        '<img src="${product.url}">',
+        '<img src="/img/{{ name }}-photo.jpg">',
+        '<img :src="productImage">',
+        '<img [src]="productImage">',
+        "<img src={product.image}>",
+        '<img src="$imageUrl">',
+        '<img src="__IMG_URL__">',
+        '<img src="[image_url]">',
+    ])
+    def test_no_alt_for_bound_or_templated(self, tmp_path: Path, tag: str):
+        assert f"<body>{tag}</body>" in _fix_page(tmp_path, tag, ALT)
+
+    @pytest.mark.parametrize("tag", [
+        '<a href="x" target="_blank" [rel]="r">',
+        '<a href="x" target="_blank" :rel="r">',
+        '<a href="x" target="_blank" rel="{{ r }}">',
+        '<a href="x" target="_blank" {{ attrs }}>',
+    ])
+    def test_no_rel_for_bound_or_templated(self, tmp_path: Path, tag: str):
+        assert f"<body>{tag}t</a></body>" in _fix_page(tmp_path, f"{tag}t</a>", NOOPENER)
+
+    def test_templated_href_still_gets_noopener(self, tmp_path: Path):
+        content = _fix_page(tmp_path, '<a href="{{ u }}" target="_blank">t</a>', NOOPENER)
+        assert '<a href="{{ u }}" target="_blank" rel="noopener">' in content
+
+    def test_no_second_loading_or_size_for_bound(self, tmp_path: Path):
+        from PIL import Image
+
+        Image.new("RGB", (3, 2)).save(tmp_path / "a.png")
+        body = '<img src="a.png" [width]="w" [loading]="l"><img src="a.png" :width="w" :loading="l">'
+        content = _fix_page(tmp_path, body, "image_missing_size_attributes", "image_not_lazy_loaded")
+        assert f"<body>{body}</body>" in content
+
+    @pytest.mark.parametrize("src", [
+        "IMG_2041.jpg", "img2041.jpg", "DSC01234.JPG", "_MG_1234.jpg", "PXL_20230101_101010.jpg",
+        "P1010001.jpg", "12345.png", "image1.png", "photo.jpg", "Screenshot 2024-01-02 at 10.11.12.png",
+        "WhatsApp Image 2023-05-01 at 10.22.33.jpeg", "photo-1506744038136-46273834b3fb.jpg",
+        "550e8400-e29b-41d4-a716-446655440000.png", "d41d8cd98f00b204e9800998ecf8427e.png",
+        "IMG_20230101_101010_HDR.jpg", "DJI_0001.jpg", "FB_IMG_1600000000000.jpg", "MVI_0001.jpg",
+        "received_1234567890.jpeg", "SAM_0001.jpg", "signal-2024-01-01-101112_002.jpeg",
+        "Schermata 2024-01-01 alle 10.11.12.png", "Bildschirmfoto 2024-01-01 um 10.11.12.png",
+        "Capture d’écran 2024-01-01 à 10.11.12.png", "Captura de pantalla 2024-01-01.png",
+        "1x1.gif", "p.jpg", "data:image/gif;base64,R0lGODlhAQABAAAAACw=", "https://cdn.example.com/",
+    ])
+    def test_no_alt_from_a_meaningless_name(self, tmp_path: Path, src: str):
+        tag = f'<img src="{src}">'
+        assert f"<body>{tag}</body>" in _fix_page(tmp_path, tag, ALT)
+
+    @pytest.mark.parametrize(("src", "alt"), [
+        ("img/hero-banner_2.png", "Hero banner 2"), ("caffè.jpg", "Caffè"), ("猫.jpg", "猫"),
+        ("iphone15.jpg", "Iphone15"), ("sam.jpg", "Sam"), ("IMG_garden-tools.jpg", "IMG garden tools"),
+    ])
+    def test_alt_from_a_meaningful_name(self, tmp_path: Path, src: str, alt: str):
+        assert f'<img src="{src}" alt="{alt}">' in _fix_page(tmp_path, f'<img src="{src}">', ALT)
+
+
+class TestHostingDetection:
+    CSP = "security_missing_csp"
+
+    def _suggest(self, tmp_path: Path, *files: str):
+        for name in files:
+            (tmp_path / name).write_text("{}", encoding="utf-8")
+        result = run_fixes(SeoFixRequest(repo_path=str(tmp_path), include_checks=[self.CSP]))
+        assert len(result.actions) == 1
+        return result.actions[0]
+
+    @pytest.mark.parametrize("files", [
+        ("netlify.toml", "vercel.json"), ("netlify.toml", "wrangler.toml"),
+        ("vercel.json", "wrangler.jsonc"), ("netlify.toml", "vercel.json", "wrangler.json"),
+    ])
+    def test_several_hosting_files_give_a_neutral_suggestion(self, tmp_path: Path, files):
+        action = self._suggest(tmp_path, *files)
+        assert action.file_path == "security-headers (server config)"
+        assert "Content-Security-Policy: default-src" in action.diff
+        for platform_syntax in ("[[headers]]", '"headers"', "/*"):
+            assert platform_syntax not in action.diff
+        assert all(name in action.description for name in files)
+
+    @pytest.mark.parametrize(("files", "target"), [
+        (("netlify.toml",), "netlify.toml"), (("vercel.json",), "vercel.json"),
+        (("wrangler.toml", "wrangler.jsonc"), "_headers"), (("wrangler.json",), "_headers"),
+        ((), "security-headers (server config)"),
+    ])
+    def test_one_platform_keeps_its_own_format(self, tmp_path: Path, files, target: str):
+        assert self._suggest(tmp_path, *files).file_path == target
