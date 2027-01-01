@@ -258,3 +258,33 @@ async def test_finished_goals_still_close_during_an_outage(monkeypatch, tmp_path
         assert ledger.get("done").state == "closed"
     finally:
         reset_ceo_ledger()
+
+
+# ── The model the operator chose, apart from the fallbacks behind it ──────────
+
+
+def _main(pid, healthy=True):
+    provider = _P(pid, tier="local", healthy=healthy)
+    provider.preferred = True
+    return provider
+
+
+def test_a_switched_off_fallback_does_not_mark_the_main_model(client, monkeypatch):
+    """Home called the home PC "Degraded" because Cloudflare was out of credit (2027-01-01)."""
+    _patch_providers(monkeypatch, [_main("home-pc"), _P("cloudflare")],
+                     off={"cloudflare": "auto: 402 out of credit"})
+    checks = _doctor(client)
+    assert checks["brain_providers"]["status"] == "warn"
+    assert checks["main_model"]["status"] == "pass"
+
+
+@pytest.mark.parametrize("healthy,off", [(False, {}), (True, {"home-pc": "manual"})])
+def test_the_main_model_warns_when_only_fallbacks_answer(client, monkeypatch, healthy, off):
+    _patch_providers(monkeypatch, [_main("home-pc", healthy), _P("groq")], off=off)
+    check = _doctor(client)["main_model"]
+    assert check["status"] == "warn" and "fallback" in check["detail"]
+
+
+def test_without_a_chosen_main_model_there_is_no_such_check(client, monkeypatch):
+    _patch_providers(monkeypatch, [_P("groq")])
+    assert "main_model" not in _doctor(client)
