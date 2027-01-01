@@ -139,6 +139,17 @@ async def test_unchanged_news_is_not_briefed_again_and_failures_keep_the_old_bri
     assert "could not be written" in view["problem"] and view["points"] and not view["running"]
 
 
+async def test_the_briefing_is_kept_in_a_real_sqlite_file(world, monkeypatch, tmp_path):
+    from packages.storage.sqlite import SQLiteStore
+
+    database = SQLiteStore(str(tmp_path / "t.db"))
+    monkeypatch.setattr(market_watch, "_collection", lambda: getattr(database, market_watch.COLLECTION))
+    await market_watch.refresh(world.company, suggest=True)
+    market_watch._memory.clear()
+    assert len((await market_watch.view("c1"))["points"]) == 1
+    await database.close()
+
+
 async def test_a_company_is_refreshed_once_a_day_and_its_lists_once_a_week(world, monkeypatch):
     calls, clock = [], [0.0]
 
