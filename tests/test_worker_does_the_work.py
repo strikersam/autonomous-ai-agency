@@ -241,6 +241,23 @@ async def test_a_schedule_that_could_not_be_stored_is_stored_later(pair):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("taken_over", [False, True])
+async def test_a_late_save_brings_back_no_deleted_schedule(pair, taken_over):
+    rows, web, worker = pair
+    job = (worker if taken_over else web).create(name="daily", cron="0 9 * * *", instruction="x")
+    await _settle()
+    sync = ScheduleSync(web)
+    await sync.once()
+    stored, rows.upsert = rows.upsert, lambda doc: False
+    web.toggle(job.job_id, enabled=False)
+    await _settle()
+    rows.upsert = stored
+    rows.remove(job.job_id)  # the worker deleted it
+    await sync.once()
+    assert rows.rows == {} and web.list() == [] and not web._unsaved
+
+
+@pytest.mark.anyio
 async def test_a_failed_run_undoes_no_pause_and_no_delete(pair):
     rows, web, worker = pair
     _, (paused, deleted) = await _in_both(pair, 2)

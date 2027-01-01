@@ -184,6 +184,8 @@ class AgentScheduler:
         self._deleted: set[str] = set()
         # Made or edited here and not yet stored: what sync.py reads meanwhile is older.
         self._unsaved: set[str] = set()
+        # Were in the store once: when such a row is gone, another process deleted it.
+        self._known: set[str] = set()
         # False in a web process whose schedules the worker fires.
         self.fires_on_cron = True
         self._on_fire = on_fire
@@ -256,6 +258,7 @@ class AgentScheduler:
             requires_approval=requires_approval,
             tags=_tags,
         )
+        self._unsaved.add(job_id)  # before sync.py can see the job
         self._jobs[job_id] = job
         self._register_aps(job)
         self._save(job)
@@ -535,15 +538,23 @@ class AgentScheduler:
 
     def _saved(self, job: ScheduledJob, doc: dict[str, Any], stored: Any) -> None:
         """*doc* was written, unless *stored* is False or the job was edited meanwhile."""
+        if stored is not False:
+            self._known.add(job.job_id)
         if stored is not False and (job.name, job.enabled) == (doc["name"], doc["enabled"]):
             self._unsaved.discard(job.job_id)
 
     async def save_unsaved(self) -> None:
-        """Try again to store the jobs whose last write failed."""
+        """Try again to store the jobs whose last write failed, unless deleted elsewhere since."""
+        if not self._unsaved:
+            return
+        rows = await _store_call(getattr(self._store, "read_all", self._store.load_all))
+        if rows is None:
+            return  # unreachable: nothing can be written either
+        gone = self._known - {str(row.get("job_id")) for row in rows}
         for job_id in list(self._unsaved):
             job = self._jobs.get(job_id)
-            if job is None:
-                self._unsaved.discard(job_id)
+            if job is None or job_id in gone:
+                self._unsaved.discard(job_id)  # sync.py then forgets the job
             else:
                 await self._persist(job)
                 if job_id in self._unsaved:
@@ -592,6 +603,7 @@ class AgentScheduler:
         no-op until it fires or the process restarts.
         """
         self._jobs.pop(job_id, None)
+        self._known.discard(job_id)
         if self._aps:
             try:
                 self._aps.remove_job(job_id)

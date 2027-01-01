@@ -37,6 +37,7 @@ class ScheduleSync:
             return  # the database cannot be reached; that deletes nothing
         unsaved |= scheduler._unsaved
         docs = {str(d["job_id"]): d for d in rows if d.get("job_id")}
+        scheduler._known.update(docs)
         for job_id in before - set(docs) - unsaved:  # deleted by the other process
             scheduler._deregister_and_forget(job_id)
         for job_id, doc in docs.items():
