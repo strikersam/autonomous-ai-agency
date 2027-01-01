@@ -136,7 +136,7 @@ async def _heal_timestamps() -> dict[str, int]:
 
     normalised = 0
     for t in all_tasks:
-        changed = False
+        changed, version = False, t.updated_at
         for field in ("created_at", "updated_at", "started_at", "completed_at", "due_date"):
             val = getattr(t, field, None)
             if val is None:
@@ -149,8 +149,7 @@ async def _heal_timestamps() -> dict[str, int]:
                     changed = True
         if changed:
             try:
-                await store.update(t)
-                normalised += 1
+                normalised += await store.update_if(t, version)
             except Exception:
                 pass
 
@@ -193,11 +192,11 @@ async def _heal_task_duplicates() -> dict[str, int]:
             m = _title_re.match(t.title or "")
             if m:
                 number = int(m.group(1))
-                sid = f"{repo}#{number}"
-                t.source_id = sid
                 try:
-                    await store.update(t)
-                    backfilled += 1
+                    now, version = await store.get_with_version(t.task_id)
+                    if now is not None and not now.source_id:
+                        now.source_id = f"{repo}#{number}"
+                        backfilled += await store.update_if(now, version)
                 except Exception:
                     pass
 
@@ -291,6 +290,9 @@ async def _heal_stuck_tasks() -> dict[str, int]:
                 # Still running: its heartbeat renews the lease. A slow local brain
                 # keeps a healthy task in progress well past the stuck timeout.
                 continue
+            t, version = await store.get_with_version(t.task_id)
+            if t is None or t.status != TaskStatus.IN_PROGRESS or t.pending_agent_run or t.started_at != started:
+                continue  # the worker saved it since the list was read
             t.status = TaskStatus.TODO
             t.pending_agent_run = True
             t.add_log(
@@ -298,8 +300,7 @@ async def _heal_stuck_tasks() -> dict[str, int]:
                 event_type="self_heal",
                 actor="system:self_heal",
             )
-            await store.update(t)
-            moved += 1
+            moved += await store.update_if(t, version)
 
     if moved > 0:
         log.info("self_heal: moved %d stuck tasks from IN_PROGRESS to TODO", moved)
@@ -343,7 +344,7 @@ async def _heal_blocked_backlog() -> dict[str, int]:
         age = now - (_ts_to_float(c.updated_at) or 0.0)
         if age < retire_age:
             continue
-        t = await store.get(c.task_id)  # full task — preserves execution_log on replace
+        t, version = await store.get_with_version(c.task_id)  # full task — preserves execution_log on replace
         if t is None or t.status != TaskStatus.BLOCKED:
             continue  # raced with another writer — skip
         t.status = TaskStatus.FAILED
@@ -359,8 +360,7 @@ async def _heal_blocked_backlog() -> dict[str, int]:
             task_status=TaskStatus.FAILED,
         )
         try:
-            await store.update(t)
-            retired += 1
+            retired += await store.update_if(t, version)
         except Exception:  # nosec B110 -- best-effort; a failed update just retries next cycle
             pass
 

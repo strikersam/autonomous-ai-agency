@@ -96,3 +96,111 @@ async def test_running_work_is_kept_and_its_waiting_copy_goes():
 async def test_two_running_tasks_of_one_source_both_stay():
     pair = [_task(TaskStatus.IN_PROGRESS, title=t, source_id="o/r#1") for t in "ab"]
     assert await _left(*pair) == {t.task_id for t in pair}
+
+
+# ── With a separate worker another process changes tasks at the same time ────
+
+
+def _stored(store: TaskStore, *tasks: Task) -> None:
+    for age, task in enumerate(tasks):
+        task.created_at = 1_000.0 + age
+        store._mem[task.task_id] = task.model_dump(mode="json")
+
+
+_RULES = pytest.mark.parametrize("more", [{}, {"source_id": "o/r#1"}], ids=["title", "source_id"])
+
+
+@_RULES
+async def test_a_task_that_a_worker_has_just_claimed_is_kept(more, monkeypatch):
+    store = TaskStore()
+    _stored(store, _task(**more), _task(**more))
+
+    async def _taken(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("tasks.run_lease.claim_task_run_token", _taken)
+    assert await delete_repeated_tasks(store) == (0, 2)
+
+
+@_RULES
+async def test_a_change_right_before_the_delete_keeps_the_task(more):
+    class Raced(TaskStore):
+        async def get_with_version(self, task_id):
+            found = await super().get_with_version(task_id)
+            self._mem[task_id].update(status="in_progress", updated_at=9e9)
+            return found
+
+    store = Raced()
+    _stored(store, _task(**more), _task(**more))
+    assert await delete_repeated_tasks(store) == (0, 2)
+
+
+@_RULES
+async def test_the_open_task_stays_when_the_better_copy_is_declined_meanwhile(more):
+    first, second = _task(**more), _task(**more)
+    better = first if more else second  # by source_id the oldest stays, by title the newest
+
+    class Declined(TaskStore):
+        async def list_all(self, **kwargs):
+            tasks = await super().list_all(**kwargs)
+            self._mem[better.task_id]["status"] = "wont_do"
+            return tasks
+
+    store = Declined()
+    _stored(store, first, second)
+    assert await delete_repeated_tasks(store) == (0, 2)
+
+
+async def test_the_claim_is_given_back_after_the_clean_up():
+    from tasks.run_lease import claim_task_run, release_task_run
+
+    store = TaskStore()
+    kept = _task(TaskStatus.IN_PROGRESS, title="a", source_id="o/r#1")
+    _stored(store, kept, _task(title="b", source_id="o/r#1"))
+    gone = next(i for i in store._mem if i != kept.task_id)
+    assert await delete_repeated_tasks(store) == (1, 2)
+    assert await claim_task_run(store, gone)
+    await release_task_run(store, gone)
+
+
+async def test_delete_if_checks_the_version(tmp_path, monkeypatch):
+    from packages.storage import sqlite
+
+    monkeypatch.setattr(sqlite, "_SQLITE_DB_PATH", str(tmp_path / "t.db"))
+    for store in (TaskStore(), TaskStore(db=sqlite.SQLiteStore())):
+        task = await store.create(_task())
+        _, version = await store.get_with_version(task.task_id)
+        assert not await store.delete_if(task.task_id, "older")
+        assert await store.delete_if(task.task_id, version)
+        assert await store.get(task.task_id) is None
+
+
+@pytest.mark.parametrize("step", ["_heal_task_duplicates", "_heal_stuck_tasks", "_heal_blocked_backlog"])
+async def test_self_heal_does_not_overwrite_what_the_worker_just_saved(step, monkeypatch):
+    from services import self_heal
+
+    class Raced(TaskStore):
+        """The worker saves every task right after self-heal has read the list."""
+
+        raced = False
+
+        async def list_all(self, **kwargs):
+            tasks = await super().list_all(**kwargs)
+            for doc in () if self.raced else self._mem.values():
+                doc.update(status="done", updated_at=9e9)
+            self.raced = True
+            return tasks
+
+        async def get_with_version(self, task_id):
+            found = await super().get_with_version(task_id)
+            self._mem[task_id].update(updated_at=8e9)
+            return found
+
+    store = Raced()
+    status = {"_heal_stuck_tasks": "in_progress", "_heal_blocked_backlog": "blocked"}.get(step, "todo")
+    _stored(store, _task(TaskStatus(status), title="issue #7: x", source="ceo_direct",
+                         started_at=1.0, updated_at=1.0))
+    monkeypatch.setattr("tasks.store.get_task_store", lambda: store)
+    monkeypatch.setattr("agent.agency._gh_repo", lambda: "o/r")
+    await getattr(self_heal, step)()
+    assert [doc["status"] for doc in store._mem.values()] == ["done"]

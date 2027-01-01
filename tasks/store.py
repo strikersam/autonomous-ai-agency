@@ -368,6 +368,17 @@ class TaskStore:
 
             await record_task_knowledge(task)
 
+    async def delete_if(self, task_id: str, version: Any) -> bool:
+        """Delete the task unless someone saved it after *version* was read (see ``update_if``)."""
+        if self._mode == "mongo":
+            done = await self._collection.delete_one({"task_id": task_id, "updated_at": version})
+            return done.deleted_count == 1
+        now = self._mem.get(task_id)
+        if now is None or now.get("updated_at") != version:
+            return False
+        del self._mem[task_id]
+        return True
+
     async def delete(self, task_id: str, owner_id: str | None = None) -> bool:
         if self._mode == "mongo":
             q: dict[str, Any] = {"task_id": task_id}
