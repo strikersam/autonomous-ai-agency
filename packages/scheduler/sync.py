@@ -31,14 +31,17 @@ class ScheduleSync:
         scheduler = self._scheduler
         if scheduler._store is None:
             return
-        before = set(scheduler._jobs)
-        docs = {str(d["job_id"]): d for d in await _store_call(scheduler._store.load_all)
-                if d.get("job_id")}
-        if not docs:
-            return  # the store also answers "nothing" when the database cannot be reached
+        before, unsaved = set(scheduler._jobs), set(scheduler._unsaved)
+        rows = await _store_call(getattr(scheduler._store, "read_all", scheduler._store.load_all))
+        if rows is None:
+            return  # the database cannot be reached; that deletes nothing
+        unsaved |= scheduler._unsaved
+        docs = {str(d["job_id"]): d for d in rows if d.get("job_id")}
         for job_id in self._stored - set(docs):
             scheduler._deregister_and_forget(job_id)
         for job_id, doc in docs.items():
+            if job_id in unsaved:
+                continue
             if job_id in scheduler._jobs:
                 self._take_over(job_id, doc)
             elif job_id not in before | scheduler._deleted and not _finished(doc):
@@ -55,6 +58,8 @@ class ScheduleSync:
                 setattr(job, field, doc[field])
         if (doc.get("run_count") or 0) > job.run_count:
             job.run_count, job.last_run = doc["run_count"], doc.get("last_run")
+        if not scheduler.fires_on_cron:
+            job.fail_count = int(doc.get("fail_count") or 0)
         cron, enabled = doc.get("cron") or job.cron, bool(doc.get("enabled", True))
         if (cron, enabled) != (job.cron, job.enabled):
             job.cron, job.enabled = cron, enabled

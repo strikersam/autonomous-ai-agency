@@ -39,12 +39,15 @@ class _Rows:
     def load_all(self):
         return [] if self.down else [dict(r) for r in self.rows.values()]
 
+    def read_all(self):
+        return None if self.down else self.load_all()
+
     def upsert(self, doc):
         self.rows[doc["job_id"]] = dict(doc)
 
-    def record_run(self, job_id, last_run, run_count):
+    def record_run(self, job_id, last_run, run_count, fail_count):
         if job_id in self.rows:
-            self.rows[job_id].update(last_run=last_run, run_count=run_count)
+            self.rows[job_id].update(last_run=last_run, run_count=run_count, fail_count=fail_count)
 
     def remove(self, job_id):
         self.rows.pop(job_id, None)
@@ -182,6 +185,120 @@ async def test_a_pause_made_by_the_worker_ends_from_the_dashboard(pair):
     assert worker._aps.get_job(job.job_id).next_run_time is not None
 
 
+async def _in_both(pair, count=1):
+    _, web, worker = pair
+    jobs = [web.create(name=f"j{i}", cron="0 9 * * *", instruction="x") for i in range(count)]
+    await _settle()
+    sync = ScheduleSync(worker)
+    await sync.once()
+    assert len(worker.list()) == count
+    return sync, jobs
+
+
+async def _fail(_job):
+    raise RuntimeError("no database")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("purge", [False, True])
+async def test_deleting_every_schedule_reaches_the_worker(pair, purge):
+    _, web, worker = pair
+    sync, jobs = await _in_both(pair, 2)
+    if purge:
+        await web.purge_all()
+    else:
+        for job in jobs:
+            web.delete(job.job_id)
+    await _settle()
+    await sync.once()
+    assert worker.list() == []
+
+
+@pytest.mark.anyio
+async def test_a_failed_run_undoes_no_pause_and_no_delete(pair):
+    rows, web, worker = pair
+    _, (paused, deleted) = await _in_both(pair, 2)
+    worker.set_on_fire(_fail)
+    web.toggle(paused.job_id, enabled=False)
+    web.delete(deleted.job_id)
+    await _settle()
+    worker._fire(paused.job_id)
+    worker._fire(deleted.job_id)
+    await _settle()
+    assert rows.rows[paused.job_id]["enabled"] is False
+    assert deleted.job_id not in rows.rows
+
+
+@pytest.mark.anyio
+async def test_the_workers_failures_show_in_the_dashboard(pair):
+    _, web, worker = pair
+    web.fires_on_cron = False
+    _, (job,) = await _in_both(pair)
+    worker.set_on_fire(_fail)
+    worker._fire(job.job_id)
+    await _settle()
+    await ScheduleSync(web).once()
+    assert web.get(job.job_id).fail_count == 1
+
+
+@pytest.mark.anyio
+async def test_a_change_during_the_read_is_kept(pair, monkeypatch):
+    from packages.scheduler import sync as sync_module
+
+    rows, web, _ = pair
+    _, (job,) = await _in_both(pair)
+    real = sync_module._store_call
+
+    async def _paused_meanwhile(fn, *args):
+        docs = await real(fn, *args)
+        web.toggle(job.job_id, enabled=False)
+        return docs
+
+    monkeypatch.setattr(sync_module, "_store_call", _paused_meanwhile)
+    await ScheduleSync(web).once()
+    assert web.get(job.job_id).enabled is False
+    await _settle()
+    assert rows.rows[job.job_id]["enabled"] is False
+
+
+@pytest.mark.anyio
+async def test_a_one_time_job_is_made_again_after_the_worker_ran_the_last_one(pair):
+    _, web, worker = pair
+    web.fires_on_cron = False
+    there = ScheduleSync(worker)
+    ask = dict(name="agency: x", cron="* * * * *", run_once=True)
+    first = web.create(instruction="1", **ask)
+    await _settle()
+    assert web.create(instruction="again", **ask) is first  # still waiting: no second one
+    await _settle()
+    await there.once()
+    assert [job.instruction for job in worker.list()] == ["1"]
+    worker._fire(first.job_id)
+    await _settle()
+    web.create(instruction="2", **ask)
+    await _settle()
+    await there.once()
+    assert [job.instruction for job in worker.list()] == ["2"]
+
+
+def test_a_schedule_store_tells_empty_from_unreachable(monkeypatch):
+    monkeypatch.setenv("STORAGE_BACKEND", "mongo")
+    from agent import schedule_store
+
+    class _Collection:
+        def find(self, *_):
+            raise OSError("unreachable")
+
+    tries = []
+    monkeypatch.setattr(ScheduleStore, "_init_mongo", lambda self, **_: tries.append(1))
+    store = ScheduleStore()
+    store._mode, store._collection = "mongo", _Collection()
+    assert store.load_all() == [] and store.read_all() is None
+    store._mode = "memory"  # the first connection failed: try it again
+    assert store.read_all() is None and len(tries) == 2
+    assert schedule_store._backend() == "mongo"
+
+
 @pytest.mark.anyio
 async def test_an_unreachable_database_forgets_no_schedule(pair):
     rows, _, worker = pair
@@ -226,10 +343,11 @@ def test_recording_a_run_changes_nothing_else_of_the_row(tmp_path, monkeypatch):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "s.db"))
     store = ScheduleStore()
     store.upsert({"job_id": "j1", "enabled": False, "run_count": 0})
-    store.record_run("j1", "now", 3)
-    store.record_run("gone", "now", 1)
+    store.record_run("j1", "now", 3, 0)
+    store.record_run("gone", "now", 1, 0)
     rows = {r["job_id"]: r for r in store.load_all()}
-    assert rows["j1"] == {"job_id": "j1", "enabled": False, "run_count": 3, "last_run": "now"}
+    assert rows["j1"] == {"job_id": "j1", "enabled": False, "run_count": 3, "last_run": "now",
+                          "fail_count": 0}
     assert "gone" not in rows
 
 
@@ -301,3 +419,21 @@ async def test_the_report_is_what_the_web_process_reads(monkeypatch):
     assert await worker_status.read() is None
     await worker_status.report()
     assert (await worker_status.health())[0] == "pass"
+
+
+@pytest.mark.anyio
+async def test_the_worker_cleans_up_its_own_task_folders(monkeypatch):
+    from services import disk_guard, worker_duties
+
+    started = asyncio.Event()
+
+    async def _guard():
+        started.set()
+
+    monkeypatch.setattr(disk_guard, "disk_guard_loop", _guard)
+    duties = worker_duties.start(AgentScheduler())
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+    finally:
+        for duty in duties:
+            duty.cancel()

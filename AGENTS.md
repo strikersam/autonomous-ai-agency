@@ -161,7 +161,7 @@ which need no registry state.
 
 **`packages/ai/brain_config.py`** (1,823; 1,816 before) gained `set_brain_config`'s `skip_if` guard on 2026-12-20, so the brain watchdog re-checks an operator's save under the store lock. The file divides along the `BrainConfig` model and validators versus `BrainConfigStore` persistence. The same change (PR #2172) grew **`services/workflow_orchestrator.py`** to 2,203 (2,123 on master) by `_endpoint_for_saved_provider` and `_saved_provider_endpoint`, which serve the saved Brain model from its provider's record. Its natural first split is unchanged. It grew again on 2026-12-25 to 2,236 (2,223 on master) by a thin `reject`; the rules are in `services/workflow_run_guards.py`. The Telegram side of that fix took **`telegram_bot.py`** to 2,108 (2,069 on master); its workflow-approval callbacks (`_WfoMessageState` to `_process_wfo_callback`) are the natural first split.
 
-**`packages/scheduler/scheduler.py`** (1,067; 1,027 on master) was past the limit when 2027-01-01's separate worker touched it; the new code is in `packages/scheduler/sync.py` and `services/web_companion.py`, and only the hooks it needs were added. The scheduler's cleanup methods are its natural split.
+**`packages/scheduler/scheduler.py`** (1,084; 1,027 on master) was past the limit when 2027-01-01's separate worker touched it; the new code is in `packages/scheduler/sync.py` and `services/web_companion.py`, and only the hooks it needs were added. The scheduler's cleanup methods are its natural split.
 
 `backend/server.py` and `proxy.py` are also over the limit and are being migrated per
 `REWRITE_PLAN.md`. Neither is licence to add more.

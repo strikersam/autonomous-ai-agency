@@ -75,6 +75,7 @@ class ScheduleStore:
         self._mem: dict[str, dict[str, Any]] = {}
         self._mode = "memory"
         self._lock = threading.Lock()
+        self._connect_to = {"mongo_url": mongo_url, "db_name": db_name}
         backend = _backend()
 
         if backend == "sqlite":
@@ -152,13 +153,19 @@ class ScheduleStore:
     # ── Public API (sync — scheduler handles via inspect.isawaitable) ─────
 
     def load_all(self) -> list[dict[str, Any]]:
-        """Return all persisted schedule docs (for boot rehydration)."""
+        """Return all persisted schedule docs (for boot rehydration); none when unreachable."""
+        return self.read_all() or []
+
+    def read_all(self) -> list[dict[str, Any]] | None:
+        """Like :meth:`load_all`, but None when the database could not be read."""
+        if self._mode == "memory" and _backend() != "sqlite" and not self._reconnect():
+            return None
         if self._mode == "mongo":
             try:
                 return list(self._collection.find({}, {"_id": 0}))
             except Exception as exc:
                 log.warning("ScheduleStore.load_all failed: %s", exc)
-                return []
+                return None
         if self._mode == "sqlite":
             try:
                 with self._lock:
@@ -168,8 +175,18 @@ class ScheduleStore:
                     return [json.loads(row[0]) for row in cur.fetchall()]
             except Exception as exc:
                 log.warning("ScheduleStore.load_all (sqlite) failed: %s", exc)
-                return []
+                return None
         return list(self._mem.values())
+
+    def _reconnect(self) -> bool:
+        """MongoDB was unreachable at startup: try again, and store what was made meanwhile."""
+        self._init_mongo(**self._connect_to)
+        if self._mode != "mongo":
+            return False
+        for doc in list(self._mem.values()):
+            self.upsert(doc)
+        self._mem.clear()
+        return True
 
     def upsert(self, doc: dict[str, Any]) -> None:
         """Persist (insert or update) a single schedule by job_id."""
@@ -198,9 +215,9 @@ class ScheduleStore:
                 return
         self._mem[job_id] = clean
 
-    def record_run(self, job_id: str, last_run: str | None, run_count: int) -> None:
-        """Update when and how often a stored schedule ran, and nothing else of it."""
-        ran = {"last_run": last_run, "run_count": run_count}
+    def record_run(self, job_id: str, last_run: str | None, run_count: int, fail_count: int) -> None:
+        """Update when and how often a stored schedule ran and failed, and nothing else of it."""
+        ran = {"last_run": last_run, "run_count": run_count, "fail_count": fail_count}
         try:
             if self._mode == "mongo":
                 self._collection.update_one({"job_id": job_id}, {"$set": ran})

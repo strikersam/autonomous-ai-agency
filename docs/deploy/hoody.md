@@ -159,6 +159,9 @@ Then, and only once `docker logs agency-worker` shows "worker is running", set
 `RUN_BACKGROUND_IN_WEB=false` on Altare. Until then both take tasks; the run lease in the database
 keeps a task from running twice.
 
+After a change in `worker.env`, restart it with
+`GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/hoody/worker.yml up -d --force-recreate`; the timer only reacts to commits.
+
 Every five minutes the timer looks for a new commit on `master`. The old worker finishes its tasks
 (20 minutes at most), then the new one starts. `systemctl stop agency-worker-update.timer` pauses the
 updates. The worker holds the same secrets as the backend, and the sandbox key in them opens this

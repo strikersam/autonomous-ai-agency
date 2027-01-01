@@ -16,6 +16,7 @@ services:
     container_name: agency-worker
     command: ["python", "worker_main.py"]
     restart: unless-stopped
+    init: true  # so a stop also works before Python listens for it
     env_file: worker.env
     environment:
       STORAGE_BACKEND: mongo

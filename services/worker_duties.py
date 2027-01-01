@@ -1,7 +1,7 @@
 """services/worker_duties.py — what only the separate worker process does (``worker_main.py``).
 
 It follows schedule changes made in the dashboard, tells the web process that it is alive,
-frees the model providers when all of them are blocked, and finishes its tasks before it
+frees the model providers when all of them are blocked, removes old task folders, and finishes its tasks before it
 stops, so an update of the worker cuts off nothing either.
 """
 from __future__ import annotations
@@ -22,10 +22,12 @@ _LOOK_EVERY_S = 2.0
 def start(scheduler: Any) -> list[asyncio.Task]:
     """Start the worker's own loops; the caller cancels them at shutdown."""
     from packages.scheduler.sync import ScheduleSync
+    from services.disk_guard import disk_guard_loop
 
     return [asyncio.create_task(ScheduleSync(scheduler).run_forever()),
             asyncio.create_task(_report_loop()),
-            asyncio.create_task(_brain_loop())]
+            asyncio.create_task(_brain_loop()),
+            asyncio.create_task(disk_guard_loop())]  # the tasks' folders are on this disk
 
 
 async def finish_running_tasks(limit_s: float) -> bool:
