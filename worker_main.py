@@ -25,6 +25,7 @@ import os
 import signal
 import sys
 from pathlib import Path
+from typing import Any
 
 # Ensure the repo root is on sys.path so all internal imports resolve.
 ROOT_DIR = Path(__file__).resolve().parent
@@ -52,8 +53,37 @@ logging.basicConfig(level=logging.INFO, handlers=[_log_handler])
 log = logging.getLogger("worker")
 
 
+def _connect() -> tuple[Any, Any]:
+    """The scheduler and the task store, both on the shared database.
+
+    Taken from ``backend.server``: the agents' code imports it anyway, and a late import
+    would put a second, unconnected scheduler in place of the worker's. Its web app is not
+    started here.
+    """
+    from backend import server
+    from tasks.store import get_task_store
+
+    server._wire_feature_stores()
+    return server.SCHEDULER, get_task_store()
+
+
+def _stop_on_signal() -> asyncio.Event:
+    """Set on SIGTERM / SIGINT, also while the worker still starts."""
+    stop_event = asyncio.Event()
+
+    def _handle_signal() -> None:
+        log.info("Shutdown signal received — finishing running tasks, then stopping …")
+        stop_event.set()
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, _handle_signal)
+    return stop_event
+
+
 async def _main() -> None:
     """Bootstrap services and run until SIGTERM / SIGINT."""
+    stop_event = _stop_on_signal()
     try:
         # Before any task or background service asks for a temporary folder.
         from runtimes.adapters.workspace_baseline import use_roomy_temp_dir
@@ -62,20 +92,9 @@ async def _main() -> None:
     except Exception as exc:  # noqa: BLE001 - the worker can still run in the usual folder
         log.warning("Temporary folder not checked (non-fatal): %s", exc)
 
-    from packages.scheduler.scheduler import AgentScheduler, set_scheduler
-    from tasks.store import get_task_store, set_task_store
-    from db import get_store
     from services.background import start_background_services
 
-    # Initialise the scheduler singleton (same pattern as backend/server.py)
-    scheduler = AgentScheduler()
-    set_scheduler(scheduler)
-
-    # Initialise the task store (mirrors backend bootstrap)
-    store = get_store()
-    task_store = get_task_store()
-    # Ensure the task store is wired (set_task_store idempotent when same instance)
-    set_task_store(task_store)
+    scheduler, task_store = _connect()
 
     log.info("Worker starting — STORAGE_BACKEND=%s", os.environ.get("STORAGE_BACKEND", "mongodb"))
 
@@ -124,21 +143,17 @@ async def _main() -> None:
     from packages.ai.model_retirement import auto_heal_loop, env_probes_async
     heal_task = asyncio.create_task(auto_heal_loop(env_probes_async))
     heal_task.add_done_callback(lambda t: t.cancelled() or t.exception())
+    from packages.config.deploy_settings import worker_finish_minutes
+    from services import worker_duties
+
+    duties = worker_duties.start(scheduler)
     log.info("All background services started — worker is running")
-
-    # Block forever, respond to SIGTERM / SIGINT with graceful shutdown.
-    stop_event = asyncio.Event()
-
-    def _handle_signal() -> None:
-        log.info("Shutdown signal received — stopping background services …")
-        stop_event.set()
-
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, _handle_signal)
 
     await stop_event.wait()
 
+    await worker_duties.finish_running_tasks(worker_finish_minutes() * 60)
+    for duty in duties:
+        duty.cancel()
     await bg.stop()
     log.info("Worker shut down cleanly")
 

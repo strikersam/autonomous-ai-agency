@@ -203,6 +203,30 @@ describe('DashboardScreen gate totals beyond the 50-row gate list', () => {
   });
 });
 
+describe('DashboardScreen main model', () => {
+  const home = (checks) => {
+    useSafeData.mockReturnValue([
+      { health: { status: 'ok' }, doctor: { checks }, providers: { providers: [{ name: 'Home PC', default_model: 'qwen4', is_default: true }] } },
+      new Proxy({}, { get: () => idle }),
+      vi.fn(),
+    ]);
+    render(<DashboardScreen />);
+    const more = screen.queryByRole('button', { name: /system details|more details|show details/i });
+    if (more) fireEvent.click(more);
+  };
+
+  test('stays healthy when only a fallback is out of credit', () => {
+    home([{ id: 'brain_providers', status: 'warn' }, { id: 'main_model', status: 'pass' }]);
+    expect(screen.getByText('Healthy')).toBeInTheDocument();
+    expect(screen.queryByText('Degraded')).not.toBeInTheDocument();
+  });
+
+  test('is degraded when the main model does not answer', () => {
+    home([{ id: 'brain_providers', status: 'warn' }, { id: 'main_model', status: 'warn' }]);
+    expect(screen.getByText('Degraded')).toBeInTheDocument();
+  });
+});
+
 describe('DashboardScreen brain outage', () => {
   const render_ = (brain) => {
     useSafeData.mockReturnValue([

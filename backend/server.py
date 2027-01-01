@@ -1865,6 +1865,7 @@ async def lifespan(app_: "FastAPI"):
     except Exception as exc:  # noqa: BLE001
         log.warning("Platform control overrides not applied: %s", exc)
 
+    companion_tasks: list = []
     if run_background_in_web():
         # Shares warmup_deadline with bootstrap/reliability-hooks/cache-warm
         # rather than getting its own fresh budget: this step runs Hermes
@@ -1891,10 +1892,13 @@ async def lifespan(app_: "FastAPI"):
             "RUN_BACKGROUND_IN_WEB=false — background services skipped "
             "(expected: dedicated worker process is running)"
         )
+        from services import web_companion
+
+        companion_tasks = await web_companion.start(SCHEDULER, _task_store_for_background())
 
     # FreeBuff Telegram bot — optionally run inside this web process so a single
     # free-tier service can host both the API and the phone-control bot.
-    extra_tasks = _start_in_web_bot_tasks()
+    extra_tasks = _start_in_web_bot_tasks() + companion_tasks
 
     # SAM realtime voice worker (LiveKit) — same single-service philosophy:
     # run SAM's ears/voice inside the web process. Safe no-op when the
@@ -2170,6 +2174,10 @@ async def lifespan(app_: "FastAPI"):
         _t.cancel()
     if bg is not None:
         await bg.stop()
+    else:
+        from services import web_companion
+
+        web_companion.stop(SCHEDULER)
 
 
 app = FastAPI(title=f"{APP_LABEL} — {APP_TAGLINE}", version=__version__, lifespan=lifespan)
@@ -8586,6 +8594,7 @@ async def autonomy_status() -> dict[str, object]:
         ("improvement_loop", "agent.improvement_loop", "get_improvement_loop"),
         ("trend_watcher", "agent.trend_watcher", "get_trend_watcher"),
     )
+    from services.process_role import worker_does_the_work
     loops: dict[str, bool] = {}
     for name, module_path, getter_name in loop_specs:
         running = False
@@ -8599,6 +8608,15 @@ async def autonomy_status() -> dict[str, object]:
         except Exception:  # pragma: no cover - defensive
             running = False
         loops[name] = running
+
+    if worker_does_the_work():  # they run there, when it reports at all
+        try:
+            from services.worker_status import health as worker_health
+
+            alive = (await asyncio.wait_for(worker_health(), timeout=5))[0] != "fail"
+            loops = dict.fromkeys(loops, alive)
+        except Exception as exc:  # noqa: BLE001 - the probe still answers
+            log.warning("autonomy_status: worker status not read: %s", type(exc).__name__)
 
     running_count = sum(1 for v in loops.values() if v)
     if not brain["configured"]:
@@ -8685,7 +8703,7 @@ async def autonomy_status() -> dict[str, object]:
     import time as _time_mod
     global _autonomy_bg_task
     _testing = os.environ.get("TESTING", "").lower() == "true"
-    if (not _testing) and (_autonomy_bg_task is None or _autonomy_bg_task.done()) and        (_time_mod.time() - _autonomy_bg_last_run > 30):
+    if (not _testing) and not worker_does_the_work() and (_autonomy_bg_task is None or _autonomy_bg_task.done()) and        (_time_mod.time() - _autonomy_bg_last_run > 30):
         try:
             _autonomy_bg_task = asyncio.create_task(_autonomy_bg_cycle())
         except Exception:
@@ -9015,6 +9033,11 @@ async def autonomy_tick(request: Request) -> dict[str, object]:
     if kill_switch_engaged():
         result["ceo"] = {"triggered": False, "skipped": "kill switch engaged"}
         result["dispatch"] = {"skipped": "kill switch engaged"}
+        return result
+    from services.process_role import worker_does_the_work
+    if worker_does_the_work():
+        result["ceo"] = {"triggered": False, "skipped": "the worker does this"}
+        result["dispatch"] = {"skipped": "the worker runs the tasks"}
         return result
 
     # 1. Fire CEO cycle — but SKIP if there are already pending tasks to execute.
@@ -9348,7 +9371,7 @@ async def scheduler_tick(request: Request):
                 continue
             if next_run.tzinfo is None:
                 next_run = next_run.replace(tzinfo=timezone.utc)
-            if next_run <= now:
+            if next_run <= now and scheduler.fires_on_cron:
                 try:
                     scheduler.trigger(job.job_id)
                     fired.append(job.job_id)
@@ -10625,6 +10648,42 @@ class _DoctorCheck(BaseModel):
     explanation: Optional[str] = None
 
 
+async def _agents_doctor_check() -> _DoctorCheck:
+    """The agent runtimes here or, with a separate worker, that worker's own report."""
+    from services.process_role import worker_does_the_work
+
+    remote = worker_does_the_work()
+    check_id, label = ("worker", "Task worker") if remote else ("runtimes", "Agent runtimes")
+    try:
+        if remote:
+            from services.worker_status import health
+
+            status, detail = await asyncio.wait_for(health(), timeout=5)
+        else:
+            runtimes = get_runtime_manager().list_runtimes()
+            running = sum(1 for rt in runtimes if rt.get("available", False))
+            status = "pass" if running > 0 else "warn"
+            detail = f"{running}/{len(runtimes)} runtimes available" if runtimes else "No runtimes registered"
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must never 500
+        log.exception("Doctor check query failed")
+        status, detail = "warn", f"Could not query ({type(exc).__name__}); see server logs."
+    return _DoctorCheck(id=check_id, category="Runtime", label=label, status=status, detail=detail)
+
+
+def _main_model_check(main: dict, others: int) -> _DoctorCheck:
+    """The operator's chosen model on its own: an empty fallback says nothing about it."""
+    ok = main["ok"]
+    instead = "a fallback answers" if others else "no fallback can answer either"
+    return _DoctorCheck(
+        id="main_model",
+        category="Provider",
+        label="Main AI model",
+        status="pass" if ok else "warn",
+        detail=f"{main['id']} takes requests" if ok else f"{main['id']} takes no requests now; {instead}",
+        explanation=None if ok else "See the brain failover chain for what can answer instead.",
+    )
+
+
 class _DoctorReport(BaseModel):
     ready: bool
     summary: str
@@ -11035,6 +11094,8 @@ async def get_public_doctor() -> _DoctorReport:
             detail=brain_detail,
             explanation=brain_fix,
         ))
+        if brain.get("main"):
+            checks.append(_main_model_check(brain["main"], usable))
     except Exception as exc:  # noqa: BLE001 — a diagnostic must never 500
         log.exception("Doctor check query failed")
         checks.append(_DoctorCheck(
@@ -11046,26 +11107,7 @@ async def get_public_doctor() -> _DoctorReport:
         ))
 
     # 4. Runtime health
-    try:
-        mgr = get_runtime_manager()
-        runtimes = mgr.list_runtimes()
-        running = sum(1 for rt in runtimes if rt.get("available", False))
-        checks.append(_DoctorCheck(
-            id="runtimes",
-            category="Runtime",
-            label="Agent runtimes",
-            status="pass" if running > 0 else "warn",
-            detail=f"{running}/{len(runtimes)} runtimes available" if runtimes else "No runtimes registered",
-        ))
-    except Exception as exc:
-        log.exception("Doctor check query failed")
-        checks.append(_DoctorCheck(
-            id="runtimes",
-            category="Runtime",
-            label="Agent runtimes",
-            status="warn",
-            detail=f"Could not query ({type(exc).__name__}); see server logs.",
-        ))
+    checks.append(await _agents_doctor_check())
 
     # 4b. Langfuse — so a broken trace export is visible without logging in
     checks.append(await _langfuse_doctor_check())

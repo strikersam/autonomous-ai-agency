@@ -205,8 +205,8 @@ export function MarketPanel({ onAll }) {
 // ── Systems and self-repair ──────────────────────────────────────────────────
 
 const SYSTEMS = {
-  git_binary: 'Code tools', storage: 'Database', ollama: 'AI on your own PC', brain_providers: 'AI models',
-  runtimes: 'Agents', langfuse: 'Activity records', disk: 'Disk space', sandbox: 'Safe work areas', workflow_mode: 'Quality steps',
+  git_binary: 'Code tools', storage: 'Database', ollama: 'AI on your own PC', brain_providers: 'AI models', main_model: 'Your main AI model',
+  runtimes: 'Agents', worker: 'The agents\' own server', langfuse: 'Activity records', disk: 'Disk space', sandbox: 'Safe work areas', workflow_mode: 'Quality steps',
 };
 const SYSTEM_NOTE = { ollama: 'Not reachable right now. The cloud models do the work.' };
 const LEVEL = { pass: ['good', 'works'], warn: ['warn', 'needs attention'], fail: ['bad', 'does not work'] };

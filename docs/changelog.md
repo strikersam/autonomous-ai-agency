@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+- **Tasks can run in a worker of their own, untouched by a deploy** (2027-01-01). Altare replaces the whole
+  backend with every merge and cut off the tasks running in it. `RUN_BACKGROUND_IN_WEB=false` already moved
+  the task queue to `worker_main.py`, but that worker stopped at once outside tests (its task store had no
+  database, and a late import replaced its scheduler with an unconnected one), the public heartbeats, the board's buttons and the web process's
+  own scheduler still started work in the web process, schedules made in the dashboard were stored where the
+  worker does not look, and nothing showed that a worker had stopped. Now the web process only queues work;
+  schedules follow in both directions within 15 seconds; alerts still become fix tasks; and the Doctor shows
+  "Task worker" with a failure once it is silent for 3 minutes. A stopping worker starts no new task and first
+  finishes the running ones (`WORKER_FINISH_MINUTES`); a failed scheduled run no longer undoes a pause or a
+  delete made elsewhere, and a schedule that could not be stored is stored later, unless it was deleted meanwhile. New server files run only the worker on Hoody and
+  update it by themselves. Nothing changes while `RUN_BACKGROUND_IN_WEB` stays `true`. Files:
+  `services/process_role.py`, `services/web_companion.py`, `services/worker_duties.py`,
+  `services/worker_status.py`, `packages/scheduler/sync.py`, `packages/scheduler/scheduler.py`,
+  `agent/schedule_store.py`, `backend/server.py`, `tasks/api.py`, `tasks/heartbeat.py`, `worker_main.py`,
+  `deploy/hoody/`, `tests/test_worker_does_the_work.py`.
+- **Home no longer calls the main AI model "Degraded" when only a fallback is missing** (2027-01-01). The
+  card showed the state of the whole fallback chain, so Cloudflare being out of credit marked the home PC's
+  model, which answered every call. The system checks on Home now have their own "Main AI model" for a
+  self-hosted model the operator chose, and the card follows it; the chain keeps its own warning. Files:
+  `services/brain_failover.py`, `backend/server.py`, `frontend/src/v5/screens/DashboardScreen.jsx`,
+  `frontend/src/v5/screens/home/HomePanels.jsx`.
 - **A restart no longer deletes open tasks because of a closed copy** (2027-01-01). At every start the server deletes waiting tasks that were made twice. It also counted copies that were already done, failed or declined, so moving repeats to Won't Do deleted the one task that was meant to stay at the next restart. Only an open newer copy counts now. Of several tasks for the same issue, an open one wins over a failed or declined one, also in the regular self-repair, and a task that an agent has started stays. Files: `tasks/startup_dedupe.py`, `backend/server.py`, `services/self_heal.py`.
 - **Scripts that buy something ask first, and a waiting task says why in plain words** (2027-01-01). An agent's report that runs a script such as `add-credits.py` now asks for your approval also with words in between ("Run the script scripts/add-credits.py"), which could pass before. A sentence that says such a file was changed, and nothing about running it, does not ask. "Customers can pay, and the agency tops up" asks as well. A waiting task no longer shows `requires_approval` but the reason: it may spend money, the reviewer did not approve it, an agent's report mentions spending, it is too risky to start without your OK, or it was set to ask. Files: `tasks/service.py`, `tasks/review_autopilot.py`.
 - **A merge no longer has to interrupt running tasks** (2027-01-01). Each deploy replaced the app and cut off the tasks running in it. With the new switch "Deploy only when no task is running" (`DEPLOY_WAIT_FOR_TASKS`, off by default), the app holds new tasks after a merge, lets the running ones finish, for `DEPLOY_MAX_WAIT_MINUTES` (60) at most, and then asks Altare for the deploy. Merges that arrive meanwhile go out together, and a rollback stays in place until the next merge. A rollback made while the switch was off stays too, and the merge after it is deployed. A waiting merge survives a restart of the app, and a check that stops working never holds tasks back for good. It needs the deploy hook and "When you push: Do nothing" in Altare. Files: `services/quiet_deploy.py`, `tasks/deploy_hold.py`, `docs/altare-mcp.md`.

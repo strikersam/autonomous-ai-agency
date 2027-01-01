@@ -29,6 +29,7 @@ from tasks.models import (
     VerificationRequest,
     inherit_goal,
 )
+from services.process_role import worker_does_the_work
 from tasks.midrun import arm_run
 from tasks.service import TaskRuleError, TaskWorkflowService
 from tasks.service import TaskExecutionCoordinator
@@ -183,6 +184,9 @@ def _get_workflow(request: Request) -> TaskWorkflowService:
 
 
 def _queue_task_execution(background_tasks: BackgroundTasks, request: Request, task_id: str) -> None:
+    """Run a saved, queued task now; with a separate worker, its next look at the queue does."""
+    if worker_does_the_work():
+        return
     background_tasks.add_task(
         TaskExecutionCoordinator(
             store=_get_store(request),
