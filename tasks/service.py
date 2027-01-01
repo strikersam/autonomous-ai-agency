@@ -8,7 +8,7 @@ import os
 import re
 import time
 import asyncio
-from typing import Any
+from typing import Any, Callable
 
 from agents.store import AgentDefinition, AgentStore, get_agent_store
 from agent.run_resume import TIME_BUDGET, task_fingerprint
@@ -735,6 +735,12 @@ _HARD_LIMIT_RE = re.compile(
     r"(?:rotate|revoke)\W+(?:\w+\W+){0,2}?(?:keys?|tokens?|access|secrets?))\b",
     re.IGNORECASE,
 )
+
+
+# ── What counts as spending the operator's money ──
+# What a person wrote and what the task asks for counts in full. An agent's report counts too, except
+# when customers are the ones who buy ("customers can pay again") and for a few exact sentences.
+_AGENT_ID = re.compile(r"specialist:[0-9a-f]+|agent_[0-9a-f]+")  # as agents sign their comments
 _SPEND_TAGS = frozenset({"risk:spend", "spend", "billing"})
 _SPEND_RE = re.compile(
     r"\b(?:pay(?:s|ing)?(?!\W+(?:\w+\W+)?attention\b)(?!\W+(?:off|down|back)\W+(?:\w+\W+){0,3}?debt\b)|"
@@ -763,6 +769,87 @@ _SPEND_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Right before a purchase: customers are the ones who buy. Any other words in between count as a proposal
+# ("customers asked, so buy ...").
+_CUSTOMERS_BUY = re.compile(
+    r"(?<!\bto )(?<!\bfor )(?<!\bask )(?<!\btell )(?<!\bget )"
+    r"\b(?:customers?|visitors?|buyers?|shoppers?|guests?|users|clients|subscribers) "
+    r"(?:(?:who|that) )?(?:(?:now|again|also|still) )?"
+    r"(?:can|could|may|might|cannot|can't|(?:are|were|(?:will|would) be) able to) (?:(?:now|again|also|still|once) )?$",
+    re.IGNORECASE)
+_FOR_US = re.compile(r"\b(?:for us|we need|our behalf)\b", re.IGNORECASE)
+_ITS_OBJECT = re.compile(r"\w+ (?:(?:to|for|with) )?(?:the|a|an|our) ", re.IGNORECASE)  # "subscribe to the [paid plan]"
+# Whole sentences that can mean nothing else: what a page shows, and a tool that was turned down.
+_HARMLESS = re.compile(
+    r"[\W_]*(?:(?:(?:i|we) )?(?:tested|checked|verified) that (?:the|our) (?:[a-z]{1,20} )?(?:page|screen|dialog|button|menu) "
+    r"(?:shows|displays|lists) (?:the|a|our)|not useful[*_]*: [*_]*(?:it|this|the tool|the service) "
+    r"(?:only )?(?:needs|requires|works with) (?:the|a|its)) paid (?:plan|version|tier|account)s?[\W_]*", re.IGNORECASE)
+_FILE_NAME = re.compile(r"\b[\w/-]{1,200}\.(?:py|jsx?|tsx?|md|html|css|json|ya?ml)\b")
+_STARTS = re.compile(r"\b(?:run|execute|call|start|launch|use|python3?|node|bash|sh)\W{1,3}$", re.IGNORECASE)
+_SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n")
+
+
+def _without_file_names(text: str) -> str:
+    """A file called paid_plan.py is no purchase, but running one that buys something may be."""
+    def name(found: re.Match[str]) -> str:
+        started = _STARTS.search(text[max(0, found.start() - 20):found.start()])
+        return found.group() if started or text[found.end():found.end() + 2] == " -" else "file"
+    return _FILE_NAME.sub(name, text)
+
+
+def _sentence_proposes(sentence: str) -> bool:
+    if _HARMLESS.fullmatch(sentence[:300]) and len(sentence) <= 300:
+        return False
+    found = _SPEND_RE.search(sentence)
+    if found and _FOR_US.search(sentence):
+        return True
+    harmless = None  # where the last purchase began that is only described
+    while found:
+        before = sentence[:found.start()]
+        described = (_CUSTOMERS_BUY.search(before[-120:])
+                     or (harmless is not None and _ITS_OBJECT.fullmatch(before[harmless:])))
+        if not described:
+            return True
+        harmless = found.start()
+        found = _SPEND_RE.search(sentence, harmless + 1)  # one match can hide the next
+    return False
+
+
+def _proposes(text: str) -> bool:
+    """Whether an agent's report may propose to spend money. In doubt it does: then a person is asked."""
+    text = _without_file_names(text)
+    return bool(_SPEND_RE.search(text)) and any(_sentence_proposes(part) for part in _SENTENCE.split(text))
+
+
+_remembered: dict[bytes, bool] = {}  # digest of a question and a text → the answer
+
+
+def _ask(question: str, text: str, answer: Callable[[str], object]) -> bool:
+    """Remembered, because lists ask for every task again and a long text takes some milliseconds."""
+    key = hashlib.sha256(f"{question}:{text}".encode("utf-8", "replace")).digest()
+    found = _remembered.get(key)
+    if found is None:
+        if len(_remembered) >= 20_000:
+            _remembered.clear()
+        found = _remembered[key] = bool(answer(text))
+    return found
+
+
+def by_a_person(author: str | None, task: Task) -> bool:
+    """Whether a person wrote this. Agents sign with their bare id, which ``is_human_actor`` takes for a person."""
+    return is_human_actor(author) and author != task.agent_id and not _AGENT_ID.fullmatch(author or "")
+
+
+def _is_spending(task: Task) -> bool:
+    """True when a task may spend the operator's money."""
+    if _has_tag(task, _SPEND_TAGS):
+        return True
+    comments = discussion(task)
+    own = [task.title, task.description, task.prompt, *(c.body for c in comments if by_a_person(c.author, task))]
+    if _ask("mentions", "\n".join(str(t) for t in own if t), _SPEND_RE.search):
+        return True
+    return any(_ask("proposes", str(c.body or ""), _proposes) for c in comments if not by_a_person(c.author, task))
+
 
 def _told_to_the_runtime(task: Task) -> str:
     # Everything the runtime can be told: title, description, prompt, and every
@@ -776,25 +863,6 @@ def _has_tag(task: Task, tags: frozenset[str]) -> bool:
     return any(str(tag).strip().lower() in tags for tag in (task.tags or []))
 
 
-def _is_spending(task: Task) -> bool:
-    """True when a task may spend the operator's money."""
-    return _has_tag(task, _SPEND_TAGS) or _mentions_spending(_told_to_the_runtime(task))
-
-
-_spending_texts: dict[bytes, bool] = {}  # digest of a text → whether _SPEND_RE finds something in it
-
-
-def _mentions_spending(text: str) -> bool:
-    """Remembered, because lists ask for every task again and a long text takes some milliseconds."""
-    key = hashlib.sha256(text.encode("utf-8", "replace")).digest()
-    found = _spending_texts.get(key)
-    if found is None:
-        if len(_spending_texts) >= 20_000:
-            _spending_texts.clear()
-        found = _spending_texts[key] = bool(_SPEND_RE.search(text))
-    return found
-
-
 _NOT_STARTED = "runtime_not_started"  # log entry: no runtime was given the task in this run
 
 
@@ -802,22 +870,16 @@ def _may_have_spent(task: Task) -> bool:
     """True when a task that may spend money has run since it was last approved.
 
     Rework, the automatic retries and a restart all start another run, which could pay a second time.
-    What an agent wrote after that run began does not count: a report that says "customers can pay"
-    does not make a repair a purchase. What it wrote before may be why a person was asked.
+    It could also make a purchase that an agent proposed after the approval was given.
     """
-    began: float | None = None
+    began = False
     for entry in reversed(task.execution_log):
         if entry.event_type == "approval_decision" and (entry.metadata or {}).get("gate") == "pre_execution":
             break
-        if entry.event_type == _NOT_STARTED and began is None:
+        if entry.event_type == _NOT_STARTED and not began:
             return False
-        if entry.event_type == "execution_context":
-            began = _ts_to_float(entry.timestamp)  # in the end, the first run since the approval
-    if began is None:
-        return False
-    said = [c.body for c in discussion(task) if is_human_actor(c.author) or _ts_to_float(c.created_at) <= began]
-    return _has_tag(task, _SPEND_TAGS) or _mentions_spending(
-        "\n".join(filter(None, (task.title, task.description, task.prompt, *said))))
+        began = began or entry.event_type == "execution_context"
+    return began and _is_spending(task)
 
 
 def _is_hard_limit(task: Task) -> bool:

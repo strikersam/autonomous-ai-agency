@@ -136,6 +136,7 @@ describe('DashboardScreen matches the Tasks board approval gate', () => {
     const gated = [
       { task_id: 'g1', title: 'Parked at gate', status: 'todo', requires_approval: true },
       { task_id: 'g2', title: 'Gated, off the first page', status: 'todo', requires_approval: true },
+      { task_id: 'g3', title: 'The reviewer decides', status: 'todo', requires_approval: true, approval_by: 'agency' },
     ];
     useSafeData.mockReturnValue([
       { tasks: { tasks }, gated: { tasks: gated } },
@@ -148,6 +149,7 @@ describe('DashboardScreen matches the Tasks board approval gate', () => {
     const needsYou = screen.getByRole('region', { name: 'Needs you' });
     expect(within(needsYou).getByText('Parked at gate')).toBeInTheDocument();
     expect(within(needsYou).getByText('Gated, off the first page')).toBeInTheDocument();
+    expect(within(needsYou).queryByText('The reviewer decides')).not.toBeInTheDocument();
     expect(within(needsYou).queryByText('Approved and running')).not.toBeInTheDocument();
     expect(within(needsYou).queryByText('Approved and shipped')).not.toBeInTheDocument();
     // The running task is open work, as on the board's Running column.

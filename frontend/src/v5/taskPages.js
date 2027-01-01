@@ -42,6 +42,9 @@ export const waitsForAgent = (task) => task.status === 'in_progress' && !task.re
 /** Finished work that the agency checks and closes itself; nobody has to approve it. */
 export const agencyReviews = (task) => task.status === 'in_review' && task.review_by === 'agency';
 
+/** A task at the approval gate that the agency's reviewer decides about; nobody has to approve it. */
+export const agencyDecides = (task) => task.approval_by === 'agency';
+
 const idOf = (t) => t.task_id || t.id;
 
 /** One list from several responses: each task once, in its latest version, newest first. */
