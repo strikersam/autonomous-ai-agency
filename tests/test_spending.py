@@ -7,7 +7,8 @@ import time
 import pytest
 
 from tasks.models import Task, TaskComment
-from tasks.service import _is_spending, by_a_person
+from tasks.review_autopilot import DECLINED
+from tasks.service import _is_spending, by_a_person, why_a_person_is_asked
 
 AGENT = "agent_4a117aa435edac28"
 
@@ -27,6 +28,16 @@ def _task(author: str, body: str, **kw) -> Task:
     "- Tested that the page shows the paid plan.",
     "NOT USEFUL: the tool only works with its paid plan.",
     "All 12 tests passed.",
+    "Changed `scripts/add-credits.py` and its test.",
+    "Fixed the typo in tools/subscribe.js.",
+    "Modified `scripts/add-credits.py`.",
+    "Files changed: scripts/add-credits.py, docs/buy.md",
+    "Updated src/buy.js and src/pay.js.",
+    "Customers can buy a plan on the agency page.",
+    "Reviewed docs/buy.md and found no defects.",
+    "Customers can pay the agency by card again.",
+    "Changed scripts/add-credits.py to use the new API.",
+    "Changed scripts/add-credits.py and tools/subscribe.js.",
 ])
 @pytest.mark.parametrize("author", [AGENT, "specialist:6a3cea31d007e7483713fe6a", "agent:dev", "dev", "verifier"])
 def test_a_report_about_the_product_is_no_purchase(author, body):
@@ -87,6 +98,31 @@ def test_a_report_about_the_product_is_no_purchase(author, body):
     "NOT USEFUL: the free version is too small so get the paid plan.",
     "NOT USEFUL: only the paid plan works, take the paid plan.",
     "Run `python scripts/add-credits.py --amount 200`.",
+    "Run the script scripts/add-credits.py now.",
+    "Invoke tools/subscribe.js",
+    "Next: scripts/add-credits.py",
+    "Changed the config, now trigger the job in scripts/add-credits.py.",
+    "Updated scripts/add-credits.py and execute it.",
+    "Updated scripts/add-credits.py and ran it.",
+    "I ran the job in scripts/add-credits.py.",
+    "Read the docs and then `scripts/add-credits.py --amount 200`.",
+    "Updated the plan: scripts/add-credits.py --amount 200",
+    "Changed docs/plan.md to use the script scripts/add-credits.py.",
+    "Changed scripts/add-credits.py to use the new API, then run it.",
+    "Customers can pay the agency, and the agency tops up.",
+    "Customers can pay the agency, so upgrade to the pro plan.",
+    "Added a step: `scripts/add-credits.py` --amount 200",
+    "Now run\nscripts/add-credits.py, see the docs",
+    "Kick off the job in scripts/add-credits.py.",
+    "We should buy decode speed, it costs 20 a month.",
+    "Order the hosting from docs/hosting.md for $50.",
+    "Spend the budget in docs/ads.md: $200 on Google Ads.",
+    "Send the vendor in docs/vendors.md $300.",
+    "Updated docs/ads.md, now transfer the amount in docs/invoice.md, $120, today.",
+    "Sign up via docs/vendors/stripe/readme.md for the pro plan.",
+    "Increase docs/finance/2027/ads.md budget.",
+    "Customers can buy a seat from the agency if the agency buys a plan.",
+    "Customers can pay, and the agency tops up.",
     "Call tools/subscribe.js to get the plan.",
     "For more visitors now buy ads.",
     "Our clients can buy the licence for us.",
@@ -123,3 +159,27 @@ def test_a_long_report_takes_no_time(start, repeat, end):
     began = time.perf_counter()
     _is_spending(_task(AGENT, body))
     assert time.perf_counter() - began < 2
+
+
+@pytest.mark.parametrize("author,body,fields,declined,reason", [
+    ("dev", "Done.", {"tags": ["spend"]}, True, "may spend money"),
+    ("o@x.com", "Buy the pro plan.", {}, False, "may spend money"),
+    (AGENT, "Next: buy the pro plan.", {}, False, "report mentions spending"),
+    ("verifier", "The goal is unclear.", {}, True, "reviewer did not approve this, so"),
+    (AGENT, "Next: buy the pro plan.", {}, True, "did not approve this and a comment mentions spending"),
+    ("dev", "Done.", {"tags": ["risk:secrets"]}, False, "too risky to start"),
+    ("dev", "Done.", {}, False, "set to ask you"),
+])
+def test_the_reason_for_asking_is_true_and_in_plain_words(author, body, fields, declined, reason):
+    task = _task(author, body, **fields)
+    if declined:
+        task.add_log("left for a person", event_type=DECLINED)
+    text = why_a_person_is_asked(task)
+    assert reason in text and "requires_approval" not in text
+
+
+def test_an_old_decline_is_not_the_reason_after_an_approval():
+    task = _task(AGENT, "Next: buy the pro plan.")
+    task.add_log("left for a person", event_type=DECLINED)
+    task.add_log("approved", event_type="approval_decision")
+    assert "report mentions spending" in why_a_person_is_asked(task)
