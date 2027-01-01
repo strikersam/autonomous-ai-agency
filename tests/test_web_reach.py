@@ -155,6 +155,61 @@ def test_fetch_page_reports_failure_when_all_strategies_exhausted(monkeypatch: p
     assert "error" in result
 
 
+def test_fetch_page_skips_blocked_direct_page_and_uses_next_strategy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reach = WebReach()
+    monkeypatch.setattr(reach, "_video", lambda: _fake_video_module(is_video=False))
+    mod = reach._fetch_mod()
+    assert mod is not None
+    blocked = "<html><body>" + (
+        "Whoa there, pardner! Your request has been blocked due to a network policy. " * 10
+    ) + "</body></html>"
+
+    def fake_fetch(url, timeout=30):
+        if "r.jina.ai" in url:
+            return ("Title: Story\n\n" + "Real article prose. " * 60, url, 200)
+        return (blocked, url, 200)
+
+    monkeypatch.setattr(mod, "fetch", fake_fetch)
+    result = reach.fetch_page("https://www.reddit.com/r/AI_Agents/comments/x/")
+    assert result["ok"] is True
+    assert result["source"] == "jina_reader"
+    assert "pardner" not in result["text"]
+
+
+def test_fetch_page_reports_a_blocked_page_as_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reach = WebReach()
+    monkeypatch.setattr(reach, "_video", lambda: _fake_video_module(is_video=False))
+    mod = reach._fetch_mod()
+    assert mod is not None
+    blocked = "<html><body>" + (
+        "Sign in to continue. Create an account to continue. " * 15
+    ) + "</body></html>"
+    monkeypatch.setattr(mod, "fetch", lambda url, timeout=30: (blocked, url, 200))
+    result = reach.fetch_page("https://example.com/login-wall")
+    assert result["ok"] is False
+    assert "could not read" in result["error"]
+
+
+def test_fetch_direct_rejects_a_blocked_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    reach = WebReach()
+
+    def fake_safe_get(url: str):
+        return httpx.Response(
+            200,
+            text="<html><body><p>Sign in to continue</p></body></html>",
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(reach, "_safe_get", fake_safe_get)
+    result = reach._fetch_direct("https://example.com/story")
+    assert result["ok"] is False
+    assert "could not read" in result["error"]
+
+
 def test_fetch_page_prefers_youtube_transcript(monkeypatch: pytest.MonkeyPatch) -> None:
     reach = WebReach()
     monkeypatch.setattr(

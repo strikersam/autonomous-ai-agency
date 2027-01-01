@@ -62,6 +62,22 @@ CONSTITUTION_ECHOES = (
     "configuration is done via environment variables",
 )
 
+#: R15 — claims of completeness that a partial read cannot support.
+COMPLETENESS_CLAIMS = (
+    "nothing is missing",
+    "nothing else in the source",
+    "nothing else in the page",
+    "nothing else in the article",
+    "no other content",
+    "the whole page",
+    "the whole source",
+    "the entire page",
+    "the entire source",
+    "read in full",
+    "read the full source",
+    "complete source",
+)
+
 #: R10 — the repository's former name.
 STALE_PROJECT_NAME = "local-llm-server"
 
@@ -396,6 +412,23 @@ def _check_prior_art(result: dict, prior_art: list[PriorArt]) -> list[Violation]
     ]
 
 
+def _check_partial_read(result: dict, partial_read: bool) -> list[Violation]:
+    """R15 — a partial read must not claim that nothing is missing."""
+    if not partial_read:
+        return []
+    haystack = _text_of(result, "source_summary", "verdict_reason", "prompt", "notes")
+    found = [claim for claim in COMPLETENESS_CLAIMS if claim in haystack]
+    if not found:
+        return []
+    return [
+        Violation(
+            "R15",
+            "only part of the page was read, and the plan claims completeness: "
+            + ", ".join(repr(c) for c in sorted(found)),
+        )
+    ]
+
+
 def _check_prose_paths(result: dict, repo_root: Path) -> list[Violation]:
     """R14 — every repo path cited in prose exists, whatever the verdict."""
     missing: set[str] = set()
@@ -434,12 +467,14 @@ def validate(
     repo_root: Path,
     title: str = "",
     prior_art: list[PriorArt] | None = None,
+    partial_read: bool = False,
 ) -> list[Violation]:
     """Return every unmet rule for a generated context result.
 
     `source_fetched` reports whether the linked URL yielded real content.
     `repo_root` anchors the filesystem checks for R8/R11/R14.
     `prior_art` is what `find_prior_art` found for the linked URL (R13).
+    `partial_read` says only part of the page was read (R15).
     """
     violations: list[Violation] = []
     violations += _check_grounding(result, source_fetched)
@@ -452,6 +487,7 @@ def validate(
     violations += _check_risk_flags(result)
     violations += _check_files_exist(result, repo_root)
     violations += _check_prior_art(result, prior_art or [])
+    violations += _check_partial_read(result, partial_read)
     violations += _check_prose_paths(result, repo_root)
 
     # A `reject` verdict is a complete outcome with no plan to validate, so the
