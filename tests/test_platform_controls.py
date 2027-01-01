@@ -504,6 +504,20 @@ def test_deploy_catchup_switch_is_live_and_its_hook_stays_secret(clean_overrides
     assert deploy_settings.deploy_catchup_enabled() is False
 
 
+def test_waiting_for_tasks_before_a_deploy_is_a_live_choice(clean_overrides, monkeypatch):
+    from packages.config import deploy_settings
+
+    for key in ("DEPLOY_WAIT_FOR_TASKS", "DEPLOY_MAX_WAIT_MINUTES"):
+        assert get_control(key).live
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("AGENCY_DEPLOY_HOOK_SECRET_URL", "https://hook.test/x")
+    assert (deploy_settings.deploys_when_quiet(), deploy_settings.deploy_max_wait_minutes()) == (False, 60)
+    control_overrides.apply_overrides({"DEPLOY_WAIT_FOR_TASKS": "true", "DEPLOY_MAX_WAIT_MINUTES": "15"})
+    assert (deploy_settings.deploys_when_quiet(), deploy_settings.deploy_max_wait_minutes()) == (True, 15)
+    monkeypatch.delenv("AGENCY_DEPLOY_HOOK_SECRET_URL")
+    assert deploy_settings.deploys_when_quiet() is False  # without the hook the host still decides
+
+
 def test_trend_approval_toggle_is_live(clean_overrides):
     from packages.config import settings
 

@@ -9283,6 +9283,7 @@ async def health():
     # Build identity, so a deploy can be verified instead of assumed. Both are
     # public facts (the version is in the repo, the SHA is a public commit) —
     # nothing here is a secret, which is what keeps /api/health unauthenticated.
+    from packages.config.deploy_settings import deploys_when_quiet
     from tasks.pr_upkeep import may_merge_now
     from version import __version__ as _app_version, deployed_commit
     return {
@@ -9294,6 +9295,8 @@ async def health():
         "version": _app_version,
         # None when the host didn't stamp a commit — "unknown", not "mismatch".
         "commit": deployed_commit(),
+        # deploy-backend.yml then waits for the running tasks instead of asking for a deploy.
+        "deploys_when_quiet": deploys_when_quiet(),
         # Backward compat: old frontend code checks health.mongo.
         # Keep it as an alias so existing dashboards don't show "MongoDB Down"
         # when the backend is actually SQLite (which is healthy).
