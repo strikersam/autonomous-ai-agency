@@ -73,6 +73,7 @@ _REQUEUES_PER_PASS = 5
 _MESSAGES_PER_PASS = 5  # switching autonomy off must not send a hundred messages at once
 _GATE_SECONDS = 300  # one plan check can take three minutes; finished work must not wait for twenty of them
 _SCAN = 200
+_MAX_PAGES = 25
 _PR_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 
 _PLAN_PROMPT = (
@@ -493,12 +494,23 @@ async def _review_one(task: Task, workflow: TaskWorkflowService,
     return "failed", _fail(workflow, f"Could not be verified: {why}")
 
 
+async def _reviewable(store: TaskStore) -> list[Task]:
+    """Up to ``_SCAN`` finished tasks the agency may decide about, the newest first.
+
+    Reads on past those a person decides about: they stay in review and would hide older ones.
+    """
+    found: list[Task] = []
+    for n in range(_MAX_PAGES):
+        page = await store.list_all(status=TaskStatus.IN_REVIEW, limit=_SCAN, offset=n * _SCAN)
+        found += [t for t in page if not _unproven_spending(t) and (full_autonomy() or not _is_outward_facing(t))]
+        if not page or len(found) >= _SCAN:
+            break
+    return found[:_SCAN]
+
+
 async def _review_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
-    in_review = await store.list_all(status=TaskStatus.IN_REVIEW, limit=_SCAN)
     budget = {"runs": _RUN_CHECKS_PER_PASS, "requeues": _REQUEUES_PER_PASS}
-    for task in in_review:
-        if _unproven_spending(task) or (_is_outward_facing(task) and not full_autonomy()):
-            continue
+    for task in await _reviewable(store):
         try:
             decision = await _review_one(task, workflow, budget)
             if decision and await _save_if_unchanged(store, task, decision[1]):

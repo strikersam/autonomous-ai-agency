@@ -1159,6 +1159,7 @@ class TaskExecutionCoordinator:
 
         binding = await _runs.bind(self.store, task)
         spec: TaskSpec | None = None
+        handed_over = False
         try:
             agent = await self._resolve_agent(task)
 
@@ -1232,6 +1233,7 @@ class TaskExecutionCoordinator:
             import services.workflow_orchestrator as _wo
 
             _bypass_token = _wo._BYPASS.set(True)
+            handed_over = True
             try:
                 result, decision = await asyncio.wait_for(
                     _runs.guard(binding, self.runtime_manager.execute(spec)),
@@ -1364,7 +1366,7 @@ class TaskExecutionCoordinator:
                 except Exception:
                     pass
         finally:
-            if spec is not None and spec.started is False:
+            if not handed_over or spec is None or spec.started is False:
                 task.add_log("No runtime was given the task", event_type=_NOT_STARTED, actor="system:dispatcher",
                              task_status=task.status)
             if await self._reopened_meanwhile(binding, task):

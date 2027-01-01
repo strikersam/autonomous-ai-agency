@@ -309,3 +309,26 @@ async def test_a_purchase_named_by_an_agent_before_the_approval_runs_only_once(s
         assert rm.calls == approved_runs + 1
         workflow.retry(task, actor="system:dispatcher")
         await store.update(task)
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_failed_while_it_was_prepared_keeps_the_approval(store, workflow, monkeypatch):
+    from tasks import service
+
+    rm = _RecordingRuntimeManager()
+    task = await store.create(Task(owner_id="o@x.com", title="Buy a domain", agent_id="a", requires_approval=True))
+    workflow.approve_execution(task, actor="boss@x.com")
+    await store.update(task)
+
+    def broken(_text):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(service, "classify_domain", broken)
+        await _coordinator(store, rm).execute(task.task_id)
+    assert rm.calls == 0
+    task = await store.get(task.task_id)
+    workflow.retry(task, actor="system:dispatcher")
+    await store.update(task)
+    await _coordinator(store, rm).execute(task.task_id)
+    assert rm.calls == 1

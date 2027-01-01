@@ -493,7 +493,7 @@ class ImprovementLoop:
                 # The id says who filed it: a person's report may carry any title.
                 source, path = str(issue.get("issue_id", ""))[:3], issue.get("file_path")
                 if not path:
-                    if source in ("he_", "ops") and self._error_lapsed(issue):
+                    if source in ("he_", "ops") and issue["issue_id"] not in self._seen and self._error_lapsed(issue):
                         self.mark_resolved(issue["issue_id"])
                         self._close_heal(str(issue.get("title")))
                     continue

@@ -104,7 +104,7 @@ async def test_the_database_finds_the_same_tasks(tmp_path):
         for task in (mine, Task(owner_id="o", title="b", status=TaskStatus.FAILED, auto_retry_count=5),
                      Task(owner_id="o", title="c", status=TaskStatus.DONE), Task(owner_id="x", title="a")):
             await store.create(task)
-        assert [t.title for t in await store.list_failed(below_retries=5)] == ["a"]
+        assert [t.title async for t in store.failed_tasks(below_retries=5)] == ["a"]
         assert not await store.has_newer_copy(mine)
         await store.create(Task(owner_id="o", title="a"))
         assert await store.has_newer_copy(mine)
@@ -131,3 +131,13 @@ async def test_an_interrupted_task_is_found_however_its_time_is_stored(tmp_path,
             assert isinstance((await store.get_with_version(task.task_id))[1], str)
         assert await store.reconcile_stranded_tasks() == 0
         assert await store.reconcile_stranded_tasks(stale_threshold_s=-60) == 1
+
+
+async def test_a_page_of_invalid_records_does_not_end_the_search(tmp_path):
+    async with sqlite_pair(tmp_path) as (store, _):
+        for i in range(4):
+            task = await store.create(Task(owner_id="o", title=f"t{i}", status=TaskStatus.FAILED))
+            if i < 3:
+                await store._collection.update_one({"task_id": task.task_id}, {"$set": {"priority": "nonsense"}})
+                await store._collection.update_one({"task_id": task.task_id}, {"$set": {"updated_at": "2026-01-01"}})
+        assert [t.title async for t in store.failed_tasks(below_retries=5, page=2)] == ["t3"]

@@ -90,3 +90,13 @@ async def test_a_slow_reviewer_reaches_every_idea(store, monkeypatch):
     await ra.run_review_autopilot(store)
     await ra.run_review_autopilot(store)
     assert len(calls) == 4 and set(calls) == ideas
+
+
+async def test_purchases_that_wait_for_a_person_do_not_hide_older_work(store, autonomy, monkeypatch):
+    autonomy(True)
+    monkeypatch.setattr(ra, "_SCAN", 3)
+    older = await store.create(_in_review(result="I fixed it.", created_at=1.0))
+    for _ in range(7):
+        await store.create(_in_review(tags=["risk:spend"]))
+    await ra.run_review_autopilot(store)
+    assert (await store.get(older.task_id)).status is TaskStatus.IN_PROGRESS

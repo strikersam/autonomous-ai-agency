@@ -503,7 +503,8 @@ def test_a_gap_in_the_sandbox_is_still_not_the_agents_mistake(tmp_path, monkeypa
     ("poetry run pytest -q", True), ("bash -c 'pytest -q'", True), ("python3 -u -m pytest", True),
     ("./venv/bin/pytest tests", True), ("make test", True), ("make testdata", False),
     ("printf '%s\\n' 'example; pytest -x'", False), ('git commit -m "fix (pytest)"', False), ('TESTING="true" pytest', True),
-    ("cat pytest.ini", False), ("pip install pytest", False), ("ls tests", False), ("python3 -m pip list", False),
+    ('echo "$(pytest -q)"', True), ('echo "`pytest -q`"', True), ("bash -c  'pytest -q'", True), ("bash -lc 'pytest'", True),
+    ("echo '$(pytest -q)'", False), ("cat pytest.ini", False), ("pip install pytest", False), ("ls tests", False), ("python3 -m pip list", False),
 ])
 def test_the_agents_own_test_command_finds_the_project_packages(tmp_path, monkeypatch, cmd, installs):
     """2026-12-31: "verify all tests pass" failed for want of pytest and fastapi: only the later check installed them."""

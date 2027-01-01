@@ -115,7 +115,8 @@ def test_autonomy_tick_skips_a_task_the_dispatcher_holds(monkeypatch):
     import backend.server as server
     from tasks.models import Task
 
-    task = Task(owner_id="system", title="held by dispatcher")
+    task = Task(owner_id="system", title="held by dispatcher", pending_agent_run=True)
+    asked: list[str] = []
 
     class _Store:
         async def list_pending(self, limit=1):
@@ -131,10 +132,11 @@ def test_autonomy_tick_skips_a_task_the_dispatcher_holds(monkeypatch):
             raise AssertionError("the tick must not touch a task it did not claim")
 
     async def held(store, task_id):
-        return False
+        asked.append(task_id)
+        return None
 
     monkeypatch.setattr("tasks.store.get_task_store", lambda: _Store())
-    monkeypatch.setattr(service, "claim_task_run", held)
+    monkeypatch.setattr("tasks.service.claim_task_run_token", held)
     monkeypatch.setattr(server, "_anon_tick_last", {})
     # A cron-authenticated caller sees dispatch detail; anonymous output is redacted.
     monkeypatch.setenv("CRON_SECRET", "dummy-cron-secret")
@@ -144,7 +146,7 @@ def test_autonomy_tick_skips_a_task_the_dispatcher_holds(monkeypatch):
     assert body["dispatch"].get("task_id") == task.task_id, body
     assert body["dispatch"]["task_id"] == task.task_id
     assert body["dispatch"]["skipped"].startswith("task already running elsewhere")
-    assert body["dispatch"]["ran"] is False
+    assert body["dispatch"]["ran"] is False and asked == [task.task_id]
 
 
 @pytest.mark.anyio

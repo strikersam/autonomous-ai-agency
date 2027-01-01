@@ -398,3 +398,15 @@ def test_an_operational_failure_that_still_occurs_now_and_then_stays_listed(tmp_
     for _ in range(2):  # the time is kept with the entry
         loop._retire_solved_findings()
         assert [i["issue_id"] for i in loop.get_status()["active_issues"]] == [mine]
+
+
+def test_a_failure_that_occurs_during_the_check_is_not_retired(tmp_path: Path, monkeypatch):
+    from agent import self_healing
+
+    loop = ImprovementLoop(repo_root=tmp_path)
+    monkeypatch.setattr(self_healing, "get_self_healing_agent", lambda: None)
+    loop._register_issue(_logged_error("Recurring operational failure (9x in 60m): timeout", 900, "ops-abc"))
+    store_seen = loop._store_seen
+    monkeypatch.setattr(loop, "_store_seen", lambda: (store_seen(), loop.note_seen("ops-abc")))
+    loop._retire_solved_findings()
+    assert [i["issue_id"] for i in loop.get_status()["active_issues"]] == ["ops-abc"]

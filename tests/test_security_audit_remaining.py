@@ -72,7 +72,7 @@ def test_anonymous_autonomy_tick_redacts_task_identity(monkeypatch):
     from tasks import service
     from tasks.models import Task
 
-    task = Task(owner_id="alice@example.test", title="CONFIDENTIAL dummy merger plan")
+    task = Task(owner_id="alice@example.test", title="CONFIDENTIAL dummy merger plan", pending_agent_run=True)
 
     class _Store:
         async def list_pending(self, limit=1):
@@ -85,10 +85,10 @@ def test_anonymous_autonomy_tick_redacts_task_identity(monkeypatch):
             return task
 
     async def held(store, task_id):
-        return False
+        return None
 
     monkeypatch.setattr("tasks.store.get_task_store", lambda: _Store())
-    monkeypatch.setattr(service, "claim_task_run", held)
+    monkeypatch.setattr(service, "claim_task_run_token", held)
     monkeypatch.setattr(server, "_anon_tick_last", {})
     monkeypatch.delenv("CRON_SECRET", raising=False)
     monkeypatch.setenv("SELF_BOOTSTRAP_ENABLED", "true")

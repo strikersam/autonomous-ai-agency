@@ -26,8 +26,6 @@ RETRIED = "failed_task_retried"
 ACTOR = "system:reconciler"
 WAITS_S = (120.0, 600.0, 3600.0, 7200.0, 14400.0)
 _PER_PASS = 3
-_PAGE = 200
-_MAX_PAGES = 25
 
 
 def _failed_by_a_person(task: Task) -> bool:
@@ -48,17 +46,13 @@ def due(task: Task, now: float) -> bool:
 
 
 async def _find_due(store: TaskStore, cap: int, active: set[str], now: float) -> list[Task]:
-    """The tasks to queue in this pass. Reads on page by page: many failed tasks are never due."""
+    """The tasks to queue in this pass."""
     found: list[Task] = []
-    for page in range(_MAX_PAGES):
-        tasks = await store.list_failed(below_retries=cap, limit=_PAGE, offset=page * _PAGE)
-        for task in tasks:
-            if task.task_id not in active and due(task, now) and not await store.has_newer_copy(task):
-                found.append(task)
-                if len(found) == _PER_PASS:
-                    return found
-        if not tasks:
-            break
+    async for task in store.failed_tasks(below_retries=cap):
+        if task.task_id not in active and due(task, now) and not await store.has_newer_copy(task):
+            found.append(task)
+            if len(found) == _PER_PASS:
+                break
     return found
 
 

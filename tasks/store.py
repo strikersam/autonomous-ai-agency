@@ -11,7 +11,7 @@ import inspect
 import logging
 import os
 import time
-from typing import Any, Iterable
+from typing import Any, AsyncIterator, Iterable
 
 from pydantic import ValidationError
 
@@ -554,29 +554,35 @@ class TaskStore:
             docs = docs[:limit]
         return await _validate_tasks(docs)
 
-    async def list_failed(self, *, below_retries: int, limit: int = 200, offset: int = 0) -> list[Task]:
-        """FAILED tasks with fewer than *below_retries* automatic retries, the longest waiting first."""
-        if self._mode == "mongo":
-            cursor = self._collection.find(
-                {"status": TaskStatus.FAILED.value,
-                 "$or": [{"auto_retry_count": {"$lt": below_retries}}, {"auto_retry_count": {"$exists": False}}]},
-                {"_id": 0},
-            ).sort("updated_at", 1).skip(offset).limit(limit)
-            docs = await cursor.to_list(length=limit)
-        else:
+    async def failed_tasks(self, *, below_retries: int, page: int = 200, pages: int = 25) -> AsyncIterator[Task]:
+        """FAILED tasks with fewer than *below_retries* automatic retries, the longest waiting first.
+
+        Read page by page, because many of them are never due. Invalid records are skipped.
+        """
+        if self._mode != "mongo":
             docs = [d for d in self._mem.values() if d.get("status") == TaskStatus.FAILED.value
                     and int(d.get("auto_retry_count") or 0) < below_retries]
-            docs = sorted(docs, key=lambda d: _ts_to_float(d.get("updated_at", 0)))[offset: offset + limit]
-        return await _validate_tasks(docs)
+            for task in _validate_all(sorted(docs, key=lambda d: _ts_to_float(d.get("updated_at", 0)))):
+                yield task
+            return
+        query = {"status": TaskStatus.FAILED.value,
+                 "$or": [{"auto_retry_count": {"$lt": below_retries}}, {"auto_retry_count": {"$exists": False}}]}
+        for n in range(pages):
+            cursor = self._collection.find(query, {"_id": 0}).sort("updated_at", 1).skip(n * page).limit(page)
+            docs = await cursor.to_list(length=page)
+            for task in await _validate_tasks(docs):
+                yield task
+            if len(docs) < page:
+                return
 
     async def has_newer_copy(self, task: Task) -> bool:
         """Whether the same owner has a newer task with the same title for the same company."""
         if self._mode == "mongo":
             cursor = self._collection.find(
-                {"title": task.title, "owner_id": task.owner_id},
+                {"title": task.title, "owner_id": task.owner_id, "company_id": task.company_id},
                 {"_id": 0, "task_id": 1, "company_id": 1, "created_at": 1},
             )
-            docs = await cursor.to_list(length=1000)
+            docs = await cursor.to_list(length=None)
         else:
             docs = [d for d in self._mem.values()
                     if d.get("title") == task.title and d.get("owner_id") == task.owner_id]
