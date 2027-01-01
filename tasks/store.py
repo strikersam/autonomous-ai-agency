@@ -11,7 +11,7 @@ import inspect
 import logging
 import os
 import time
-from typing import Any, Iterable
+from typing import Any, AsyncIterator, Iterable
 
 from pydantic import ValidationError
 
@@ -482,8 +482,8 @@ class TaskStore:
     async def list_pending(self, *, limit: int = 50) -> list[Task]:
         """Return tasks queued for agent execution, highest-priority first.
 
-        Ordered by priority (urgent > high > medium > low), then oldest-updated
-        within a priority. The dispatcher pulls the front of this list (often
+        Ordered by priority (urgent > high > medium > low), then half-done work, then
+        tasks of a sprint, then oldest-updated. The dispatcher pulls the front of this list (often
         ``limit=1``), so ordering *is* the scheduling policy: with a pure
         ``updated_at`` sort, a freshly materialized HIGH-priority portfolio
         initiative queued behind the entire older backlog and was picked up last.
@@ -524,6 +524,7 @@ class TaskStore:
             -_priority_rank(d.get("priority")),
             # Finish what is half done first: behind a long queue its saved steps go stale.
             not is_continuation(d),
+            not d.get("sprint_id"),  # planned work before the rest (agents/sprint_planner.py)
             _ts_to_float(d.get("updated_at", d.get("created_at", 0))),
         ))
         # Fill up past unreadable records, or a few of them at the front would hold every slot.
@@ -552,6 +553,41 @@ class TaskStore:
             docs.sort(key=lambda d: _ts_to_float(d.get("updated_at", d.get("created_at", 0))))
             docs = docs[:limit]
         return await _validate_tasks(docs)
+
+    async def failed_tasks(self, *, below_retries: int, page: int = 200, pages: int = 25) -> AsyncIterator[Task]:
+        """FAILED tasks with fewer than *below_retries* automatic retries, the longest waiting first.
+
+        Read page by page, because many of them are never due. Invalid records are skipped.
+        """
+        if self._mode != "mongo":
+            docs = [d for d in self._mem.values() if d.get("status") == TaskStatus.FAILED.value
+                    and int(d.get("auto_retry_count") or 0) < below_retries]
+            for task in _validate_all(sorted(docs, key=lambda d: _ts_to_float(d.get("updated_at", 0)))):
+                yield task
+            return
+        query = {"status": TaskStatus.FAILED.value,
+                 "$or": [{"auto_retry_count": {"$lt": below_retries}}, {"auto_retry_count": {"$exists": False}}]}
+        for n in range(pages):
+            cursor = self._collection.find(query, {"_id": 0}).sort("updated_at", 1).skip(n * page).limit(page)
+            docs = await cursor.to_list(length=page)
+            for task in await _validate_tasks(docs):
+                yield task
+            if len(docs) < page:
+                return
+
+    async def has_newer_copy(self, task: Task) -> bool:
+        """Whether the same owner has a newer task with the same title for the same company."""
+        if self._mode == "mongo":
+            cursor = self._collection.find(
+                {"title": task.title, "owner_id": task.owner_id, "company_id": task.company_id},
+                {"_id": 0, "task_id": 1, "company_id": 1, "created_at": 1},
+            )
+            docs = await cursor.to_list(length=None)
+        else:
+            docs = [d for d in self._mem.values()
+                    if d.get("title") == task.title and d.get("owner_id") == task.owner_id]
+        return any(d.get("company_id") == task.company_id and d.get("task_id") != task.task_id
+                   and _ts_to_float(d.get("created_at", 0)) > _ts_to_float(task.created_at) for d in docs)
 
     async def count_by_agent(
         self,
@@ -635,6 +671,34 @@ class TaskStore:
             s = v.get("status", "todo")
             counts[s] = counts.get(s, 0) + 1
         return counts
+
+    async def count_queued(self, owner_id: str | None = None) -> int:
+        """In progress tasks that wait for an agent (sent back for rework, approved, reopened).
+
+        They keep the status ``in_progress`` until an agent takes them. Tasks at the approval
+        gate wait too. Same owners as :meth:`count_for_user` (``None`` = every owner).
+        """
+        query: dict[str, Any] = {
+            "status": TaskStatus.IN_PROGRESS.value,
+            "rerun_requested": {"$ne": True},
+            "$or": [
+                {"pending_agent_run": True},
+                {"requires_approval": True, "execution_approved": {"$ne": True}},
+            ],
+        }
+        owners = None if owner_id is None else [owner_id, _AGENCY_OWNER_ID]
+        if owners is not None:
+            query["owner_id"] = {"$in": owners}
+        if self._mode == "mongo":
+            return await self._collection.count_documents(query)
+        return sum(
+            1 for v in self._mem.values()
+            if v.get("status") == TaskStatus.IN_PROGRESS.value
+            and not v.get("rerun_requested")
+            and (v.get("pending_agent_run") is True
+                 or (v.get("requires_approval") and not v.get("execution_approved")))
+            and (owners is None or v.get("owner_id") in owners)
+        )
 
     async def get_due_soon(self, within_hours: int = 24) -> list[Task]:
         """Return tasks due within the next N hours (any user)."""
@@ -756,7 +820,6 @@ class TaskStore:
                     "status": TaskStatus.IN_PROGRESS.value,
                     "pending_agent_run": False,
                     "waiting_on_children": {"$ne": True},
-                    "updated_at": {"$lt": cutoff},
                     "$or": [
                         {"requires_approval": {"$ne": True}},
                         {"execution_approved": True},
@@ -764,7 +827,8 @@ class TaskStore:
                 },
                 {"_id": 0},
             )
-            stranded = await cursor.to_list(length=500)
+            # Compared here: updated_at is stored as a number or as text, and a query handles only one.
+            stranded = [d for d in await cursor.to_list(length=500) if _ts_to_float(d.get("updated_at", 0)) < cutoff]
         else:
             stranded = [
                 v for v in self._mem.values()
@@ -863,76 +927,10 @@ class TaskStore:
             reconciled += 1
             log.info("Reconciler: re-queued unqueued TODO task %s", task_id)
 
-        # Third pass (PR #923): FAILED tasks that haven't exceeded the auto-retry
-        # cap. Previously, once a task hit FAILED status it was permanently stuck
-        # (pending_agent_run=False, never picked up by the dispatcher). This meant
-        # every transient failure (LLM timeout, NVIDIA 410, brain connection error
-        # that slipped through) permanently killed the task. Now we re-queue FAILED
-        # tasks that are under the retry cap so they get another chance after the
-        # backend recovers. Tasks that have hit the cap stay FAILED (operator must
-        # manually re-queue or delete them).
-        #
-        # PR #936: MIN_RETRY_AGE_S gate — don't re-queue a FAILED task until it
-        # has been FAILED for at least 120s. Without this gate, the reconciler
-        # re-queues failed tasks instantly, the dispatcher picks them up, they
-        # fail again (e.g. brain is down), and the cycle repeats every few
-        # seconds — saturating the CPU and making login time out. The 120s
-        # cooldown gives the brain/provider time to recover between retries.
-        import time as _retry_time
-        MIN_RETRY_AGE_S = 120
-        now_s = _retry_time.time()
+        # Third pass: FAILED tasks get another chance, with growing waits and up to the cap.
+        from tasks.failed_retry import retry_failed_tasks
 
-        if self._mode == "mongo":
-            cursor = self._collection.find(
-                {"status": TaskStatus.FAILED.value},
-                {"_id": 0},
-            )
-            failed_docs = await cursor.to_list(length=500)
-        else:
-            failed_docs = [
-                v for v in self._mem.values()
-                if v.get("status") == TaskStatus.FAILED.value
-            ]
-
-        for doc in failed_docs:
-            task_id = doc.get("task_id") or doc.get("_id")
-            if not task_id or task_id in active:
-                continue
-            retry_count = int(doc.get("auto_retry_count") or 0)
-            if retry_count >= auto_retry_cap:
-                continue  # at cap — leave FAILED, operator must intervene
-
-            # Age gate: don't re-queue a FAILED task until it has cooled down.
-            # This breaks the fail → re-queue → fail → re-queue hot loop that
-            # saturates the CPU when the brain is down.
-            updated_at = doc.get("updated_at")
-            if updated_at is not None:
-                # Normalise: updated_at may be a float timestamp OR an ISO 8601
-                # datetime string (depending on which code path wrote it). The
-                # raw doc comes from Mongo/sqlite before the Task model's
-                # _coerce_ts validator runs, so we must handle both here.
-                age_s = now_s - _ts_to_float(updated_at)
-                # Back off with each retry (2 min, 4, 8, … capped at 4 h).
-                if age_s < min(MIN_RETRY_AGE_S * 2 ** retry_count, 4 * 3600):
-                    continue  # too soon — let the brain recover first
-
-            task = _readable(doc)
-            if task is None:
-                continue
-            task.status = TaskStatus.TODO
-            task.pending_agent_run = True
-            # Count the retry, or the cap above never trips: production re-ran
-            # the same two FAILED tasks every ~10 min at "retry 0/5" (2026-10-04).
-            task.auto_retry_count = retry_count + 1
-            task.add_log(
-                f"Task re-queued by reconciler (was FAILED, auto_retry_count={retry_count} < cap={auto_retry_cap})",
-                event_type="reconciled",
-                actor="system:reconciler",
-                task_status=TaskStatus.TODO,
-            )
-            await self.update(task)
-            reconciled += 1
-            log.info("Reconciler: re-queued FAILED task %s (retry %d/%d)", task_id, retry_count, auto_retry_cap)
+        reconciled += await retry_failed_tasks(self, cap=auto_retry_cap, active=active)
 
         if reconciled:
             log.info("Reconciler: reset %d stranded task(s) to TODO/pending", reconciled)

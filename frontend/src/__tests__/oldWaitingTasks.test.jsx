@@ -6,7 +6,7 @@
  * said nothing needed the operator.
  */
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('../api', () => ({
   __esModule: true,
@@ -25,20 +25,21 @@ import * as api from '../api';
 import { clearSafeDataCache } from '../v5/hooks/useSafeData';
 import { DashboardScreen } from '../v5/screens/DashboardScreen';
 import TaskBoardScreen from '../v5/screens/TaskBoardScreen';
+import TaskDetailPanel from '../v5/screens/TaskDetailPanel';
 import { mergeTaskPages } from '../v5/taskPages';
 
 const task = (id, status, created_at, more = {}) => (
   { task_id: id, title: `Task ${id}`, status, priority: 'medium', created_at, updated_at: created_at, ...more });
 
 /** A backend with more tasks than one page: the newest page holds only closed ones. */
-function serve(all, newest, { gated = [], fail = [], counts: extra = {} } = {}) {
+function serve(all, newest, { gated = [], fail = [], counts: extra = {}, automatic } = {}) {
   const counts = {};
   all.forEach((t) => { counts[t.status] = (counts[t.status] || 0) + 1; });
   Object.assign(counts, extra);
   api.API.get.mockImplementation((url) => {
     if (fail.some((part) => url.includes(part))) return Promise.reject(new Error('boom'));
     const { pathname, searchParams } = new URL(url, 'http://x');
-    if (pathname === '/api/tasks/counts') return Promise.resolve({ data: { counts, awaiting_approval: {} } });
+    if (pathname === '/api/tasks/counts') return Promise.resolve({ data: { counts, awaiting_approval: {}, agency_reviews: automatic } });
     if (pathname === '/api/tasks/awaiting-approval') return Promise.resolve({ data: { tasks: gated } });
     if (pathname === '/api/health') return Promise.resolve({ data: { status: 'ok' } });
     if (pathname !== '/api/tasks/') return Promise.resolve({ data: {} });
@@ -57,6 +58,25 @@ test('the board shows an old task in review and approves it', async () => {
   render(<TaskBoardScreen />);
   fireEvent.click(await screen.findByText(/Approve & release/));
   await waitFor(() => expect(api.updateTask).toHaveBeenCalledWith('old', { status: 'done' }));
+});
+
+test('work the agency checks itself asks nothing of a person', async () => {
+  serve([task('mine', 'in_review', 2, { review_by: 'person' }), task('auto', 'in_review', 1, { review_by: 'agency' })], closed);
+  render(<TaskBoardScreen />);
+  expect(await screen.findByText(/Being checked automatically/)).toBeTruthy();
+  expect(screen.getAllByText(/Approve & release/)).toHaveLength(1);
+  cleanup();
+  render(<DashboardScreen />);
+  expect(await screen.findByText('Task mine')).toBeTruthy();
+  expect(screen.queryByText('Task auto')).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent(/1 thing|One thing/);
+});
+
+test('Home asks for nothing when the agency checks more tasks than one page holds', async () => {
+  const auto = Array.from({ length: 200 }, (_, i) => task(`a${i}`, 'in_review', i, { review_by: 'agency' }));
+  serve(auto, closed, { counts: { in_review: 300 }, automatic: 300 });
+  render(<DashboardScreen />);
+  expect(await screen.findByText(/Nothing needs you right now/)).toBeTruthy();
 });
 
 test.each(['needs_clarification', 'blocked', 'todo', 'in_progress', 'done', 'failed'])('the board shows an old %s task', async (status) => {
@@ -136,6 +156,61 @@ test('an approval the server refuses as unknown is not silent', async () => {
   render(<TaskBoardScreen />);
   fireEvent.click(await screen.findByText(/Approve & release/));
   expect(await screen.findByText(/Not approved/)).toBeTruthy();
+});
+
+describe('tasks in line for an agent are not shown as running', () => {
+  const lane = (label) => screen.getByText(label, { selector: 'span' }).closest('div[style*="min-width"]');
+  const reworked = task('reworked', 'in_progress', 2, { pending_agent_run: true });
+  const running = task('running', 'in_progress', 1, { pending_agent_run: false });
+
+  test.each([['with', 29, '29', '3'], ['without', undefined, '1', '31']])('%s the total from the server', async (_, queued, waiting, active) => {
+    serve([reworked, running], closed, { counts: { in_progress: 32 } });
+    const real = api.API.get.getMockImplementation();
+    api.API.get.mockImplementation((url) => real(url).then((r) => (
+      url === '/api/tasks/counts' ? { data: { ...r.data, queued } } : r)));
+    render(<TaskBoardScreen />);
+    await screen.findByText('Task reworked');
+    await waitFor(() => expect(within(lane('Waiting')).getByText(waiting)).toBeTruthy());
+    expect(within(lane('Waiting')).getByText('Task reworked')).toBeTruthy();
+    expect(within(lane('Waiting')).queryByText('Task running')).toBeNull();
+    expect(within(lane('Running')).getByText('Task running')).toBeTruthy();
+    expect(within(lane('Running')).getByText(active)).toBeTruthy();
+  });
+
+  test('a running task that runs again after stays under Running; a gated one waits', async () => {
+    serve([{ ...running, pending_agent_run: true, rerun_requested: true },
+      task('parked', 'in_progress', 3, { requires_approval: true })], closed);
+    render(<TaskBoardScreen />);
+    await screen.findByText('Task running');
+    expect(within(lane('Running')).getByText('Task running')).toBeTruthy();
+    expect(within(lane('Waiting')).getByText('Task parked')).toBeTruthy();
+  });
+
+  test('the task details say it too', async () => {
+    api.getTask.mockResolvedValueOnce({ data: { task: reworked } });
+    render(<TaskDetailPanel taskId="reworked" onClose={() => {}} />);
+    expect(await screen.findByText('waiting for an agent')).toBeTruthy();
+  });
+
+  test.each([['with', 29, 29, 3], ['without', undefined, 1, 31]])('the chart on Home says it %s the total from the server', async (_, queued, waiting, active) => {
+    serve([reworked, running], closed, { counts: { in_progress: 32 } });
+    const real = api.API.get.getMockImplementation();
+    api.API.get.mockImplementation((url) => real(url).then((r) => (
+      url === '/api/tasks/counts' ? { data: { ...r.data, queued } } : r)));
+    render(<DashboardScreen />);
+    const count = (label) => Number(screen.getByText(label).parentElement.textContent.match(/\d+/)[0]);
+    await waitFor(() => expect(count(/Waiting for an agent/)).toBe(waiting));
+    expect(count(/^Running/)).toBe(active);
+  });
+
+  test('a filter keeps them apart too', async () => {
+    serve([{ ...reworked, priority: 'urgent' }, running], closed);
+    render(<TaskBoardScreen />);
+    await screen.findByText('Task reworked');
+    fireEvent.click(screen.getByText('urgent', { selector: 'button' }));
+    expect(within(lane('Waiting')).getByText('Task reworked')).toBeTruthy();
+    expect(within(lane('Running')).getByText('Empty')).toBeTruthy();
+  });
 });
 
 test('the board never asks for the big page of mixed tasks', async () => {

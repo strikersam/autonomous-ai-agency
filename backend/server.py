@@ -80,7 +80,6 @@ from router import get_router as _get_model_router
 from runtimes.manager import get_runtime_manager
 from schedules import schedules_router
 from tasks.api import task_router
-from tasks.approval_notice import notify_if_held
 from tasks.store import TaskStore, get_task_store, set_task_store
 from setup import setup_router
 from activation_api import activation_router
@@ -8494,87 +8493,13 @@ async def _autonomy_bg_cycle():
         # ── Task dispatch ──
         dispatch_status: dict[str, object] = {"ran": False}
         if os.environ.get("SELF_BOOTSTRAP_ENABLED", "true").strip().lower() in ("true", "1", "yes"):
-            import asyncio as _aio_wait
-            await _aio_wait.sleep(1.0)
             try:
+                from tasks.heartbeat import run_next_task
+                from tasks.service import _brain_is_configured
                 from tasks.store import get_task_store
-                from tasks.service import TaskExecutionCoordinator
-                store = get_task_store()
-                pending = await store.list_pending(limit=1)
-                if not pending:
-                    try:
-                        from tasks.issue_intake import create_task_from_oldest_open_issue
-                        _task, _status = await create_task_from_oldest_open_issue(
-                            store=store, timeout=15
-                        )
-                        dispatch_status.update(_status)
-                        if _task:
-                            import asyncio as _aio_sync
-                            await _aio_sync.sleep(0.5)
-                            pending = await store.list_pending(limit=1)
-                    except Exception as exc:
-                        dispatch_status["direct_task_error"] = str(exc)[:100]
-                if pending:
-                    task_id = pending[0].task_id
-                    dispatch_status["task_id"] = task_id
-                    dispatch_status["task_title"] = pending[0].title[:60]
-                    dispatch_status["pending_agent_run"] = pending[0].pending_agent_run
-                    try:
-                        from tasks.service import _brain_is_configured
-                        dispatch_status["brain_configured"] = await _brain_is_configured()
-                    except Exception as exc:
-                        dispatch_status["brain_configured"] = f"error: {exc}"[:100]
-                    try:
-                        from runtimes.base import TaskSpec
-                        from runtimes.adapters.internal_agent import InternalAgentAdapter
-                        import services.workflow_orchestrator as _wo
-                        task = pending[0]
-                        task.status = "in_progress"
-                        task.pending_agent_run = False
-                        await store.update(task)
-                        spec = TaskSpec(
-                            task_id=task_id,
-                            instruction=task.prompt or task.title,
-                            task_type=task.task_type or "general",
-                            workspace_path=str(ROOT_DIR),
-                            context={"owner_id": task.owner_id, "title": task.title},
-                        )
-                        _bypass_token = _wo._BYPASS.set(True)
-                        try:
-                            adapter = InternalAgentAdapter({"workspace_root": str(ROOT_DIR)})
-                            import asyncio as _aio2
-                            result, decision = await _aio2.wait_for(
-                                adapter.execute(spec), timeout=30.0
-                            )
-                        finally:
-                            _wo._BYPASS.reset(_bypass_token)
-                        task.result = result.output
-                        if result.success:
-                            # Cleared first: a verification FAIL sets the defects as the error.
-                            task.error_message = None
-                            from tasks.verification import settle_success
-                            settle_success(task, (result.metadata or {}).get("raw_result"), actor="runtime:internal_agent")
-                        else:
-                            task.status = "failed"
-                            task.error_message = "Execution failed"
-                        await store.update(task)
-                        notify_if_held(task)
-                        dispatch_status["ran"] = True
-                        dispatch_status["result_status"] = task.status
-                        dispatch_status["result_error"] = (task.error_message or "")[:100]
-                    except Exception as exc:
-                        dispatch_status["ran"] = False
-                        dispatch_status["error"] = str(exc)[:200]
-                        try:
-                            task = await store.get(task_id)
-                            if task:
-                                task.status = "failed"
-                                task.error_message = str(exc)[:500]
-                                await store.update(task)
-                        except Exception:
-                            pass
-                else:
-                    dispatch_status["pending_count"] = 0
+                dispatch_status = await run_next_task(get_task_store(), workspace_root=str(ROOT_DIR), wait_s=30.0,
+                                                      intake_timeout_s=15)
+                dispatch_status["brain_configured"] = await _brain_is_configured()
             except Exception as exc:
                 dispatch_status["error"] = str(exc)[:200]
         _autonomy_dispatch_cache = dispatch_status
@@ -9093,17 +9018,13 @@ async def self_heal_stats(user: dict = Depends(get_current_user)) -> dict[str, o
 
 @app.get("/api/autonomy/tick")
 async def autonomy_tick(request: Request) -> dict[str, object]:
-    """Execute ONE pending task synchronously. Called by the cron workflow every 2 min.
+    """Run ONE pending task. Called by the workflow autonomous-cycle.yml.
 
     This is the agency's execution heartbeat. It:
     1. Fires the CEO cycle (background — fast)
     2. Picks up the oldest pending task
-    3. Executes it via InternalAgentAdapter (NVIDIA NIM) with a 20s timeout
-    4. Returns the result
-
-    Unlike /api/autonomy/status, this endpoint BLOCKS until the task
-    completes (or times out at 20s). The cron workflow is designed to
-    wait for this.
+    3. Runs it like the dispatcher does, approval gate included (tasks/heartbeat.py)
+    4. Returns the result, or "running" when it takes longer than AGENCY_TASK_TIMEOUT_SEC
     """
     import datetime
     result: dict[str, object] = {
@@ -9226,113 +9147,17 @@ async def autonomy_tick(request: Request) -> dict[str, object]:
         result["requeue_error"] = str(exc)[:100]
     result["requeued"] = requeued
 
-    # 2. Pick up the oldest pending task and execute it synchronously
+    # 2. Run one waiting task, through the same approval gate as the dispatcher
     if os.environ.get("SELF_BOOTSTRAP_ENABLED", "true").strip().lower() not in ("true", "1", "yes"):
         result["dispatch"] = {"skipped": "SELF_BOOTSTRAP_ENABLED=false"}
         return result
 
     try:
+        from tasks.heartbeat import run_next_task
         from tasks.store import get_task_store
-        store = get_task_store()
-        pending = await store.list_pending(limit=1)
-
-        # If no pending tasks, create one from the oldest GitHub issue
-        if not pending:
-            try:
-                from tasks.issue_intake import create_task_from_oldest_open_issue
-                _task, _status = await create_task_from_oldest_open_issue(
-                    store=store, timeout=10
-                )
-                result["dispatch"].update(_status)
-                if _task:
-                    await asyncio.sleep(0.3)
-                    pending = await store.list_pending(limit=1)
-            except Exception as exc:
-                result["dispatch"]["direct_task_error"] = str(exc)[:100]
-
-        # Execute the pending task synchronously with a 20s timeout
-        if pending:
-            task_id = pending[0].task_id
-            result["dispatch"]["task_id"] = task_id
-            result["dispatch"]["task_title"] = pending[0].title[:60]
-
-            # Same claim as TaskExecutionCoordinator.execute(): without it this tick
-            # and the dispatcher could run the same task at the same time.
-            from tasks.run_lease import claim_task_run, release_task_run
-            from packages.runs import task_binding as _runs
-            from packages.runs.models import RunState as _RunState
-            if not await claim_task_run(store, task_id):
-                result["dispatch"]["ran"] = False
-                result["dispatch"]["skipped"] = "task already running elsewhere"
-            else:
-                # Same durable binding as the coordinator: heartbeat, run record, fencing.
-                binding = await _runs.bind(store, pending[0], actor="system:autonomy_tick")
-                _final = pending[0]
-                try:
-                    try:
-                        from runtimes.base import TaskSpec
-                        from runtimes.adapters.internal_agent import InternalAgentAdapter
-                        import services.workflow_orchestrator as _wo
-                        task = pending[0]
-                        task.status = "in_progress"
-                        task.pending_agent_run = False
-                        await store.update(task)
-                        await _runs.mark(binding, _RunState.RUNNING)
-
-                        spec = TaskSpec(
-                            task_id=task_id,
-                            instruction=task.prompt or task.title,
-                            task_type=task.task_type or "general",
-                            workspace_path=str(ROOT_DIR),
-                            context={"owner_id": task.owner_id, "title": task.title},
-                        )
-                        _bypass_token = _wo._BYPASS.set(True)
-                        try:
-                            adapter = InternalAgentAdapter({"workspace_root": str(ROOT_DIR)})
-                            exec_result, decision = await asyncio.wait_for(
-                                _runs.guard(binding, adapter.execute(spec)), timeout=float(os.environ.get("AGENCY_TASK_TIMEOUT_SEC", "40"))
-                            )
-                            task.result = exec_result.output
-                            if exec_result.success:
-                                # Cleared first: a verification FAIL sets the defects as the error.
-                                task.error_message = None
-                                from tasks.verification import settle_success
-                                settle_success(task, (exec_result.metadata or {}).get("raw_result"), actor="runtime:internal_agent")
-                            else:
-                                task.status = "failed"
-                                task.error_message = "Execution failed"
-                            if await _runs.settle(store, binding, task):
-                                notify_if_held(task)
-                            result["dispatch"]["ran"] = True
-                            result["dispatch"]["result_status"] = task.status
-                            result["dispatch"]["result_error"] = (task.error_message or "")[:100]
-                        except asyncio.TimeoutError:
-                            result["dispatch"]["ran"] = False
-                            result["dispatch"]["result_status"] = "timeout"
-                            result["dispatch"]["error"] = "Task timed out (20s) — will retry next cycle"
-                            task.status = "todo"
-                            task.pending_agent_run = True
-                            await _runs.settle(store, binding, task)
-                        finally:
-                            _wo._BYPASS.reset(_bypass_token)
-                    except Exception as exc:
-                        result["dispatch"]["ran"] = False
-                        result["dispatch"]["error"] = str(exc)[:200]
-                        try:
-                            task = await store.get(task_id)
-                            if task:
-                                task.status = "failed"
-                                task.error_message = str(exc)[:500]
-                                _final = task
-                                await _runs.settle(store, binding, task)
-                        except Exception:
-                            pass
-                finally:
-                    await _runs.unbind(binding, _final)
-                    await release_task_run(store, task_id)
-        else:
-            result["dispatch"]["pending_count"] = 0
-            result["dispatch"]["ran"] = False
+        result["dispatch"] = await run_next_task(
+            get_task_store(), workspace_root=str(ROOT_DIR), intake_timeout_s=10,
+            wait_s=float(os.environ.get("AGENCY_TASK_TIMEOUT_SEC", "40")))
     except Exception as exc:
         result["dispatch"]["error"] = str(exc)[:200]
 

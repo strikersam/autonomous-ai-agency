@@ -2362,6 +2362,9 @@ class AgentRunner:
         if tool == "run_command":
             if self._mcp is not None:
                 try:
+                    from agent.empirical_verify import prepare_test_command
+
+                    await prepare_test_command(self._mcp, str(args.get("cmd", "")))
                     return await self._mcp.call_tool("run_command", args)
                 except MCPUnavailableError:
                     pass
