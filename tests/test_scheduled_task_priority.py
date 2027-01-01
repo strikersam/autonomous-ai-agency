@@ -16,7 +16,7 @@ def _job(name: str, tags: list[str]) -> SimpleNamespace:
 
 @pytest.mark.parametrize("tags, expected", [
     (["agency", "priority-1"], TaskPriority.HIGH), (["priority-2"], TaskPriority.HIGH),
-    (["priority-3"], TaskPriority.MEDIUM), (["priority-8"], TaskPriority.MEDIUM),
+    (["priority-0"], TaskPriority.MEDIUM), (["priority-3"], TaskPriority.MEDIUM), (["priority-8"], TaskPriority.MEDIUM),
     ([], TaskPriority.MEDIUM), (["priority-high"], TaskPriority.MEDIUM), (["priority-"], TaskPriority.MEDIUM),
 ])
 async def test_the_rank_becomes_the_task_priority(tags, expected):

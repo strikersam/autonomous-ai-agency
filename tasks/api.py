@@ -251,6 +251,9 @@ async def create_task(body: TaskCreateRequest, request: Request, user: Any = Dep
     return {"task": task.as_dict()}
 
 
+_ALL_IN_REVIEW = 10_000
+
+
 def _reviewer(task: Task) -> dict[str, str]:
     """Who decides about finished work: ``review_by`` is "agency" when nobody has to approve it."""
     if task.status is not TaskStatus.IN_REVIEW:
@@ -325,6 +328,14 @@ async def list_tasks(
     return {"tasks": [_listed(task) for task in tasks]}
 
 
+async def _count_agency_reviews(store: TaskStore, owner_id: str | None) -> int:
+    from tasks.review_autopilot import agency_reviews
+
+    wanted: dict[str, Any] = {"status": TaskStatus.IN_REVIEW, "limit": _ALL_IN_REVIEW, "include_log": False}
+    tasks = await (store.list_all(**wanted) if owner_id is None else store.list_for_user(owner_id, **wanted))
+    return sum(agency_reviews(task) for task in tasks)
+
+
 @task_router.get("/counts")
 async def task_counts(request: Request, user: Any = Depends(_current_user)) -> dict[str, Any]:
     """Tasks per status, over the same set ``GET /`` lists (admins: every owner).
@@ -333,7 +344,8 @@ async def task_counts(request: Request, user: Any = Depends(_current_user)) -> d
     they are not capped at the page size. ``awaiting_approval`` counts, per
     status, the tasks at the pre-execution gate (uncapped, unlike
     ``/awaiting-approval``), so views can move them out of their status.
-    ``queued`` is how many of the ``in_progress`` tasks still wait for an agent.
+    ``queued`` is how many of the ``in_progress`` tasks still wait for an agent,
+    ``agency_reviews`` how many ``in_review`` ones the agency decides about itself.
     """
     is_admin = _is_admin(user)
     owner_id = _user_id(user)
@@ -350,7 +362,8 @@ async def task_counts(request: Request, user: Any = Depends(_current_user)) -> d
         gated = await store.count_awaiting_approval(None if is_admin else owner_id)
         waiting = await store.count_queued(None if is_admin else owner_id)
         queued = max(0, waiting - gated.get(TaskStatus.IN_PROGRESS.value, 0))
-        body = {"counts": counts, "awaiting_approval": gated, "queued": queued}
+        body = {"counts": counts, "awaiting_approval": gated, "queued": queued,
+                "agency_reviews": await _count_agency_reviews(store, None if is_admin else owner_id)}
         _COUNTS_CACHE[cache_key] = {"body": body, "ts": time.monotonic()}
         _evict_stale(_COUNTS_CACHE, _COUNTS_CACHE_TTL)
         return body

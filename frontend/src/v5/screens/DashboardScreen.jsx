@@ -604,9 +604,9 @@ function DashboardScreen({ onNavigate } = {}) {
   const lists = listState(states, ['tasks', 'gated', ...Object.keys(OPEN_PAGES)]);
   // The lists are capped; the totals per status are not.
   const waitingTotal = React.useMemo(() => {
-    const { counts, awaiting_approval: gatedBy } = data.taskCounts || {};
+    const { counts, awaiting_approval: gatedBy, agency_reviews: automatic } = data.taskCounts || {};
     const total = ['in_review', 'needs_clarification', 'blocked'].reduce((n, s) => n + (Number(counts?.[s]) || 0), 0)
-      + Object.values(gatedBy || {}).reduce((n, v) => n + (Number(v) || 0), 0) - boardTasks.filter(agencyReviews).length;
+      + Object.values(gatedBy || {}).reduce((n, v) => n + (Number(v) || 0), 0) - (automatic ?? boardTasks.filter(agencyReviews).length);
     return Math.max(total, needsYou.length);
   }, [data.taskCounts, needsYou, boardTasks]);
   const more = waitingTotal - Math.min(needsYou.length, NEEDS_SHOWN);

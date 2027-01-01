@@ -502,6 +502,7 @@ def test_a_gap_in_the_sandbox_is_still_not_the_agents_mistake(tmp_path, monkeypa
     ("timeout 600 pytest -x", True), ("python -m unittest", True),
     ("poetry run pytest -q", True), ("bash -c 'pytest -q'", True), ("python3 -u -m pytest", True),
     ("./venv/bin/pytest tests", True), ("make test", True), ("make testdata", False),
+    ("printf '%s\\n' 'example; pytest -x'", False), ('git commit -m "fix (pytest)"', False), ('TESTING="true" pytest', True),
     ("cat pytest.ini", False), ("pip install pytest", False), ("ls tests", False), ("python3 -m pip list", False),
 ])
 def test_the_agents_own_test_command_finds_the_project_packages(tmp_path, monkeypatch, cmd, installs):
@@ -511,9 +512,10 @@ def test_the_agents_own_test_command_finds_the_project_packages(tmp_path, monkey
     for _ in range(2):
         asyncio.run(runner._dispatch_tool_unguarded("run_command", {"cmd": cmd}))
     ran = runner._mcp.cmds
-    installed = [i for i, c in enumerate(ran) if "-r $f" in c or "pytest --version" in c]
-    assert len(installed) == (2 if installs else 0)  # packages and pytest, once per sandbox
-    assert ran.count(cmd) == 2 and all(i < ran.index(cmd) for i in installed)
+    assert ran.count(cmd) == 2
+    for setup in ("-r $f", "pytest --version"):  # the project's packages and pytest, each once per sandbox
+        at = [i for i, c in enumerate(ran) if setup in c]
+        assert len(at) == int(installs) and all(i < ran.index(cmd) for i in at)
 
 
 def test_a_failed_install_does_not_stop_the_command(tmp_path, monkeypatch):

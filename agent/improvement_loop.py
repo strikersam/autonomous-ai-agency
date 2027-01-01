@@ -240,6 +240,7 @@ class ImprovementLoop:
         issues instead of maintaining a second issue pipeline. Returns False
         if the issue (by title) is already tracked.
         """
+        self._note_seen_again(issue)
         if not self._filter_new_issues([issue]):
             return False
         self._register_issue(issue)
@@ -498,7 +499,9 @@ class ImprovementLoop:
         from agent.self_healing import get_self_healing_agent
 
         healer = get_self_healing_agent()
-        seen = max(str(issue.get("detected_at") or ""), healer.last_seen(title) if healer else "")
+        # Operational failures never reach the healer; each new report of one sets last_seen_at.
+        seen = max(str(issue.get("detected_at") or ""), str(issue.get("last_seen_at") or ""),
+                   healer.last_seen(title) if healer else "")
         oldest = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - _LOG_REPORT_HOURS * 3600))
         return bool(seen) and seen < oldest
 
@@ -569,6 +572,17 @@ class ImprovementLoop:
         with self._lock:
             known = {i.get("title") for i in self._state.active_issues}
         return [i for i in issues if i.title not in known]
+
+    def _note_seen_again(self, issue: DetectedIssue) -> None:
+        """Remember when a listed problem was last reported (at most hourly), so it is not retired as gone."""
+        hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
+        with self._lock:
+            same = [i for i in self._state.active_issues if str(i.get("last_seen_at") or "") < hour_ago
+                    and (i.get("issue_id") == issue.issue_id or i.get("title") == issue.title)]
+            for known in same:
+                known["last_seen_at"] = issue.detected_at
+            if same:
+                self._save_state()
 
     def _register_issue(self, issue: DetectedIssue) -> None:
         with self._lock:

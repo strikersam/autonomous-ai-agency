@@ -32,14 +32,14 @@ const task = (id, status, created_at, more = {}) => (
   { task_id: id, title: `Task ${id}`, status, priority: 'medium', created_at, updated_at: created_at, ...more });
 
 /** A backend with more tasks than one page: the newest page holds only closed ones. */
-function serve(all, newest, { gated = [], fail = [], counts: extra = {} } = {}) {
+function serve(all, newest, { gated = [], fail = [], counts: extra = {}, automatic } = {}) {
   const counts = {};
   all.forEach((t) => { counts[t.status] = (counts[t.status] || 0) + 1; });
   Object.assign(counts, extra);
   api.API.get.mockImplementation((url) => {
     if (fail.some((part) => url.includes(part))) return Promise.reject(new Error('boom'));
     const { pathname, searchParams } = new URL(url, 'http://x');
-    if (pathname === '/api/tasks/counts') return Promise.resolve({ data: { counts, awaiting_approval: {} } });
+    if (pathname === '/api/tasks/counts') return Promise.resolve({ data: { counts, awaiting_approval: {}, agency_reviews: automatic } });
     if (pathname === '/api/tasks/awaiting-approval') return Promise.resolve({ data: { tasks: gated } });
     if (pathname === '/api/health') return Promise.resolve({ data: { status: 'ok' } });
     if (pathname !== '/api/tasks/') return Promise.resolve({ data: {} });
@@ -70,6 +70,13 @@ test('work the agency checks itself asks nothing of a person', async () => {
   expect(await screen.findByText('Task mine')).toBeTruthy();
   expect(screen.queryByText('Task auto')).toBeNull();
   expect(screen.getByRole('status')).toHaveTextContent(/1 thing|One thing/);
+});
+
+test('Home asks for nothing when the agency checks more tasks than one page holds', async () => {
+  const auto = Array.from({ length: 200 }, (_, i) => task(`a${i}`, 'in_review', i, { review_by: 'agency' }));
+  serve(auto, closed, { counts: { in_review: 300 }, automatic: 300 });
+  render(<DashboardScreen />);
+  expect(await screen.findByText(/Nothing needs you right now/)).toBeTruthy();
 });
 
 test.each(['needs_clarification', 'blocked', 'todo', 'in_progress', 'done', 'failed'])('the board shows an old %s task', async (status) => {

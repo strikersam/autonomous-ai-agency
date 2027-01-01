@@ -36,7 +36,7 @@ def _priority(tags: list[str]) -> TaskPriority:
     ranks stay medium: a low task would never run while new medium ones keep coming.
     """
     ranks = [int(t.removeprefix("priority-")) for t in tags if re.fullmatch(r"priority-\d{1,3}", str(t))]
-    return TaskPriority.HIGH if ranks and min(ranks) <= 2 else TaskPriority.MEDIUM
+    return TaskPriority.HIGH if ranks and 1 <= min(ranks) <= 2 else TaskPriority.MEDIUM
 
 
 def other_run_of_same_schedule(task: Task, other: Task) -> bool:

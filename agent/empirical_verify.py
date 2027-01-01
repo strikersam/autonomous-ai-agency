@@ -167,6 +167,8 @@ _RUNS_TESTS = re.compile(
     r"""(?:^|[;&|(\n]|-l?c\s+['"])\s*(?:\w+=\S*\s+)*(?:timeout\s+\S+\s+)?(?:(?:poetry|uv|pipenv)\s+run\s+)?"""
     r"""(?:(?:\S*/)?python[\d.]*(?:\s+-[a-zA-Z]+)*\s+-m\s+)?(?:make\s+test|(?:\S*/)?(?:pytest|py\.test|unittest|tox))\b(?!\.\w)""")
 
+_QUOTED = re.compile(r"""(?<!c )(?:'[^']*'|"[^"]*")""")  # text that is only printed or passed on; not bash -c '...'
+
 
 async def _ensure_pytest(session: Any) -> None:
     await _sh(session, "python3 -m pytest --version >/dev/null 2>&1 || python3 -m pip install -q pytest", 180)
@@ -178,7 +180,7 @@ async def prepare_test_command(session: Any, cmd: str) -> None:
     Only the check after a change installed anything, so a task like "verify that all tests
     pass" found no pytest and no project package and could never succeed (2026-12-31).
     """
-    if not is_sandbox(session) or not _RUNS_TESTS.search(cmd) or not install_deps_enabled():
+    if not is_sandbox(session) or not _RUNS_TESTS.search(_QUOTED.sub("''", cmd)) or not install_deps_enabled():
         return
     if getattr(session, "_test_tools_ready", False):
         return
