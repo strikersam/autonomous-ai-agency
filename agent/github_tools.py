@@ -67,6 +67,8 @@ class GitHubTools:
         """Strictly validate GitHub parameters to prevent URL injection or SSRF."""
         if not re.match(r"^[a-zA-Z0-9._-]+$", owner):
             raise ValueError(f"Invalid GitHub owner name: {owner}")
+        if {owner, repo} & {".", ".."}:
+            raise ValueError("Invalid GitHub repository: '.' and '..' are not names")
         if not re.match(r"^[a-zA-Z0-9._-]+$", repo):
             raise ValueError(f"Invalid GitHub repository name: {repo}")
         if branch and (".." in branch or not re.match(r"^[a-zA-Z0-9._/\-]+$", branch)):
@@ -368,6 +370,20 @@ class GitHubTools:
         """Backwards-compat: accepts 'owner/repo' format."""
         owner, repo = repo_name.split("/", 1)
         return await self.open_pull_request(owner, repo, title, head, base, body)
+
+    async def get_issue_compat(self, repo_name: str, issue_number: Any) -> dict[str, Any]:
+        """What an agent needs of one issue. Accepts 'owner/repo' format."""
+        owner, _, repo = repo_name.partition("/")
+        number = str(issue_number or "").strip().lstrip("#")
+        if not (number.isascii() and number.isdigit()):
+            raise ValueError("issue_number must be a number, for example 42")
+        issue = await self.get_issue(owner, repo, int(number))
+        return {
+            "number": issue.get("number"), "title": issue.get("title"), "state": issue.get("state"),
+            "labels": [label.get("name") if isinstance(label, dict) else label for label in issue.get("labels") or []],
+            "body": issue.get("body") or "", "url": issue.get("html_url"),
+            "is_pull_request": bool(issue.get("pull_request")),
+        }
 
     async def list_branches_compat(self, repo_name: str) -> list[dict[str, Any]]:
         """Backwards-compat: accepts 'owner/repo' format."""
