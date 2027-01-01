@@ -6117,7 +6117,7 @@ Nodes (3): name, runs-on, image-scan
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Completed Task Archive — October 2026` connect `_resume_approved_run` to `AgentRunner`, `Task`, `ProviderRouter`, `Glyph`, `verification.py`, `portfolio_intelligence.py`, `NotificationDispatcher`, `MCPClient`, `loop.py`, `probe_catalogues.py`, `services/self_heal.py`, `cost_tracker.py`, `KnowledgeScreen.jsx`, `telegram_bot.py`, `_get_store`, `seo_api.py`, `_env_int`?**
-  _High betweenness centrality (0.028) - this node is a cross-community bridge._
+  _High betweenness centrality (0.026) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
@@ -6126,7 +6126,7 @@ _Questions this graph is uniquely positioned to answer:_
   _High betweenness centrality (0.021) - this node is a cross-community bridge._
 - **Should `RuntimeAdapter` be split into smaller, more focused modules?**
   _Cohesion score 0.033973985633857506 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `Glyph` to `api.js`, `WorkspaceTools`, `_resume_approved_run`, `KnowledgeScreen.jsx`?**
-  _High betweenness centrality (0.018) - this node is a cross-community bridge._
+- **Why does `profiles` connect `review` to `docker`, `development`, `browser`, `node`, `documentation`, `python`, `security`?**
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **Should `Composer` be split into smaller, more focused modules?**
   _Cohesion score 0.02125633438764752 - nodes in this community are weakly interconnected._
