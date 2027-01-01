@@ -378,7 +378,7 @@ class Agency:
         from agent import ceo_playbook
         state_context["learning"] = await ceo_playbook.learning_context()
         # Standing duty: is work reaching Done, and what stops it (charter §9)?
-        from agent.ceo_supervision import supervise
+        from agent.ceo_supervision import claim_repair, supervise
         state_context["delivery"], supervision_directives = await supervise(self._make_directive)
         # Owner-requested work is never suppressed by what the CEO has learned.
         from tasks.directive_dedupe import repeats_llm_directive
@@ -427,7 +427,9 @@ class Agency:
 
         from tasks.pr_backlog import within_capacity
 
-        directives = await within_capacity(deduped)
+        # Nothing is awaited between the claim and the dispatch: another cycle may be at this point too.
+        directives = [d for d in await within_capacity(deduped)
+                      if d not in supervision_directives or claim_repair(d.title)]
         for directive in directives:
             self._directives.append(directive)
             self._dispatch_directive(directive)
