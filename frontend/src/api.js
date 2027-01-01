@@ -467,6 +467,23 @@ export async function downloadSeoExport(companyId, auditId, fmt) {
   window.URL.revokeObjectURL(url);
 }
 
+// Paid-audit checkout, test mode (backend/audit_orders_router.py)
+export const getAuditCheckout = () => API.get('/api/audit-orders');
+export const createAuditOrder = (order) => API.post('/api/audit-orders', order);
+export const payAuditOrder = (id) => API.post(`/api/audit-orders/${id}/pay`);
+export const rerunAuditOrder = (id) => API.post(`/api/audit-orders/${id}/rerun`);
+export async function downloadAuditReport(id) {
+  const resp = await API.get(`/api/audit-orders/${id}/report`, { responseType: 'blob' });
+  const url = window.URL.createObjectURL(resp.data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${id}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
+
 // Wake company runtimes (Docker containers)
 export const wakeCompanyRuntimes = (companyId = '') =>
   API.post('/runtimes/wake-company-runtimes', null, { params: companyId ? { company_id: companyId } : {} });

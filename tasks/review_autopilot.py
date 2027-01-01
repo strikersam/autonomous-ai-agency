@@ -49,7 +49,7 @@ from tasks.independent_verifier import full_autonomy
 from tasks.models import Task, TaskComment, TaskStatus, discussion
 from tasks.service import (
     TaskExecutionCoordinator, TaskWorkflowService, _is_hard_limit, _is_outward_facing, _is_spending,
-    by_a_person, only_a_person_may_approve, reviewer_decides,
+    by_a_person, only_a_person_may_approve, reviewer_decides, why_a_person_is_asked,
 )
 from tasks.store import TaskStore, get_task_store
 
@@ -280,7 +280,7 @@ async def _gate_pass(store: TaskStore, workflow: TaskWorkflowService, result: Au
 
 
 def _ask_a_person(task: Task) -> None:
-    task.review_reason = "\u23f8 Awaiting human approval before execution (requires_approval)."
+    task.review_reason = why_a_person_is_asked(task)
     task.add_log("The reviewer does not decide about this; a person is asked.", event_type="approval_gate", actor=ACTOR,
                  task_status=task.status, metadata={"gate": "pre_execution", "token": request_token(task), "told": True})
 
