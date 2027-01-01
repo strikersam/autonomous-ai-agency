@@ -110,8 +110,9 @@ export function CostWidget({ data, loading, error, onRetry }) {
         </div>
       )}
       {!data.requests ? <p className="dash-quiet">No request was recorded in the last 24 hours.</p> : (
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
         {[
+          { label: 'Est. spend (24h)', value: data.spend, color: 'var(--text-primary)' },
           { label: 'Cost saved (24h)', value: data.saved, color: 'var(--success)' },
           { label: 'Requests (24h)', value: (data.requests || 0).toLocaleString(), color: 'var(--accent)' },
           { label: 'Tokens (24h)', value: data.tokens, color: 'var(--violet)' },
@@ -198,7 +199,7 @@ export function CostBreakdownWidget({ data, loading, error, onRetry }) {
     <Widget title={hasSpend || rows.length === 0 ? 'Spend by task type' : 'Calls by task type'} loading={loading} error={error} onRetry={onRetry}>
       {rows.length === 0 && !loading && !error && (
         <div style={{ fontSize:13, color: 'var(--text-muted)', fontVariantNumeric:'tabular-nums', lineHeight: 1.6 }}>
-          No tagged LLM calls recorded yet since the last restart.
+          No model calls recorded in the last 24 hours.
         </div>
       )}
       {rows.length > 0 && <BarChart data={rows} height={100} />}

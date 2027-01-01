@@ -206,3 +206,12 @@ def test_csp_allows_every_external_host_the_page_loads_from(html):
             assert href.group(1) in csp, href.group(1)
     for src in re.findall(r'<link[^>]+rel="preconnect"[^>]+href="(https://[^"]+)"', html):
         assert src in csp, src
+
+
+def test_deploy_pins_a_wrangler_that_honours_run_worker_first():
+    # wrangler-action defaults to 3.90.0, which drops the list form of
+    # run_worker_first with a warning: "/" then served the noindex app shell.
+    deploy = (REPO / ".github" / "workflows" / "deploy-cloudflare.yml").read_text(encoding="utf-8")
+    pinned = re.search(r'wranglerVersion:\s*"(\d+)\.(\d+)\.\d+"', deploy)
+    assert pinned, "pin wranglerVersion in deploy-cloudflare.yml"
+    assert (int(pinned.group(1)), int(pinned.group(2))) >= (4, 20)

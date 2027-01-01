@@ -56,6 +56,9 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy --config wrangler.jsonc
+          # The action's default (3.90.0) ignores the list form of
+          # assets.run_worker_first, so "/" served the noindex app shell.
+          wranglerVersion: "4.177.0"
 
       - name: Purge Cloudflare CDN cache for /api/* paths
         env:

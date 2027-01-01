@@ -1,5 +1,6 @@
 import React from 'react';
 import { useSafeData } from '../hooks/useSafeData';
+import { usd } from '../utils/usd';
 import { HOME_PAGES, NEWEST_TASKS, agencyReviews, listState, tasksFrom, waitsForAgent } from '../taskPages';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Icon } from '../AppShell';
@@ -92,6 +93,7 @@ function SystemDetails({ home, homeStates, boardTasks, gatedTasks }) {
     const series = t.time_series || t.buckets || m.time_series || m.buckets || [];
     const trend = Array.isArray(series) ? series.map((b) => Number(b.requests) || 0) : [];
     return {
+      spend: usd(s.total_spend_usd),
       saved: `$${saved.toFixed(2)}`,
       requests,
       tokens: fmtTokens(tokens),
@@ -99,6 +101,13 @@ function SystemDetails({ home, homeStates, boardTasks, gatedTasks }) {
       trend,
     };
   }, [data.metrics, data.usageTrend]);
+
+  // Stored calls of the last 24h; the in-memory counters are empty after a restart.
+  const taskTypeCost = React.useMemo(() => {
+    const s = data.metrics?.summary_24h || {};
+    if (!Object.keys(s.by_tag || {}).length) return data.costByTag || {};
+    return { by_tag: s.by_tag, totals: { calls: s.total_requests, estimated_cost_usd: s.total_spend_usd } };
+  }, [data.metrics, data.costByTag]);
 
   // Task status breakdown for the distribution donut.
   const taskBreakdown = React.useMemo(() => {
@@ -156,7 +165,7 @@ function SystemDetails({ home, homeStates, boardTasks, gatedTasks }) {
         <TaskDistributionWidget breakdown={taskBreakdown.rows} total={taskBreakdown.total} {...card('taskCounts')}/>
         <CostWidget data={costData} {...card('metrics')}/>
         <RateLimiterWidget providers={data.rateLimits?.providers} {...card('rateLimits')}/>
-        <CostBreakdownWidget data={data.costByTag || {}} {...card('costByTag')}/>
+        <CostBreakdownWidget data={taskTypeCost} {...card('costByTag')}/>
       </div>
     </>
   );

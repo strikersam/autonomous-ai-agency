@@ -157,3 +157,13 @@ test('task titles lose the prefixes the agency files them under', () => {
   expect(taskTitle('agency: fix it')).toBe('Fix it');
   expect(taskTitle('')).toBe('Untitled task');
 });
+
+test('the cost cards show the stored calls of the last day', async () => {
+  localStorage.setItem('home_details_open', '1');
+  answers['/api/observability/metrics'] = { summary_24h: {
+    total_requests: 7, total_spend_usd: 0.0042, total_savings_usd: 1.5, by_tag: { 'agent-task': { calls: 7, estimated_cost_usd: 0.0042 } } } };
+  answers['/api/metrics/cost-attribution'] = { by_tag: {}, totals: {} };
+  render(<DashboardScreen onNavigate={vi.fn()} />);
+  expect((await screen.findByText('Est. spend (24h)')).parentElement).toHaveTextContent('$0.0042');
+  expect(screen.getByRole('region', { name: 'Spend by task type' })).not.toHaveTextContent('No model calls recorded');
+});

@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 
 from fastapi import HTTPException, Request
 
+from packages.ai import usage_ledger
+from packages.ai.cost_tracker import cost_for_tokens
 from packages.gateway import token_quota, usage_metrics
 from packages.gateway.hygiene import get_request_id
 
@@ -142,3 +144,10 @@ def _finish_abandoned(call: GatewayCall, model: str, measure: Callable[[], tuple
         log.warning("Could not measure an abandoned stream: %s", type(exc).__name__)
         prompt_tokens, completion_tokens, whole = 0, 0, False
     call.finish(model, prompt_tokens, completion_tokens, outcome=None if whole else OUTCOME_ABANDONED)
+    if prompt_tokens or completion_tokens:
+        # The handler's own usage record never runs once its client has left.
+        usage_ledger.record(
+            model, prompt_tokens, completion_tokens, tag="gateway", task_name="stream closed early",
+            provider_id=usage_metrics.provider_for(model),
+            latency_ms=int((time.perf_counter() - call.started) * 1000),
+            spend_usd=cost_for_tokens(model, prompt_tokens, completion_tokens))
