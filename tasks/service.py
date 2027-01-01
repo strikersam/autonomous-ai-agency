@@ -30,7 +30,7 @@ from tasks.verification import (
 from services.sandbox_loss import may_run_tasks
 from tasks import midrun, outage
 from tasks.models import Task, TaskComment, TaskStatus, discussion, goal_ancestry_block
-from tasks.store import TaskStore, get_task_store
+from tasks.store import TaskStore, _ts_to_float, get_task_store
 from agent.workflow import WorkflowEngine, WorkflowPhase, classify_domain
 from packages.lifecycle.catalogue import TASK_LIFECYCLE
 
@@ -801,18 +801,20 @@ def _may_have_spent(task: Task) -> bool:
     """True when a task that may spend money has run since it was last approved.
 
     Rework, the automatic retries and a restart all start another run, which could pay a second time.
-    Only the order counts: a report that says "customers can pay" does not make a repair a purchase.
+    What an agent wrote after that run began does not count: a report that says "customers can pay"
+    does not make a repair a purchase. What it wrote before may be why a person was asked.
     """
+    began: float | None = None
     for entry in reversed(task.execution_log):
         if entry.event_type == "approval_decision" and (entry.metadata or {}).get("gate") == "pre_execution":
+            break
+        if entry.event_type == _NOT_STARTED and began is None:
             return False
         if entry.event_type == "execution_context":
-            break
-        if entry.event_type == _NOT_STARTED:
-            return False
-    else:
+            began = _ts_to_float(entry.timestamp)  # in the end, the first run since the approval
+    if began is None:
         return False
-    said = [c.body for c in discussion(task) if is_human_actor(c.author)]
+    said = [c.body for c in discussion(task) if is_human_actor(c.author) or _ts_to_float(c.created_at) <= began]
     return _has_tag(task, _SPEND_TAGS) or _mentions_spending(
         "\n".join(filter(None, (task.title, task.description, task.prompt, *said))))
 

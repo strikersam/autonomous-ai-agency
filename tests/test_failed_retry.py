@@ -120,3 +120,14 @@ async def test_tasks_that_are_never_due_do_not_hide_the_others(store, tmp_path, 
         wanted = await store.create(Task(owner_id="o", title="Fix the cart total", agent_id="a", status=TaskStatus.FAILED))
         found = await failed_retry._find_due(store, 5, set(), time.time() + 100 * HOUR)
         assert [t.task_id for t in found] == [wanted.task_id]
+
+
+@pytest.mark.parametrize("saved_again", [False, True])
+async def test_an_interrupted_task_is_found_however_its_time_is_stored(tmp_path, saved_again):
+    async with sqlite_pair(tmp_path) as (store, _):
+        task = await store.create(Task(owner_id="o", title="a", status=TaskStatus.IN_PROGRESS, pending_agent_run=False))
+        if saved_again:  # SQLite then keeps the time as text
+            await store.update(task)
+            assert isinstance((await store.get_with_version(task.task_id))[1], str)
+        assert await store.reconcile_stranded_tasks() == 0
+        assert await store.reconcile_stranded_tasks(stale_threshold_s=-60) == 1

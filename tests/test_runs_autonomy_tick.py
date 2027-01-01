@@ -130,3 +130,34 @@ async def test_a_long_run_goes_on_after_the_answer_and_no_second_one_starts(tmp_
         go_on.set()
         ended = await heartbeat._current
     assert runtime.calls == 1 and ended.result == "done"
+
+
+@pytest.mark.anyio
+async def test_the_defects_an_independent_check_found_survive_a_heartbeat(tmp_path, monkeypatch):
+    from tasks import heartbeat
+
+    async def execute(spec):
+        result, decision = ok_result(spec.task_id)
+        result.metadata = {"raw_result": {"steps": [{"status": "applied", "changed_files": ["a.py"]}], "judge": {
+            "verdict": "REJECTED", "notes": "The total is still wrong"}}}
+        return result, decision
+
+    _patch_runtime(monkeypatch, execute)
+    async with sqlite_pair(tmp_path) as (web, _):
+        task = await queued_task(web)
+        await heartbeat.run_next_task(web, workspace_root=".", wait_s=20.0, intake_timeout_s=1)
+        stored = await web.get(task.task_id)
+    assert stored.verification.verdict == "FAIL" and stored.pending_agent_run
+    assert "The total is still wrong" in stored.comments[-1].body
+
+
+@pytest.mark.anyio
+async def test_the_kill_switch_stops_a_heartbeat(tmp_path, monkeypatch):
+    from tasks import heartbeat
+
+    monkeypatch.setenv("AGENCY_KILL_SWITCH", "true")
+    runtime = _patch_runtime(monkeypatch, None)
+    async with sqlite_pair(tmp_path) as (web, _):
+        await queued_task(web)
+        answer = await heartbeat.run_next_task(web, workspace_root=".", wait_s=5.0, intake_timeout_s=1)
+    assert answer["skipped"] == "kill switch engaged" and runtime.calls == 0

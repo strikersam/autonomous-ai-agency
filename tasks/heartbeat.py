@@ -11,6 +11,8 @@ import logging
 from typing import Any
 
 from packages.ai.agent_budget import agent_scope
+from packages.config.autonomy_limits import kill_switch_engaged
+from services.company_cleanup import filter_orphaned_tasks
 from tasks.models import Task
 from tasks.service import TaskExecutionCoordinator
 
@@ -36,7 +38,8 @@ async def _next_task(store: Any, intake_timeout_s: float, status: dict[str, obje
                 pending = await store.list_pending(limit=1)
         except Exception as exc:
             status["direct_task_error"] = str(exc)[:100]
-    return pending[0] if pending else None
+    runnable = await filter_orphaned_tasks(store, pending)  # cancels those of a deleted company
+    return runnable[0] if runnable else None
 
 
 def _runs_started(task: Task) -> int:
@@ -51,6 +54,8 @@ def _report_crash(run: asyncio.Task[Task]) -> None:
 async def run_next_task(store: Any, *, workspace_root: str, wait_s: float, intake_timeout_s: float) -> dict[str, object]:
     """Run one waiting task and report on it. After *wait_s* it goes on in the background."""
     global _current
+    if kill_switch_engaged():
+        return {"ran": False, "skipped": "kill switch engaged"}
     if _busy():
         return {"ran": False, "skipped": "the task of an earlier heartbeat is still running"}
     status: dict[str, object] = {"ran": False}

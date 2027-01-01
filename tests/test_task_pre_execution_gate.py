@@ -288,3 +288,24 @@ async def test_a_purchase_that_reached_no_runtime_needs_no_second_approval(store
     for _ in range(2):
         await _coordinator(store, rm).execute(task.task_id)
     assert rm.calls == runs
+
+
+@pytest.mark.asyncio
+async def test_a_purchase_named_by_an_agent_before_the_approval_runs_only_once(store, workflow):
+    from tasks.models import TaskComment
+
+    rm = _RecordingRuntimeManager()
+    task = await store.create(Task(owner_id="o@x.com", title="Adopt the Foo tool", agent_id="a", pending_agent_run=True))
+    task.comments.append(TaskComment(author="agent:scout", body="USEFUL: buy the pro plan of the tool."))
+    await store.update(task)
+    for approved_runs in (0, 1):  # asked, approved, run, queued again: asked again
+        await _coordinator(store, rm).execute(task.task_id)
+        task = await store.get(task.task_id)
+        assert rm.calls == approved_runs and task.requires_approval and not task.execution_approved
+        workflow.approve_execution(task, actor="boss@x.com")
+        await store.update(task)
+        await _coordinator(store, rm).execute(task.task_id)
+        task = await store.get(task.task_id)
+        assert rm.calls == approved_runs + 1
+        workflow.retry(task, actor="system:dispatcher")
+        await store.update(task)

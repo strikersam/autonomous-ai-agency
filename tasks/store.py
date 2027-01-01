@@ -814,7 +814,6 @@ class TaskStore:
                     "status": TaskStatus.IN_PROGRESS.value,
                     "pending_agent_run": False,
                     "waiting_on_children": {"$ne": True},
-                    "updated_at": {"$lt": cutoff},
                     "$or": [
                         {"requires_approval": {"$ne": True}},
                         {"execution_approved": True},
@@ -822,7 +821,8 @@ class TaskStore:
                 },
                 {"_id": 0},
             )
-            stranded = await cursor.to_list(length=500)
+            # Compared here: updated_at is stored as a number or as text, and a query handles only one.
+            stranded = [d for d in await cursor.to_list(length=500) if _ts_to_float(d.get("updated_at", 0)) < cutoff]
         else:
             stranded = [
                 v for v in self._mem.values()
