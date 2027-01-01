@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+- **The clean-up of repeated tasks is safe next to a separate worker** (2027-01-01). It read a list and then deleted
+  from it, so a task that another process had just started could go, as could an open task whose better copy
+  had been declined meanwhile. Two clean-ups at once could even delete every copy. It now holds the run claims of both copies, reads both copies again, and deletes only the
+  version it read. The self-heal steps save a task only when nobody else saved it since. Files:
+  `tasks/startup_dedupe.py`, `tasks/store.py`, `services/self_heal.py`, `tests/test_startup_dedupe.py`.
 - **The Doctor fix "clear cooldowns" works** (2027-01-01). `POST /api/diagnostics/fix` with `clear_cooldowns` (authentication unchanged) failed on every call, because it tried to start a second event loop inside the running server. It now clears the cooldowns of the provider router (`packages/ai/router.py`) and its list of models that answered "gone" (HTTP 410), so both are tried again at once. The separate `packages/llm` router (`LLM_ROUTER_ENABLED`, off by default) keeps its own pauses. When it fails, the answer no longer contains the text of the internal error; that goes to the server log. Files: `handlers/diagnostics.py`, `proxy.py`.
 - **Tasks can run in a worker of their own, untouched by a deploy** (2027-01-01). Altare replaces the whole
   backend with every merge and cut off the tasks running in it. `RUN_BACKGROUND_IN_WEB=false` already moved
