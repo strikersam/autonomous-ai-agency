@@ -13,6 +13,7 @@ from typing import Any
 from packages.ai.agent_budget import agent_scope
 from packages.config.autonomy_limits import kill_switch_engaged
 from services.company_cleanup import filter_orphaned_tasks
+from services.process_role import worker_does_the_work
 from tasks.models import Task
 from tasks.service import TaskExecutionCoordinator
 
@@ -56,6 +57,8 @@ async def run_next_task(store: Any, *, workspace_root: str, wait_s: float, intak
     global _current
     if kill_switch_engaged():
         return {"ran": False, "skipped": "kill switch engaged"}
+    if worker_does_the_work():
+        return {"ran": False, "skipped": "the worker runs the tasks"}
     if _busy():
         return {"ran": False, "skipped": "the task of an earlier heartbeat is still running"}
     status: dict[str, object] = {"ran": False}

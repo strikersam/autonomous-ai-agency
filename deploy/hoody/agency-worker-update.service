@@ -1,0 +1,9 @@
+[Unit]
+Description=Bring the agency task worker to the newest commit
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/agency/app/deploy/hoody/update-worker.sh
+TimeoutStartSec=90min

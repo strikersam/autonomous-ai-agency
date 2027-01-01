@@ -38,3 +38,28 @@ def test_the_worker_log_line_carries_the_default_worker_tag() -> None:
     )
     assert proc.returncode == 0, proc.stderr[-800:]
     assert "[worker] hello" in proc.stderr
+
+
+def test_the_worker_connects_its_stores_and_keeps_one_scheduler(tmp_path) -> None:
+    """Outside tests it stopped at once: "TaskStore cannot start without a persistent backend"."""
+    env = {k: v for k, v in os.environ.items() if k != "TESTING"}
+    env.update(STORAGE_BACKEND="sqlite", SQLITE_DB_PATH=str(tmp_path / "w.db"), JWT_SECRET="x" * 40,
+               EGRESS_METER_ENABLED="false")
+    code = (
+        "import worker_main\n"
+        "scheduler, store = worker_main._connect()\n"
+        "import backend.server\n"  # agents' code imports it later; it must not replace anything
+        "from agents.store import get_agent_store\n"
+        "from packages.scheduler.scheduler import get_scheduler\n"
+        "from tasks.store import get_task_store\n"
+        "assert store._db is not None and get_task_store() is store\n"
+        "assert get_agent_store()._db is not None\n"
+        "assert get_scheduler() is scheduler\n"
+        "print('wired')\n"
+    )
+    proc = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell
+        [sys.executable, "-c", code],
+        cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr[-800:]
+    assert "wired" in proc.stdout

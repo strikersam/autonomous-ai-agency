@@ -179,6 +179,15 @@ class AgentScheduler:
         # job is still in ``_jobs``, so a rename()/toggle() could queue an upsert that
         # the single store worker runs after the remove and writes the row back.
         self._removing: set[str] = set()
+        # Deleted here, perhaps not yet in the store (packages/scheduler/sync.py must not
+        # bring such a job back: a one-time job would fire twice).
+        self._deleted: set[str] = set()
+        # Made or edited here and not yet stored: what sync.py reads meanwhile is older.
+        self._unsaved: set[str] = set()
+        # Were in the store once: when such a row is gone, another process deleted it.
+        self._known: set[str] = set()
+        # False in a web process whose schedules the worker fires.
+        self.fires_on_cron = True
         self._on_fire = on_fire
         self._aps: Any = None
         # Durable store (ScheduleStore-like: load_all/upsert/remove). Optional —
@@ -223,10 +232,13 @@ class AgentScheduler:
         Dedup guard: if a job with the same ``name`` already exists the existing
         job is returned unchanged (idempotent creation).
         """
+        asked = {k: v for k, v in locals().items() if k != "self"}
         # Dedup: return existing job with same name instead of creating a duplicate.
         for existing in self._jobs.values():
             if existing.name == name:
                 log.debug("Scheduler dedup — %r already exists (id=%s)", name, existing.job_id)
+                if not self.fires_on_cron and "run-once" in (existing.tags or []) and self._running_loop():
+                    asyncio.create_task(self._create_again_if_done(existing.job_id, asked))
                 return existing
         job_id = "job_" + secrets.token_hex(6)
         _tags = list(tags or [])
@@ -246,16 +258,10 @@ class AgentScheduler:
             requires_approval=requires_approval,
             tags=_tags,
         )
+        self._unsaved.add(job_id)  # before sync.py can see the job
         self._jobs[job_id] = job
         self._register_aps(job)
-        if self._running_loop() is not None:
-            asyncio.create_task(self._persist(job))
-        elif self._store is not None:
-            # No event loop (sync caller, test fixture) — persist synchronously.
-            try:
-                self._store.upsert(job.as_dict())
-            except Exception:
-                pass
+        self._save(job)
         log.info("Scheduled job created: id=%s name=%r cron=%r", job_id, name, cron)
         return job
 
@@ -272,6 +278,7 @@ class AgentScheduler:
         if job_id not in self._jobs:
             return False
         del self._jobs[job_id]
+        self._deleted.add(job_id)
         running = self._running_loop()
         if running is not None:
             asyncio.create_task(self._remove_persisted(job_id))
@@ -314,13 +321,7 @@ class AgentScheduler:
         if not job:
             raise KeyError(f"Job {job_id!r} not found")
         job.name = name
-        if self._running_loop() is not None:
-            asyncio.create_task(self._persist(job))
-        elif self._store is not None:
-            try:
-                self._store.upsert(job.as_dict())
-            except Exception:
-                pass
+        self._save(job)
         log.info("Job %s renamed to %r", job_id, name)
         return job
 
@@ -330,14 +331,7 @@ class AgentScheduler:
         if not job:
             raise KeyError(f"Job {job_id!r} not found")
         job.enabled = enabled
-        if self._running_loop() is not None:
-            asyncio.create_task(self._persist(job))
-        elif self._store is not None:
-            # No event loop — persist synchronously.
-            try:
-                self._store.upsert(job.as_dict())
-            except Exception:
-                pass
+        self._save(job)
         if self._aps:
             try:
                 if enabled:
@@ -507,6 +501,7 @@ class AgentScheduler:
                     last_run=doc.get("last_run"),
                     run_count=run_count,
                     enabled=doc.get("enabled", True),
+                    fail_count=int(doc.get("fail_count") or 0),
                 )
                 self._jobs[job_id] = job
                 self._register_aps(job)
@@ -529,6 +524,42 @@ class AgentScheduler:
         finally:
             self._removing.discard(job_id)
 
+    def _save(self, job: ScheduledJob) -> None:
+        """Store a new or edited job: on the running loop, else at once."""
+        self._unsaved.add(job.job_id)
+        if self._running_loop() is not None:
+            asyncio.create_task(self._persist(job))
+        elif self._store is not None:
+            doc = job.as_dict()
+            try:
+                self._saved(job, doc, self._store.upsert(doc))
+            except Exception as exc:  # noqa: BLE001 - save_unsaved() tries again
+                log.warning("Scheduler persist failed for %s: %s", job.job_id, exc)
+
+    def _saved(self, job: ScheduledJob, doc: dict[str, Any], stored: Any) -> None:
+        """*doc* was written, unless *stored* is False or the job was edited meanwhile."""
+        if stored is not False:
+            self._known.add(job.job_id)
+        if stored is not False and (job.name, job.enabled) == (doc["name"], doc["enabled"]):
+            self._unsaved.discard(job.job_id)
+
+    async def save_unsaved(self) -> None:
+        """Try again to store the jobs whose last write failed, unless deleted elsewhere since."""
+        if not self._unsaved:
+            return
+        rows = await _store_call(getattr(self._store, "read_all", self._store.load_all))
+        if rows is None:
+            return  # unreachable: nothing can be written either
+        gone = self._known - {str(row.get("job_id")) for row in rows}
+        for job_id in list(self._unsaved):
+            job = self._jobs.get(job_id)
+            if job is None or job_id in gone:
+                self._unsaved.discard(job_id)  # sync.py then forgets the job
+            else:
+                await self._persist(job)
+                if job_id in self._unsaved:
+                    return  # the database is probably down; each try may wait for its timeout
+
     async def _persist(self, job: ScheduledJob) -> None:
         """#505: Persist a job to durable storage."""
         await self._ensure_store()
@@ -536,9 +567,31 @@ class AgentScheduler:
             return
         if job.job_id in self._removing or job.job_id not in self._jobs:
             return  # being deleted, or already gone: an upsert would resurrect its row
+        doc = job.as_dict()
         try:
-            await _store_call(self._store.upsert, job.as_dict())
+            self._saved(job, doc, await _store_call(self._store.upsert, doc))
         except Exception as exc:
+            log.warning("Scheduler persist failed for %s: %s", job.job_id, exc)
+
+    async def _create_again_if_done(self, job_id: str, asked: dict[str, Any]) -> None:
+        """The worker may have run and deleted the one-time job whose name *asked* repeats."""
+        docs = await _store_call(getattr(self._store, "read_all", lambda: None))
+        if docs is not None and all(doc.get("job_id") != job_id for doc in docs):
+            self._deregister_and_forget(job_id)
+            self.create(**asked)
+
+    async def _persist_run(self, job: ScheduledJob) -> None:
+        """Store only that the job ran: another process may just have paused or edited it."""
+        await self._ensure_store()
+        record = getattr(self._store, "record_run", None)
+        if not inspect.isroutine(record):
+            await self._persist(job)
+            return
+        if job.job_id in self._removing or job.job_id not in self._jobs:
+            return
+        try:
+            await _store_call(record, job.job_id, job.last_run, job.run_count, job.fail_count)
+        except Exception as exc:  # noqa: BLE001
             log.warning("Scheduler persist failed for %s: %s", job.job_id, exc)
 
     def _deregister_and_forget(self, job_id: str) -> None:
@@ -550,6 +603,7 @@ class AgentScheduler:
         no-op until it fires or the process restarts.
         """
         self._jobs.pop(job_id, None)
+        self._known.discard(job_id)
         if self._aps:
             try:
                 self._aps.remove_job(job_id)
@@ -872,6 +926,26 @@ class AgentScheduler:
     # Internal
     # ------------------------------------------------------------------
 
+    def adopt(self, doc: dict[str, Any]) -> None:
+        """Take over a stored schedule that another process made."""
+        job = ScheduledJob.from_dict(doc)
+        self._jobs[job.job_id] = job
+        self._register_aps(job)
+
+    def reregister(self, job: ScheduledJob) -> None:
+        """Use the job's new cron time."""
+        if self._aps:
+            try:
+                self._aps.remove_job(job.job_id)
+            except Exception:  # noqa: BLE001 - it was never registered
+                log.debug("Job %s was not registered", job.job_id)
+        self._register_aps(job)
+
+    def _fire_on_cron(self, job_id: str) -> None:
+        """Called at the scheduled time; the worker's scheduler does it when there is one."""
+        if self.fires_on_cron:
+            self._fire(job_id)
+
     def _register_aps(self, job: ScheduledJob) -> None:
         if not self._aps:
             return
@@ -888,7 +962,7 @@ class AgentScheduler:
                 day_of_week=parts[4],
             )
             self._aps.add_job(
-                self._fire,
+                self._fire_on_cron,
                 trigger=trigger,
                 args=[job.job_id],
                 id=job.job_id,
@@ -918,10 +992,10 @@ class AgentScheduler:
         # those clients and crashes with "Future attached to a different loop".
         running = self._running_loop()
         if running is not None:
-            asyncio.create_task(self._persist(job))
+            asyncio.create_task(self._persist_run(job))
         elif self._main_loop is not None:
             try:
-                asyncio.run_coroutine_threadsafe(self._persist(job), self._main_loop)
+                asyncio.run_coroutine_threadsafe(self._persist_run(job), self._main_loop)
             except Exception as exc:  # pragma: no cover - defensive
                 log.debug("Scheduler persist thread-safe dispatch failed: %s", exc)
         # else: no loop at all — skip async persist (same as before)
@@ -957,10 +1031,10 @@ class AgentScheduler:
         job.fail_count += 1
         running = self._running_loop()
         if running is not None:
-            asyncio.create_task(self._persist(job))
+            asyncio.create_task(self._persist_run(job))
         elif self._main_loop is not None:
             try:
-                asyncio.run_coroutine_threadsafe(self._persist(job), self._main_loop)
+                asyncio.run_coroutine_threadsafe(self._persist_run(job), self._main_loop)
             except Exception as exc:  # pragma: no cover - defensive
                 log.debug("Scheduler persist thread-safe dispatch failed: %s", exc)
 

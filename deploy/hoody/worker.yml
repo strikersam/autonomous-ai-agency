@@ -1,0 +1,36 @@
+# Only the task worker, next to the agent sandboxes. The dashboard backend stays on Altare
+# and shares the MongoDB with it. See docs/deploy/hoody.md, "Only the task worker".
+#
+#   deploy/hoody/update-worker.sh      builds and (re)starts it when master has a new commit
+
+name: agency-worker
+
+services:
+  worker:
+    build:
+      context: ../..
+      dockerfile: Dockerfile.backend
+      args:
+        CACHE_BUST: "1"
+    image: agency-backend:worker
+    container_name: agency-worker
+    command: ["python", "worker_main.py"]
+    restart: unless-stopped
+    init: true  # so a stop also works before Python listens for it
+    env_file: worker.env
+    environment:
+      STORAGE_BACKEND: mongo
+      WORKER_FINISH_MINUTES: "20"
+      GIT_COMMIT: ${GIT_COMMIT:-}
+    # Longer than WORKER_FINISH_MINUTES, or Docker kills the tasks it still finishes.
+    stop_grace_period: 25m
+    # The two sandboxes (1 GB each) share this 3 GB server.
+    mem_limit: 1g
+    volumes:
+      - worker_data:/app/.data
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }
+
+volumes:
+  worker_data:
