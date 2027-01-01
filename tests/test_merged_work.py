@@ -82,6 +82,8 @@ async def test_every_form_the_merge_gate_accepts_counts(comments):
     FakeGitHub(_said(f"Verdict: PASS {HEAD}"), _said(f"Verdict: FAIL {HEAD}")),
     FakeGitHub(_said(f"Verdict: PASS {HEAD}"), _said(f"Verdict - FAIL {HEAD}")),
     FakeGitHub(_said(f"Verdict: FAIL {HEAD}"), _said(f"Write it like this:\n```\nVerdict: PASS {HEAD}\n```")),
+    FakeGitHub(_said(f"Verdict: FAIL {HEAD}"), _said(f"Write it like this:\n```\nVerdict: PASS {HEAD}")),
+    FakeGitHub(_said(f"Verdict: FAIL {HEAD}"), _said(f"````\n```\nVerdict: PASS {HEAD}\n```\n````")),
     FakeGitHub(_said(f"Verdict: PASS {HEAD}", login="stranger"))])
 async def test_without_proof_the_task_stays_open(gh):
     assert (await _settle(gh)).status is TaskStatus.TODO
@@ -144,7 +146,7 @@ async def test_what_cannot_be_read_or_is_open_is_looked_at_again_soon():
 async def test_two_tasks_that_name_the_same_pull_request_do_not_block_each_other(monkeypatch):
     settled = []
 
-    async def settle(gh, store, workflow, task_id, pr, verdict):
+    async def settle(gh, store, workflow, task_id, known, pr, verdict):
         settled.append(task_id)
         return False
 
@@ -157,6 +159,28 @@ async def test_a_newer_open_pull_request_keeps_the_task_open():
     assert await _board(ManyPullRequests(opened=(9,)), [7, 9]) == [TaskStatus.TODO]
     merged_work._next_look.clear()
     assert await _board(ManyPullRequests(), [7, 9]) == [TaskStatus.DONE]  # closed: the merged one counts
+
+
+async def test_a_pull_request_reported_while_github_answers_keeps_the_task_open():
+    store = TaskStore()
+
+    class RunEndsMeanwhile(FakeGitHub):
+        async def pages(self, path, **params):
+            [task] = await store.list_all()
+            report = task.comments[0].body.replace("/pull/7", "/pull/9")
+            task.comments.append(TaskComment(author="agent:dev", body=report))
+            await store.update(task)
+            return self.comments
+
+    assert (await _settle(RunEndsMeanwhile(), store=store)).status is TaskStatus.TODO
+
+
+async def test_finished_tasks_do_not_hide_an_older_open_one(monkeypatch):
+    monkeypatch.setattr("tasks.pr_cleanup._SCAN", 3)
+    store = TaskStore()
+    for n in range(4):
+        await store.create(Task(owner_id="system", title=f"D{n}", status=TaskStatus.DONE, created_at=time.time() + 60 + n))
+    assert (await _settle(store=store)).status is TaskStatus.DONE
 
 
 async def test_a_running_task_and_one_that_waits_for_approval_are_left_alone():

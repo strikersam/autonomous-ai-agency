@@ -27,7 +27,7 @@ _OPEN = (TaskStatus.TODO, TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW, TaskStat
 # As .github/scripts/verifier_verdict.py reads them.
 _VERDICT = re.compile(r"^[ \t*_\-]*verdict\W{0,4}[:\-]\W{0,4}(?P<word>PASS\+NOTES|PASS|FAIL)\b(?P<rest>[^\n]*)",
                       re.IGNORECASE | re.MULTILINE)
-_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1", re.MULTILINE | re.DOTALL)
+_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1|\Z)", re.MULTILINE | re.DOTALL)  # to the end when unclosed
 _HEAD = re.compile(r"^Verified-head:\s*([0-9a-f]{40})\s*$", re.MULTILINE)
 _SHA = re.compile(r"\b[0-9a-f]{40}\b")
 _MAX_LOOKUPS = 20  # pull requests per pass
@@ -100,19 +100,22 @@ async def _merged(gh: Any, task: Task, named: dict[int, set[str]]) -> tuple[dict
     return None
 
 
-async def _settle(gh: Any, store: Any, workflow: Any, task_id: str, pr: dict[str, Any], verdict: str) -> bool:
+async def _settle(gh: Any, store: Any, workflow: Any, task_id: str, known: set[int], pr: dict[str, Any],
+                  verdict: str) -> bool:
     """Save the task as done under its run claim: no agent has it, and none can take it meanwhile."""
     from tasks.run_lease import claim_task_run, release_task_run
 
     if not await claim_task_run(store, task_id):
         return False  # an agent works on it at this moment
     try:
-        return await _save_done(gh, store, workflow, task_id, pr, verdict)
+        return await _save_done(gh, store, workflow, task_id, known, pr, verdict)
     finally:
         await release_task_run(store, task_id)
 
 
-async def _save_done(gh: Any, store: Any, workflow: Any, task_id: str, pr: dict[str, Any], verdict: str) -> bool:
+async def _save_done(gh: Any, store: Any, workflow: Any, task_id: str, known: set[int], pr: dict[str, Any],
+                     verdict: str) -> bool:
+    from tasks.pr_cleanup import _opened_by
     from tasks.store import _ts_to_float
 
     task, version = await store.get_with_version(task_id)
@@ -120,6 +123,8 @@ async def _save_done(gh: Any, store: Any, workflow: Any, task_id: str, pr: dict[
         return False
     if task.status is TaskStatus.IN_PROGRESS and (not task.pending_agent_run or task.rerun_requested):
         return False  # its run ended or broke off without saving; the reconciler decides
+    if _opened_by(task, gh.repo).keys() - known:
+        return False  # a run that ended meanwhile reported another pull request: look at that one too
     url = f"https://github.com/{gh.repo}/pull/{pr['number']}"
     _finish(workflow, task, url, verdict, pr["head"]["sha"])
     return await store.update_if(task, version)
@@ -131,7 +136,7 @@ async def settle_one(gh: Any, store: Any, workflow: Any) -> str | None:
     from tasks.pr_cleanup import _reported
 
     lookups = 0
-    for task, named in await _reported(store, gh.repo):
+    for task, named in await _reported(store, gh.repo, _OPEN):
         if task.status not in _OPEN or awaits_execution_approval(task) or _next_look.get(task.task_id, 0) > time.time():
             continue
         if lookups >= _MAX_LOOKUPS:
@@ -145,7 +150,7 @@ async def settle_one(gh: Any, store: Any, workflow: Any) -> str | None:
             if not isinstance(exc, _LookSoon):
                 log.warning("Merged work: #%s could not be read: %s", max(named), type(exc).__name__)
             continue
-        if found and await _settle(gh, store, workflow, task.task_id, *found):
+        if found and await _settle(gh, store, workflow, task.task_id, set(named), *found):
             return f"#{found[0]['number']} was merged: task {task.task_id} is done"
         if found:  # a run is going on, or somebody saved the task meanwhile
             _next_look[task.task_id] = time.time() + _AGAIN_SOON_S
