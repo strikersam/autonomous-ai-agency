@@ -66,7 +66,13 @@ class TaskRuleError(ValueError):
 # ceo_direct tasks are meant to result in shipped fixes/features. The
 # default "general" task type is ALSO included so CEO-agency tasks (which
 # are created as "general") produce commits/PRs instead of just reports.
-_SELF_REPO_SHIP_CODE_TASK_TYPES = {"portfolio_initiative", "issue", "quick_note", "general"}
+# "task", "bug" and "security" are the other types of the board's "New task" form,
+# and "repository_change" is a task made from a chat about the code: without them the
+# finished edits were thrown away and the task ended as Failed (2027-01-01).
+_SELF_REPO_SHIP_CODE_TASK_TYPES = {
+    "portfolio_initiative", "issue", "quick_note", "general",
+    "task", "bug", "security", "repository_change",
+}
 
 
 def _only_evaluates(task: Task) -> bool:

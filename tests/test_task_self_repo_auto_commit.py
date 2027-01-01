@@ -13,6 +13,8 @@ leaving report-only task types and company-bound tasks untouched.
 """
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -54,6 +56,25 @@ def test_ship_code_task_types_get_auto_commit_and_repo_context(coordinator, task
     assert spec.context["repo_url"] == "https://github.com/owner/repo"
     assert spec.context["base_branch"] == "master"
     assert spec.context["github_token"] == STUB_GH_CREDENTIAL
+
+
+def _board_form_types() -> list[str]:
+    """The types the board's "New task" form offers, read from the form itself."""
+    form = Path(__file__).parents[1] / "frontend/src/v5/screens/TaskBoardScreen.jsx"
+    offered = re.search(r"\{\[([^\]]+)\]\.map\(t => <option", form.read_text(encoding="utf-8"))
+    assert offered, "the New task form no longer lists its types this way"
+    return re.findall(r"'([^']+)'", offered.group(1))
+
+
+@pytest.mark.parametrize("task_type", [*_board_form_types(), "repository_change"])
+def test_a_task_a_person_creates_can_open_a_pull_request(coordinator, task_type):
+    """Production 2027-01-01: the form's default type, "task", could not. The agent made the right
+    edit three times, each was thrown away with its copy of the code, and the task ended as Failed."""
+    task = Task(owner_id="system", title="Fix the runbook", task_type=task_type)
+    repo_patch, token_patch = _mock_gh()
+    with repo_patch, token_patch:
+        spec = coordinator._build_spec(task, agent=None)
+    assert spec.context.get("auto_commit") is True
 
 
 def test_unknown_task_type_stays_report_only(coordinator):
