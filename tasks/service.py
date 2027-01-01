@@ -737,8 +737,8 @@ _HARD_LIMIT_RE = re.compile(
 
 
 # ── What counts as spending the operator's money ──
-# What a person wrote and what the task asks for counts in full. An agent's report counts only when
-# it proposes a purchase: "customers can pay again" is not one, "next: buy the pro plan" is.
+# What a person wrote and what the task asks for counts in full. An agent's report counts too, except
+# for a sentence that plainly tells what customers do or what was done: "customers can pay again".
 _AGENT_ID = re.compile(r"specialist:[0-9a-f]+|agent_[0-9a-f]+")  # as agents sign their comments
 _SPEND_TAGS = frozenset({"risk:spend", "spend", "billing"})
 _SPEND_RE = re.compile(
@@ -768,39 +768,44 @@ _SPEND_RE = re.compile(
     re.IGNORECASE,
 )
 
-# "Our customers can pay ..." describes the product; "customers asked, so we should buy" does not.
-_CUSTOMER = re.compile(
-    r"\b(?:customers?|visitors?|buyers?|shoppers?|guests?|users|clients|subscribers)\W+"
-    r"(?:(?!(?:we|i|you|us)\b)\w+\W+){0,4}$", re.IGNORECASE)
-_INTENT = re.compile(
-    r"\b(?:need(?:s|ed)?|must|should|shall|ha(?:ve|s) to|going to|will|would|could|can|plan(?:s|ned|ning)?|"
-    r"recommend\w*|suggest\w*|propos\w*|advis\w*|requir\w*|let\W?s|please|next|then|todo|want\w*|decid\w*|approv\w*|"
-    r"(?:we|i)\W(?:ll|d)|option|consider\w*|tell|ask\w*)\b", re.IGNORECASE)
-_NEEDED = re.compile(r"\b(?:needed|required|necessary|recommended|suggested|proposed|next|first)\b", re.IGNORECASE)
-_NO_COMMAND = re.compile(r"(?:paid|pays|buys|purchases|subscribes)\b", re.IGNORECASE)
+# Right before a purchase: customers are the ones who buy. Any other words in between count as a proposal
+# ("customers asked, so buy ...").
+_CUSTOMERS_BUY = re.compile(
+    r"(?<!\bto )(?<!\bfor )(?<!\bask )(?<!\btell )(?<!\bget )"
+    r"\b(?:customers?|visitors?|buyers?|shoppers?|guests?|users|clients|subscribers) "
+    r"(?:(?:can|could|may|might|will|would|cannot|can't|now|again|also|still|once|who|that|are|were|be|able|to) ){1,5}$",
+    re.IGNORECASE)
+# The whole sentence up to a purchase reports finished work; a comma, colon or dash may start something new.
+_WORK_DONE = re.compile(
+    r"[\W\d_]*(?:(?:i|we) )?(?:reviewed|fixed|tested|checked|verified|updated|refactored|restored|repaired|"
+    r"corrected|documented|read|ran)\b"
+    r"(?:(?! (?:so|then|next|now|but|and|must|should|need\w*|please|will|can) )[^,:;()\u2013\u2014-]){0,200}", re.IGNORECASE)
+_ITS_OBJECT = re.compile(r"\w+ (?:(?:to|for|with) )?(?:(?:the|a|an|our) )?", re.IGNORECASE)  # "subscribe to the [paid plan]"
+_TURNED_DOWN = re.compile(r"[\W\d_]*NOT USEFUL\b[*_]*:", re.IGNORECASE)
+_CODE_NAME = re.compile(r"`[^`\s]{1,200}`")
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n")
-_USEFUL = re.compile(r"(?<!not )\bUSEFUL\b[*_]*:", re.IGNORECASE)  # an evaluation names what to build
-_NEAR = 200  # characters before and after a purchase that say whether it is a proposal
 
 
 def _sentence_proposes(sentence: str) -> bool:
-    for found in _SPEND_RE.finditer(sentence):
-        before = sentence[max(0, found.start() - _NEAR):found.start()]
-        if _CUSTOMER.search(before):
-            continue
-        command = not re.search(r"[^\W\d_]", before) and not _NO_COMMAND.match(found.group())
-        label = before.rstrip(" *_`\"'").endswith(":")  # "Recommendation: buy ..."
-        if command or label or _INTENT.search(before) or _NEEDED.search(sentence[found.end():found.end() + _NEAR]):
+    found = _SPEND_RE.search(sentence)
+    harmless = None  # where the last purchase began that is only described
+    while found:
+        before = sentence[:found.start()]
+        described = (_CUSTOMERS_BUY.search(before[-120:])
+                     or (harmless is not None and _ITS_OBJECT.fullmatch(before[harmless:]))
+                     or _WORK_DONE.fullmatch(before[:300])
+                     or (_TURNED_DOWN.match(before[:300]) and found.group().lower().startswith("paid")))
+        if not described:
             return True
+        harmless = found.start()
+        found = _SPEND_RE.search(sentence, harmless + 1)  # one match can hide the next
     return False
 
 
 def _proposes(text: str) -> bool:
-    """Whether an agent's report proposes to spend money."""
-    if not _SPEND_RE.search(text):
-        return False
-    return any(_sentence_proposes(part) or (_USEFUL.search(part) and _SPEND_RE.search(part))
-               for part in _SENTENCE.split(text))
+    """Whether an agent's report may propose to spend money. In doubt it does: then a person is asked."""
+    text = _CODE_NAME.sub("code", text)
+    return bool(_SPEND_RE.search(text)) and any(_sentence_proposes(part) for part in _SENTENCE.split(text))
 
 
 _remembered: dict[bytes, bool] = {}  # digest of a question and a text → the answer

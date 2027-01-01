@@ -539,6 +539,8 @@ def test_nothing_is_installed_with_the_control_off(tmp_path, monkeypatch):
 @pytest.mark.skipif(sys.platform == "win32", reason="the sandbox runs Linux")
 @pytest.mark.parametrize("code", [0, 1])
 def test_files_made_by_the_install_are_not_the_agents_change(tmp_path, code):
+    import agent.empirical_verify as ev
+
     repo, bin_dir = tmp_path / "repo", tmp_path / "bin"
     repo.mkdir(), bin_dir.mkdir()
     _git(repo, "init", "-q")
@@ -550,12 +552,11 @@ def test_files_made_by_the_install_are_not_the_agents_change(tmp_path, code):
 
     class Shell(E2BSandboxSession):
         async def call_tool(self, name, args):
-            ran = subprocess.run(["bash", "-c", args["cmd"]], cwd=repo, capture_output=True, text=True,  # nosec
-                                 env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
+            ran = subprocess.run(["bash"], input=args["cmd"], cwd=repo, capture_output=True, text=True,  # nosec
+                                 env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
             return json.dumps({"stdout": ran.stdout, "stderr": ran.stderr, "exit_code": ran.returncode})
 
-    settings_on = ev.install_deps_enabled()
-    assert settings_on
+    assert ev.install_deps_enabled()
     assert bool(asyncio.run(ev.ensure_dependencies(Shell([])))) is bool(code)
     assert (repo / "#built").exists()
     left = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"], cwd=repo,  # nosec

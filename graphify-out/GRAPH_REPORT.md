@@ -1,17 +1,17 @@
 # Graph Report - qwen-server-eval-fix  (2027-01-01)
 
 ## Corpus Check
-- 1453 files · ~1,635,615 words
+- 1453 files · ~1,635,661 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 134 file(s) not represented in the graph (top: (none) 100, .bat 5, .toml 4)
 
 ## Summary
-- 30498 nodes · 60506 edges · 1372 communities (1156 shown, 216 thin omitted)
+- 30498 nodes · 60505 edges · 1372 communities (1156 shown, 216 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 3300 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `f0a5ff66`
+- Built from commit: `d6bf7196`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1308,16 +1308,16 @@
 10. `RunRecord` - 74 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Control-plane style routers mounted in the proxy` --references--> `agency_reviews()`  [INFERRED]
-  docs/api-surfaces.md → tasks/review_autopilot.py
 - `2.1 Architecture in one picture` --references--> `TaskExecutionCoordinator`  [INFERRED]
   docs/plans/2026-11-14-enterprise-reliability-durable-execution-plan.md → tasks/service.py
-- `Company onboarding (`/api/company/{company_id}/onboarding/*`, `backend/company_api.py`)` --references--> `get_company_access()`  [INFERRED]
-  docs/api-surfaces.md → backend/company_api.py
-- `Step 2 — Poll progress` --references--> `OnboardingProgress`  [INFERRED]
-  .claude/skills/client-onboarding/SKILL.md → models/company_graph.py
 - `Tests` --references--> `NotificationDispatcher`  [INFERRED]
   docs/autonomy/IMPLEMENTATION_PLAN.md → telegram_service.py
+- `3e. Phase 4 — reliability spine ✅  (size: M)` --references--> `NotificationDispatcher`  [INFERRED]
+  docs/plans/autonomy-uplift-roadmap.md → telegram_service.py
+- `Root causes (not symptoms)` --references--> `AgentRunner`  [INFERRED]
+  docs/architecture/agency-core-audit-2026-05-22.md → agent/loop.py
+- `Key findings (so we don't re-investigate)` --references--> `AgentRunner`  [INFERRED]
+  docs/architecture/agency-core-progress.md → agent/loop.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -1550,8 +1550,8 @@ Cohesion: 0.04
 Nodes (36): Agent governance — identity, policy, approvals, audit, sandboxes, Durable runs (`packages/runs/`), Sandbox isolation in production, 1.12 Cost Governance, Tuning limits, Cost and runaway governance, deploy_catchup_enabled(), is_on() (+28 more)
 
 ### Community 57 - "portfolio_api.py"
-Cohesion: 0.06
-Nodes (21): add_initiative(), AllocationOut, BoardOut, get_board(), get_service(), InitiativeIn, InitiativeOut, _materialize_and_log() (+13 more)
+Cohesion: 0.07
+Nodes (17): add_initiative(), AllocationOut, BoardOut, get_board(), get_service(), InitiativeIn, InitiativeOut, _materialize_and_log() (+9 more)
 
 ### Community 58 - "empirical_verify.py"
 Cohesion: 0.05
@@ -2130,8 +2130,8 @@ Cohesion: 0.06
 Nodes (19): AgentDefinition, AgentStore, seed_default_agents(), 1. Register Runtimes, 2. Verify Installation, 3. Access Agents via API, Agent Runtime Setup, Agents not appearing in API responses (+11 more)
 
 ### Community 210 - "tasks/service.py"
-Cohesion: 0.04
-Nodes (38): record_task_timeout_async(), classify_domain(), company_id_of(), company_ship_context(), _may_use_platform_token(), discussion(), goal_ancestry_block(), TaskComment (+30 more)
+Cohesion: 0.03
+Nodes (42): record_task_timeout_async(), classify_domain(), _is_trend_code_change(), _triage_may_decide(), TriageResult, _was_auto_promoted(), company_id_of(), company_ship_context() (+34 more)
 
 ### Community 211 - "env"
 Cohesion: 0.05
@@ -5958,16 +5958,16 @@ Nodes (16): _note_phase_end(), _note_phase_start(), _timed_phase(), note_phase_e
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Completed Task Archive — October 2026` connect `register_webhook` to `WorkspaceTools`, `cost_tracker.py`, `get_task_store`, `tasks/service.py`, `company_api.py`, `seo_api.py`, `Glyph`, `NotificationDispatcher`, `PortfolioManager`, `KnowledgeScreen.jsx`, `ai/router.py`, `probe_catalogues.py`, `telegram_bot.py`, `prompts.py`, `MCPClient`, `_env_int`, `._dispatch_tool`?**
-  _High betweenness centrality (0.023) - this node is a cross-community bridge._
+  _High betweenness centrality (0.026) - this node is a cross-community bridge._
 - **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `ADR-0008` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.009903752266703864 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `Glyph` to `WorkspaceTools`, `KnowledgeScreen.jsx`, `api.js`, `register_webhook`?**
-  _High betweenness centrality (0.023) - this node is a cross-community bridge._
+- **Why does `SQLiteStore` connect `SQLiteStore` to `models/company_graph.py`, `CompanyGraphStore`?**
+  _High betweenness centrality (0.019) - this node is a cross-community bridge._
 - **Should `workspace_baseline.py` be split into smaller, more focused modules?**
   _Cohesion score 0.022575183423365314 - nodes in this community are weakly interconnected._
-- **Why does `DetectedSystem` connect `models/company_graph.py` to `CompanyGraphService`, `MongoDBStore`, `_list_configured_provider_records`, `OnboardingScreen.jsx`, `KnowledgeItem`, `SQLiteStore`, `Company`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `TeamCoordinator` connect `Agent` to `typing`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **Should `proxy.py` be split into smaller, more focused modules?**
   _Cohesion score 0.030324154757755316 - nodes in this community are weakly interconnected._
