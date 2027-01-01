@@ -61,11 +61,17 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset({
     "time_budget", "stuck_detector",  # loop signals the runner records, not tool calls
 })
 
-_PER_RESULT_CHARS = 800
-_FINDINGS_CHARS = 9000
+# The agent sees up to 12,000 characters of a result. The judge was shown 800, and rejected correct
+# work because the evidence came later in the text (128 of 546 rejections on 2026-12-31 name clipped text).
+_MIN_RESULT_CHARS = 800
+_MAX_RESULT_CHARS = 12_000
+_FINDINGS_CHARS = 36_000  # shared; with the answers about 23,000 tokens of code, the smallest window is 32,000
 _CONCLUSION_CHARS = 6000  # a finish answer is what the person reads, so the judge gets as much of it
 _ANSWERS_CHARS = 24_000  # shared by all finish answers of a run
 _COMMAND_CHARS = 300
+_MARKER_CHARS = 60  # "- ", ": ", the line end and the clipped marker of one result
+# What a result is about: without it the judge cannot tell which file or search it sees.
+_SHOWN_ARGS = ("cmd", "path", "repo_name", "issue_number", "url", "query", "target", "targets", "offset")
 
 
 def planned_a_change(plan: Any) -> bool:
@@ -168,29 +174,67 @@ def _bounded(parts: list[tuple[bool, str]]) -> str:
     return (f"[earlier findings clipped, {total} chars in total]\n" if dropped else "") + "\n".join(reversed(kept))
 
 
-def findings(step_results: list[dict[str, Any]]) -> str:
-    """The run's observations, newest last, bounded so the judge prompt stays small.
+def _share(lengths: list[int], room: int) -> int:
+    """The longest cut at which texts of these *lengths* fit into *room*: short ones stay whole."""
+    left = len(lengths)
+    for length in sorted(lengths):
+        if length * left > room:
+            return max(_MIN_RESULT_CHARS, min(_MAX_RESULT_CHARS, room // left))
+        room, left = room - length, left - 1
+    return _MAX_RESULT_CHARS
 
-    Each result is clipped with an explicit marker, so the judge never mistakes
-    a clipped observation for an incomplete answer.
-    """
+
+def _label(obs: dict[str, Any]) -> str:
+    """The tool and what it was asked, redacted before it is cut."""
     from packages.security.redact import redact_secrets
 
-    parts: list[tuple[bool, str]] = []
-    answer_limit = _answer_limit(step_results)
-    for step in step_results:
-        answered = any(isinstance(o, dict) and o.get("tool") == "finish" for o in step.get("observations") or [])
-        parts.append((answered, f"Step {step.get('step_id')} ({step.get('status')}): "
-                                f"{clip(str(step.get('description') or ''), 300)}"))
-        for obs in step.get("observations") or []:
+    args = obs.get("args")
+    asked = [f"{'' if key == 'cmd' else key + '='}{redact_secrets(_text(args[key]))}"
+             for key in _SHOWN_ARGS if args.get(key)] if isinstance(args, dict) else []
+    # On one line and without backticks, or a file name could pass for another result.
+    shown = " ".join(" ".join(asked).replace("`", "'").split())[:_COMMAND_CHARS]
+    return f"{obs.get('tool', '?')}" + (f" `{shown}`" if shown else "")
+
+
+def _results(step_results: list[dict[str, Any]]) -> list[list[tuple[bool, str, str]]]:
+    """Per step its results as (is an answer, label, redacted text); a repeated one refers to its newest copy."""
+    from packages.security.redact import redact_secrets
+
+    seen: set[tuple[str, str]] = set()
+    steps = []
+    # Newest first: the oldest are dropped when there is no room, so the copy kept whole must be the newest.
+    for step in reversed(step_results):
+        rows = []
+        for obs in reversed(step.get("observations") or []):
             if not isinstance(obs, dict):
                 continue
             # Redacted before it is cut: half a key no longer looks like one.
-            is_answer = obs.get("tool") == "finish"
-            body = clip(redact_secrets(_text(obs.get("result"))), answer_limit if is_answer else _PER_RESULT_CHARS)
-            args = obs.get("args")
-            command = redact_secrets(str(args.get("cmd") or ""))[:_COMMAND_CHARS] if isinstance(args, dict) else ""
-            parts.append((is_answer, f"- {obs.get('tool', '?')}{f' `{command}`' if command else ''}: {body}"))
+            is_answer, label, body = obs.get("tool") == "finish", _label(obs), redact_secrets(_text(obs.get("result")))
+            if not is_answer and len(body) > _MIN_RESULT_CHARS and (label, body) in seen:
+                body = "(the same result as a later one)"
+            seen.add((label, body))
+            rows.append((is_answer, label, body))
+        steps.append(rows[::-1])
+    return steps[::-1]
+
+
+def findings(step_results: list[dict[str, Any]]) -> str:
+    """The run's observations, newest last, bounded so the judge prompt stays small.
+
+    The results share the room: short ones are shown whole, long ones are cut to the same length
+    with an explicit marker, so the judge never mistakes a clipped one for an incomplete answer.
+    """
+    results, answer_limit = _results(step_results), _answer_limit(step_results)
+    heads = [f"Step {step.get('step_id')} ({step.get('status')}): {clip(str(step.get('description') or ''), 300)}"
+             for step in step_results]
+    others = [(label, body) for rows in results for is_answer, label, body in rows if not is_answer]
+    used = sum(len(head) + 1 for head in heads) + sum(len(label) + _MARKER_CHARS for label, _ in others)
+    limit = _share([len(body) for _, body in others], _FINDINGS_CHARS - used)
+    parts: list[tuple[bool, str]] = []
+    for head, rows in zip(heads, results):
+        parts.append((any(is_answer for is_answer, _, _ in rows), head))
+        parts += [(is_answer, f"- {label}: {clip(body, answer_limit if is_answer else limit)}")
+                  for is_answer, label, body in rows]
     return _bounded(parts) or "(no findings recorded)"
 
 
