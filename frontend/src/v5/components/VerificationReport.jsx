@@ -125,7 +125,9 @@ export default function VerificationReport({ task, onRecord, busy = false }) {
       )}
       {waiting && (
         <p style={{ fontSize: 14, color: 'var(--text-tertiary)', marginTop: 6, maxWidth: '62ch' }}>
-          Your team finished this, but nothing has confirmed it works yet. Check the result, then pass or fail it.
+          {task.review_by === 'agency'
+            ? 'Your team finished this. It is checked automatically and goes back to the agent if something is missing. You can still decide yourself.'
+            : 'Your team finished this, but nothing has confirmed it works yet. Check the result, then pass or fail it.'}
         </p>
       )}
       {v && (

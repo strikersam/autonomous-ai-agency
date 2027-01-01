@@ -39,6 +39,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -47,8 +48,8 @@ from tasks.directive_dedupe import LLM_DIRECTIVE_TAG
 from tasks.independent_verifier import full_autonomy
 from tasks.models import Task, TaskComment, TaskStatus, discussion
 from tasks.service import (
-    TaskExecutionCoordinator, TaskWorkflowService, _is_hard_limit, _is_outward_facing, only_a_person_may_approve,
-    reviewer_decides,
+    TaskExecutionCoordinator, TaskWorkflowService, _is_hard_limit, _is_outward_facing, _is_spending,
+    only_a_person_may_approve, reviewer_decides,
 )
 from tasks.store import TaskStore, get_task_store
 from tasks.verification import is_human_actor
@@ -70,7 +71,9 @@ _PLAN_CHECKS_PER_PASS = 20
 _RUN_CHECKS_PER_PASS = 2
 _REQUEUES_PER_PASS = 5
 _MESSAGES_PER_PASS = 5  # switching autonomy off must not send a hundred messages at once
+_GATE_SECONDS = 300  # one plan check can take three minutes; finished work must not wait for twenty of them
 _SCAN = 200
+_MAX_PAGES = 25
 _PR_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 
 _PLAN_PROMPT = (
@@ -109,6 +112,27 @@ def enabled() -> bool:
 
     return bool(settings.agency_review_autopilot and settings.is_agency_auto_triage_enabled
                 and settings.agency_auto_triage_every_polls > 0)
+
+
+def agency_reviews(task: Task) -> bool:
+    """Whether this autopilot decides about finished work in review, so nobody has to approve it.
+
+    The same rules as ``_review_pass`` and ``_review_one``; the kill switch stops both.
+    """
+    from packages.config.autonomy_limits import kill_switch_engaged
+
+    return (enabled() and not kill_switch_engaged() and not _unproven_spending(task)
+            and (full_autonomy() or not (_is_outward_facing(task) or _proposal(task))))
+
+
+def _unproven_spending(task: Task) -> bool:
+    """Work that may spend money and was not verified: another run could pay twice, so a person decides.
+
+    Not an evaluated idea: that run bought nothing. Not work with a pull request, which the verifier
+    can check. Another run of either passes the approval gate, which asks again.
+    """
+    return (not (task.verification is not None and task.verification.passed) and _is_spending(task)
+            and not _evaluation(task) and not _pull_request_linked(task))
 
 
 def _logged(task: Task, event_type: str) -> bool:
@@ -221,11 +245,22 @@ async def _decide_gated(task: Task, workflow: TaskWorkflowService) -> tuple[str,
     return "approved", approve
 
 
+_asked_at: dict[str, float] = {}  # when this process last asked the reviewer about a parked task
+
+
 async def _gate_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
     parked = await store.list_awaiting_approval(limit=_SCAN)
     todo = [t for t in parked if not only_a_person_may_approve(t)
             and not _logged(t, DECLINED) and not _logged(t, HELD)]
+    # Those not asked about for longest first: with a slow reviewer every pass asked about the same two.
+    todo.sort(key=lambda t: _asked_at.get(t.task_id, 0.0))
+    for gone in _asked_at.keys() - {t.task_id for t in todo}:
+        del _asked_at[gone]
+    started = time.monotonic()
     for task in todo[:_PLAN_CHECKS_PER_PASS]:
+        if time.monotonic() - started > _GATE_SECONDS:
+            break
+        _asked_at[task.task_id] = time.monotonic()
         try:
             decision = await _decide_gated(task, workflow)
             if decision and await _save_if_unchanged(store, task, decision[1]):
@@ -336,11 +371,25 @@ def _failed_verdict_reason(task: Task) -> str:
     return f"Verification failed: {defects or (v.notes if v else '') or 'no detail given'}"
 
 
-def _requeue(workflow: TaskWorkflowService) -> Apply:
+_FOR_A_PERSON = re.compile(r"(?:,? or|\.)? check the (?:result|page) yourself(?=\.)", re.IGNORECASE)
+
+
+def _why_unproven(task: Task) -> str:
+    """Why the approval of the latest run did not count, as logged when it ended; else ``""``."""
+    for entry in reversed(task.execution_log):
+        if entry.event_type == "verification_unbacked":
+            return _FOR_A_PERSON.sub("", entry.message)
+        if entry.event_type == "execution_context":
+            break
+    return ""
+
+
+def _requeue(workflow: TaskWorkflowService, why: str = "") -> Apply:
     """One fresh run, verified by the agent loop's judge.
 
     An approval to evaluate an idea is not one to build it: something risky goes back to the gate. When the report names something to build
     only a person may approve (``only_a_person_may_approve``), the task waits for one (``HELD``).
+    *why* is what the last run left unproven; the next run reads it as a comment.
     """
     def apply(task: Task) -> None:
         task.add_log("Review autopilot sent this back for one fresh, verified run", event_type=REQUEUED,
@@ -352,6 +401,10 @@ def _requeue(workflow: TaskWorkflowService) -> Apply:
         if _proposal(task) and only_a_person_may_approve(task):
             task.add_log("Building this may spend money, touch secrets or delete data: a person has to approve it",
                          event_type=HELD, actor=ACTOR, task_status=task.status)
+        if why:  # last: _proposal() reads the newest comment
+            task.comments.append(TaskComment(author=ACTOR, body=(
+                "The last run did not prove the work, so it does not count yet. Do the work that is missing and show "
+                f"the proof: run the tests or checks and include their output.\nWhy it did not count: {why[:1500]}")))
     return apply
 
 
@@ -436,17 +489,28 @@ async def _review_one(task: Task, workflow: TaskWorkflowService,
         if budget["requeues"] <= 0:
             return None
         budget["requeues"] -= 1
-        return "requeued", _requeue(workflow)
+        return "requeued", _requeue(workflow, _why_unproven(task))
     why = "still unverified after a fresh run" if _logged(task, REQUEUED) else "nothing the verifier can check"
     return "failed", _fail(workflow, f"Could not be verified: {why}")
 
 
+async def _reviewable(store: TaskStore) -> list[Task]:
+    """Up to ``_SCAN`` finished tasks the agency may decide about, the newest first.
+
+    Reads on past those a person decides about: they stay in review and would hide older ones.
+    """
+    found: list[Task] = []
+    for n in range(_MAX_PAGES):
+        page = await store.list_all(status=TaskStatus.IN_REVIEW, limit=_SCAN, offset=n * _SCAN)
+        found += [t for t in page if not _unproven_spending(t) and (full_autonomy() or not _is_outward_facing(t))]
+        if not page or len(found) >= _SCAN:
+            break
+    return found[:_SCAN]
+
+
 async def _review_pass(store: TaskStore, workflow: TaskWorkflowService, result: AutopilotResult) -> None:
-    in_review = await store.list_all(status=TaskStatus.IN_REVIEW, limit=_SCAN)
     budget = {"runs": _RUN_CHECKS_PER_PASS, "requeues": _REQUEUES_PER_PASS}
-    for task in in_review:
-        if _is_outward_facing(task) and not full_autonomy():
-            continue
+    for task in await _reviewable(store):
         try:
             decision = await _review_one(task, workflow, budget)
             if decision and await _save_if_unchanged(store, task, decision[1]):
@@ -467,7 +531,8 @@ async def run_review_autopilot(store: TaskStore | None = None) -> AutopilotResul
     result = AutopilotResult()
     store = store or get_task_store()
     workflow = TaskWorkflowService(store=store)
-    for step in (_gate_pass, _tell_pass, _review_pass, _upkeep_pass) if enabled() else (_tell_pass,):
+    # Finished work first: it used to wait until every new idea had been judged.
+    for step in (_review_pass, _gate_pass, _tell_pass, _upkeep_pass) if enabled() else (_tell_pass,):
         try:
             await step(store, workflow, result)
         except Exception:

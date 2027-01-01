@@ -249,6 +249,8 @@ class TaskSpec:
     timeout_sec: int = 300
     context: dict[str, Any] = dataclass_field(default_factory=dict)
     tool_allowlist: list[str] | None = None  # None = all tools allowed
+    run_once: bool = False                   # no second runtime after one has started on it
+    started: bool | None = None              # set by the router: whether a runtime was given the task
 
 
 def task_wants_browser(spec: TaskSpec) -> bool:
