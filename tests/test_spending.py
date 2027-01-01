@@ -34,6 +34,7 @@ def _task(author: str, body: str, **kw) -> Task:
     "Files changed: scripts/add-credits.py, docs/buy.md",
     "Updated src/buy.js and src/pay.js.",
     "Customers can buy a plan on the agency page.",
+    "Reviewed docs/buy.md and found no defects.",
 ])
 @pytest.mark.parametrize("author", [AGENT, "specialist:6a3cea31d007e7483713fe6a", "agent:dev", "dev", "verifier"])
 def test_a_report_about_the_product_is_no_purchase(author, body):
@@ -101,6 +102,9 @@ def test_a_report_about_the_product_is_no_purchase(author, body):
     "Updated scripts/add-credits.py and execute it.",
     "Updated scripts/add-credits.py and ran it.",
     "I ran the job in scripts/add-credits.py.",
+    "Read the docs and then `scripts/add-credits.py --amount 200`.",
+    "Updated the plan: scripts/add-credits.py --amount 200",
+    "Added a step: `scripts/add-credits.py` --amount 200",
     "Now run\nscripts/add-credits.py, see the docs",
     "Kick off the job in scripts/add-credits.py.",
     "We should buy decode speed, it costs 20 a month.",
@@ -154,7 +158,8 @@ def test_a_long_report_takes_no_time(start, repeat, end):
     ("dev", "Done.", {"tags": ["spend"]}, True, "may spend money"),
     ("o@x.com", "Buy the pro plan.", {}, False, "may spend money"),
     (AGENT, "Next: buy the pro plan.", {}, False, "report mentions spending"),
-    ("verifier", "Nothing to buy here, but the goal is unclear.", {}, True, "reviewer did not approve"),
+    ("verifier", "The goal is unclear.", {}, True, "reviewer did not approve this, so"),
+    (AGENT, "Next: buy the pro plan.", {}, True, "did not approve this and a comment mentions spending"),
     ("dev", "Done.", {"tags": ["risk:secrets"]}, False, "too risky to start"),
     ("dev", "Done.", {}, False, "set to ask you"),
 ])
@@ -164,3 +169,10 @@ def test_the_reason_for_asking_is_true_and_in_plain_words(author, body, fields, 
         task.add_log("left for a person", event_type=DECLINED)
     text = why_a_person_is_asked(task)
     assert reason in text and "requires_approval" not in text
+
+
+def test_an_old_decline_is_not_the_reason_after_an_approval():
+    task = _task(AGENT, "Next: buy the pro plan.")
+    task.add_log("left for a person", event_type=DECLINED)
+    task.add_log("approved", event_type="approval_decision")
+    assert "report mentions spending" in why_a_person_is_asked(task)

@@ -788,13 +788,14 @@ _HARMLESS = re.compile(
 _FILE_NAME = re.compile(r"\b[\w/-]{1,200}\.(?:py|jsx?|tsx?|md|html|css|json|ya?ml)\b")
 _CHANGED = re.compile(
     r"\b(?:changed?|updated?|fixed|edited|added|created|renamed|removed|deleted|"
-    r"moved|modified|refactored|tested|read|see)\b",
+    r"moved|modified|refactored|tested|reviewed|wrote|read|see)\b",
     re.IGNORECASE)
 _STARTS = re.compile(
     r"\b(?:re-?)?(?:runs?|ran|running|execut(?:es?|ed|ing)|calls?|calling|starts?|started|starting|"
     r"launch(?:es|ed|ing)?|us(?:es?|ed|ing)|"
     r"invok(?:es?|ed|ing)|trigger(?:s|ed|ing)?|try|tried|kick(?:s|ed|ing)?|schedul(?:es?|ed|ing)|"
     r"python3?|node|bash|sh)\b", re.IGNORECASE)
+_WITH_ARGUMENTS = re.compile(_FILE_NAME.pattern + r"[`'\"]{0,2}\s{1,3}-")  # "add-credits.py --amount 200"
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n")
 
 
@@ -821,7 +822,8 @@ def _names_a_purchase(text: str) -> bool:
     before = ""
     for sentence in _SENTENCE.split(text):
         if _FILE_NAME.search(sentence) and _sentence_proposes(sentence):
-            told_to_run = _STARTS.search(f"{before[-20:]} {sentence}")  # "Run\nscripts/add-credits.py"
+            told_to_run = (_STARTS.search(f"{before[-20:]} {sentence}")  # "Run\nscripts/add-credits.py"
+                           or _WITH_ARGUMENTS.search(sentence))
             if told_to_run or not _CHANGED.search(sentence):
                 return True
         before = sentence or before
@@ -870,14 +872,22 @@ def _is_spending(task: Task) -> bool:
         for c in discussion(task) if not by_a_person(c.author, task))
 
 
-def why_a_person_is_asked(task: Task) -> str:
-    """The reason shown on a task that waits for approval, in plain words."""
+def _declined_since_approval(task: Task) -> bool:
+    """Whether the reviewer declined to approve *task* and no approval decision came after that."""
     from tasks.review_autopilot import DECLINED
 
+    last = next((e.event_type for e in reversed(task.execution_log)
+                 if e.event_type in (DECLINED, "approval_decision")), None)
+    return last == DECLINED
+
+
+def why_a_person_is_asked(task: Task) -> str:
+    """The reason shown on a task that waits for approval, in plain words."""
     if _asked_to_spend(task):
         return "⏸ This may spend money, so you decide whether it starts."
-    if any(e.event_type == DECLINED for e in task.execution_log):  # its note may mention money
-        return "⏸ The reviewer did not approve this, so you decide whether it starts."
+    if _declined_since_approval(task):
+        also = " and a comment mentions spending" if _is_spending(task) else ""
+        return f"⏸ The reviewer did not approve this{also}, so you decide whether it starts."
     if _is_spending(task):
         return "⏸ An agent's report mentions spending, so you decide whether it starts."
     if _is_hard_limit(task) or _is_outward_facing(task):
