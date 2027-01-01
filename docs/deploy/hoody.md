@@ -156,9 +156,10 @@ If MongoDB Atlas limits the addresses that may connect, add this server's outgoi
 Pick a moment when no schedule is due: a job whose time passes before the worker runs is skipped, not
 caught up. Run a missed one by hand.
 
-Then set `RUN_BACKGROUND_IN_WEB=false` on Altare. A value saved in Settings → Platform controls wins over
-the variable, so change or reset it there too. Wait until Altare's log says `background services
-skipped`, then start the worker:
+A value saved in Settings → Platform controls wins over the variable and is read only at startup, so
+first change or reset "Run background services in the web process" there. Then set
+`RUN_BACKGROUND_IN_WEB=false` on Altare, wait until its log says `background services skipped`, and
+start the worker:
 
 ```bash
 deploy/hoody/update-worker.sh                # starts the worker
@@ -168,8 +169,7 @@ systemctl daemon-reload && systemctl enable --now agency-worker-update.timer
 ```
 
 Keep this order. While both run, the lease in the database keeps one task from running twice, but
-schedules and one-time jobs fire in both. To go back, stop the worker for good, then set the variable
-to `true`:
+schedules and one-time jobs fire in both. To go back, first stop the worker for good:
 
 ```bash
 systemctl disable --now agency-worker-update.timer     # only stopping it would start the worker again after a reboot
@@ -177,7 +177,8 @@ systemctl stop agency-worker-update.service            # an update that is still
 docker compose -f deploy/hoody/worker.yml stop         # waits up to 25 minutes for running tasks
 ```
 
-Check Platform controls here as well: with a saved `false`, nothing would run the tasks.
+Then reset a saved value in Platform controls (with a saved `false`, nothing would run the tasks), set the
+variable to `true` on Altare, and wait until its log says `Task dispatcher started in background`.
 
 Where the provider answers SSH outside the server (no `sshd` in `ss -ltnp`), the worker cannot reach
 its own server, so the `hoody` sandbox times out after 20 seconds and the next provider takes over.
