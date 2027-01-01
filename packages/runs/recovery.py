@@ -215,7 +215,7 @@ class RecoveryService:
         # until a person approves (TaskWorkflowService.approve_execution).
         task.requires_approval = True
         task.execution_approved = False
-        task.pending_agent_run = False
+        task.pending_agent_run = task.rerun_requested = False
         task.review_reason = ("⏸ Awaiting human approval: a side effect of the crashed run "
                               "has an unknown outcome.")
         task.add_log("Run recovery parked the task: a side effect of the crashed run has an "
