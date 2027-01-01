@@ -327,6 +327,16 @@ class TestQuoteAwareTags:
         content = _fix_page(tmp_path, body + '<img src="team-photo.jpg">', ALT, NOOPENER)
         assert f'<body>{body}<img src="team-photo.jpg" alt="Team photo"></body>' in content
 
+    @pytest.mark.parametrize("tag", [
+        """<div title="{{ "<b>" }} > <a target=_blank href=x>">x</div>""",
+        """<div title="{{ "<b>" }} > <img src=team-photo.jpg>" class="y">x</div>""",
+        """<div {{ "<b>" }} title="> <a target=_blank href=x>">x</div>""",
+        """<div title='<?= t('<b>') ?> > <a target=_blank href=x>'>x</div>""",
+    ])
+    def test_rest_of_an_unclear_attribute_is_left_alone(self, tmp_path: Path, tag: str):
+        content = _fix_page(tmp_path, tag + '<img src="team-photo.jpg">', ALT, NOOPENER)
+        assert f'<body>{tag}<img src="team-photo.jpg" alt="Team photo"></body>' in content
+
     def test_long_template_string_is_left_alone(self, tmp_path: Path):
         text = "x" * 2000
         body = (f"""{{% set h = "{text}<img src='team-photo.jpg'>" %}}"""

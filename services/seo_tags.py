@@ -12,7 +12,7 @@ import html
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Iterator, Optional, Tuple
+from typing import Iterator, List, Optional, Tuple
 
 _RAW_TEXT_TAGS = {"script", "style", "textarea", "title", "xmp", "iframe", "noembed",
                   "noframes", "plaintext"}
@@ -98,23 +98,23 @@ def _template_end(text: str, pos: int) -> int:
     return found + 2 if found >= 0 else pos
 
 
-def _step_over_template(text: str, pos: int, quote: str = "") -> int:
+def _step_over_template(text: str, pos: int, doubts: List[int], quote: str = "") -> int:
     """Like _template_end, for an expression inside a tag.
 
-    It is unclear when it holds markup after *quote*, the one around the value:
+    It goes into *doubts* when it holds markup after *quote*, the one around the value:
     ``"{{ "<a>" }}"`` reads like ``"{{"``, the end of the tag and later tags.
     """
     end = _template_end(text, pos)
     inner = text[pos + 2:end - 2]
     if quote in inner and ">" in inner and _TAG_LIKE_RE.search(inner):
-        raise _UnclearTag(end)
+        doubts.append(pos)
     return end
 
 
-def _scan_until(text: str, pos: int, stops: str, quote: str = "") -> int:
+def _scan_until(text: str, pos: int, stops: str, doubts: List[int], quote: str = "") -> int:
     """First index from *pos* holding one of *stops*, stepping over template expressions."""
     while pos < len(text) and text[pos] not in stops:
-        pos = max(pos + 1, _step_over_template(text, pos, quote))
+        pos = max(pos + 1, _step_over_template(text, pos, doubts, quote))
     return pos
 
 
@@ -124,9 +124,9 @@ def _skip_space(text: str, pos: int) -> int:
     return pos
 
 
-def _parse_attribute(text: str, start: int) -> Attribute:
+def _parse_attribute(text: str, start: int, doubts: List[int]) -> Attribute:
     """The attribute at *start*."""
-    name_end = _scan_until(text, start + 1, " \t\r\n\f/>=")
+    name_end = _scan_until(text, start + 1, " \t\r\n\f/>=", doubts)
     name = text[start:name_end].lower()
     pos = _skip_space(text, name_end)
     if text[pos:pos + 1] != "=":
@@ -134,11 +134,11 @@ def _parse_attribute(text: str, start: int) -> Attribute:
     pos = _skip_space(text, pos + 1)
     quote = text[pos:pos + 1]
     if quote in ("'", '"'):
-        end = _scan_until(text, pos + 1, quote, quote)
+        end = _scan_until(text, pos + 1, quote, doubts, quote)
         if end >= len(text):
             raise _UnclearTag(end)
         return Attribute(name, text[pos + 1:end], quote, start, end + 1)
-    end = _scan_until(text, pos, " \t\r\n\f>")
+    end = _scan_until(text, pos, " \t\r\n\f>", doubts)
     value = text[pos:end]
     if value.startswith("{") and value.count("{") != value.count("}"):
         raise _UnclearTag(end)  # an expression with spaces or ">" in it
@@ -149,18 +149,21 @@ def _parse_start_tag(text: str, start: int, name: str) -> StartTag:
     """The tag at *start*; raises _UnclearTag when its end cannot be told for certain."""
     pos = insert_at = start + 1 + len(name)
     attrs = []
+    doubts: List[int] = []
     opaque = False
     while pos < len(text):
         if text[pos] == ">":
+            if doubts:
+                raise _UnclearTag(pos)  # it may have ended before, but not after this
             return StartTag(name.lower(), start, pos + 1, insert_at, tuple(attrs), opaque)
         if text[pos].isspace() or text[pos] == "/":
             pos += 1
             continue
-        template_end = _step_over_template(text, pos)
+        template_end = _step_over_template(text, pos, doubts)
         if template_end > pos:
             opaque, pos = True, template_end
             continue
-        attr = _parse_attribute(text, pos)
+        attr = _parse_attribute(text, pos, doubts)
         if re.search("[<\"']", _TEMPLATE_IN_NAME_RE.sub("", attr.name)):
             raise _UnclearTag(attr.end)  # a quote or the tag is not closed where it should be
         attrs.append(attr)
