@@ -9,6 +9,21 @@
   had been declined meanwhile. Two clean-ups at once could even delete every copy. It now holds the run claims of both copies, reads both copies again, and deletes only the
   version it read. The self-heal steps save a task only when nobody else saved it since. Files:
   `tasks/startup_dedupe.py`, `tasks/store.py`, `services/self_heal.py`, `tests/test_startup_dedupe.py`.
+- **Tasks can run in a worker of their own, untouched by a deploy** (2027-01-01). Altare replaces the whole
+  backend with every merge and cut off the tasks running in it. `RUN_BACKGROUND_IN_WEB=false` already moved
+  the task queue to `worker_main.py`, but that worker stopped at once outside tests (its task store had no
+  database, and a late import replaced its scheduler with an unconnected one), the public heartbeats, the board's buttons and the web process's
+  own scheduler still started work in the web process, schedules made in the dashboard were stored where the
+  worker does not look, and nothing showed that a worker had stopped. Now the web process only queues work;
+  schedules follow in both directions within 15 seconds; alerts still become fix tasks; and the Doctor shows
+  "Task worker" with a failure once it is silent for 3 minutes. A stopping worker starts no new task and first
+  finishes the running ones (`WORKER_FINISH_MINUTES`); a failed scheduled run no longer undoes a pause or a
+  delete made elsewhere, and a schedule that could not be stored is stored later, unless it was deleted meanwhile. New server files run only the worker on Hoody and
+  update it by themselves. Nothing changes while `RUN_BACKGROUND_IN_WEB` stays `true`. Files:
+  `services/process_role.py`, `services/web_companion.py`, `services/worker_duties.py`,
+  `services/worker_status.py`, `packages/scheduler/sync.py`, `packages/scheduler/scheduler.py`,
+  `agent/schedule_store.py`, `backend/server.py`, `tasks/api.py`, `tasks/heartbeat.py`, `worker_main.py`,
+  `deploy/hoody/`, `tests/test_worker_does_the_work.py`.
 - **Home no longer calls the main AI model "Degraded" when only a fallback is missing** (2027-01-01). The
   card showed the state of the whole fallback chain, so Cloudflare being out of credit marked the home PC's
   model, which answered every call. The system checks on Home now have their own "Main AI model" for a
