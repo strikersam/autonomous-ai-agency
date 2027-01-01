@@ -99,6 +99,7 @@ _COLLECTIONS = [
     "agent_specs",
     # State mirrors: new names, so they safely take this store's (id, data) schema.
     "user_token_usage", "governance_grants", "tool_output_offload",
+    "market_watch",  # services/market_watch.py
     "agile_sprints",  # agents/sprint_store.py
     "improvement_loop_state",  # agent/improvement_state_durable.py
     # Per-agent memory (services/agent_memory).
