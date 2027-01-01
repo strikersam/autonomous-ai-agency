@@ -101,3 +101,16 @@ test('a failed consult shows a readable error', async () => {
   fireEvent.click(screen.getByRole('button', { name: /consult the c-suite/i }));
   expect(await screen.findByText('Advisory failed')).toBeInTheDocument();
 });
+
+test.each([[true, 1], [false, 0]])('empty research is flagged only when asked for (%s)', async (ask, shown) => {
+  api.consultExecutives.mockResolvedValue({
+    data: { question: 'q', consulted: ['cfo'], opinions: [], answer: 'Go.', grounding: { text: '', sources: [] } },
+  });
+  render(<ExecutiveAdvisoryScreen isAdmin={true} />);
+  await screen.findByText('Chief Financial Officer');
+  if (!ask) fireEvent.click(screen.getByLabelText(/web research/i));
+  fireEvent.change(screen.getByPlaceholderText(/raise prices/i), { target: { value: 'q' } });
+  fireEvent.click(screen.getByRole('button', { name: /consult the c-suite/i }));
+  await screen.findByText('Go.');
+  expect(screen.queryAllByText(/web research returned nothing/i)).toHaveLength(shown);
+});

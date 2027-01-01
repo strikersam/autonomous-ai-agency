@@ -62,7 +62,7 @@ export default function ExecutiveAdvisoryScreen({ isAdmin }) {
       if (companyId) payload.company_id = companyId;
       if (roles.length) payload.roles = roles;
       const r = await api.consultExecutives(payload);
-      setResult(r.data);
+      setResult({ ...r.data, researchAsked: ground });
     } catch (e) {
       setError(api.fmtErr(e?.response?.data?.detail) || e?.message || 'Consult failed');
     } finally {
@@ -159,6 +159,11 @@ export default function ExecutiveAdvisoryScreen({ isAdmin }) {
       {/* Result */}
       {result && (
         <>
+          {result.researchAsked && !result.grounding?.sources?.length && (
+            <p role="status" style={{ fontSize: 13, color: 'var(--warning, var(--danger))', margin: 0 }}>
+              Web research returned nothing. These answers are opinion, not backed by sources.
+            </p>
+          )}
           {result.answer && (
             <Card style={{ borderColor: 'var(--accent)' }}>
               <SectionHeader label="Recommendation" icon="⭐" />

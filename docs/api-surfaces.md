@@ -75,7 +75,7 @@ The `backend/` app powers the separate React control plane and includes routes f
 - knowledge map: `GET /api/knowledge/graph` (authenticated; `401` otherwise) returns `{nodes, edges, counts}` for the 150 most recently updated wiki pages: one node per page (`doc`, `task` or `source`, with its `slug`), an `agent` hub per agent that wrote pages, a `tag` hub per topic shared by two or more pages, and a `root`. Implemented in `services/knowledge_graph.py`
 - providers and models
 - API key management
-- observability summaries and metrics
+- observability summaries and metrics (`/api/observability/metrics` returns the last 24 hours of stored model calls: requests, tokens, `total_spend_usd` (estimated spend), `total_savings_usd` (commercial price avoided) and a `by_tag` split)
 - platform info and activity
 - GitHub repo, branch, file, and PR flows
 - GitHub repo-connect OAuth: `POST /api/github/oauth/start` (authenticated) returns the authorize URL; `GET /api/github/oauth/callback` no longer stores the token itself but hands the completing browser a one-time `claim_code` (popup `postMessage`, or `?github_claim=` in redirect mode); `POST /api/github/oauth/claim` `{claim_code}` (authenticated) binds the token only when the caller is the account that started the flow (`403` otherwise, `404` unknown or used code, 10-minute expiry)
