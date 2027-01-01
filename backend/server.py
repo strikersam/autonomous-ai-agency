@@ -11528,6 +11528,13 @@ try:
 except Exception as _seo_err:  # noqa: BLE001 - SEO API must not block startup
     log.warning("SEO audit API not mounted: %s", _seo_err, exc_info=True)
 
+# Paid-audit checkout, test mode, admin-only (services/audit_orders.py)
+try:
+    from backend.audit_orders_router import build_audit_orders_router
+    app.include_router(build_audit_orders_router(get_current_user))
+except Exception as _audit_orders_err:  # noqa: BLE001 - must not block startup
+    log.warning("Audit orders API not mounted: %s", _audit_orders_err, exc_info=True)
+
 # CRISPY Workflow Engine API (workflow/api.py) --- previously built but never
 # mounted, so its 13 endpoints and the hard `awaiting_approval` gate were
 # unreachable. The engine can write code, so this is an admin surface (rule 8):
