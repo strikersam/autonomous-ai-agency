@@ -174,7 +174,7 @@ schedules and one-time jobs fire in both. To go back, first stop the worker for 
 ```bash
 systemctl disable --now agency-worker-update.timer     # only stopping it would start the worker again after a reboot
 systemctl stop agency-worker-update.service            # an update that is still running
-docker compose -f deploy/hoody/worker.yml stop         # waits up to 25 minutes for running tasks
+docker compose -f deploy/hoody/worker.yml stop         # waits up to 70 minutes for running tasks
 ```
 
 Then reset a saved value in Platform controls (with a saved `false`, nothing would run the tasks), set the
@@ -189,7 +189,16 @@ key is ignored and tasks would wait (`TASKS_ONLY_IN_SANDBOX`, on by default).
 After a change in `worker.env`, restart it with
 `GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/hoody/worker.yml up -d --force-recreate`; the timer only reacts to commits.
 
-Every five minutes the timer looks for a new commit on `master`. The old worker finishes its tasks
-(20 minutes at most), then the new one starts. `systemctl stop agency-worker-update.timer` pauses the
-updates. The worker holds the same secrets as the backend, and the sandbox key in them opens this
+Once a night, at 01:15 UTC, the timer brings the worker to the newest commit on `master`. The old worker
+starts no new task and finishes the running ones (65 minutes at most; one run may take 60), then the new
+one starts. Merges during the day do not touch it. For an urgent fix, start the update by hand:
+
+```bash
+systemctl start --no-block agency-worker-update.service
+journalctl -fu agency-worker-update.service              # ends with "worker now runs <commit>"
+```
+
+`systemctl stop agency-worker-update.timer` pauses the updates until the next reboot. After a change in
+`agency-worker-update.*`, copy the files to `/etc/systemd/system/` again and run
+`systemctl daemon-reload && systemctl restart agency-worker-update.timer`. The worker holds the same secrets as the backend, and the sandbox key in them opens this
 server as root: keep `worker.env` readable by root only.

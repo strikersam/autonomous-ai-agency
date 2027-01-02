@@ -1,9 +1,10 @@
 [Unit]
-Description=Look for a new agency commit every five minutes
+Description=Bring the agency task worker to the newest commit once a night
 
 [Timer]
-OnBootSec=2min
-OnUnitInactiveSec=5min
+# No agency schedule is due between 01:00 and 04:00 UTC.
+OnCalendar=*-*-* 01:15:00 UTC
+Persistent=true
 
 [Install]
 WantedBy=timers.target

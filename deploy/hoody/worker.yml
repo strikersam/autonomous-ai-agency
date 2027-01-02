@@ -20,10 +20,11 @@ services:
     env_file: worker.env
     environment:
       STORAGE_BACKEND: mongo
-      WORKER_FINISH_MINUTES: "20"
+      # One run may take 60 minutes (TASK_EXECUTION_TIMEOUT_SEC).
+      WORKER_FINISH_MINUTES: "65"
       GIT_COMMIT: ${GIT_COMMIT:-}
     # Longer than WORKER_FINISH_MINUTES, or Docker kills the tasks it still finishes.
-    stop_grace_period: 25m
+    stop_grace_period: 70m
     # The two sandboxes (1 GB each) share this 3 GB server.
     mem_limit: 1g
     volumes:
