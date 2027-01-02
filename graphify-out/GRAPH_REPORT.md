@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `353bca81`
+- Built from commit: `1e48d85d`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1319,16 +1319,16 @@
 10. `TaskSpec` - 81 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `What this document is for` --references--> `validate()`  [INFERRED]
-  docs/QUICK_NOTE_CONTEXT_RULEBOOK.md → .github/scripts/context_rules.py
-- `SELF-CONTAINED AGENT PROMPT (paste to run cold)` --references--> `allow_paid()`  [INFERRED]
-  docs/context/free-brain-provider-policy.md → .github/scripts/provider_policy.py
-- `What this does not do` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/architecture.md → .github/scripts/provider_policy.py
-- `Per-agent policies` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/configuration.md → .github/scripts/provider_policy.py
-- `Cheap tiers` --references--> `allow_paid()`  [INFERRED]
-  docs/llm-router/providers.md → .github/scripts/provider_policy.py
+- `When things fail` --references--> `FencedOut`  [INFERRED]
+  docs/architecture/long-running-agents.md → packages/runs/store.py
+- `Not yet supported` --references--> `EvidenceReport`  [INFERRED]
+  docs/verification.md → agent/verification_evidence.py
+- `WorkspaceManager` --references--> `WorkspaceManager`  [INFERRED]
+  docs/architecture/workspace-isolation.md → workspace/manager.py
+- `4. Configuration & Secrets` --references--> `KeyRecord`  [INFERRED]
+  audit/production-readiness.md → key_store.py
+- ``admin_auth.py` checklist` --references--> `AdminIdentity`  [INFERRED]
+  .claude/skills/risky-module-review/SKILL.md → packages/auth/admin.py
 
 ## Import Cycles
 - 2-file cycle: `backend/server.py -> backend/v4_api.py -> backend/server.py`
@@ -5975,24 +5975,24 @@ Cohesion: 0.67
 Nodes (3): browserslist, development, production
 
 ## Knowledge Gaps
-- **31 isolated node(s):** `altr`, `DEBIAN_FRONTEND`, `react-app`, `ADR-0008`, `ADR-0008` (+26 more)
+- **31 isolated node(s):** `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE`, `OPENAI_API_KEY`, `altr` (+26 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 15390 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **227 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `TaskStatus`, `ai/router.py`, `PortfolioManager`, `verification.py`, `UserMemoryStore`, `MCPClient`, `langfuse_obs.py`, `NotificationDispatcher`, `_process_update`, `probe_catalogues.py`, `telegram_bot.py`, `_process_callback`, `KnowledgeScreen.jsx`, `prompts.py`, `_env_int`?**
-  _High betweenness centrality (0.028) - this node is a cross-community bridge._
-- **What connects `altr`, `DEBIAN_FRONTEND`, `react-app` to the rest of the system?**
+- **Why does `AgentRunner` connect `AgentRunner` to `typing`, `backend/server.py`, `TaskSpec`, `subprocess`, `workflow_orchestrator.py`, `proxy.py`, `llm/router.py`, `brain_config.py`, `._execute_step`, `WorkspaceTools`, `pr_gate.py`, `RepowiseIntelligence`, `empirical_verify.py`, `record_event`, `policy.py`, `UserMemoryStore`, `write_gate.py`, `MCPUnavailableError`, `ceo_dispatcher.py`, `agent/code_mode_connectors.py`, `GitHubTools`, `verification_contract.py`, `RepoConnection`, `FreeBuffAgent`, `coordinate.py`, `github_tools.py`, `CEODispatcher`, `AgentJobRequest`, `_do_handle_agent_mode`, `._judge_and_revise`, `.__init__`, `code_mode.py`, `AgentSessionStore`, `ContextManager`, `Universality: case-coverage matrix`, `HarnessEnrichment`, `agent/__init__.py`, `Security Analysis — local-llm-server`, `_get_store`, `openai_finish_reason`, `run_code`, `Section-by-Section Acceptance Criteria`, `ContextPruner`, `StuckDetector`, `Agency Core — Progress & Resume Log`, `Competitor Analysis — Autonomous AI Agency`, `Issue #1427: quick-note:https://github.com/bingreeky/JIT`, `Architecture reference`, `Issue #504: EPIC: Autonomy hardening — live-verified defects 2026-06-10`, `Issue #656: Bugs`, `SECTION A — Agent Efficiency (Hermes / AOS / MYT)`?**
+  _High betweenness centrality (0.022) - this node is a cross-community bridge._
+- **What connects `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `OPENAI_API_BASE` to the rest of the system?**
   _31 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `RunStore` be split into smaller, more focused modules?**
   _Cohesion score 0.009462807150668422 - nodes in this community are weakly interconnected._
-- **Why does `listCompanies()` connect `KnowledgeScreen.jsx` to `api.js`, `Glyph`, `IntelligenceScreen.jsx`, `AdminScreen.jsx`, `Completed Task Archive — October 2026`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+- **Why does `Completed Task Archive — October 2026` connect `Completed Task Archive — October 2026` to `TaskStatus`, `ai/router.py`, `PortfolioManager`, `verification.py`, `UserMemoryStore`, `MCPClient`, `langfuse_obs.py`, `NotificationDispatcher`, `_process_update`, `probe_catalogues.py`, `telegram_bot.py`, `_process_callback`, `KnowledgeScreen.jsx`, `prompts.py`, `_env_int`?**
+  _High betweenness centrality (0.021) - this node is a cross-community bridge._
 - **Should `typing` be split into smaller, more focused modules?**
   _Cohesion score 0.010469968323586744 - nodes in this community are weakly interconnected._
-- **Why does `Roadmap` connect `AgentJobRequest` to `DashboardScreen.jsx`, `Platform Guide — the full tour`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
+- **Why does `listCompanies()` connect `KnowledgeScreen.jsx` to `api.js`, `Glyph`, `IntelligenceScreen.jsx`, `AdminScreen.jsx`, `Completed Task Archive — October 2026`?**
+  _High betweenness centrality (0.013) - this node is a cross-community bridge._
 - **Should `backend/server.py` be split into smaller, more focused modules?**
   _Cohesion score 0.012318699818699819 - nodes in this community are weakly interconnected._
