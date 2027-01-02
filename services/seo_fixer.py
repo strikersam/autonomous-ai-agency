@@ -480,7 +480,7 @@ class SeoFixer:
                 additions["alt"] = f' alt="{html.escape(alt)}"'
         if (self._enabled("image_missing_size_attributes") and src
                 and not src.startswith(("http:", "https:", "//", "data:"))
-                and not tag.mentions("width")):
+                and not tag.mentions("width") and not tag.mentions("height")):
             dims = self._measure_image(html_path, src)
             if dims:
                 additions["size"] = f' width="{dims[0]}" height="{dims[1]}"'
