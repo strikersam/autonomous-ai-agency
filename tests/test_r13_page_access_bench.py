@@ -1,6 +1,7 @@
 """Tests for scripts/r13_page_access_bench.py (no network or real keys)."""
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 from pathlib import Path
@@ -24,13 +25,14 @@ def bench():
     return _load_module()
 
 
-def _clear_env(monkeypatch):
+def _clear_env(monkeypatch, bench):
     for name in (
-        "EXA_API_KEY", "BROWSERBASE_API_KEY", "BROWSERBASE_PROJECT_ID",
-        "BROWSER_USE_API_KEY", "HOODY_SSH_HOST", "HOODY_SSH_KEY",
-        "HOODY_SSH_HOST_KEY", "HOODY_BROWSER_CONTAINER",
+        "EXA_API_KEY", "BROWSER_USE_API_KEY", "HOODY_SSH_HOST",
+        "HOODY_SSH_KEY", "HOODY_SSH_HOST_KEY",
     ):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(bench.settings, "browserbase_api_key", "", raising=False)
+    monkeypatch.setattr(bench.settings, "browserbase_project_id", "", raising=False)
 
 
 def test_links_are_twenty_unique_https_urls(bench):
@@ -42,7 +44,7 @@ def test_links_are_twenty_unique_https_urls(bench):
 
 
 def test_exa_success_reports_text_marker_time_and_cost(bench, monkeypatch):
-    _clear_env(monkeypatch)
+    _clear_env(monkeypatch, bench)
     monkeypatch.setenv("EXA_API_KEY", "test-exa-key")
     monkeypatch.setattr(
         bench, "_http_json",
@@ -53,7 +55,7 @@ def test_exa_success_reports_text_marker_time_and_cost(bench, monkeypatch):
             "costDollars": {"total": 0.001},
         }),
     )
-    rec = bench._read_exa("https://example.com/", "Example Domain")
+    rec = asyncio.run(bench._read_exa("https://example.com/", "Example Domain"))
     rec = bench._finish(rec, "https://example.com/", "Example Domain")
     assert rec["ok"] is True
     assert rec["blocked"] is False
@@ -65,7 +67,7 @@ def test_exa_success_reports_text_marker_time_and_cost(bench, monkeypatch):
 
 
 def test_exa_blocked_page_with_marker_is_not_correct(bench, monkeypatch):
-    _clear_env(monkeypatch)
+    _clear_env(monkeypatch, bench)
     monkeypatch.setenv("EXA_API_KEY", "test-exa-key")
     blocked_text = (
         "autonomous AI agents discussion. Whoa there, pardner! Your request "
@@ -78,7 +80,7 @@ def test_exa_blocked_page_with_marker_is_not_correct(bench, monkeypatch):
             "statuses": [{"id": "https://www.reddit.com/x", "status": "success"}],
         }),
     )
-    rec = bench._read_exa("https://www.reddit.com/x", "autonomous AI agents")
+    rec = asyncio.run(bench._read_exa("https://www.reddit.com/x", "autonomous AI agents"))
     rec = bench._finish(rec, "https://www.reddit.com/x", "autonomous AI agents")
     assert rec["marker_found"] is True
     assert rec["blocked"] is True
@@ -86,10 +88,11 @@ def test_exa_blocked_page_with_marker_is_not_correct(bench, monkeypatch):
 
 
 def test_exa_http_error_is_recorded(bench, monkeypatch):
-    _clear_env(monkeypatch)
+    _clear_env(monkeypatch, bench)
     monkeypatch.setenv("EXA_API_KEY", "test-exa-key")
     monkeypatch.setattr(bench, "_http_json", lambda *a, **k: (402, {"error": "no credits"}))
-    rec = bench._read_exa("https://example.com/", "Example Domain")
+    rec = asyncio.run(bench._read_exa("https://example.com/", "Example Domain"))
+    rec = bench._finish(rec, "https://example.com/", "Example Domain")
     assert rec["ok"] is False
     assert rec["correct"] is False
     assert "402" in rec["error"]
@@ -97,7 +100,7 @@ def test_exa_http_error_is_recorded(bench, monkeypatch):
 
 
 def test_missing_credentials_skips_backend_without_network(bench, monkeypatch):
-    _clear_env(monkeypatch)
+    _clear_env(monkeypatch, bench)
     guarded = [("https://example.com/", "Example Domain", None)]
     monkeypatch.setattr(
         bench, "_http_json",
@@ -111,11 +114,11 @@ def test_missing_credentials_skips_backend_without_network(bench, monkeypatch):
 
 
 def test_browser_use_creates_reads_stops_and_counts_one_minute(bench, monkeypatch):
-    _clear_env(monkeypatch)
+    _clear_env(monkeypatch, bench)
     monkeypatch.setenv("BROWSER_USE_API_KEY", "bu-test-key")
     calls = []
 
-    def fake_http(method, url, headers, payload=None, timeout=90):
+    def fake_http(method, url, headers, payload=None, timeout=90.0):
         calls.append((method, url, headers, payload))
         if method == "POST":
             return 201, {"id": "browser-1", "cdpUrl": "wss://cdp.example/1"}
@@ -123,17 +126,15 @@ def test_browser_use_creates_reads_stops_and_counts_one_minute(bench, monkeypatc
             return 200, {"stopped": True}
         raise AssertionError(f"unexpected {method} {url}")
 
+    async def fake_read(cdp_url, url):
+        assert cdp_url == "wss://cdp.example/1"
+        return "Attention Is All You Need", "Attention Is All You Need"
+
     monkeypatch.setattr(bench, "_http_json", fake_http)
-    monkeypatch.setattr(
-        bench, "_cdp_read",
-        lambda cdp_url, url: {"title": "Attention Is All You Need",
-                              "text": "Attention Is All You Need"},
-    )
+    monkeypatch.setattr(bench, "_browser_read", fake_read)
     url = "https://arxiv.org/abs/1706.03762"
-    rec = bench._finish(
-        bench._read_browser_use(url, "Attention Is All You Need"), url,
-        "Attention Is All You Need",
-    )
+    rec = asyncio.run(bench._read_browser_use(url, "Attention Is All You Need"))
+    rec = bench._finish(rec, url, "Attention Is All You Need")
     assert rec["ok"] is True
     assert rec["correct"] is True
     assert rec["cost_usd"] == pytest.approx(0.001)
@@ -143,18 +144,19 @@ def test_browser_use_creates_reads_stops_and_counts_one_minute(bench, monkeypatc
     assert calls[-1][3] == {"action": "stop"}
 
 
-def test_browserbase_uses_cdp_and_scrubs_api_key_from_errors(bench, monkeypatch):
-    _clear_env(monkeypatch)
-    monkeypatch.setenv("BROWSERBASE_API_KEY", "bb-secret-123")
-    monkeypatch.setenv("BROWSERBASE_PROJECT_ID", "proj-9")
+def test_browserbase_uses_browser_session_and_scrubs_api_key(bench, monkeypatch):
+    _clear_env(monkeypatch, bench)
+    monkeypatch.setattr(bench.settings, "browserbase_api_key", "bb-secret-123", raising=False)
+    monkeypatch.setattr(bench.settings, "browserbase_project_id", "proj-9", raising=False)
     seen = {}
 
-    def fake_cdp(cdp_url, url):
-        seen["cdp_url"] = cdp_url
-        raise RuntimeError(f"connect failed for {cdp_url}")
+    async def fake_read(cdp_url, url):
+        seen["cdp_url"] = cdp_url or bench.settings.browserbase_connect_url
+        raise RuntimeError(f"connect failed for {seen['cdp_url']}")
 
-    monkeypatch.setattr(bench, "_cdp_read", fake_cdp)
-    rec = bench._read_browserbase("https://example.com/", "Example Domain")
+    monkeypatch.setattr(bench, "_browser_read", fake_read)
+    rec = asyncio.run(bench._read_browserbase("https://example.com/", "Example Domain"))
+    rec = bench._finish(rec, "https://example.com/", "Example Domain")
     assert "bb-secret-123" not in rec["error"]
     assert "proj-9" in seen["cdp_url"]
     assert rec["ok"] is False
@@ -162,25 +164,17 @@ def test_browserbase_uses_cdp_and_scrubs_api_key_from_errors(bench, monkeypatch)
     assert rec["cost_usd"] >= 0
 
 
-def test_hoody_output_parsing_and_blocked_head(bench, monkeypatch):
-    _clear_env(monkeypatch)
-    monkeypatch.setenv("HOODY_SSH_HOST", "agency@hoody.example:2222")
-    assert bench._parse_ssh_target("agency@hoody.example:2222") == (
-        "agency", "hoody.example", 2222
-    )
-    monkeypatch.setenv("HOODY_SSH_HOST", "hoody.example")
-    assert bench._parse_ssh_target("hoody.example") == ("agency", "hoody.example", 22)
-
+def test_hoody_output_parsing_and_finish_marks_blocked(bench):
     lines = [
         "noise",
         "R13_JSON " + json.dumps({
-            "url": "https://example.com/", "ok": True, "time_s": 0.5, "chars": 100,
-            "marker_found": True, "title": "Example", "error": "", "head": "Example Domain",
+            "url": "https://example.com/", "ok": True, "time_s": 0.5,
+            "title": "Example", "error": "", "text": "Example Domain",
         }),
         "R13_JSON " + json.dumps({
-            "url": "https://www.reddit.com/x", "ok": True, "time_s": 0.7, "chars": 1200,
-            "marker_found": True, "title": "Blocked", "error": "",
-            "head": "autonomous AI agents. Whoa there, pardner! Your request has been "
+            "url": "https://www.reddit.com/x", "ok": True, "time_s": 0.7,
+            "title": "Blocked", "error": "",
+            "text": "autonomous AI agents. Whoa there, pardner! Your request has been "
                     "blocked due to a network policy.",
         }),
     ]
@@ -189,19 +183,29 @@ def test_hoody_output_parsing_and_blocked_head(bench, monkeypatch):
 
     rec = bench._finish(
         dict(parsed["https://www.reddit.com/x"]), "https://www.reddit.com/x",
-        "autonomous AI agents", head=parsed["https://www.reddit.com/x"]["head"],
+        "autonomous AI agents",
     )
     assert rec["blocked"] is True
     assert rec["correct"] is False
-    assert "head" not in rec
+    assert "text" not in rec
+
+
+def test_hoody_missing_credentials_lists_names(bench, monkeypatch):
+    _clear_env(monkeypatch, bench)
+    block = bench.run_backend(
+        "hoody_browser", [("https://example.com/", "Example Domain", None)],
+    )
+    assert block["status"] == "missing_credentials"
+    assert block["missing"] == ["HOODY_SSH_HOST", "HOODY_SSH_KEY", "HOODY_SSH_HOST_KEY"]
 
 
 def test_summary_counts_blocks_and_failures(bench):
     pages = [
-        bench._finish({"url": "u1", "ok": True, "marker_found": True, "time_s": 1.0,
+        bench._finish({"url": "u1", "ok": True, "text": "m", "time_s": 1.0,
                        "cost_usd": 0.001}, "u1", "m"),
-        bench._finish({"url": "u2", "ok": True, "marker_found": False, "blocked": True,
-                       "time_s": 2.0, "cost_usd": 0.0}, "u2", "m"),
+        bench._finish({"url": "u2", "ok": True, "time_s": 2.0, "cost_usd": 0.0,
+                       "text": "m Whoa there, pardner! Your request has been "
+                               "blocked due to a network policy."}, "u2", "m"),
         bench._finish({"url": "u3", "ok": False, "error": "boom", "time_s": 3.0,
                        "cost_usd": 0.0}, "u3", "m"),
     ]
@@ -215,7 +219,7 @@ def test_summary_counts_blocks_and_failures(bench):
 
 
 def test_cli_without_keys_writes_missing_status_and_exits_zero(bench, monkeypatch, tmp_path):
-    _clear_env(monkeypatch)
+    _clear_env(monkeypatch, bench)
     monkeypatch.setattr(bench, "_ssrf_reason", lambda url: None)
     out = tmp_path / "results.json"
     code = bench.main(["--out", str(out)])

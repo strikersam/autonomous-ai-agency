@@ -86,6 +86,11 @@ class TestBackendSelection:
     def test_stub_when_unavailable(self):
         assert self._session(available=False, remote=True).backend == "stub"
 
+    def test_custom_cdp_url_is_remote(self):
+        s = BrowserSession(cdp_url="wss://cdp.example/1", enabled=True)
+        assert s._cdp_url == "wss://cdp.example/1"
+        assert s._remote is True
+
 
 # ── SSRF screen on navigation (rule 14) ───────────────────────────────────────
 

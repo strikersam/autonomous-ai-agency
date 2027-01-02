@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
 """R13 page-access benchmark: Exa, Browserbase, Browser Use, Hoody browser.
 
-Runs the same 20 links through each backend that has credentials:
+Runs the same 20 links (LINKS below) through each backend that has credentials:
 
-  * ``EXA_API_KEY``                    -> POST https://api.exa.ai/contents
-  * ``BROWSERBASE_API_KEY`` (optional
-    ``BROWSERBASE_PROJECT_ID``)       -> Browserbase CDP session via Playwright
-  * ``BROWSER_USE_API_KEY``           -> Browser Use Cloud v4 browser + CDP
-  * ``HOODY_SSH_HOST``, ``HOODY_SSH_KEY``, ``HOODY_SSH_HOST_KEY``
-                                       -> Chromium on the Hoody server over SSH
-                                          (inside a running container that has
-                                          Playwright, e.g. agency-worker; or on
-                                          the host; or one run of the worker
-                                          image; overrides: HOODY_BROWSER_CONTAINER,
-                                          HOODY_BROWSER_IMAGE)
+  * EXA_API_KEY              -> Exa Contents API
+  * BROWSERBASE_API_KEY      -> agent.browser.BrowserSession (Browserbase CDP)
+    (optional BROWSERBASE_PROJECT_ID)
+  * BROWSER_USE_API_KEY      -> Browser Use Cloud v4 browser + CDP, opened with
+                                agent.browser.BrowserSession
+  * HOODY_SSH_HOST, HOODY_SSH_KEY, HOODY_SSH_HOST_KEY
+                             -> Chromium in the worker image on the Hoody server
+                                (docker run --rm -i agency-backend:worker)
 
-For every link each backend records: text returned (ok), block/login page
-detected (blocked, using fetch_url.looks_blocked), expected marker found,
-pages read correctly (ok and not blocked and marker found), time in seconds,
-and estimated metered cost in USD. Missing credentials skip a backend with a
-clear status; no paid plan or key is created by this script.
+Each link passes agent.web_reach.unsafe_target_reason() (rule 14) before any
+backend call. A block, login-wall or bot-check page is detected with the repo's
+own fetch_url.looks_blocked and never counts as correct. Reddit is only loaded
+as a plain page: the runner never clicks a login prompt or solves a CAPTCHA.
+Missing credentials skip a backend with a clear status; no paid plan or key is
+created. Secrets come from config modules, are never logged, and are scrubbed
+from error text.
 
 Usage:
     python3 scripts/r13_page_access_bench.py
@@ -33,8 +32,8 @@ import asyncio
 import base64
 import importlib.util
 import json
+import logging
 import math
-import os
 import re
 import shlex
 import sys
@@ -44,11 +43,18 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+from agent.browser import BrowserSession  # noqa: E402
+from packages.config import settings  # noqa: E402
+from packages.config.page_access_settings import load_page_access_keys  # noqa: E402
+from services.hoody_sandbox import parse_target  # noqa: E402
+
+log = logging.getLogger("qwen-proxy")
 
 #: The fixed R13 test set: (URL, expected text marker). Same 20 links for every
 #: backend. Link 2 is the blocked Reddit thread from #2375: a browser may get the
@@ -82,6 +88,7 @@ LINKS: tuple[tuple[str, str], ...] = (
 
 EXA_CONTENTS_URL = "https://api.exa.ai/contents"
 BROWSER_USE_BROWSERS_URL = "https://api.browser-use.com/api/v4/browsers"
+HOODY_WORKER_IMAGE = "agency-backend:worker"
 
 #: List prices checked 2027-01-01 (free allowances cover a run of this size).
 EXA_USD_PER_PAGE = 0.001            # $1 / 1,000 pages, text only
@@ -95,82 +102,68 @@ COST_NOTES = {
     "hoody_browser": "Own Hoody server; no per-page fee ($0)",
 }
 
-PAGE_WAIT_MS = 1200
-NAV_TIMEOUT_MS = 30000
+PAGE_WAIT_S = 1.2
+BACKEND_NAMES = ("exa", "browserbase", "browser_use", "hoody_browser")
 
 
-def _load_block_detector() -> Callable[[str], bool]:
-    """Use the repo's own block/login-page detector (fetch_url.looks_blocked)."""
+def _load_fetch_url() -> Any:
+    """Load the repo's own block-page detector (.github/scripts/fetch_url.py)."""
     path = ROOT / ".github" / "scripts" / "fetch_url.py"
-    try:
-        spec = importlib.util.spec_from_file_location("_r13_fetch_url", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)  # type: ignore[union-attr]
-        detector = getattr(module, "looks_blocked", None)
-        if callable(detector):
-            return detector
-    except Exception:  # noqa: BLE001 - fall back to no-block detection below
-        pass
-    return lambda _text: False
+    spec = importlib.util.spec_from_file_location("_r13_fetch_url", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-_BLOCK_DETECTOR = _load_block_detector()
+_FETCH_URL = _load_fetch_url()
 
 
 def _scrub(text: str) -> str:
-    """Remove secret values and Browserbase apiKey query values from an error."""
+    """Remove secret values and Browserbase apiKey values from *text* (rule 6)."""
+    keys = load_page_access_keys()
+    values = (
+        keys.exa_api_key, keys.browser_use_api_key,
+        keys.hoody_ssh_key, keys.hoody_ssh_host_key,
+        settings.browserbase_api_key,
+    )
     out = text
-    for name in (
-        "EXA_API_KEY", "BROWSERBASE_API_KEY", "BROWSER_USE_API_KEY",
-        "HOODY_SSH_KEY", "HOODY_SSH_HOST_KEY", "REDDIT_CLIENT_SECRET",
-    ):
-        value = (os.environ.get(name) or "").strip()
+    for value in values:
         if len(value) >= 6:
-            for variant in (value, value.replace("\n", "\\n")):
-                out = out.replace(variant, "***")
-    out = re.sub(r"(apiKey=)[^&\s'\"]+", r"\1***", out, flags=re.IGNORECASE)
-    return out
+            out = out.replace(value, "***").replace(value.replace("\n", "\\n"), "***")
+    return re.sub(r"(apiKey=)[^&\s'\"]+", r"\1***", out, flags=re.IGNORECASE)
 
 
 def _base_record(url: str) -> dict[str, Any]:
     return {
-        "url": url, "ok": False, "time_s": 0.0, "chars": 0,
-        "marker_found": False, "blocked": False, "correct": False,
-        "title": "", "error": "", "cost_usd": 0.0,
+        "url": url, "ok": False, "text": "", "title": "",
+        "error": "", "time_s": 0.0, "cost_usd": 0.0,
     }
 
 
-def _judge_text(text: str, marker: str) -> dict[str, Any]:
-    text = text or ""
-    return {
-        "chars": len(text),
-        "marker_found": bool(text) and marker.lower() in text.lower(),
-        "blocked": bool(text) and bool(_BLOCK_DETECTOR(text)),
-    }
-
-
-def _finish(
-    rec: dict[str, Any], url: str, marker: str, *, head: str | None = None
-) -> dict[str, Any]:
+def _finish(rec: dict[str, Any], url: str, marker: str) -> dict[str, Any]:
     """Fill the common fields and decide whether the page was read correctly."""
-    rec.setdefault("url", url)
-    if head is not None:
-        rec["blocked"] = bool(head) and bool(_BLOCK_DETECTOR(head))
-        rec.pop("head", None)
-    rec.setdefault("blocked", False)
-    rec.setdefault("ok", False)
-    rec.setdefault("marker_found", False)
-    rec.setdefault("time_s", 0.0)
-    rec.setdefault("chars", 0)
-    rec.setdefault("title", "")
-    rec.setdefault("error", "")
-    rec.setdefault("cost_usd", 0.0)
-    rec["correct"] = bool(rec["ok"] and not rec["blocked"] and rec["marker_found"])
+    text = str(rec.pop("text", "") or "")
+    error = str(rec.get("error") or "")
+    ok = bool(rec.get("ok")) and bool(text) and not error
+    rec.update(
+        url=url, ok=ok, chars=len(text),
+        blocked=ok and bool(_FETCH_URL.looks_blocked(text)),
+        marker_found=ok and marker.lower() in text.lower(),
+        title=str(rec.get("title") or "")[:200],
+        error=error[:300],
+        time_s=round(float(rec.get("time_s") or 0.0), 2),
+        cost_usd=round(float(rec.get("cost_usd") or 0.0), 6),
+    )
+    if not ok and not rec["error"]:
+        rec["error"] = "no text returned"
+    rec["correct"] = bool(ok and not rec["blocked"] and rec["marker_found"])
     return rec
 
 
 # ---------------------------------------------------------------------------
-# HTTP helper (stdlib only; tests monkeypatch this)
+# HTTP helper (stdlib only; tests monkeypatch this; called via asyncio.to_thread)
 # ---------------------------------------------------------------------------
 
 def _safe_json(raw: str) -> Any:
@@ -182,12 +175,12 @@ def _safe_json(raw: str) -> Any:
 
 def _http_json(
     method: str, url: str, headers: dict[str, str],
-    payload: dict[str, Any] | None = None, timeout: float = 90,
+    payload: dict[str, Any] | None = None, timeout: float = 90.0,
 ) -> tuple[int, Any]:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec: B310 - fixed service URLs
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - fixed service URL
             return int(getattr(resp, "status", 200)), _safe_json(
                 resp.read().decode("utf-8", errors="replace")
             )
@@ -211,163 +204,140 @@ def _http_error_text(status: int, data: Any) -> str:
 # Exa Contents API
 # ---------------------------------------------------------------------------
 
-def _read_exa(url: str, marker: str) -> dict[str, Any]:
+def _exa_state(data: dict[str, Any], url: str) -> str:
+    raw = data.get("statuses")
+    statuses = [s for s in raw if isinstance(s, dict)] if isinstance(raw, list) else []
+    item = next((s for s in statuses if s.get("id") == url), statuses[0] if statuses else {})
+    return str(item.get("status") or "success").lower()
+
+
+async def _read_exa(url: str, marker: str) -> dict[str, Any]:
     rec = _base_record(url)
-    key = os.environ.get("EXA_API_KEY", "").strip()
+    key = load_page_access_keys().exa_api_key
     headers = {"x-api-key": key, "Content-Type": "application/json"}
     t0 = time.monotonic()
     try:
-        status, data = _http_json(
-            "POST", EXA_CONTENTS_URL, headers,
-            {"urls": [url], "text": True}, timeout=120,
+        status, data = await asyncio.to_thread(
+            _http_json, "POST", EXA_CONTENTS_URL, headers,
+            {"urls": [url], "text": True}, 120,
         )
         if not 200 <= status < 300:
             rec["error"] = _http_error_text(status, data)
             return rec
-        results = data.get("results") if isinstance(data, dict) else None
-        results = results if isinstance(results, list) else []
-        result = next(
-            (r for r in results if isinstance(r, dict) and r.get("url") == url),
-            results[0] if results and isinstance(results[0], dict) else {},
-        )
+        data = data if isinstance(data, dict) else {}
+        raw_results = data.get("results")
+        results = [r for r in raw_results if isinstance(r, dict)] if isinstance(raw_results, list) else []
+        result = next((r for r in results if r.get("url") == url), results[0] if results else {})
         text = str(result.get("text") or "")
-        statuses = data.get("statuses") if isinstance(data, dict) else None
-        statuses = statuses if isinstance(statuses, list) else []
-        url_status = next(
-            (s for s in statuses if isinstance(s, dict) and s.get("id") == url),
-            statuses[0] if statuses and isinstance(statuses[0], dict) else {},
-        )
-        text_state = str(url_status.get("status") or "success").lower()
-        rec.update(_judge_text(text, marker))
-        rec["ok"] = bool(text)
-        rec["title"] = str(result.get("title") or "")[:200]
-        if not text:
-            rec["error"] = f"Exa status {text_state}" if text_state != "success" else "Exa returned no text"
-        cost = None
-        if isinstance(data, dict) and isinstance(data.get("costDollars"), dict):
-            cost = data["costDollars"].get("total")
+        state = _exa_state(data, url)
+        rec.update(text=text, title=str(result.get("title") or ""),
+                   ok=bool(text) and state == "success")
+        if not rec["ok"]:
+            rec["error"] = f"Exa status {state}" if state != "success" else "Exa returned no text"
+        cost = data.get("costDollars")
+        cost = cost.get("total") if isinstance(cost, dict) else None
         if isinstance(cost, (int, float)):
-            rec["cost_usd"] = round(float(cost), 6)
+            rec["cost_usd"] = float(cost)
         elif rec["ok"]:
             rec["cost_usd"] = EXA_USD_PER_PAGE
     except Exception as exc:  # noqa: BLE001 - one page failure must not stop the run
         rec["error"] = _scrub(str(exc))[:300]
     finally:
-        rec["time_s"] = round(time.monotonic() - t0, 2)
+        rec["time_s"] = time.monotonic() - t0
     return rec
 
 
 # ---------------------------------------------------------------------------
-# Playwright CDP reader (Browserbase and Browser Use)
+# Browser readers (agent.browser.BrowserSession)
 # ---------------------------------------------------------------------------
 
-def _cdp_read(cdp_url: str, url: str) -> dict[str, Any]:
-    """Connect over CDP, open *url*, wait for render, return title and text."""
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as p:
-        browser = p.chromium.connect_over_cdp(cdp_url, timeout=45000)
-        try:
-            ctx = browser.contexts[0] if browser.contexts else browser.new_context()
-            page = ctx.new_page()
-            try:
-                page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
-                page.wait_for_timeout(PAGE_WAIT_MS)
-                title = page.title() or ""
-                text = page.evaluate("document.body ? document.body.innerText : ''") or ""
-            finally:
-                try:
-                    page.close()
-                except Exception:  # noqa: BLE001 - page may already be closed
-                    pass
-        finally:
-            try:
-                browser.close()
-            except Exception:  # noqa: BLE001 - connection may already be closed
-                pass
-    return {"title": str(title)[:200], "text": str(text)}
+async def _browser_read(cdp_url: str | None, url: str) -> tuple[str, str]:
+    """Open *url* through agent.browser.BrowserSession; return (title, text)."""
+    session = BrowserSession(cdp_url=cdp_url, enabled=True)
+    if not session.available:
+        raise RuntimeError("Playwright is missing; install requirements.txt")
+    await session.start()
+    try:
+        nav = await session.navigate(url)
+        if not nav.success:
+            raise RuntimeError(nav.result)
+        await asyncio.sleep(PAGE_WAIT_S)
+        state = await session.get_state()
+        text = await session.evaluate("document.body ? document.body.innerText : ''")
+        if not text.success:
+            raise RuntimeError(text.result)
+        return (state.title if state else ""), text.result
+    finally:
+        await session.stop()
 
 
-def _read_browserbase(url: str, marker: str) -> dict[str, Any]:
+async def _read_browserbase(url: str, marker: str) -> dict[str, Any]:
     rec = _base_record(url)
-    key = os.environ.get("BROWSERBASE_API_KEY", "").strip()
-    project = os.environ.get("BROWSERBASE_PROJECT_ID", "").strip()
-    params = {"apiKey": key}
-    if project:
-        params["projectId"] = project
-    cdp_url = "wss://connect.browserbase.com?" + urllib.parse.urlencode(params)
     t0 = time.monotonic()
     try:
-        got = _cdp_read(cdp_url, url)
-        text = got["text"]
-        rec.update(_judge_text(text, marker))
-        rec["ok"] = bool(text)
-        rec["title"] = got["title"]
-        if not rec["ok"]:
+        title, text = await _browser_read(None, url)
+        rec.update(title=title, text=text, ok=bool(text))
+        if not text:
             rec["error"] = "Browserbase returned no text"
     except Exception as exc:  # noqa: BLE001
         rec["error"] = _scrub(str(exc))[:300]
-    finally:
-        rec["time_s"] = round(time.monotonic() - t0, 2)
-        rec["cost_usd"] = round(rec["time_s"] / 3600.0 * BROWSERBASE_USD_PER_HOUR, 6)
+    elapsed = time.monotonic() - t0
+    rec["time_s"] = elapsed
+    rec["cost_usd"] = elapsed / 3600.0 * BROWSERBASE_USD_PER_HOUR
     return rec
 
 
-def _read_browser_use(url: str, marker: str) -> dict[str, Any]:
+async def _stop_browser_use(
+    browser_id: str, headers: dict[str, str], rec: dict[str, Any],
+) -> None:
+    try:
+        status, _ = await asyncio.to_thread(
+            _http_json, "PATCH", f"{BROWSER_USE_BROWSERS_URL}/{browser_id}",
+            headers, {"action": "stop"}, 30,
+        )
+        if not 200 <= status < 300:
+            rec["cleanup_error"] = f"stop returned HTTP {status}"
+    except Exception as exc:  # noqa: BLE001 - still report the page result
+        rec["cleanup_error"] = _scrub(str(exc))[:200]
+
+
+async def _read_browser_use(url: str, marker: str) -> dict[str, Any]:
     rec = _base_record(url)
-    key = os.environ.get("BROWSER_USE_API_KEY", "").strip()
+    key = load_page_access_keys().browser_use_api_key
     headers = {"X-Browser-Use-API-Key": key, "Content-Type": "application/json"}
     t0 = time.monotonic()
-    t_end: float | None = None
     browser_id = ""
-    lifetime = 0.0
     try:
-        status, data = _http_json(
-            "POST", BROWSER_USE_BROWSERS_URL, headers, {"timeout": 5}, timeout=90,
+        status, data = await asyncio.to_thread(
+            _http_json, "POST", BROWSER_USE_BROWSERS_URL, headers, {}, 90,
         )
-        if status in (400, 422):
-            # Some API revisions reject optional fields; retry with an empty body.
-            status, data = _http_json("POST", BROWSER_USE_BROWSERS_URL, headers, {}, timeout=90)
         if not 200 <= status < 300:
             rec["error"] = _http_error_text(status, data)
-        else:
-            data = data if isinstance(data, dict) else {}
-            browser_id = str(data.get("id") or "")
-            cdp_url = str(data.get("cdpUrl") or "")
-            if not browser_id or not cdp_url:
-                rec["error"] = "Browser Use create returned no id or cdpUrl (restricted key?)"
-            else:
-                got = _cdp_read(cdp_url, url)
-                text = got["text"]
-                rec.update(_judge_text(text, marker))
-                rec["ok"] = bool(text)
-                rec["title"] = got["title"]
-                if not rec["ok"]:
-                    rec["error"] = "Browser Use returned no text"
+            return rec
+        data = data if isinstance(data, dict) else {}
+        browser_id = str(data.get("id") or "")
+        cdp_url = str(data.get("cdpUrl") or "")
+        if not browser_id or not cdp_url:
+            rec["error"] = "Browser Use create returned no id or cdpUrl (restricted key?)"
+            return rec
+        title, text = await _browser_read(cdp_url, url)
+        rec.update(title=title, text=text, ok=bool(text))
+        if not text:
+            rec["error"] = "Browser Use returned no text"
     except Exception as exc:  # noqa: BLE001
         rec["error"] = _scrub(str(exc))[:300]
     finally:
-        t_end = time.monotonic()
+        elapsed = time.monotonic() - t0
+        rec["time_s"] = elapsed
         if browser_id:
-            try:
-                stop_status, _ = _http_json(
-                    "PATCH", f"{BROWSER_USE_BROWSERS_URL}/{browser_id}",
-                    headers, {"action": "stop"}, timeout=30,
-                )
-                if not 200 <= stop_status < 300:
-                    rec["cleanup_error"] = f"stop returned HTTP {stop_status}"
-            except Exception as exc:  # noqa: BLE001 - still report the page result
-                rec["cleanup_error"] = _scrub(str(exc))[:200]
-        lifetime = time.monotonic() - t0
-        rec["time_s"] = round(t_end - t0, 2)
-        if browser_id:
-            minutes = max(1, math.ceil(lifetime / 60.0))
-            rec["cost_usd"] = round(minutes * BROWSER_USE_USD_PER_MINUTE, 6)
+            await _stop_browser_use(browser_id, headers, rec)
+            minutes = max(1, math.ceil(elapsed / 60.0))
+            rec["cost_usd"] = minutes * BROWSER_USE_USD_PER_MINUTE
     return rec
 
 
 # ---------------------------------------------------------------------------
-# Hoody browser (SSH -> Playwright inside a container or on the host)
+# Hoody browser (SSH -> Chromium in a worker-image container)
 # ---------------------------------------------------------------------------
 
 _HOODY_SCRIPT = r'''
@@ -375,15 +345,14 @@ import base64, json, sys, time
 items = json.loads(base64.b64decode(sys.argv[1]).decode())
 
 def emit(rec):
-    print("R13_JSON " + json.dumps(rec), flush=True)
+    sys.stdout.write("R13_JSON " + json.dumps(rec) + "\n")
+    sys.stdout.flush()
 
 try:
     from playwright.sync_api import sync_playwright
 except Exception as exc:
     for it in items:
-        emit({"url": it["url"], "ok": False, "time_s": 0.0, "chars": 0,
-              "marker_found": False, "title": "", "head": "",
-              "error": "playwright import failed: %s" % str(exc)[:200]})
+        emit({"url": it["url"], "ok": False, "error": "playwright import failed: %s" % str(exc)[:200]})
     sys.exit(0)
 
 with sync_playwright() as p:
@@ -391,14 +360,10 @@ with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
     except Exception as exc:
         for it in items:
-            emit({"url": it["url"], "ok": False, "time_s": 0.0, "chars": 0,
-                  "marker_found": False, "title": "", "head": "",
-                  "error": "browser launch failed: %s" % str(exc)[:200]})
+            emit({"url": it["url"], "ok": False, "error": "browser launch failed: %s" % str(exc)[:200]})
         sys.exit(0)
     for it in items:
-        url = it["url"]; marker = it["marker"]
-        rec = {"url": url, "ok": False, "time_s": 0.0, "chars": 0,
-               "marker_found": False, "title": "", "head": "", "error": ""}
+        rec = {"url": it["url"], "ok": False, "title": "", "text": "", "error": "", "time_s": 0.0}
         t0 = time.monotonic()
         ctx = None
         try:
@@ -406,19 +371,16 @@ with sync_playwright() as p:
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
                 "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"))
             page = ctx.new_page()
-            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            page.goto(it["url"], wait_until="domcontentloaded", timeout=30000)
             page.wait_for_timeout(1200)
             rec["title"] = (page.title() or "")[:200]
             text = page.evaluate("document.body ? document.body.innerText : ''") or ""
-            text = str(text)
+            rec["text"] = str(text)
             rec["ok"] = bool(text)
-            rec["chars"] = len(text)
-            rec["marker_found"] = marker.lower() in text.lower()
-            rec["head"] = text[:1600]
         except Exception as exc:
             rec["error"] = str(exc)[:200]
         finally:
-            rec["time_s"] = round(time.monotonic() - t0, 2)
+            rec["time_s"] = time.monotonic() - t0
             if ctx is not None:
                 try:
                     ctx.close()
@@ -430,19 +392,6 @@ with sync_playwright() as p:
     except Exception:
         pass
 '''
-
-
-def _parse_ssh_target(raw: str) -> tuple[str, str, int]:
-    user, text = "agency", (raw or "").strip()
-    if "@" in text:
-        user, text = text.rsplit("@", 1)
-    port = 22
-    if text.count(":") == 1:
-        text, port_raw = text.split(":")
-        port = int(port_raw)
-    if not text or not user or not 0 < port < 65536:
-        raise ValueError("HOODY_SSH_HOST must be [user@]host[:port]")
-    return user, text, port
 
 
 async def _ssh_cmd(
@@ -466,48 +415,6 @@ async def _ssh_cmd(
     return int(code), out, err
 
 
-async def _pick_hoody_exec(conn: Any) -> tuple[str, str | None, str]:
-    """Find a Python with Playwright: running container, host, or worker image."""
-    override = (os.environ.get("HOODY_BROWSER_CONTAINER") or "").strip()
-    containers: list[str] = []
-    if override:
-        containers = [override]
-    else:
-        _, out, _ = await _ssh_cmd(conn, ["docker", "ps", "--format", "{{.Names}}"], timeout=30)
-        names = [n.strip() for n in out.splitlines() if n.strip()]
-        preferred = [n for n in names if n == "agency-worker"]
-        containers = preferred + [n for n in names if n != "agency-worker"]
-    probe = "import playwright; print('ok')"
-    for container in containers:
-        for py in ("python3", "python"):
-            code, out, _ = await _ssh_cmd(
-                conn, ["docker", "exec", container, py, "-c", probe], timeout=20,
-            )
-            if code == 0 and "ok" in out:
-                return ("docker", container, py)
-    for py in ("python3", "python"):
-        code, out, _ = await _ssh_cmd(conn, [py, "-c", probe], timeout=20)
-        if code == 0 and "ok" in out:
-            return ("host", None, py)
-    image_override = (os.environ.get("HOODY_BROWSER_IMAGE") or "").strip()
-    images = [img for img in (image_override, "agency-backend:worker", "agency-backend:latest") if img]
-    for image in images:
-        code, _, _ = await _ssh_cmd(conn, ["docker", "image", "inspect", image], timeout=20)
-        if code != 0:
-            continue
-        for py in ("python3", "python"):
-            code, out, _ = await _ssh_cmd(
-                conn, ["docker", "run", "--rm", image, py, "-c", probe], timeout=60,
-            )
-            if code == 0 and "ok" in out:
-                return ("docker_run", image, py)
-    raise RuntimeError(
-        "no Python with Playwright found on Hoody "
-        f"(containers checked: {', '.join(containers) or 'none'}; host python3/python; "
-        f"images: {', '.join(images) or 'none'})"
-    )
-
-
 def _parse_remote_output(stdout: str) -> dict[str, dict[str, Any]]:
     records: dict[str, dict[str, Any]] = {}
     for line in stdout.splitlines():
@@ -522,65 +429,45 @@ def _parse_remote_output(stdout: str) -> dict[str, dict[str, Any]]:
     return records
 
 
-async def _run_hoody_async(guarded: list[tuple[str, str, str | None]]) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+async def _run_hoody_async(
+    guarded: list[tuple[str, str, str | None]],
+) -> dict[str, dict[str, Any]]:
     allowed = [(url, marker) for url, marker, reason in guarded if not reason]
     if not allowed:
-        return out
+        return {}
+    keys = load_page_access_keys()
+    target = parse_target(keys.hoody_ssh_host)
+    pattern = target.host if target.port == 22 else f"[{target.host}]:{target.port}"
+    import asyncssh
 
-    host_raw = (os.environ.get("HOODY_SSH_HOST") or "").strip()
-    key_raw = (os.environ.get("HOODY_SSH_KEY") or "").strip().replace("\\n", "\n")
-    host_key = (os.environ.get("HOODY_SSH_HOST_KEY") or "").strip()
-    conn: Any = None
+    conn = await asyncssh.connect(
+        target.host, port=target.port, username=target.user,
+        client_keys=[asyncssh.import_private_key(keys.hoody_ssh_key)],
+        known_hosts=asyncssh.import_known_hosts(f"{pattern} {keys.hoody_ssh_host_key}\n"),
+        connect_timeout=20,
+    )
     try:
-        import asyncssh
-
-        user, host, port = _parse_ssh_target(host_raw)
-        pattern = host if port == 22 else f"[{host}]:{port}"
-        known_hosts = asyncssh.import_known_hosts(f"{pattern} {host_key}\n")
-        conn = await asyncssh.connect(
-            host, port=port, username=user,
-            client_keys=[asyncssh.import_private_key(key_raw)],
-            known_hosts=known_hosts, connect_timeout=20,
-        )
-        mode, container, py = await _pick_hoody_exec(conn)
         payload = base64.b64encode(
             json.dumps([{"url": u, "marker": m} for u, m in allowed]).encode("utf-8")
         ).decode("ascii")
-        if mode == "docker":
-            argv = ["docker", "exec", "-i", str(container), py, "-", payload]
-        elif mode == "docker_run":
-            argv = [
-                "docker", "run", "--rm", "-i", "--shm-size=1g",
-                str(container), py, "-", payload,
-            ]
-        else:
-            argv = [py, "-", payload]
+        argv = ["docker", "run", "--rm", "-i", "--shm-size=1g",
+                HOODY_WORKER_IMAGE, "python", "-", payload]
         code, stdout, stderr = await _ssh_cmd(
             conn, argv, timeout=900, stdin=_HOODY_SCRIPT.encode("utf-8"),
         )
         records = _parse_remote_output(stdout)
         tail = _scrub(stderr.strip()[:200]) if stderr else ""
+        out: dict[str, dict[str, Any]] = {}
         for url, marker in allowed:
             rec = records.get(url) or _base_record(url)
             if not rec.get("ok") and not rec.get("error") and (code != 0 or tail):
-                rec["error"] = f"hoody script exit {code}: {tail}" if tail else f"hoody script exit {code}"
-            if not rec.get("error"):
-                rec["error"] = ""
+                rec["error"] = (
+                    f"hoody script exit {code}: {tail}" if tail else f"hoody script exit {code}"
+                )
             out[url] = rec
-    except Exception as exc:  # noqa: BLE001 - report the backend failure per link
-        message = _scrub(str(exc))[:300]
-        for url, marker in allowed:
-            rec = _base_record(url)
-            rec["error"] = f"hoody browser unavailable: {message}"
-            out[url] = rec
+        return out
     finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:  # noqa: BLE001
-                pass
-    return out
+        conn.close()
 
 
 def _hoody_pages(
@@ -591,17 +478,15 @@ def _hoody_pages(
         if reason:
             rec = _base_record(url)
             rec["error"] = f"refused by SSRF guard: {reason}"
-            pages.append(_finish(rec, url, marker))
-            continue
-        rec = remote.get(url) or _base_record(url)
+        else:
+            rec = remote.get(url) or _base_record(url)
         rec.setdefault("cost_usd", 0.0)
-        head = rec.pop("head", None)
-        pages.append(_finish(rec, url, marker, head=head))
+        pages.append(_finish(rec, url, marker))
     return pages
 
 
 # ---------------------------------------------------------------------------
-# Shared helpers and backends table
+# Shared helpers and backends
 # ---------------------------------------------------------------------------
 
 def _ssrf_reason(url: str) -> str | None:
@@ -642,77 +527,34 @@ def _summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _build_response() -> dict[str, tuple[str, Callable[[str, str], dict[str, Any]]]]:
+def _skipped_block(
+    name: str, missing: list[str], guarded: list[tuple[str, str, str | None]],
+) -> dict[str, Any]:
+    pages: list[dict[str, Any]] = []
+    for url, marker, _reason in guarded:
+        rec = _base_record(url)
+        rec["error"] = f"missing credentials: {', '.join(missing)}"
+        pages.append(_finish(rec, url, marker))
     return {
-        "exa": (("EXA_API_KEY",), _read_exa),
-        "browserbase": (("BROWSERBASE_API_KEY",), _read_browserbase),
-        "browser_use": (("BROWSER_USE_API_KEY",), _read_browser_use),
+        "status": "missing_credentials", "missing": missing,
+        "cost_note": COST_NOTES[name], "summary": _summarize(pages), "pages": pages,
     }
 
 
-SINGLE_BACKENDS = _build_response()
-BACKEND_NAMES = ("exa", "browserbase", "browser_use", "hoody_browser")
-
-
-def run_backend(name: str, guarded: list[tuple[str, str, str | None]]) -> dict[str, Any]:
-    """Run one backend over the guarded links and return its result block."""
-    return asyncio.run(run_backend_async(name, guarded))
-
-
-async def run_backend_async(name: str, guarded: list[tuple[str, str, str | None]]) -> dict[str, Any]:
-    if name == "hoody_browser":
-        required = ("HOODY_SSH_HOST", "HOODY_SSH_KEY", "HOODY_SSH_HOST_KEY")
-        missing = [v for v in required if not (os.environ.get(v) or "").strip()]
-        if missing:
-            pages = []
-            for url, marker, reason in guarded:
-                rec = _base_record(url)
-                rec["error"] = f"missing credentials: {', '.join(missing)}"
-                pages.append(_finish(rec, url, marker))
-            return {
-                "status": "missing_credentials", "missing": missing,
-                "cost_note": COST_NOTES[name], "summary": _summarize(pages), "pages": pages,
-            }
-        try:
-            remote = await _run_hoody_async(guarded)
-            pages = _hoody_pages(guarded, remote)
-            return {
-                "status": "ran", "missing": [],
-                "cost_note": COST_NOTES[name], "summary": _summarize(pages), "pages": pages,
-            }
-        except Exception as exc:  # noqa: BLE001
-            message = _scrub(str(exc))[:300]
-            pages = []
-            for url, marker, reason in guarded:
-                rec = _base_record(url)
-                rec["error"] = message
-                pages.append(_finish(rec, url, marker))
-            return {
-                "status": "error", "error": message,
-                "cost_note": COST_NOTES[name], "summary": _summarize(pages), "pages": pages,
-            }
-
-    if name not in SINGLE_BACKENDS:
-        raise ValueError(f"unknown backend: {name}")
-    required, adapter = SINGLE_BACKENDS[name]
-    missing = [v for v in required if not (os.environ.get(v) or "").strip()]
-    pages: list[dict[str, Any]] = []
+async def _run_single(
+    name: str, guarded: list[tuple[str, str, str | None]],
+    adapter: Any, missing: list[str],
+) -> dict[str, Any]:
     if missing:
-        for url, marker, reason in guarded:
-            rec = _base_record(url)
-            rec["error"] = f"missing credentials: {', '.join(missing)}"
-            pages.append(_finish(rec, url, marker))
-        return {
-            "status": "missing_credentials", "missing": missing,
-            "cost_note": COST_NOTES[name], "summary": _summarize(pages), "pages": pages,
-        }
+        return _skipped_block(name, missing, guarded)
+    pages: list[dict[str, Any]] = []
     for url, marker, reason in guarded:
         if reason:
             rec = _base_record(url)
             rec["error"] = f"refused by SSRF guard: {reason}"
         else:
             try:
-                rec = adapter(url, marker)
+                rec = await adapter(url, marker)
             except Exception as exc:  # noqa: BLE001
                 rec = _base_record(url)
                 rec["error"] = _scrub(str(exc))[:300]
@@ -723,21 +565,79 @@ async def run_backend_async(name: str, guarded: list[tuple[str, str, str | None]
     }
 
 
-def _print_summary(selected: list[str], results: dict[str, Any]) -> None:
-    print(
-        f"{'backend':16} {'read':>5} {'correct':>7} {'avg_s':>7} "
-        f"{'cost_usd':>9}  note"
-    )
+async def _run_hoody_backend(
+    guarded: list[tuple[str, str, str | None]],
+) -> dict[str, Any]:
+    keys = load_page_access_keys()
+    missing = [
+        name for name, value in (
+            ("HOODY_SSH_HOST", keys.hoody_ssh_host),
+            ("HOODY_SSH_KEY", keys.hoody_ssh_key),
+            ("HOODY_SSH_HOST_KEY", keys.hoody_ssh_host_key),
+        ) if not value
+    ]
+    if missing:
+        return _skipped_block("hoody_browser", missing, guarded)
+    error = ""
+    try:
+        remote = await _run_hoody_async(guarded)
+    except Exception as exc:  # noqa: BLE001 - report the backend failure per link
+        error = _scrub(str(exc))[:300]
+        message = f"hoody browser unavailable: {error}"
+        remote = {}
+        for url, _marker, reason in guarded:
+            if not reason:
+                rec = _base_record(url)
+                rec["error"] = message
+                remote[url] = rec
+    pages = _hoody_pages(guarded, remote)
+    block = {
+        "status": "error" if error else "ran", "missing": [],
+        "cost_note": COST_NOTES["hoody_browser"],
+        "summary": _summarize(pages), "pages": pages,
+    }
+    if error:
+        block["error"] = error
+    return block
+
+
+async def run_backend_async(
+    name: str, guarded: list[tuple[str, str, str | None]],
+) -> dict[str, Any]:
+    """Run one backend over the guarded links and return its result block."""
+    keys = load_page_access_keys()
+    if name == "exa":
+        missing = [] if keys.exa_api_key else ["EXA_API_KEY"]
+        return await _run_single(name, guarded, _read_exa, missing)
+    if name == "browserbase":
+        missing = [] if settings.browserbase_api_key else ["BROWSERBASE_API_KEY"]
+        return await _run_single(name, guarded, _read_browserbase, missing)
+    if name == "browser_use":
+        missing = [] if keys.browser_use_api_key else ["BROWSER_USE_API_KEY"]
+        return await _run_single(name, guarded, _read_browser_use, missing)
+    if name == "hoody_browser":
+        return await _run_hoody_backend(guarded)
+    raise ValueError(f"unknown backend: {name}")
+
+
+def run_backend(name: str, guarded: list[tuple[str, str, str | None]]) -> dict[str, Any]:
+    """Run one backend from synchronous code."""
+    return asyncio.run(run_backend_async(name, guarded))
+
+
+def _log_summary(selected: list[str], results: dict[str, Any]) -> None:
+    log.info("%-16s %5s %7s %7s %9s  %s",
+             "backend", "read", "correct", "avg_s", "cost_usd", "note")
     for name in selected:
         block = results["backends"][name]
         if block.get("status") == "missing_credentials":
-            print(f"{name:16} missing credentials: {', '.join(block.get('missing', []))}")
+            log.info("%-16s missing credentials: %s", name, ", ".join(block.get("missing", [])))
             continue
         summary = block["summary"]
-        print(
-            f"{name:16} {summary['pages_read']:5d} {summary['pages_correct']:7d} "
-            f"{summary['avg_time_s']:7.2f} {summary['total_cost_usd']:9.4f}  "
-            f"{block['cost_note']}"
+        log.info(
+            "%-16s %5d %7d %7.2f %9.4f  %s", name,
+            summary["pages_read"], summary["pages_correct"],
+            summary["avg_time_s"], summary["total_cost_usd"], block["cost_note"],
         )
 
 
@@ -766,16 +666,17 @@ def main(argv: list[str] | None = None) -> int:
         "backends": {},
     }
     for name in selected:
-        results["backends"][name] = asyncio.run(run_backend_async(name, guarded))
+        results["backends"][name] = run_backend(name, guarded)
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    _print_summary(selected, results)
-    print(f"\nResults written to {out_path}")
+    _log_summary(selected, results)
+    log.info("Results written to %s", out_path)
     return 0
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     raise SystemExit(main())
