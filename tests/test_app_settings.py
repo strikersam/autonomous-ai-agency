@@ -112,3 +112,25 @@ async def test_explicit_record_overrides_default(sqlite_store, monkeypatch):
         lambda: {"blocked@example.com": {"onboarding_allowed": False}},
     )
     assert activation_api.is_user_onboarding_allowed("blocked@example.com") is False
+
+
+@pytest.mark.asyncio
+async def test_cleared_cache_is_refilled_from_the_store(sqlite_store):
+    """reset_cache_for_tests() must not lose the persisted values: once the
+    cache is cleared the next refresh_cache() repopulates it from the store,
+    and both keys agree on the async and sync readers."""
+    app_settings = sqlite_store
+    await app_settings.set_setting(
+        app_settings.ONBOARDING_GATE_ENABLED_KEY, False, "admin@example.com"
+    )
+    await app_settings.set_setting(app_settings.EPHEMERAL_TTL_HOURS_KEY, 48, "admin")
+
+    app_settings.reset_cache_for_tests()
+    assert app_settings.onboarding_gate_enabled_cached() is True
+    assert app_settings.ephemeral_ttl_hours_cached() == 24
+
+    await app_settings.refresh_cache()
+    assert app_settings.onboarding_gate_enabled_cached() is False
+    assert app_settings.ephemeral_ttl_hours_cached() == 48
+    assert await app_settings.onboarding_gate_enabled() is False
+    assert await app_settings.ephemeral_ttl_hours() == 48
