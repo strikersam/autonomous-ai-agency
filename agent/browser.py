@@ -85,13 +85,19 @@ class BrowserSession:
         await session.stop()
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, cdp_url: str | None = None, enabled: bool | None = None) -> None:
         self._page: Any = None
         self._browser: Any = None
         self._pw: Any = None
+        # An explicit CDP URL (e.g. a benchmark's Browser Use browser) skips the
+        # Browserbase settings; otherwise the built-in Browserbase path applies.
+        self._cdp_url: str = cdp_url or ""
         # A Browserbase account out of free minutes (HTTP 402) is quarantined, and
         # the image's local Chromium serves until the quarantine ends.
-        self._remote: bool = settings.browserbase_configured and not browserbase_quarantined()
+        self._remote: bool = bool(self._cdp_url) or (
+            settings.browserbase_configured and not browserbase_quarantined()
+        )
+        self._enabled: bool = settings.browser_automation_enabled if enabled is None else enabled
         self._available = self._check_available()
 
     # ------------------------------------------------------------------
@@ -99,7 +105,7 @@ class BrowserSession:
     # ------------------------------------------------------------------
 
     def _check_available(self) -> bool:
-        if not settings.browser_automation_enabled:
+        if not self._enabled:
             log.info(
                 "Browser automation disabled (set BROWSER_AUTOMATION_ENABLED=true to enable)"
             )
@@ -141,10 +147,9 @@ class BrowserSession:
             # Connect to the cloud browser over CDP — no local Chromium, so no
             # ~400MB resident browser in this process. The connect URL carries
             # the API key, so it is never logged.
-            self._browser = await self._pw.chromium.connect_over_cdp(
-                settings.browserbase_connect_url
-            )
-            log.info("Browser session started (Browserbase remote browser)")
+            cdp_url = self._cdp_url or settings.browserbase_connect_url
+            self._browser = await self._pw.chromium.connect_over_cdp(cdp_url)
+            log.info("Browser session started (remote CDP browser)")
         else:
             self._browser = await self._pw.chromium.launch(
                 headless=headless,
