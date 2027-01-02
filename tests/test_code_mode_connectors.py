@@ -105,7 +105,7 @@ def test_compact_prompt_replaces_catalogue_with_index():
 def test_compact_real_prompt_keeps_write_github_and_code_mode_lines(monkeypatch):
     full = _tool_prompt()
     compact = cc.compact_prompt(full, list(callable_tools(full)))
-    for kept in ("- github_comment_on_issue(", "- write_file(", "- run_command(", "- run_code(code)",
+    for kept in ("- github_open_pull_request(", "- write_file(", "- run_command(", "- run_code(code)",
                  "tools.search('<need>') ranks tools", "- finish(reason)", "- save_snippet("):
         assert kept in compact, kept
     for dropped in ("- read_file(path)", "- search_code(query"):

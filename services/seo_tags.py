@@ -16,14 +16,17 @@ from typing import Iterator, List, Optional, Tuple
 
 _RAW_TEXT_TAGS = {"script", "style", "textarea", "title", "xmp", "iframe", "noembed",
                   "noframes", "plaintext"}
-_RAW_TEXT_RE = re.compile(rf"<({'|'.join(sorted(_RAW_TEXT_TAGS))})(?=[\s/>])", re.IGNORECASE)
+_RAW_TEXT_RE = re.compile(rf"<({'|'.join(sorted(_RAW_TEXT_TAGS))})(?=[ \t\r\n\f/>])", re.IGNORECASE)
+_COMMENT_END_RE = re.compile(r"--!?>")
+# Consumes only "<!", because "<!-->" opens and closes at once.
+_SCRIPT_STEP_RE = re.compile(r"<!(?=--)|-->|<(/?)script(?=[ \t\r\n\f/>])", re.IGNORECASE)
 _TEMPLATE_CLOSERS = {"{{": "}}", "{%": "%}", "<%": "%>", "<?": "?>"}
 # Bounded, so that a stray "{{" neither swallows the page nor costs quadratic time.
 _MAX_TEMPLATE_LENGTH = 5000
 _TEMPLATE_OPENER_RE = re.compile(r"\{\{|\{%|<%|<\?")
 _TEMPLATE_IN_NAME_RE = re.compile(
     r"\{\{.{0,500}?\}\}|\{%.{0,500}?%\}|<%.{0,500}?%>|<\?.{0,500}?\?>", re.DOTALL)
-_MARKUP_RE = re.compile(r"<!--|\{\{|\{%|<%|<\?|<([a-z][^\s/>]*)", re.IGNORECASE)
+_MARKUP_RE = re.compile(r"<!--|\{\{|\{%|<%|<\?|<([a-z][^ \t\r\n\f/>]*)", re.IGNORECASE)
 _TAG_LIKE_RE = re.compile(r"<[a-z/!]", re.IGNORECASE)
 _TEMPLATE_VALUE_RE = re.compile(r"[{}]|<%|<\?|\$[a-z_]|^\s*(?:\[|@(?!/)|__\w+__\s*$)", re.IGNORECASE)
 # Attributes that can set any other attribute, so a missing one may not be missing.
@@ -33,7 +36,7 @@ _SPREAD_NAMES = {":", "v-bind", "x-bind", "data-bind", "th:attr", "th:attrappend
 _UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 _LONG_HEX_RE = re.compile(r"\b(?=[a-f]*\d)[0-9a-f]{8,}\b", re.IGNORECASE)
 # Camera and app prefixes that are also ordinary words, so only with a number.
-_NUMBERED_PREFIX_RE = re.compile(r"(?:sam|signal)[\d\W_]*\d[\d\W_]*", re.IGNORECASE)
+_NUMBERED_PREFIX_RE = re.compile(r"(?:sam|signal)[\W_]*\d[\d\W_]*", re.IGNORECASE)
 # Camera prefixes, stock sites and words that say "a picture" but not of what.
 _MEANINGLESS_WORDS = frozenset("""
     img imgp image images dsc dscn dscf pxl mvimg gopr cimg pict hpim mg wa whatsapp vid
@@ -86,8 +89,14 @@ class StartTag:
         return next((a for a in self.attrs if a.name == name), None)
 
     def mentions(self, name: str, include_data: bool = True) -> bool:
-        """True when *name* is set or bound: ``alt``, ``[attr.alt]``, ``:alt``, ``ng-attr-alt``."""
-        return any(name in re.split(r"[^a-z0-9]+", a.name) for a in self.attrs
+        """True when *name* is set or bound: ``alt``, ``[attr.alt]``, ``:alt``, ``ng-attr-alt``.
+
+        ``data-alt-text`` is another attribute and does not count; Thymeleaf's
+        ``th:alt-title`` and ``th:lang-xmllang`` set two attributes and do.
+        """
+        named = re.compile(rf"(?:^|[^a-z0-9]){name}(?![a-z0-9_:-])"
+                           rf"|^(?:data-th-|th:){name}-(?:title|xmllang)$")
+        return any(named.search(a.name) for a in self.attrs
                    if include_data or not a.name.startswith("data-"))
 
 
@@ -177,7 +186,7 @@ def iter_start_tags(text: str, name: str) -> Iterator[StartTag]:
     pos = 0
     while pos >= 0 and (m := _MARKUP_RE.search(text, pos)):
         if m[0] == "<!--":
-            pos = _after(text, "-->", m.start() + 2)  # "<!-->" is a complete comment
+            pos = _comment_end(text, m.start())
             continue
         if not m[1]:
             end = _template_end(text, m.start())
@@ -203,8 +212,35 @@ def _raw_text_end(text: str, name: str, pos: int) -> int:
     """Index at the end tag of the raw text element open at *pos*, or -1 when it stays open."""
     if name == "plaintext":
         return -1
-    closing = re.compile(rf"</{name}(?=[\s/>])", re.IGNORECASE).search(text, pos)
+    if name == "script":
+        return _script_end(text, pos)
+    closing = re.compile(rf"</{name}(?=[ \t\r\n\f/>])", re.IGNORECASE).search(text, pos)
     return closing.end() if closing else -1
+
+
+def _script_end(text: str, pos: int) -> int:
+    """_raw_text_end for a script: after ``<!--``, a ``<script>`` hides the next ``</script>``."""
+    escaped = nested = False
+    for step in _SCRIPT_STEP_RE.finditer(text, pos):
+        if step[0] == "<!":
+            escaped = True
+        elif step[0] == "-->":
+            escaped = nested = False
+        elif not step[1]:
+            nested = escaped
+        elif nested:
+            nested = False
+        else:
+            return step.end()
+    return -1
+
+
+def _comment_end(text: str, start: int) -> int:
+    """Index just past the comment at *start*, or -1 when it stays open."""
+    end = _COMMENT_END_RE.search(text, start + 2)  # "<!-->" is a complete comment
+    if end and end.start() < start + 4 and end[0] == "--!>":  # but "<!--!>" is not
+        end = _COMMENT_END_RE.search(text, start + 4)
+    return end.end() if end else -1
 
 
 def _past_raw_text(text: str, start: int, end: int) -> int:

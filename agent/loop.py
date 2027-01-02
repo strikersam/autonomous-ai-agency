@@ -2337,6 +2337,11 @@ class AgentRunner:
                 base=str(args.get("base", "main")),
                 body=str(args.get("body", ""))
             )
+        if tool == "github_get_issue":
+            return await self.github.get_issue_compat(
+                repo_name=str(args.get("repo_name", "")),
+                issue_number=args.get("issue_number"),
+            )
         if tool == "github_list_repos":
             return await self.github.list_repos()
         if tool == "github_list_branches":

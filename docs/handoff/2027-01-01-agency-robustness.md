@@ -94,20 +94,14 @@ task keeps running through a merge, and no task ran twice. Way back: set the var
 Until then, the switch "Deploy only when no task is running" (`DEPLOY_WAIT_FOR_TASKS`) is an alternative.
 It first needs "When you push: Do nothing" in Altare, so the owner decides.
 
-### R2. Find out why the agency's own repair tasks get stuck (needs the owner's dashboard sign-in)
-Four tasks on the board are the agency's repairs to how it finishes work, for example "the pull request
-checks refuse the change". Read their logs and comments, and write down the cause of each with the log line.
-Done when each has a cause and either a fix PR or a reason to close it. P2 may already solve some.
+### R2. ~~Find out why the agency's own repair tasks get stuck~~ (done 2027-01-01)
+There were five. "web research fails" was refused for changing `agent/tools.py`, "run_code fails" and "the pull
+request checks refuse the change" were also told to start in files that agents may not change, and the other two
+ended in edits that did not match the code or had no test. The five tasks are closed as Won't Do. The orders
+in `agent/ceo_supervision.py` now ask for a diagnosis in such a case, and need a failure in the running version.
 
-### R3. Stop offering agents tools that do not work (confirmed)
-`agent/prompts.py` (about lines 245-253) offers `github_get_issue`, `github_comment_on_issue`,
-`github_close_issue` and `github_merge_pull_request`. `_dispatch_tool_unguarded` in `agent/loop.py` handles
-none of them, so an agent wastes steps on "Unsupported tool".
-Connect `github_get_issue` (the method is in `agent/github_tools.py`). Remove the merge tool from the
-prompt: agents may not merge. Remove the two that write, unless the owner wants them, and check the issue
-instruction at about line 80 of the same file. `tests/test_code_mode_connectors.py` expects the comment tool in
-the prompt, so update that test with the change.
-Done when a test compares every tool named in the prompt with what the dispatcher accepts.
+### R3. ~~Stop offering agents tools that do not work~~ (done 2027-01-01)
+`github_get_issue` is connected; the comment, close and merge tools are no longer offered.
 
 ### R4. Three task texts ask for a GitHub issue that agents cannot create (confirmed)
 Agents have no tool to create an issue, so the reviewer can reject their work for it. The texts are the council

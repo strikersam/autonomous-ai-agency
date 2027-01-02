@@ -80,7 +80,8 @@ async def test_refresh_cache_warms_sync_readers(sqlite_store):
     assert app_settings.onboarding_gate_enabled_cached() is False
 
 
-def test_gate_default_controls_unlisted_user(sqlite_store, monkeypatch):
+@pytest.mark.asyncio
+async def test_gate_default_controls_unlisted_user(sqlite_store, monkeypatch):
     """is_user_onboarding_allowed falls back to the global default for users
     with no explicit allow-list record."""
     app_settings = sqlite_store
@@ -94,19 +95,42 @@ def test_gate_default_controls_unlisted_user(sqlite_store, monkeypatch):
     assert activation_api.is_user_onboarding_allowed("nobody@example.com") is False
 
     # Gate OFF: an unlisted user is allowed by default.
-    app_settings._cache[app_settings.ONBOARDING_GATE_ENABLED_KEY] = False
+    await app_settings.set_setting(app_settings.ONBOARDING_GATE_ENABLED_KEY, False, "admin")
     assert activation_api.is_user_onboarding_allowed("nobody@example.com") is True
 
 
-def test_explicit_record_overrides_default(sqlite_store, monkeypatch):
+@pytest.mark.asyncio
+async def test_explicit_record_overrides_default(sqlite_store, monkeypatch):
     app_settings = sqlite_store
     import activation_api
 
     # Gate OFF would allow by default, but an explicit block wins.
-    app_settings._cache[app_settings.ONBOARDING_GATE_ENABLED_KEY] = False
+    await app_settings.set_setting(app_settings.ONBOARDING_GATE_ENABLED_KEY, False, "admin")
     monkeypatch.setattr(
         activation_api,
         "_load_onboarding_state",
         lambda: {"blocked@example.com": {"onboarding_allowed": False}},
     )
     assert activation_api.is_user_onboarding_allowed("blocked@example.com") is False
+
+
+@pytest.mark.asyncio
+async def test_cleared_cache_is_refilled_from_the_store(sqlite_store):
+    """reset_cache_for_tests() must not lose the persisted values: once the
+    cache is cleared the next refresh_cache() repopulates it from the store,
+    and both keys agree on the async and sync readers."""
+    app_settings = sqlite_store
+    await app_settings.set_setting(
+        app_settings.ONBOARDING_GATE_ENABLED_KEY, False, "admin@example.com"
+    )
+    await app_settings.set_setting(app_settings.EPHEMERAL_TTL_HOURS_KEY, 48, "admin")
+
+    app_settings.reset_cache_for_tests()
+    assert app_settings.onboarding_gate_enabled_cached() is True
+    assert app_settings.ephemeral_ttl_hours_cached() == 24
+
+    await app_settings.refresh_cache()
+    assert app_settings.onboarding_gate_enabled_cached() is False
+    assert app_settings.ephemeral_ttl_hours_cached() == 48
+    assert await app_settings.onboarding_gate_enabled() is False
+    assert await app_settings.ephemeral_ttl_hours() == 48

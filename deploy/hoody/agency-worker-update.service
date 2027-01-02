@@ -6,4 +6,4 @@ Requires=docker.service
 [Service]
 Type=oneshot
 ExecStart=/opt/agency/app/deploy/hoody/update-worker.sh
-TimeoutStartSec=90min
+TimeoutStartSec=120min

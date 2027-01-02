@@ -8,7 +8,7 @@ import pytest
 
 from models.seo_audit import SeoFixRequest
 from services.seo_fixer import SeoFixer, _humanize_filename, run_fixes
-from services.seo_tags import iter_start_tags
+from services.seo_tags import alt_from_src, iter_start_tags
 
 BROKEN_HTML = """<!DOCTYPE html>
 <html>
@@ -399,6 +399,71 @@ class TestLanguageIsNotGuessed:
         assert f"<html{attrs}><head>" in content
 
 
+class TestScriptAndCommentEnds:
+    LINK = '<a target=_blank href=x><img src=team-photo.jpg>'
+
+    @pytest.mark.parametrize("script", [
+        """<script><!--\nconst o="<script>", c="</script>", l="{link}";\n// --></script>""",
+        """<SCRIPT><!-- x="<script >"; y="</script >"; l="{link}"; --></SCRIPT>""",
+        """<script><!-- x="<script>"; y="</script>"; z="<script>"; w="</script>"; l="{link}"; --></script>""",
+        """<script><!--> x="<script>"; l="{link}";</script>""",
+        """<script>x="<script>"; l="{link}";</script>""",
+        """<script><!-- x="<script>"; --> l="{link}";</script>""",
+        """<script><!-- x="<script-a>"; l="{link}";</script>""",
+        """<script><!-- x="<script\u00a0>"; l="{link}";</script>""",
+    ])
+    def test_script_ends_where_a_browser_ends_it(self, tmp_path: Path, script: str):
+        body = script.replace("{link}", self.LINK)
+        content = _fix_page(tmp_path, body + '<img src="team-photo.jpg">', ALT, NOOPENER)
+        assert f'<body>{body}<img src="team-photo.jpg" alt="Team photo"></body>' in content
+
+    @pytest.mark.parametrize("comment", [
+        "<!-- {link} --!>", "<!----!>", "<!-->", "<!--->", "<!-- {link} -->", "<!--!> {link} -->",
+        "<!---!> {link} --!>",
+    ])
+    def test_comment_ends_where_a_browser_ends_it(self, tmp_path: Path, comment: str):
+        body = comment.replace("{link}", self.LINK)
+        content = _fix_page(tmp_path, body + '<img src="team-photo.jpg">', ALT, NOOPENER)
+        assert f'<body>{body}<img src="team-photo.jpg" alt="Team photo"></body>' in content
+
+
+class TestOtherAttributes:
+    SIZE = "image_missing_size_attributes"
+
+    def test_similar_names_do_not_hide_a_missing_attribute(self, tmp_path: Path):
+        from PIL import Image
+
+        Image.new("RGB", (3, 2)).save(tmp_path / "team.png")
+        tag = '<img src="team.png" data-alt-text="hint" data-width-unit="px" data-height-unit="px"'
+        content = _fix_page(tmp_path, tag + ">", ALT, self.SIZE, LANG,
+                            html_attrs=' data-lang-switcher="on"', default_lang="it")
+        assert f'{tag} alt="Team" width="3" height="2">' in content
+        assert '<html lang="it" data-lang-switcher="on">' in content
+
+    @pytest.mark.parametrize("attr", [
+        'height="100"', "height=100", ':height="h"', '[attr.height]="h"', '[height]="h"',
+        'width="10"', '[style.width.px]="w"', ':width.prop="w"',
+    ])
+    def test_no_size_when_one_side_is_set(self, tmp_path: Path, attr: str):
+        from PIL import Image
+
+        Image.new("RGB", (320, 200)).save(tmp_path / "team.png")
+        tag = f'<img src="team.png" {attr}>'
+        assert f"<body>{tag}</body>" in _fix_page(tmp_path, tag, self.SIZE)
+
+    def test_long_numbered_name_is_read_in_linear_time(self):
+        start = time.perf_counter()
+        alt_from_src("SAM_" + "1" * 30_000 + "a.jpg")
+        assert time.perf_counter() - start < 0.5
+
+
+    @pytest.mark.parametrize("attr", ["th:lang-xmllang", "data-th-lang-xmllang"])
+    def test_binding_of_two_attributes_sets_the_language(self, tmp_path: Path, attr: str):
+        attrs = f' {attr}="${{#locale.language}}"'
+        content = _fix_page(tmp_path, "", LANG, html_attrs=attrs, default_lang="it")
+        assert f"<html{attrs}><head>" in content
+
+
 class TestTemplatesAndFileNames:
     @pytest.mark.parametrize("tag", [
         '<img src="team-photo.jpg" [attr.alt]="t">',
@@ -407,6 +472,8 @@ class TestTemplatesAndFileNames:
         '<img src="team-photo.jpg" v-bind:alt="n">',
         '<img src="team-photo.jpg" ng-attr-alt="{{ n }}">',
         '<img src="team-photo.jpg" th:alt="${n}">',
+        '<img src="team-photo.jpg" th:alt-title="#{logo}">',
+        '<img src="team-photo.jpg" data-th-alt-title="#{logo}">',
         '<img src="team-photo.jpg" v-bind="attrs">',
         '<img src="team-photo.jpg" data-bind="attr: {alt: n}">',
         '<img src="team-photo.jpg" {{ attrs }}>',
