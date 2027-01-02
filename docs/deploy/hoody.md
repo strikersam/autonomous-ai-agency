@@ -147,22 +147,58 @@ the same MongoDB Atlas database; nothing is opened to the internet on this serve
 git clone https://github.com/strikersam/autonomous-ai-agency.git /opt/agency/app
 cd /opt/agency/app
 cp deploy/hoody/worker.env.example deploy/hoody/worker.env && chmod 600 deploy/hoody/worker.env
-nano deploy/hoody/worker.env                 # the same values as on Altare
-deploy/hoody/update-worker.sh                # builds the image and starts the worker
-cp deploy/hoody/agency-worker-update.* /etc/systemd/system/
-systemctl daemon-reload && systemctl enable --now agency-worker-update.timer
+nano deploy/hoody/worker.env                 # the same values as on Altare, DB_NAME only if it is set there
+GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/hoody/worker.yml build   # does not start it
 ```
 
 If MongoDB Atlas limits the addresses that may connect, add this server's outgoing address there.
 
-Then, and only once `docker logs agency-worker` shows "worker is running", set
-`RUN_BACKGROUND_IN_WEB=false` on Altare. Until then both take tasks; the run lease in the database
-keeps a task from running twice.
+Pick a moment when no schedule is due: a job whose time passes before the worker runs is skipped, not
+caught up. Run a missed one by hand.
+
+A value saved in Settings → Platform controls wins over the variable and is read only at startup, so
+first change or reset "Run background services in the web process" there. Then set
+`RUN_BACKGROUND_IN_WEB=false` on Altare, wait until its log says `background services skipped`, and
+start the worker:
+
+```bash
+deploy/hoody/update-worker.sh                # starts the worker
+docker logs agency-worker 2>&1 | grep "worker is running"   # after half a minute; if missing, read the whole log
+cp deploy/hoody/agency-worker-update.* /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now agency-worker-update.timer
+```
+
+Keep this order. While both run, the lease in the database keeps one task from running twice, but
+schedules and one-time jobs fire in both. To go back, first stop the worker for good:
+
+```bash
+systemctl disable --now agency-worker-update.timer     # only stopping it would start the worker again after a reboot
+systemctl stop agency-worker-update.service            # an update that is still running
+docker compose -f deploy/hoody/worker.yml stop         # waits up to 70 minutes for running tasks
+```
+
+Then reset a saved value in Platform controls (with a saved `false`, nothing would run the tasks), set the
+variable to `true` on Altare, and wait until its log says `Task dispatcher started in background`.
+
+Where the provider answers SSH outside the server (no `sshd` in `ss -ltnp`), the worker cannot reach
+its own server, so the `hoody` sandbox times out after 20 seconds and the next provider takes over.
+Keep another provider's key in `worker.env` and that provider in `SANDBOX_PROVIDER` (`auto`, or a list
+such as `daytona,freestyle`, which also saves the 20 seconds). With `SANDBOX_PROVIDER=hoody` the other
+key is ignored and tasks would wait (`TASKS_ONLY_IN_SANDBOX`, on by default).
 
 After a change in `worker.env`, restart it with
 `GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/hoody/worker.yml up -d --force-recreate`; the timer only reacts to commits.
 
-Every five minutes the timer looks for a new commit on `master`. The old worker finishes its tasks
-(20 minutes at most), then the new one starts. `systemctl stop agency-worker-update.timer` pauses the
-updates. The worker holds the same secrets as the backend, and the sandbox key in them opens this
+Once a night, at 01:15 UTC, the timer brings the worker to the newest commit on `master`. The old worker
+starts no new task and finishes the running ones (65 minutes at most; one run may take 60), then the new
+one starts. Merges during the day do not touch it. For an urgent fix, start the update by hand:
+
+```bash
+systemctl start --no-block agency-worker-update.service
+journalctl -fu agency-worker-update.service              # ends with "worker now runs <commit>"
+```
+
+`systemctl stop agency-worker-update.timer` pauses the updates until the next reboot. After a change in
+`agency-worker-update.*`, copy the files to `/etc/systemd/system/` again and run
+`systemctl daemon-reload && systemctl restart agency-worker-update.timer`. The worker holds the same secrets as the backend, and the sandbox key in them opens this
 server as root: keep `worker.env` readable by root only.
