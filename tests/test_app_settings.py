@@ -80,7 +80,8 @@ async def test_refresh_cache_warms_sync_readers(sqlite_store):
     assert app_settings.onboarding_gate_enabled_cached() is False
 
 
-def test_gate_default_controls_unlisted_user(sqlite_store, monkeypatch):
+@pytest.mark.asyncio
+async def test_gate_default_controls_unlisted_user(sqlite_store, monkeypatch):
     """is_user_onboarding_allowed falls back to the global default for users
     with no explicit allow-list record."""
     app_settings = sqlite_store
@@ -94,16 +95,17 @@ def test_gate_default_controls_unlisted_user(sqlite_store, monkeypatch):
     assert activation_api.is_user_onboarding_allowed("nobody@example.com") is False
 
     # Gate OFF: an unlisted user is allowed by default.
-    app_settings._cache[app_settings.ONBOARDING_GATE_ENABLED_KEY] = False
+    await app_settings.set_setting(app_settings.ONBOARDING_GATE_ENABLED_KEY, False, "admin")
     assert activation_api.is_user_onboarding_allowed("nobody@example.com") is True
 
 
-def test_explicit_record_overrides_default(sqlite_store, monkeypatch):
+@pytest.mark.asyncio
+async def test_explicit_record_overrides_default(sqlite_store, monkeypatch):
     app_settings = sqlite_store
     import activation_api
 
     # Gate OFF would allow by default, but an explicit block wins.
-    app_settings._cache[app_settings.ONBOARDING_GATE_ENABLED_KEY] = False
+    await app_settings.set_setting(app_settings.ONBOARDING_GATE_ENABLED_KEY, False, "admin")
     monkeypatch.setattr(
         activation_api,
         "_load_onboarding_state",
