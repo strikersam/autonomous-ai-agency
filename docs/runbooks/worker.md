@@ -91,8 +91,9 @@ With `RUN_BACKGROUND_IN_WEB=false` the web process starts no task, CEO cycle or 
 on the board and "Run now" put the task in the queue; the worker takes it at its next look (a few
 seconds). Schedules are read from the database every 15 seconds on both sides. The Doctor row
 "Task worker" comes from a note the worker writes every 30 seconds and fails after 3 silent minutes.
-**With the worker down, no task runs.** To go back, set `RUN_BACKGROUND_IN_WEB=true` and stop the
-worker; the run lease in the database keeps a task from running twice in between.
+**With the worker down, no task runs.** To go back, stop the worker first, then set
+`RUN_BACKGROUND_IN_WEB=true`: the run lease keeps a task from running twice, but schedules would fire in
+both (steps in `docs/deploy/hoody.md`).
 
 ## Graceful shutdown
 
